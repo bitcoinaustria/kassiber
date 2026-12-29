@@ -50,7 +50,8 @@ struct Turn {
     full: bool,
 }
 
-fn active(a: &App) -> bool {
+/// Whether Kassiber may keep the open book up to date by itself now.
+pub(super) fn active(a: &App) -> bool {
     // A scripted run never syncs unless it opts in, against a loopback server.
     a.prefs.keep_current
         && crate::txdetail::graph::auto::allowed_here()
@@ -238,6 +239,7 @@ pub(crate) fn set(a: &mut App, on: bool) {
         let args = json!({"target_request_id": request, "expected_scope": a.expected_scope()});
         a.send("ui.freshness.cancel", args, "wallets.upkeep.cancel");
     }
+    super::add::exchange::upkeep::stop(a);
 }
 
 #[cfg(test)]

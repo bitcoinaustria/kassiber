@@ -77,6 +77,8 @@ pub(crate) struct Reading {
     key: Option<String>,
     started: std::time::Instant,
     progress: Option<Progress>,
+    /// Kassiber started it, so the app may end it like a setup's read.
+    unattended: bool,
 }
 
 struct Progress {
@@ -153,7 +155,8 @@ impl Daemon {
         });
     }
 
-    /// A closed setup can withdraw only its own still-running request.
+    /// A closed setup can withdraw only its own still-running request, and the
+    /// app a sync it started by itself. The user's own sync goes on.
     /// No cancellation is retained for a future request reusing this id.
     pub(crate) fn cancel_setup_read(&mut self, args: Option<&Value>) -> Result<Value, AppError> {
         let empty = dict::<&str>([]);
@@ -173,7 +176,7 @@ impl Daemon {
             .filter(|job| matches!(&job.request, RequestId::Value(id) if Some(id) == target));
         let job = jobs.next();
         let running = match job {
-            Some(job) if setup_read(&job.kind) && jobs.next().is_none() => {
+            Some(job) if (setup_read(&job.kind) || job.unattended) && jobs.next().is_none() => {
                 let id = job.id;
                 self.book_mut()?.interrupt_connection(
                     id,
@@ -294,6 +297,7 @@ impl Daemon {
                     request: id,
                     key: diagnostics::request_key(request),
                     started,
+                    unattended: get(args, "unattended") == Some(&Value::Bool(true)),
                     progress: report.then_some(Progress {
                         read,
                         checked: started,

@@ -238,8 +238,8 @@ on test, preview, create and sync. The table describes terminal replies.
 | `ui.connections.exchange.test` | `backend`, or `exchange`, `api_key`, `api_secret` (except Bitpanda and Coinos), `url?` | the explicit check above with bounded retries | `exchange`, `ok`, `read_only` (true when the exchange confirmed it, null when it does not say) |
 | `ui.connections.exchange.preview` | `exchange`, `api_key`, `api_secret` (not for Bitpanda or Coinos), `url?` | the sync's history reads, once (none for Binance, Bitfinex, Bitcoin.de and Coinos) | `exchange`, `other_assets` (rows per crypto ticker other than Bitcoin), `excluded`, `unread`, `bitcoin_only` (false, with `bitcoin_only_error`, when the history trades BTC against another coin), `crypto_error` (when only the crypto scope's mapping refuses an event: the preview then maps the same pages in Bitcoin scope and offers no choice), `choice`, `preview_token` (binds the book, the exchange and the history's Bitcoin rows and other assets) |
 | `ui.connections.exchange.create` | `exchange`, `api_key`, `api_secret` (except Bitpanda and Coinos), `label?` or `wallet?` (attach the backend to that existing wallet of the same exchange, such as a CSV-imported one, instead of creating a wallet), `asset_scope?` (a new wallet's scope; refused with `wallet`), `preview_token?` (then the create also runs the first sync; a wallet that keeps other assets syncs exactly the previewed history, its Bitcoin rows and other assets, and a changed history refuses with `import_preview_stale` if safe to undo, otherwise returns `sync_error`; a Bitcoin-only answer binds no history, because the preview is the crypto scope's read; an exchange that reads only Bitcoin hands out no token), `url?` | none, or with `preview_token` the sync's reads | `exchange`, `wallet` (`id`, `label`, `kind`), `backend` (the redacted backend row), and with `preview_token` `sync` (the sync's data) or `sync_error` (its error; the connection stays) |
-| `ui.connections.exchange.sync` | `wallet`, `changed_rows_digest?`, `changed_rows?` (`skip` or `import`, the answer to an `import_changed_rows` refusal; see [re-importing a newer export](imports.md#re-importing-a-newer-export)) | the CLI sync's reads | the CLI's `wallets.sync-<kind>` data |
-| `ui.connections.exchange.cancel` | `target_request_id` of one outstanding test, preview or Coinos discovery | none | `cancelled` reports whether a unique setup read matched. The original request gets its own terminal reply. Saves and wallet syncs cannot be dismissed this way |
+| `ui.connections.exchange.sync` | `wallet`, `unattended?` (Kassiber started it), `changed_rows_digest?`, `changed_rows?` (`skip` or `import`, the answer to an `import_changed_rows` refusal; see [re-importing a newer export](imports.md#re-importing-a-newer-export)) | the CLI sync's reads | the CLI's `wallets.sync-<kind>` data |
+| `ui.connections.exchange.cancel` | `target_request_id` of one outstanding test, preview, Coinos discovery or `unattended` sync | none | `cancelled` reports whether a unique read matched. The original request gets its own terminal reply. Saves and the user's own syncs cannot be dismissed this way |
 
 `url` defaults to the exchange's public API and exists for tests and
 proxies; the desktop never sends it.
@@ -247,8 +247,16 @@ proxies; the desktop never sends it.
 ## Consent and privacy
 
 - Launch, route mounts, the wallet page, `status`, saving without a preview
-  token, background freshness and idle paths send nothing. A saved exchange
-  backend grants no permission to connect.
+  token and background freshness send nothing. A saved exchange backend alone
+  grants no permission to connect.
+- While **Keep wallets up to date** is on, the desktop reads an exchange again by
+  itself, also after an app start: only one that synced before with its saved
+  key, once a day, or after a failure that passes (rate limit, offline,
+  network). After a changed key, address or account the next sync is the user's again.
+  Turning the switch off ends a running read. `status` marks these with `due`. The request says `unattended`; the
+  daemon refuses it for an exchange that is not due and keeps no record of a
+  failure that passes. A refused key or an open question is recorded and shown
+  as for any sync, and is not tried again by itself.
 - `test`, `preview` and `sync` each mint one explicit-trigger consent for
   their exact route: `test` and `preview` bind their kind, book, exchange and
   transport; `sync` binds what the CLI command binds (book, profile, wallet,
@@ -278,8 +286,7 @@ proxies; the desktop never sends it.
   Each of those syncs shows like Sync
   now in the notification list (a running connection sync, then a result, or a
   failed-sync condition on that connection) and on an open wallet's exchange
-  card, whose status is re-read. Startup, timers and menu-driven book refreshes
-  do not.
+  card, whose status is re-read. Menu-driven book refreshes do not.
 
 ## Verification
 

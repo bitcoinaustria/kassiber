@@ -478,7 +478,46 @@ pub(crate) fn has_observer_inventory(conn: &Connection, wallet: &str) -> Result<
     ).map_err(database_error)
 }
 
+/// Whether `new` reads a store, a node or an exchange account that `old` did not.
+fn gains_a_service(kind: &str, old: &Value, new: &Value) -> bool {
+    let changed = |key: &&str| {
+        new.get(*key).is_some_and(descriptors::truthy) && new.get(*key) != old.get(*key)
+    };
+    let route = |r: &Value| ["backend", "store_id", "payment_method_id"].map(|key| r[key].clone());
+    let known: Vec<_> = (old["btcpay_provenance"].as_array().into_iter().flatten())
+        .map(route)
+        .collect();
+    !crate::sync::only_from_a_server(kind, new)
+        && (["backend", "sync_source", "store_id", "payment_method_id"]
+            .iter()
+            .any(changed)
+            || (new["btcpay_provenance"].as_array().into_iter().flatten())
+                .any(|r| !known.contains(&route(r))))
+}
+
+/// SQL: the wallet `w` reads another store, node or account than at its last
+/// sync, `synced`: that one is still the last from before the change. The
+/// first contact with the new one is the user's own.
+pub(crate) fn service_changed(synced: &str) -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM settings c WHERE c.key='wallet_service_changed.'||w.id
+         AND c.value={synced})"
+    )
+}
+
 fn refresh(conn: &Connection, w: &Wallet, new: &Value, key_change: bool) -> Result<(), AppError> {
+    if w.config
+        .get("last_synced_at")
+        .is_some_and(descriptors::truthy)
+        && gains_a_service(&w.kind, &w.config, new)
+    {
+        conn.execute(
+            "INSERT INTO settings(key,value) VALUES('wallet_service_changed.'||?1,?2)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![w.id, w.config["last_synced_at"].as_str()],
+        )
+        .map_err(database_error)?;
+    }
     if w.config.get("btcpay_provenance") != new.get("btcpay_provenance") {
         let before = config::provenance(&w.config["btcpay_provenance"])?;
         let after = config::provenance(&new["btcpay_provenance"])?;
@@ -836,6 +875,11 @@ fn write(
             }
             conn.execute("DELETE FROM wallets WHERE id=?", [&w.id])
                 .map_err(database_error)?;
+            conn.execute(
+                "DELETE FROM settings WHERE key='wallet_service_changed.'||?",
+                [&w.id],
+            )
+            .map_err(database_error)?;
             for source in ["onchain_wallet", "btcpay_wallet", "btcpay_provenance"] {
                 delete_freshness(conn, &profile_id, &w.id, source)?;
             }

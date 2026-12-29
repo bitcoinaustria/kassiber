@@ -561,7 +561,7 @@
     "offlineEnvironment": "KASSIBER_NO_EGRESS blockiert bereits Wallet- und Backend-Verbindungen. Der Offline-Modus blockiert auch AI-Provider und Update-Prüfungen.",
     "offlineFailed": "Der Offline-Modus konnte nicht geändert werden. Versuche es erneut.",
     "stayCurrentLabel": "Wallets aktuell halten",
-    "stayCurrentOn": "Kassiber synchronisiert im Hintergrund, nur mit Servern, die du gewählt hast.",
+    "stayCurrentOn": "Kassiber synchronisiert im Hintergrund, nur mit Servern und Börsen, die du eingerichtet hast.",
     "stayCurrentOff": "Wallets werden nur synchronisiert, wenn du es verlangst.",
     "stayCurrentLive": "Nur Wallets mit Live-Updates werden von selbst synchronisiert.",
     "onScreenHeading": "Bildschirm & Zwischenablage",

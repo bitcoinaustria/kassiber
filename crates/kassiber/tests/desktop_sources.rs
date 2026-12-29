@@ -893,6 +893,142 @@ fn kraken_key(server: &FakeService) -> serde_json::Value {
     json!({"exchange":"kraken","api_key":"test-key","api_secret":"c3ludGhldGlj","url":server.origin()})
 }
 
+/// The app can end a read it started by itself, which then leaves no trace. The user's own sync
+/// goes on.
+#[test]
+fn only_a_read_kassiber_started_can_be_ended_from_outside() {
+    use std::{sync::mpsc, time::Duration};
+    for unattended in [true, false] {
+        let mut desk = exchange_desk();
+        desk.env.remove("KASSIBER_NO_EGRESS");
+        let (arrived, started) = mpsc::channel();
+        let server = FakeService::start(move |_| {
+            arrived.send(()).unwrap();
+            Reply::json(200, r#"{"error":[],"result":{"trades":{},"count":0}}"#)
+                .chunked(7)
+                .held()
+        })
+        .unwrap();
+        let mut daemon = support::Daemon::spawn(&desk, &[]);
+        let key = kraken_key(&server).to_string();
+        let created = daemon.step("save", "ui.connections.exchange.create", Some(&key));
+        let wallet = path(data(&created), &["wallet", "id"])
+            .and_then(text)
+            .unwrap();
+        seed_success(&desk, wallet);
+        desk.change("UPDATE backends SET updated_at='2023-01-01T00:00:00Z' WHERE kind='kraken'");
+        let args = json!({"wallet":wallet,"unattended":unattended}).to_string();
+        daemon.request("ui.connections.exchange.sync", "own", Some(&args));
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        let stop = daemon.step(
+            "stop-read",
+            "ui.connections.exchange.cancel",
+            Some(r#"{"target_request_id":"own"}"#),
+        );
+        assert_eq!(
+            get(data(&stop), "cancelled"),
+            Some(&Value::Bool(unattended))
+        );
+        if unattended {
+            let ended = kassiber_pytext::loads(&daemon.terminal("own")).unwrap();
+            assert_eq!(
+                path(&ended, &["error", "code"]).and_then(text),
+                Some("cancelled")
+            );
+            assert_eq!(
+                sync_config(&desk, wallet)["exchange_sync"],
+                json!({"status":"ok","at":PREVIOUS_SYNC})
+            );
+        }
+        daemon.step("stop", "daemon.shutdown", None);
+        daemon.exit_cleanly();
+    }
+}
+
+/// Kassiber reads an exchange again by itself only once it synced before and is due. A failure that
+/// passes leaves the exchange as it was; a refused key is said, and is not tried again.
+#[test]
+fn an_exchange_that_is_due_is_read_quietly_until_its_key_is_refused() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering::SeqCst},
+        Arc,
+    };
+    let mut desk = exchange_desk();
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    let answer = Arc::new(AtomicUsize::new(0));
+    let current = answer.clone();
+    let server =
+        FakeService::start(
+            move |request| match (current.load(SeqCst), &*request.target) {
+                (0, _) => Reply::json(503, "{}"),
+                (1, _) => Reply::json(200, r#"{"error":["EAPI:Invalid key"]}"#),
+                (_, "/0/private/TradesHistory") => {
+                    Reply::json(200, r#"{"error":[],"result":{"trades":{},"count":0}}"#)
+                }
+                _ => Reply::json(200, r#"{"error":[],"result":{"ledger":{},"count":0}}"#),
+            },
+        )
+        .unwrap();
+    let mut daemon = support::Daemon::spawn(&desk, &[]);
+    let key = kraken_key(&server).to_string();
+    let created = daemon.step("save", "ui.connections.exchange.create", Some(&key));
+    let wallet = path(data(&created), &["wallet", "id"])
+        .and_then(text)
+        .unwrap();
+    let quiet = json!({"wallet":wallet,"unattended":true}).to_string();
+    let due = |daemon: &mut support::Daemon| {
+        let reply = daemon.step("status", "ui.connections.exchange.status", None);
+        get(&support::list(data(&reply), &["connections"])[0], "due") == Some(&Value::Bool(true))
+    };
+    let code = |reply: &Value| {
+        path(reply, &["error", "code"])
+            .and_then(text)
+            .map(str::to_owned)
+    };
+
+    // It never synced: the first contact stays the user's own.
+    assert!(!due(&mut daemon));
+    let refused = daemon.step("early", "ui.connections.exchange.sync", Some(&quiet));
+    assert_eq!(code(&refused).as_deref(), Some("stale_context"));
+    assert!(server.requests().is_empty());
+
+    seed_success(&desk, wallet);
+    // The key was saved after that sync: its first use stays the user's own too.
+    assert!(!due(&mut daemon));
+    let changed = daemon.step("changed", "ui.connections.exchange.sync", Some(&quiet));
+    assert_eq!(code(&changed).as_deref(), Some("stale_context"));
+    assert!(server.requests().is_empty());
+    desk.change("UPDATE backends SET updated_at='2023-01-01T00:00:00Z' WHERE kind='kraken'");
+    assert!(due(&mut daemon));
+    // The same for another account since then, until the user synced it.
+    desk.change(&format!(
+        "INSERT INTO settings(key,value) VALUES('wallet_service_changed.{wallet}','{PREVIOUS_SYNC}')"
+    ));
+    assert!(!due(&mut daemon));
+    desk.change("DELETE FROM settings WHERE key LIKE 'wallet_service_changed.%'");
+    let failed = daemon.step("down", "ui.connections.exchange.sync", Some(&quiet));
+    assert!(code(&failed).is_some());
+    let kept = json!({"status":"ok","at":PREVIOUS_SYNC});
+    assert_eq!(sync_config(&desk, wallet)["exchange_sync"], kept);
+    assert!(due(&mut daemon));
+
+    answer.store(1, SeqCst);
+    let denied = daemon.step("denied", "ui.connections.exchange.sync", Some(&quiet));
+    assert_eq!(code(&denied).as_deref(), Some("auth_error"));
+    let config = sync_config(&desk, wallet);
+    assert_eq!(config["exchange_sync"]["error"]["class"], "auth");
+    assert!(!due(&mut daemon), "a refused key waits for the user");
+
+    answer.store(2, SeqCst);
+    seed_success(&desk, wallet);
+    let synced = daemon.step("synced", "ui.connections.exchange.sync", Some(&quiet));
+    data(&synced);
+    assert_ne!(sync_config(&desk, wallet)["last_synced_at"], PREVIOUS_SYNC);
+    assert!(!due(&mut daemon), "just synced");
+    daemon.step("stop", "daemon.shutdown", None);
+    daemon.exit_cleanly();
+}
+
 #[test]
 fn a_saved_exchange_survives_shutdown_and_an_oversized_final_line_drains_its_sync() {
     use std::{

@@ -461,6 +461,51 @@ fn conflicting_labels_clear_fields_accounts_and_failed_invalidation_roll_back() 
     assert!(conn.is_autocommit());
 }
 
+/// A wallet that reads another store, node or account than at its last sync is the user's to
+/// sync first; any other edit, and dropping a store, is no new contact.
+#[test]
+fn a_changed_service_waits_for_the_users_first_sync() {
+    let conn = fixture();
+    let route = |store: &str| json!({"backend":"shop","store_id":store});
+    let id = create(&conn, "Shop", json!({"btcpay_provenance":[route("S1")]}));
+    let changed = |conn: &Connection| {
+        let sql = format!(
+            "SELECT count(*) FROM wallets w WHERE {}",
+            service_changed("json_extract(w.config_json,'$.last_synced_at')")
+        );
+        scalar(conn, &sql) == 1
+    };
+    let synced = |conn: &Connection, at: &str| {
+        conn.execute(
+            "UPDATE wallets SET config_json=json_set(config_json,'$.last_synced_at',?)",
+            [at],
+        )
+        .unwrap();
+    };
+    // Before a first sync there is nothing to remember.
+    update(&conn, &id, json!({"btcpay_provenance":[route("S2")]})).unwrap();
+    assert!(!changed(&conn));
+    synced(&conn, "2025-01-01T00:00:00Z");
+    update(&conn, &id, json!({"altbestand":true})).unwrap();
+    assert!(!changed(&conn));
+    for config in [
+        json!({"btcpay_provenance":[route("S2"), route("S3")]}),
+        json!({"backend":"other"}),
+    ] {
+        synced(&conn, "2025-01-01T00:00:00Z");
+        conn.execute("DELETE FROM settings", []).unwrap();
+        update(&conn, &id, config).unwrap();
+        assert!(changed(&conn));
+        // The user's own sync ends it, however soon it follows.
+        synced(&conn, "2025-01-01T00:00:01Z");
+        assert!(!changed(&conn));
+    }
+    synced(&conn, "2025-01-01T00:00:00Z");
+    conn.execute("DELETE FROM settings", []).unwrap();
+    update(&conn, &id, json!({"btcpay_provenance":[route("S3")]})).unwrap();
+    assert!(!changed(&conn), "a dropped store is no new contact");
+}
+
 #[test]
 fn alias_rewrites_preserve_observer_state_but_policy_changes_discard_it() {
     let conn = fixture();

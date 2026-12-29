@@ -20,6 +20,7 @@
 
 pub mod model;
 pub mod refresh;
+pub mod upkeep;
 
 use rune::{Cx, El, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
@@ -95,6 +96,8 @@ pub struct State {
     pub attach_wallet: Option<String>,
     /// The title-bar refresh's exchange syncs.
     pub refresh: refresh::RefreshRun,
+    /// The exchanges Kassiber reads again by itself.
+    pub upkeep: upkeep::State,
 }
 
 /// `useExchangeSync` for the wallet on screen.
@@ -168,12 +171,14 @@ pub fn reset(app: &mut App, exchange: &str) {
     let statuses = std::mem::take(&mut s.statuses);
     // A title-bar run outlives the form (Codex 4660319610).
     let refresh = std::mem::take(&mut s.refresh);
+    let upkeep = std::mem::take(&mut s.upkeep);
     app.wallets.add.exchange = State {
         exchange: exchange.to_owned(),
         sync,
         syncs,
         statuses,
         refresh,
+        upkeep,
         ..State::default()
     };
 }
@@ -285,6 +290,9 @@ fn run_test(a: &mut App) {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
+        "wallets.exchange.upkeep_status" | "wallets.exchange.upkeep_sync" => {
+            upkeep::on_reply(app, tag, r);
+        }
         "wallets.exchange.refresh_status" | "wallets.exchange.refresh_sync" => {
             refresh::on_reply(app, tag, r)
         }
@@ -486,6 +494,7 @@ pub(in crate::wallets) fn manual_started(app: &mut App, wallet: &str) {
 pub(in crate::wallets) fn pending_for(app: &App, wallet: &str) -> bool {
     let refresh = &st(app).refresh;
     manual_wallets(app).any(|id| id == wallet)
+        || upkeep::reads(app, wallet)
         || (shown_wallet(app) == Some(wallet)
             && st(app)
                 .sync

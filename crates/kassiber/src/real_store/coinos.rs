@@ -417,7 +417,7 @@ impl RealBook {
             ("refresh", Value::List(refresh)),
         ];
         if let (true, Some(wallet)) = (sync, account_wallet) {
-            let step = self.exchange_sync_wallet(&profile, &wallet, None, None);
+            let step = self.exchange_sync_wallet(&profile, &wallet, None, None, false);
             return Step::after_save(self, step, move |_, answer, _| {
                 match answer {
                     Ok(sync) => result.push(("sync", sync)),
