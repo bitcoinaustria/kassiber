@@ -1392,7 +1392,9 @@ says whether its Bitcoin app is ready. No other device is opened by the search. 
 Jade's USB chip is also used by other hardware, so the list only calls it possible. Choose the device, its address type and
 account number, then **Read from device** and confirm on the device if it asks.
 A BitBox02 shows a pairing code to compare first. Close other wallet apps, since
-only one can use a device. **Stop reading**, Back or Escape keep the form. The
+only one can use a device. If the device is not connected yet, is in use, or a
+Ledger is still locked, the card says so and Kassiber keeps looking for two
+minutes. **Stop reading**, Back or Escape keep the form. The
 device itself may still show the request. Answer it there or reconnect the
 device before the next read of that model. A read uses the device of that model
 connected at that moment, so compare the fingerprint and the first addresses in

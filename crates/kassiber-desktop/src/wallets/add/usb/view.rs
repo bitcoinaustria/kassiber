@@ -139,10 +139,16 @@ pub fn panel(a: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option<El> 
     };
     if !matches!(s.read, Read::Idle) {
         let code = pairing(a);
-        let hint = t(if code.is_some() {
-            "connections:usb.pair"
-        } else {
-            "connections:usb.wait"
+        let looking = match &s.read {
+            Read::Device(job, _) if code.is_none() => job.looking(),
+            _ => None,
+        };
+        let hint = looking.unwrap_or_else(|| {
+            t(if code.is_some() {
+                "connections:usb.pair"
+            } else {
+                "connections:usb.wait"
+            })
         });
         let mut waiting = about(device.label().into(), hint);
         if let Some(code) = code {

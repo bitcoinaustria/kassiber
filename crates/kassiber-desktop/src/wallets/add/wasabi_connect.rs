@@ -1,9 +1,10 @@
 //! "Connect to Wasabi": reads one wallet's history from the Wasabi running on this computer
-//! (`ui.backends.wasabi.find` and `.history`), each only on its press. The panel says before the
+//! (`ui.backends.wasabi.find` and `.history`), each only on its press, which looks again for a
+//! while when Wasabi is not ready. The panel says before the
 //! first press what is read. The keys of the wallet's accounts are a third read, only after a
 //! yes of their own (`.keys`, after the import). The history goes through the same import as pasted responses.
 
-use rune::{El, TextEdit, col, row};
+use rune::{El, TextEdit, Tx, col, row};
 use serde_json::{Value, json};
 
 use super::btcpay::form::{notice, notice_with, setup_field, sm_medium, xs};
@@ -18,6 +19,10 @@ use crate::ui::button::{Size, Variant, button_busy};
 
 pub const FIND: &str = "wallets.add.wasabi_find";
 pub const READ: &str = "wallets.add.wasabi_read";
+
+/// Seconds between two looks, and how long Kassiber keeps looking after a press.
+const LOOK: f64 = 5.0;
+const PATIENCE: f64 = 300.0;
 
 /// Where Wasabi keeps its settings, as the user finds it.
 const FOLDER: &str = if cfg!(windows) {
@@ -37,6 +42,10 @@ pub struct State {
     /// The last answer that was not `ready`.
     blocked: Option<Value>,
     error: Option<String>,
+    /// The pressed request, sent again while Wasabi is not ready.
+    asked: Option<(&'static str, Value, &'static str)>,
+    /// When to look next, and when to stop.
+    look: Option<(f64, f64)>,
 }
 
 fn key(k: &str) -> String {
@@ -113,17 +122,68 @@ fn forget(app: &mut App) {
     f.wasabi_keys = false;
 }
 
-fn send(app: &mut App, kind: &str, args: Value, tag: &'static str) {
-    let epoch = {
-        let s = stm(app);
-        s.errors.remove("wasabiConnect");
-        s.wasabi_connect.pending = true;
-        s.wasabi_connect.blocked = None;
-        s.wasabi_connect.error = None;
-        s.form_gen
+fn send(app: &mut App, kind: &'static str, args: Value, tag: &'static str) {
+    let s = stm(app);
+    s.errors.remove("wasabiConnect");
+    s.wasabi_connect.blocked = None;
+    s.wasabi_connect.error = None;
+    s.wasabi_connect.look = None;
+    s.wasabi_connect.asked = Some((kind, args, tag));
+    ask(app);
+}
+
+fn ask(app: &mut App) {
+    let s = stm(app);
+    let epoch = s.form_gen;
+    let Some((kind, args, tag)) = s.wasabi_connect.asked.clone() else {
+        return;
     };
+    s.wasabi_connect.pending = true;
     let sent = app.send_ticket_id(kind, args, tag);
     stm(app).wasabi_connect.req = Some((epoch, Some(sent)));
+}
+
+/// What the user ends in Wasabi: starting it, loading it, opening the wallet.
+fn passes(state: &str) -> bool {
+    matches!(
+        state,
+        "not_running" | "busy" | "not_loaded" | "rpc_off" | "login_refused"
+    )
+}
+
+/// Repeats the pressed request while its panel is on screen and Wasabi is not ready.
+pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
+    let s = st(app);
+    let Some((next, end)) = s.wasabi_connect.look else {
+        return false;
+    };
+    if s.wasabi_connect.pending
+        || app.locked
+        || app.prefs.hide_sensitive()
+        || !app.ov.add_open
+        || s.step != super::Step::Setup
+        || !waiting(app)
+        || importing(app)
+    {
+        return false;
+    }
+    if app.clock >= end {
+        stm(app).wasabi_connect.look = None;
+        return true;
+    }
+    if app.clock >= next {
+        ask(app);
+        return true;
+    }
+    tx.wake_after(std::time::Duration::from_secs_f64(next - app.clock));
+    false
+}
+
+/// The daemon holds one history: a second read would take it from an import on its way.
+fn importing(app: &App) -> bool {
+    let s = st(app);
+    let mut jobs = s.job.iter().chain(&s.background_jobs);
+    jobs.any(|job| job.form.wasabi_mode == "connect" && job.form.wasabi_read.is_some())
 }
 
 /// "Find Wasabi" — only on its press.
@@ -137,12 +197,6 @@ fn find(app: &mut App) {
 
 /// Reads the wallet the user pressed, and no other.
 fn read(app: &mut App, name: String) {
-    // The daemon holds one history: a second read would take it from an import on its way.
-    let importing = |app: &App| {
-        let s = st(app);
-        let mut jobs = s.job.iter().chain(&s.background_jobs);
-        jobs.any(|job| job.form.wasabi_mode == "connect" && job.form.wasabi_read.is_some())
-    };
     if st(app).wasabi_connect.pending || importing(app) {
         return;
     }
@@ -175,9 +229,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if !submit::req_matches(&st(app).wasabi_connect.req, st(app).form_gen, app) {
         return;
     }
+    let clock = app.clock;
     let s = &mut stm(app).wasabi_connect;
     s.pending = false;
     s.req = None;
+    s.blocked = None;
+    let end = s.look.take().map_or(clock + PATIENCE, |(_, end)| end);
     if let Some(error) = &r.error {
         s.error = Some(match r.error_detail["code"].as_str() {
             Some("network_egress_disabled") => t(&key("errorOffline")),
@@ -188,6 +245,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     if r.data["state"] != "ready" {
         s.blocked = Some(r.data.clone());
+        if passes(r.data["state"].as_str().unwrap_or("")) && clock < end {
+            s.look = Some((clock + LOOK, end));
+        }
         return;
     }
     if tag == FIND {
@@ -240,7 +300,7 @@ fn press(app: &App, tk: &Tk, id: &str, label: &str, f: fn(&mut App)) -> El {
     row().child(if busy { b } else { b.on_press(f) })
 }
 
-/// What stopped it, in the user's terms, and "Try again".
+/// What stopped it, in the user's terms, and "Try again" once Kassiber stopped looking.
 fn blocked(app: &App, tk: &Tk, v: &Value) -> El {
     let k = match v["state"].as_str().unwrap_or("") {
         "not_installed" => "notInstalled",
@@ -270,11 +330,20 @@ fn blocked(app: &App, tk: &Tk, v: &Value) -> El {
     } else {
         children.push(line(&format!("{k}Body")));
     }
+    let next = if st(app).wasabi_connect.look.is_some() {
+        row()
+            .center_y()
+            .gap(tk.r(0.5))
+            .child(crate::ui::loading(tk.r(1.0), tk.muted_fg))
+            .child(xs(tk, t(&key("looking")), tk.muted_fg).role("status"))
+    } else {
+        press(app, tk, "add-wasabi-retry", "retry", again)
+    };
     col()
         .w_full()
         .gap(tk.r(0.75))
         .child(info_box(tk, children))
-        .child(press(app, tk, "add-wasabi-retry", "retry", again))
+        .child(next)
 }
 
 /// What is read, said before anything is.
@@ -305,7 +374,7 @@ fn wallets(app: &App, tk: &Tk, names: &[String]) -> El {
     let mut list = col().w_full().gap(tk.r(0.5)).role("radiogroup");
     for (i, name) in names.iter().enumerate() {
         let on = s.chosen.as_ref() == Some(name);
-        let help = (on && s.pending).then(|| t(&key("reading")));
+        let help = (on && s.pending && s.look.is_none()).then(|| t(&key("reading")));
         let n = name.clone();
         list = list.child(
             card(tk, format!("add-wasabi-wallet-{i}"), on, name.clone(), help)

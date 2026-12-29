@@ -39,6 +39,8 @@ pub struct State {
     pub(super) existing_tor: bool,
     pub status: Value,
     pub(super) unknown: bool,
+    /// Since when no status came back. The last one stands for a moment.
+    silent: Option<f64>,
     pub(super) warned: bool,
     folder_error: bool,
     index_error: bool,
@@ -259,6 +261,9 @@ fn choose(app: &mut App, url: &str, reference: &str) {
     super::reset_test(app);
 }
 
+/// Seconds without a status before the screen says so. It keeps asking either way.
+const SILENCE: f64 = 20.0;
+
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let n = &app.onboarding.node;
     let monitoring = crate::core_status::visible(app) && attached(app);
@@ -270,8 +275,8 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     if !visible
         || app.locked
         || n.request.is_some()
-        || n.unknown
-        || !(active(n.status["stage"].as_str().unwrap_or(""))
+        || !(n.silent.is_some()
+            || active(n.status["stage"].as_str().unwrap_or(""))
             || (monitoring && n.status.is_null() && n.error.is_none()))
     {
         return false;
@@ -345,7 +350,9 @@ pub fn reply(app: &mut App, tag: &str, r: &Reply) {
         }));
         if r.kind == "ui.node.status" {
             // A failed local read cannot prove that the process has stopped.
-            n.unknown = true;
+            let since = *n.silent.get_or_insert(app.clock);
+            n.unknown |= app.clock - since >= SILENCE;
+            n.next = app.clock + 3.0;
             n.error = None;
         }
         return;
@@ -367,6 +374,7 @@ pub fn reply(app: &mut App, tag: &str, r: &Reply) {
         n.sign_in = false;
     }
     n.unknown = false;
+    n.silent = None;
     n.status = r.data.clone();
     if r.kind == "ui.node.status" || n.status["txindex"] != "absent" {
         n.index_error = false;
@@ -1832,6 +1840,18 @@ mod tests {
         a.onboarding.step = 1;
         a.onboarding.node.setup = true;
         progress(&mut a, "ui.node.start", "starting");
+        let (id, ticket) = inject_ticket(&mut a, "ui.node.status", TAG);
+        a.onboarding.node.request = Some(ticket);
+        answer_error(
+            &mut a,
+            &id,
+            json!({"code":"internal_error","message":"unavailable"}),
+        );
+        a.pump();
+        // The last status stands while Kassiber asks again.
+        assert!(!a.onboarding.node.unknown && running(&a.onboarding.node));
+        assert!(a.onboarding.node.next > a.clock);
+        a.clock += SILENCE;
         let (id, ticket) = inject_ticket(&mut a, "ui.node.status", TAG);
         a.onboarding.node.request = Some(ticket);
         answer_error(

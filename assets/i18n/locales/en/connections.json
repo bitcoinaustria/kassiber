@@ -1677,12 +1677,12 @@
         "rpcOffTitle": "Wasabi does not allow local access yet",
         "rpcOffStep1": "1. Quit Wasabi.",
         "rpcOffStep2": "2. In the folder <code>{{path}}</code>, open the file <code>{{file}}</code> and set <code>{{setting}}</code>.",
-        "rpcOffStep3": "3. Start Wasabi, open your wallet and try again here.",
+        "rpcOffStep3": "3. Start Wasabi and open your wallet.",
         "rpcOffNote": "Kassiber does not change this file itself: programs on this computer can also start payments through this access. You can turn it off again after the import.",
         "notRunningTitle": "Wasabi does not answer",
         "notRunningBody": "Start Wasabi. If you have only just turned on local access, restart it once.",
         "busyTitle": "Wasabi needs a moment",
-        "busyBody": "Wasabi is running but did not answer in time. Wait until it has finished loading, then try again.",
+        "busyBody": "Wasabi is still loading.",
         "loginRefusedTitle": "Wasabi refused the login",
         "loginRefusedBody": "Restart Wasabi so that it uses its current settings.",
         "otherNetworkTitle": "Wasabi is running on {{network}}",
@@ -1692,7 +1692,7 @@
         "unexpectedTitle": "Unexpected answer",
         "unexpectedBody": "Wasabi's address gave no usable answer. Update Wasabi to version 2.8 or use “Manual”.",
         "notLoadedTitle": "“{{wallet}}” is not open in Wasabi yet",
-        "notLoadedBody": "Open the wallet in Wasabi, wait until it has loaded, and try again.",
+        "notLoadedBody": "Open the wallet in Wasabi.",
         "notFoundTitle": "Wasabi no longer has “{{wallet}}”",
         "notFoundBody": "Search again to see the current list.",
         "transactions_one": "{{count}} transaction found",
@@ -1721,7 +1721,8 @@
         "keysFailedTitle": "History taken over, keys not",
         "keysFailedBody": "Wasabi did not return the keys. You can add them in the wallet under “Sources”.",
         "errorOffline": "Kassiber is offline. Turn off offline mode to read the Wasabi on this computer.",
-        "errorSettings": "Wasabi's settings could not be read. Check that Wasabi opens normally, then try again."
+        "errorSettings": "Wasabi's settings could not be read. Check that Wasabi opens normally, then try again.",
+        "looking": "Kassiber keeps looking…"
       }
     },
     "fileWallet": {
@@ -3300,6 +3301,10 @@
       "jade": "Unlock your Jade over USB with the Blockstream app, then close the app. Kassiber does not unlock it.",
       "specter-diy": "Unlock your Specter DIY and turn on USB in its settings.",
       "trezor": "Connect and unlock your Trezor. Close Trezor Suite."
+    },
+    "look": {
+      "notFound": "Connect your {{device}} and unlock it.",
+      "busy": "{{device}} is in use. Close other wallet apps or check the USB permissions."
     },
     "problem": {
       "notFound": "{{device}} not found. Connect it, unlock it and try again.",

@@ -1677,12 +1677,12 @@
         "rpcOffTitle": "Wasabi erlaubt noch keinen lokalen Zugang",
         "rpcOffStep1": "1. Beende Wasabi.",
         "rpcOffStep2": "2. Öffne im Ordner <code>{{path}}</code> die Datei <code>{{file}}</code> und setze <code>{{setting}}</code>.",
-        "rpcOffStep3": "3. Starte Wasabi, öffne deine Wallet und versuche es hier erneut.",
+        "rpcOffStep3": "3. Starte Wasabi und öffne deine Wallet.",
         "rpcOffNote": "Kassiber ändert diese Datei nicht selbst: Über den Zugang können Programme auf diesem Computer auch Zahlungen anstoßen. Nach dem Import kannst du ihn wieder ausschalten.",
         "notRunningTitle": "Wasabi antwortet nicht",
         "notRunningBody": "Starte Wasabi. Hast du den lokalen Zugang gerade erst eingeschaltet, starte es einmal neu.",
         "busyTitle": "Wasabi braucht noch etwas",
-        "busyBody": "Wasabi läuft, hat aber nicht rechtzeitig geantwortet. Warte, bis es fertig geladen hat, und versuche es erneut.",
+        "busyBody": "Wasabi lädt noch.",
         "loginRefusedTitle": "Wasabi hat die Anmeldung abgelehnt",
         "loginRefusedBody": "Starte Wasabi neu, damit es seine aktuellen Einstellungen übernimmt.",
         "otherNetworkTitle": "Wasabi läuft auf {{network}}",
@@ -1692,7 +1692,7 @@
         "unexpectedTitle": "Unerwartete Antwort",
         "unexpectedBody": "Unter Wasabis Adresse kam keine passende Antwort. Aktualisiere Wasabi auf Version 2.8 oder nutze „Manuell“.",
         "notLoadedTitle": "„{{wallet}}“ ist in Wasabi noch nicht geöffnet",
-        "notLoadedBody": "Öffne die Wallet in Wasabi, warte, bis sie geladen ist, und versuche es erneut.",
+        "notLoadedBody": "Öffne die Wallet in Wasabi.",
         "notFoundTitle": "Wasabi kennt „{{wallet}}“ nicht mehr",
         "notFoundBody": "Suche erneut, um die aktuelle Liste zu sehen.",
         "transactions_one": "{{count}} Transaktion gefunden",
@@ -1721,7 +1721,8 @@
         "keysFailedTitle": "Verlauf übernommen, Schlüssel nicht",
         "keysFailedBody": "Wasabi hat die Schlüssel nicht geliefert. Du kannst sie in der Wallet unter „Quellen“ hinzufügen.",
         "errorOffline": "Kassiber ist offline. Schalte den Offline-Modus aus, um Wasabi auf diesem Computer zu lesen.",
-        "errorSettings": "Wasabis Einstellungen lassen sich nicht lesen. Prüfe, ob Wasabi normal startet, und versuche es erneut."
+        "errorSettings": "Wasabis Einstellungen lassen sich nicht lesen. Prüfe, ob Wasabi normal startet, und versuche es erneut.",
+        "looking": "Kassiber schaut weiter nach …"
       }
     },
     "fileWallet": {
@@ -3300,6 +3301,10 @@
       "jade": "Entsperre deinen Jade über USB mit der Blockstream-App und schließe sie dann. Kassiber entsperrt ihn nicht.",
       "specter-diy": "Entsperre dein Specter DIY und schalte USB in den Einstellungen ein.",
       "trezor": "Schließe deinen Trezor an und entsperre ihn. Schließe Trezor Suite."
+    },
+    "look": {
+      "notFound": "Schließe deinen {{device}} an und entsperre das Gerät.",
+      "busy": "{{device}} ist in Verwendung. Schließe andere Wallet-Apps oder prüfe die USB-Berechtigungen."
     },
     "problem": {
       "notFound": "{{device}} nicht gefunden. Schließe das Gerät an, entsperre es und versuche es erneut.",
