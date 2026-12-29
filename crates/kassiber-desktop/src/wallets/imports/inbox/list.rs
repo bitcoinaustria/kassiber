@@ -711,7 +711,10 @@ fn decide(
             Some(id) => {
                 let wallets = st.plan.iter().flat_map(|p| p.wallets.iter().flatten());
                 let mut named = wallets.filter(|w| w.id == id);
-                named.next().map(|w| w.label.clone()).unwrap_or_default()
+                named
+                    .next()
+                    .map(|w| w.label.clone())
+                    .unwrap_or_else(|| Place::of(app, item).pick_label())
             }
             None => Place::of(app, item).pick_label(),
         },
