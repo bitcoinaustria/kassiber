@@ -494,6 +494,7 @@ pub(in crate::wallets) fn manual_started(app: &mut App, wallet: &str) {
 pub(in crate::wallets) fn pending_for(app: &App, wallet: &str) -> bool {
     let refresh = &st(app).refresh;
     manual_wallets(app).any(|id| id == wallet)
+        || upkeep::reads(app, wallet)
         || (shown_wallet(app) == Some(wallet)
             && st(app)
                 .sync
