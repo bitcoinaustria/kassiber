@@ -347,7 +347,12 @@ row set an earlier transaction aside, Undo counts that transaction again
 and records the reversal in its history. An earlier reversal or a later
 decision about that transaction stays in place.
 
-It is refused, and changes nothing, once anything rests on that import: a note,
+If the connection drops during Undo, Smart Import checks the affected
+files again and waits for your next action. Earlier imports stay in the
+book if their undo never started. If the chosen wallet is gone, choose
+a destination before importing again.
+
+Undo is refused, and changes nothing, once anything rests on that import: a note,
 a tag or another decision on one of its transactions (but not your answer to a
 held row, or a transfer your own rule made of it since: both go with it), a
 link you made, an attachment or

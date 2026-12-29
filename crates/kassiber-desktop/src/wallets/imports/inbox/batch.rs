@@ -701,16 +701,25 @@ fn undone(app: &mut App, r: &Reply) {
     st.applying = None;
     let Some(run) = st.runs.pop() else { return };
     if lost(r, UNDO) {
-        // The daemon forgot every id with its session.
+        // The session lost all undo tokens. Only this run may have been
+        // removed. Earlier imports never received an undo request.
         st.undoing = false;
         st.notice = Some(Notice::Lost);
-        st.forget_wallets(&run.created);
-        let mut files = run.files;
-        while let Some(earlier) = st.runs.pop() {
-            st.forget_wallets(&earlier.created);
-            files.extend(earlier.files);
+        st.runs.clear();
+        // Keep destination IDs for the core to check. A previous explicit
+        // "new" request must not bypass that check on retry.
+        for key in &run.files {
+            if let Some(choice) = st.choices.get_mut(key)
+                && choice.wallet.as_deref() == Some("new")
+            {
+                choice.wallet = st
+                    .results
+                    .get(key)
+                    .and_then(Option::as_ref)
+                    .and_then(|entry| entry.wallet_id.clone());
+            }
         }
-        st.stop(files);
+        st.stop(run.files);
         return look_again(app);
     }
     if r.error.is_some() {

@@ -1206,6 +1206,55 @@ fn an_undo_goes_on_only_in_view_and_never_twice() {
     assert!(!st(&mut a).working());
 }
 
+#[test]
+fn a_lost_undo_rechecks_the_renamed_destination_without_creating_a_second_wallet() {
+    let mut a = imported();
+    batch::rename(&mut a, 1, "Old trades");
+    answered(&mut a, "ui.wallets.update", json!({"id":"made"}));
+    batch::undo(&mut a);
+    reject(&mut a, UNDO, "daemon_exited");
+    let files = json!([ready(1, "bitstamp_csv"), ready(2, "cointracking_csv")]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    let choices = &sent(&a, PLAN).last().unwrap()["choices"];
+    for i in [0, 1] {
+        assert_eq!(choices[i]["wallet"], "made");
+    }
+    // If Undo did commit, the core asks for a destination. Import cannot
+    // silently create another wallet in response to that question.
+    let missing =
+        |index| json!({"index":index,"need":"wallet","detail":{"reason":"unknown_wallet"}});
+    deliver(&mut a, PLAN, plan(vec![], vec![missing(1), missing(2)]));
+    batch::go(&mut a);
+    assert_eq!(sent(&a, APPLY).len(), 1);
+    assert_eq!(st(&mut a).questions(), 2);
+}
+
+#[test]
+fn losing_the_latest_undo_keeps_the_earlier_import_and_its_destination() {
+    let mut a = half();
+    deliver(&mut a, APPLY, done(&[1], "u1"));
+    batch::rename(&mut a, 1, "Old trades");
+    answered(&mut a, "ui.wallets.update", json!({"id":"made"}));
+    let question = json!({"index":2,"need":"wallet","wallets":["w1"]});
+    deliver(&mut a, PLAN, plan(vec![], vec![question]));
+    batch::choose(&mut a, 2, |c| c.wallet = Some("new".into()));
+    let item = planned(2, "cointracking_csv", "Second", None);
+    deliver(&mut a, PLAN, plan(vec![item], vec![]));
+    let mut second = done(&[2], "u2");
+    second["items"][0]["wallet_id"] = json!("second");
+    deliver(&mut a, APPLY, second);
+    batch::undo(&mut a);
+    reject(&mut a, UNDO, "daemon_exited");
+    assert_eq!(sent(&a, UNDO).len(), 1);
+    assert_eq!(stopped(&mut a), ["hash-2"]);
+    assert!(st(&mut a).results.contains_key("hash-1"));
+    assert_eq!(st(&mut a).choices["hash-1"].wallet.as_deref(), Some("made"));
+    assert_eq!(
+        st(&mut a).choices["hash-2"].wallet.as_deref(),
+        Some("second")
+    );
+}
+
 /// All of an import or nothing: a file its answer leaves out, as one without a new row, is done.
 #[test]
 fn every_file_of_an_import_is_done() {
