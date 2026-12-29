@@ -559,7 +559,10 @@ fn a_store_and_a_node_that_are_due_are_read_again() {
         .collect();
     desk.change(
         r#"DELETE FROM settings WHERE key LIKE 'wallet_service_changed.%';
-        UPDATE wallets SET config_json=json_set(config_json,'$.store_id','s') WHERE id='store1';
+        UPDATE wallets SET config_json=json_set(config_json,'$.store_id','s','$.btcpay_provenance',
+          json('[{"backend":"shop","store_id":"s","payment_method_id":"BTC-CHAIN"}]')) WHERE id='store1';
+        INSERT INTO freshness_jobs(id,profile_id,job_type,source_key,source_type,source_label,status,created_at,updated_at)
+        VALUES('own','p','btcpay_provenance','btcpay_provenance:store1','btcpay_provenance','Store','running','2025','2025');
         INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,status,state,updated_at)
         VALUES('p','onchain_wallet:live','onchain_wallet','Live','fresh','fresh','2025');
         INSERT INTO freshness_jobs(id,profile_id,job_type,source_key,source_type,source_label,status,created_at,updated_at)
@@ -592,6 +595,11 @@ fn a_store_and_a_node_that_are_due_are_read_again() {
     assert_eq!(
         cut("SELECT status FROM freshness_jobs WHERE id='cut'").unwrap(),
         "running"
+    );
+    // Its own second source goes on after an interruption.
+    assert_eq!(
+        cut("SELECT status FROM freshness_jobs WHERE id='own'").unwrap(),
+        "done"
     );
     assert_eq!(
         cut("SELECT status||blocking_reports FROM freshness_source_states WHERE source_key='onchain_wallet:live'").unwrap(),
