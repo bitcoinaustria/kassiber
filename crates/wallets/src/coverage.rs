@@ -1215,7 +1215,8 @@ pub fn exchange_error_passes(code: &str) -> bool {
 
 /// Whether Kassiber may read this exchange again by itself: it synced before
 /// with the saved key, and that is a day ago or the last attempt failed for a
-/// reason that passes. A refused key or an open question waits for the user.
+/// reason that passes. A refused key or an open question waits for the user,
+/// and so does the first contact after its key or address was changed.
 pub fn exchange_sync_due(conn: &Connection, wallet_id: &str) -> Result<bool, AppError> {
     let stored: Option<(Option<String>, bool)> = conn
         .query_row(
@@ -1223,6 +1224,9 @@ pub fn exchange_sync_due(conn: &Connection, wallet_id: &str) -> Result<bool, App
                <julianday('now','-1 day'),0)
              FROM wallets WHERE id=?1 AND json_valid(config_json)
              AND json_extract(config_json,'$.last_synced_at') IS NOT NULL
+             AND NOT EXISTS(SELECT 1 FROM backends b
+               WHERE lower(b.name)=lower(json_extract(config_json,'$.backend'))
+               AND julianday(b.updated_at)>julianday(json_extract(config_json,'$.last_synced_at')))
              AND NOT coalesce(json_extract(config_json,'$.deprecated'),0)",
             [wallet_id],
             |row| Ok((row.get(0)?, row.get(1)?)),

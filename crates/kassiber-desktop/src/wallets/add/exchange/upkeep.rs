@@ -24,9 +24,25 @@ pub struct State {
     list: Option<Ticket>,
     /// Wallet id and label.
     due: Vec<(String, String)>,
-    sync: Option<(String, String, Ticket)>,
+    sync: Option<Running>,
     /// Failures in a row, and not before when the next attempt is.
     turns: BTreeMap<String, (u32, f64)>,
+}
+
+struct Running {
+    wallet: String,
+    label: String,
+    request: String,
+    ticket: Ticket,
+}
+
+/// The switch was turned off: the running read ends as well.
+pub(in crate::wallets) fn stop(a: &mut App) {
+    if let Some(run) = &st(a).upkeep.sync {
+        let args = json!({"target_request_id": run.request});
+        let kind = "ui.connections.exchange.cancel";
+        a.send(kind, args, "wallets.exchange.upkeep_cancel");
+    }
 }
 
 pub(in crate::wallets) fn poll(a: &mut App, tx: &mut Tx) -> bool {
@@ -61,13 +77,18 @@ pub(in crate::wallets) fn poll(a: &mut App, tx: &mut Tx) -> bool {
         (up.list, up.looked) = (Some(ticket), looked);
         return true;
     }
-    let Some((id, label)) = next.cloned() else {
+    let Some((wallet, label)) = next.cloned() else {
         return false;
     };
-    let args = json!({"wallet": id, "unattended": true, "expected_scope": scope});
+    let args = json!({"wallet": wallet, "unattended": true, "expected_scope": scope});
     let kind = "ui.connections.exchange.sync";
-    let ticket = a.send_ticket(kind, args, "wallets.exchange.upkeep_sync");
-    stm(a).upkeep.sync = Some((id, label, ticket));
+    let (request, ticket) = a.send_ticket_id(kind, args, "wallets.exchange.upkeep_sync");
+    stm(a).upkeep.sync = Some(Running {
+        wallet,
+        label,
+        request,
+        ticket,
+    });
     true
 }
 
@@ -83,19 +104,18 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
         }
         return;
     }
-    if !(st(a).upkeep.sync.as_ref()).is_some_and(|(.., ticket)| ticket.answers(a)) {
+    if !(st(a).upkeep.sync.as_ref()).is_some_and(|run| run.ticket.answers(a)) {
         return;
     }
     let up = &mut stm(a).upkeep;
-    let (id, label, _) = up.sync.take().expect("answered");
+    let run = up.sync.take().expect("answered");
+    let (id, label) = (run.wallet, run.label);
     up.due.retain(|(due, _)| *due != id);
     let Some(message) = &r.error else {
         up.turns.remove(&id);
-        let changed = ["imported", "updated"].map(|key| r.data[key].as_u64().unwrap_or(0));
         refresh::card_follows(a, &id, r);
-        if changed != [0, 0] {
-            a.refresh_reads();
-        }
+        // Without a new row it still ends what reports said about an old or failed exchange.
+        a.refresh_reads();
         return;
     };
     let turn = up.turns.entry(id.clone()).or_default();
@@ -130,7 +150,8 @@ fn passes(r: &Reply) -> bool {
     matches!(
         r.error_detail["code"].as_str(),
         Some(
-            "rate_limited"
+            "cancelled"
+                | "rate_limited"
                 | "network_egress_disabled"
                 | "offline"
                 | "backend_timeout"
@@ -202,10 +223,11 @@ mod tests {
         assert_eq!(syncs(&a).len(), 1);
         assert_eq!(syncs(&a)[0]["wallet"], "kraken");
         assert_eq!(syncs(&a)[0]["unattended"], true);
-        let generation = a.book_generation;
         respond(&mut a, SYNC, json!({"imported": 0, "updated": 0}));
         step(&mut a);
-        assert_eq!((syncs(&a).len(), a.book_generation), (1, generation));
+        assert_eq!(syncs(&a).len(), 1);
+        // What was said about an old exchange is read again, even without a new row.
+        assert!(waiting_for(&a, "status"));
         assert!(a.toasts.is_empty() && a.shell.recent.is_empty());
 
         let mut a = crate::wallets::live::test_wallet();
@@ -216,6 +238,21 @@ mod tests {
                 .iter()
                 .all(|(kind, _)| kind != STATUS && kind != SYNC)
         );
+    }
+
+    /// Opening the setup form does not lose a running read, and the switch ends it.
+    #[test]
+    fn a_running_read_outlives_the_form_and_ends_with_the_switch() {
+        let mut a = due();
+        let request = waiting(&a, SYNC);
+        super::super::reset(&mut a, "kraken");
+        assert!(st(&a).upkeep.sync.is_some());
+        crate::wallets::upkeep::set(&mut a, false);
+        let (kind, args) = a.sent.last().unwrap();
+        assert_eq!(kind, "ui.connections.exchange.cancel");
+        assert_eq!(args["target_request_id"], request.as_str());
+        fail(&mut a, "cancelled");
+        assert!(a.toasts.is_empty() && a.shell.recent.is_empty());
     }
 
     #[test]

@@ -230,8 +230,8 @@ enum Caller {
 }
 
 impl Caller {
-    /// A sync the user did not start says nothing of a failure that passes:
-    /// the wallet keeps the result it had.
+    /// A sync the user did not start says nothing of a failure that passes, nor
+    /// of its own end: the wallet keeps the result it had.
     fn keeps_quiet(&self, result: &Result<Value, AppError>) -> bool {
         matches!(
             self,
@@ -239,8 +239,9 @@ impl Caller {
                 unattended: true,
                 ..
             }
-        ) && (result.as_ref())
-            .is_err_and(|e| kassiber_wallets::coverage::exchange_error_passes(&e.code))
+        ) && (result.as_ref()).is_err_and(|e| {
+            e.code == "cancelled" || kassiber_wallets::coverage::exchange_error_passes(&e.code)
+        })
     }
 }
 
