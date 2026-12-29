@@ -99,7 +99,8 @@ draft admission separately.
 Final exports of the full, summary, Austrian and capital-gains reports fail with
 `report_quarantined` while a quarantined transaction dated up to the report's
 last day is missing from the figures. An earlier year's blocks as well, because
-its cost basis carries forward; a later one does not. A payment without a
+its cost basis carries forward; a later one does not. The summary shows its
+last month whole, so there the day is that month's last. A payment without a
 confirmation blocks no period. The details hold the `count` and up to 20
 `transactions`. When some of them only wait on another one, `cause_count` says
 how many need an answer (counted as the Review badge does), and those come
