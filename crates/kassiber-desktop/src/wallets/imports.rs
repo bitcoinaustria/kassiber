@@ -14,7 +14,9 @@ pub struct State {
 }
 
 pub(super) use inbox::{Table, import_table, importing_table, pick_table};
-pub(crate) use inbox::{dropping_on_list, finished, pick_files, picking, review_card};
+pub(crate) use inbox::{
+    dropping_on_list, finished, pick_files, picking, review_card, review_overflow,
+};
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     // Down to the panel's edge, so a file dropped anywhere lands on the page.

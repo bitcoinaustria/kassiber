@@ -2173,6 +2173,64 @@ fn review_keeps_a_route_to_rows_beyond_the_receipt_and_masks_details() {
 }
 
 #[test]
+fn only_a_current_empty_transaction_queue_retires_the_overflow_card() {
+    let mut a = holding();
+    a.route = Route("/review".into());
+    let load = |a: &mut App| {
+        crate::review::poll(a, &mut rune::Tx::default());
+    };
+    let card = |a: &App| list::review_card(a, &a.tk()).is_some();
+    let queue = "ui.transactions.list";
+    let clear = json!({"total":0,"txs":[]});
+    load(&mut a);
+    let args = sent(&a, queue);
+    assert_eq!(args.len(), 1);
+    assert_eq!(
+        *args[0],
+        json!({"period":"all","status":"review","limit":1,"expected_scope":a.expected_scope()})
+    );
+    answered(&mut a, queue, clear.clone());
+    assert!(card(&a)); // No aggregate can answer a listed question.
+    for id in ["t1", "t2", "t3", "outside-the-receipt"] {
+        a.send(SETTLE, json!({}), "txs.exclude");
+        answered(
+            &mut a,
+            SETTLE,
+            json!({"transaction_id":id,"review_status":"completed","excluded":true}),
+        );
+    }
+    assert!(held(&mut a).is_empty());
+    a.book_generation += 1;
+    assert!(card(&a));
+    load(&mut a);
+    a.book_generation += 1;
+    answered(&mut a, queue, clear.clone());
+    assert!(card(&a));
+    load(&mut a);
+    reject(&mut a, queue, "unavailable");
+    assert!(card(&a));
+    for data in [
+        json!({}),
+        json!({"total":1,"txs":[{}]}),
+        json!({"total":0,"txs":[{}]}),
+    ] {
+        a.book_generation += 1;
+        load(&mut a);
+        answered(&mut a, queue, data);
+        assert!(card(&a));
+    }
+    a.book_generation += 1;
+    load(&mut a);
+    answered(&mut a, queue, clear);
+    assert!(!card(&a));
+    let reads = sent(&a, queue).len();
+    st(&mut a).results.clear();
+    a.book_generation += 1;
+    load(&mut a);
+    assert_eq!(sent(&a, queue).len(), reads);
+}
+
+#[test]
 fn review_reopens_the_same_questions_without_another_import() {
     let mut a = holding();
     a.onboarding.identity = Some(Default::default());
