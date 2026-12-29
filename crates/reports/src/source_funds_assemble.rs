@@ -103,10 +103,9 @@ pub fn execute(
             && get(&raw, "observer_owned_scripts").is_none()
             && matches!(value(&raw,"vin"),Value::List(v) if !v.is_empty())
             && scope.contains(&text(row, "id"))
+            && missing.insert(text(row, "id"))
         {
-            if missing.insert(text(row, "id")) {
-                *wallets.entry(text(row, "wallet_id")).or_default() += 1;
-            }
+            *wallets.entry(text(row, "wallet_id")).or_default() += 1;
         }
     }
     let mut assembled = dict([
