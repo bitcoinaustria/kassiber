@@ -3381,6 +3381,7 @@
     "missing": {
       "amount_choice": "Welche Spalte enthält die Menge? Wähle dort „Menge“.",
       "asset_choice": "Welche Spalte enthält den Coin? Wähle dort „Coin“.",
+      "fee_choice": "Wähle „Gebühr“ für die Spalte mit der gesamten Gebühr. Sind die Gebühren aufgeteilt, fasse sie zuerst in der Datei zusammen.",
       "date": "Noch ist keine Spalte das Datum.",
       "amount": "Noch ist keine Spalte die Menge."
     },

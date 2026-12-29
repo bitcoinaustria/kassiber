@@ -3381,6 +3381,7 @@
     "missing": {
       "amount_choice": "Which column holds the quantity? Choose “Amount” there.",
       "asset_choice": "Which column holds the ticker? Choose “Coin” there.",
+      "fee_choice": "Choose “Fee” for the column with the full fee. If the charges are split, combine them in the file first.",
       "date": "No column is the date yet.",
       "amount": "No column is the amount yet."
     },
