@@ -368,7 +368,7 @@ fn conditions(app: &App) -> Vec<Condition> {
         });
     }
     if let Some(b) = &app.badges {
-        if b.journals_needs_processing {
+        if app.journals_need_user() {
             out.push(Condition {
                 blocking: false,
                 error: false,

@@ -156,9 +156,7 @@ pub fn items(app: &App, s: Option<&Snapshot>) -> Vec<Item> {
             "/journals",
         );
     }
-    if badges.is_some_and(|b| b.journals_needs_processing)
-        || s.is_some_and(Snapshot::needs_journals)
-    {
+    if app.journals_need_user() || badges.is_none() && s.is_some_and(Snapshot::needs_journals) {
         push(
             "journals",
             Level::Warn,

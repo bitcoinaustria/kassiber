@@ -1305,6 +1305,10 @@ pub fn on_journals_reply(app: &mut App, r: &Reply) {
             );
             return;
         }
+        if app.automatic_journals() && r.error_detail["code"] == "cancelled" {
+            app.journals_gave_way();
+            return;
+        }
         let retry = if app.automatic_journals() {
             JournalRetry::Automatic
         } else {

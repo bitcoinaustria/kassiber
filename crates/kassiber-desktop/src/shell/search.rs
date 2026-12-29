@@ -953,7 +953,7 @@ fn ranked(app: &App, raw: &str, fixed: &Entries, lookup: Option<&Lookup>) -> Vec
                 ),
             );
         }
-        if b.journals_needs_processing {
+        if app.journals_need_user() {
             let title = t("search:review.journals.title");
             let sub = t("search:review.journals.subtitle");
             hit(
@@ -1210,7 +1210,7 @@ fn results(app: &App) -> Rc<Results> {
         badges: app
             .badges
             .as_ref()
-            .map(|b| (b.total().to_bits(), b.journals_needs_processing)),
+            .map(|b| (b.total().to_bits(), app.journals_need_user())),
         snap: app.snapshot().map(|s| s.rev),
     };
     let mut cache = app.shell.search_cache.borrow_mut();
@@ -2497,6 +2497,9 @@ mod tests {
             journals_needs_processing: true,
             ..Default::default()
         });
+        assert!(found(&app, Group::Review).is_empty());
+        // Only once recalculating by itself did not help.
+        app.journals_looked();
         assert!(matches!(
             found(&app, Group::Review)[0].action,
             Action::ProcessJournals

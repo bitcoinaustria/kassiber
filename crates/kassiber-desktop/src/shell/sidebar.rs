@@ -209,7 +209,7 @@ fn main_row(app: &App, tk: &Tk, item: &super::NavItem, folded: bool) -> El {
                         ),
                 )
             };
-        } else if b.journals_needs_processing {
+        } else if app.journals_need_user() {
             let d = dot(tk.r(0.5), tk.warn.text).label(t("nav:badge.journals"));
             r = if folded {
                 r.child(d.border(2.0, tk.chrome).absolute(tk.r(1.25), tk.r(0.25)))
