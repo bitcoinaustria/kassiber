@@ -438,7 +438,7 @@
     "importError": "Die Kraken-Datei konnte nicht importiert werden.",
     "askLabel": "Fehlende Preise selbst laden",
     "askHint": "Über Kraken. Kraken erfährt deine IP-Adresse und welche Coins, aber keine Beträge oder Transaktionen.",
-    "askBody": "Kraken hat sie. Kraken erfährt deine IP-Adresse und welche Coins, aber keine Beträge oder Transaktionen. Kassiber fragt nur einmal.",
+    "askBody": "Die Preise kommen von Kraken. Kraken erfährt deine IP-Adresse und welche Coins, aber keine Beträge oder Transaktionen. Kassiber fragt nur einmal.",
     "askYes": "Preise laden",
     "askNo": "Nein",
     "historyHeading": "Fehlende Kurse",
