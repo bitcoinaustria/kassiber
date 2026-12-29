@@ -341,7 +341,8 @@ impl Execution {
             Some(proof.transport.clone()),
             deadline,
         )
-        .map_err(|e| self.transport_failed(e))?;
+        .map_err(|e| self.transport_failed(e))?
+        .reconnecting(true);
         let prepared = self.execute(
             restored,
             &mut Wire {

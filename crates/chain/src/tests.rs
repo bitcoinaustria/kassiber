@@ -166,8 +166,9 @@ fn electrum_asks_again_on_a_new_connection() {
     let config = backend(server.url(), true);
     let proof = Consent::explicit_trigger(config.request());
     let deadline = Instant::now() + Duration::from_secs(20);
-    let mut client =
-        ElectrumClient::connect(config, &gate(Offline::Online), Some(proof), deadline).unwrap();
+    let mut client = ElectrumClient::connect(config, &gate(Offline::Online), Some(proof), deadline)
+        .unwrap()
+        .reconnecting(true);
     let mut get =
         |name: &str| client.call("blockchain.transaction.get", Some(&json!([name])), deadline);
     assert_eq!(get("a").unwrap(), json!("first"));

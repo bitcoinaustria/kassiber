@@ -253,7 +253,8 @@ impl Execution {
             Some(proof.transport.clone()),
             deadline,
             &|| cancel.check(deadline),
-        )?;
+        )?
+        .reconnecting(true);
         let result = self.execute(
             &mut Wire {
                 client,
