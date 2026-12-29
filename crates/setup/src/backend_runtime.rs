@@ -92,6 +92,10 @@ impl GraphRuntime<'_> {
             )
         };
         if let Some(stored) = named("default_backend")? {
+            // Took the place of a deleted default by itself.
+            if named("default_backend_fallback")?.is_some_and(|taken| taken == stored) {
+                return Ok(None);
+            }
             if named("bootstrap_default_backend")?.is_none_or(|seeded| seeded != stored)
                 || named("default_backend_chosen")?.is_some_and(|picked| picked == stored)
                 || setting(conn, "backend_bootstrap_mode")?.as_deref() == Some("public")
