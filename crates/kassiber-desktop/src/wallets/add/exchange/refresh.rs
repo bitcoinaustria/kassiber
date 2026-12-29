@@ -1,7 +1,7 @@
 //! The exchange syncs after a title-bar refresh (docs/reference/exchange-desktop.md): every
 //! exchange API source with a key syncs after the book refresh, one request each, like the wallet
-//! page's Sync now (`includeExchangeApis`). Background, startup and menu refreshes never sync an
-//! exchange (docs/reference/privacy-and-security.md).
+//! page's Sync now (`includeExchangeApis`). A menu refresh leaves the exchanges alone; what Kassiber
+//! does by itself is in `upkeep` (docs/reference/privacy-and-security.md).
 
 use serde_json::{Value, json};
 
@@ -10,8 +10,7 @@ use super::{st, stm};
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tc, tr};
 
-/// One title-bar refresh's exchange syncs (an explicit click or its shortcut; background,
-/// startup and menu refreshes never sync exchanges, docs/reference/privacy-and-security.md).
+/// One title-bar refresh's exchange syncs (an explicit click or its shortcut).
 /// They belong to the book the click was made in: every request names it (`expected_scope`),
 /// and a book switch or lock drops the rest (the shell orphans their answers).
 #[derive(Default)]

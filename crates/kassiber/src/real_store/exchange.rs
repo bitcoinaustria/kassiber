@@ -37,7 +37,12 @@ fn allowed(operation: &str) -> &'static [&'static str] {
             "asset_scope",
             "preview_token",
         ],
-        _ => &["wallet", "changed_rows", "changed_rows_digest"],
+        _ => &[
+            "wallet",
+            "changed_rows",
+            "changed_rows_digest",
+            "unattended",
+        ],
     }
 }
 
@@ -217,7 +222,26 @@ impl BeforePreviewSave {
 /// a first sync to the history previewed by its setup dialog.
 enum Caller {
     Cli,
-    Desktop { preview_token: Option<String> },
+    Desktop {
+        preview_token: Option<String>,
+        /// Kassiber started it, not the user.
+        unattended: bool,
+    },
+}
+
+impl Caller {
+    /// A sync the user did not start says nothing of a failure that passes:
+    /// the wallet keeps the result it had.
+    fn keeps_quiet(&self, result: &Result<Value, AppError>) -> bool {
+        matches!(
+            self,
+            Self::Desktop {
+                unattended: true,
+                ..
+            }
+        ) && (result.as_ref())
+            .is_err_and(|e| kassiber_wallets::coverage::exchange_error_passes(&e.code))
+    }
 }
 
 impl RealBook {
@@ -294,6 +318,9 @@ impl RealBook {
                 ),
                 ("last_sync", self.last_sync(conn, &target.id)?),
             ];
+            if has_key && kassiber_wallets::coverage::exchange_sync_due(conn, &target.id)? {
+                row.push(("due", Value::Bool(true)));
+            }
             // Only a wallet that stores a scope names it (absent means
             // `bitcoin`), so books that never set one answer as before.
             if let Some(scope) = scope {
@@ -510,8 +537,18 @@ impl RealBook {
             )
         })?;
         let changed_rows = kassiber_wallets::file_import::ChangedRows::desktop(args)?;
+        let unattended = match get(args, "unattended") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => {
+                return Err(AppError::new(
+                    "validation",
+                    "ui.connections.exchange.sync unattended must be a boolean",
+                ))
+            }
+        };
         let (_, profile) = exchange_read::selected_scope(self.conn()?, expected)?;
-        self.exchange_sync_wallet(&profile, &reference, changed_rows, None)
+        self.exchange_sync_wallet(&profile, &reference, changed_rows, None, unattended)
     }
 
     /// `ui.connections.exchange.create` with `preview_token`: the new
@@ -550,7 +587,7 @@ impl RealBook {
                 .unwrap_or_default()
         };
         let (wallet, backend) = (field(&["wallet", "id"]), field(&["backend", "name"]));
-        let sync = self.exchange_sync_wallet(&profile, &wallet, None, Some(token));
+        let sync = self.exchange_sync_wallet(&profile, &wallet, None, Some(token), false);
         Step::after_save(self, sync, move |book, result, unchanged| match result {
             Ok(sync) => {
                 let mut created = created;
@@ -590,8 +627,15 @@ impl RealBook {
         reference: &str,
         changed_rows: Option<kassiber_wallets::file_import::ChangedRows>,
         preview_token: Option<String>,
+        unattended: bool,
     ) -> Result<Step, AppError> {
         let target = desktop::sync_target(self.conn()?, profile, reference)?;
+        if unattended && !kassiber_wallets::coverage::exchange_sync_due(self.conn()?, &target.id)? {
+            return Err(AppError::new(
+                "stale_context",
+                "The exchange changed since this sync was planned",
+            ));
+        }
         let Some(backend) = target.backend.clone() else {
             return Err(AppError::new(
                 "config_error",
@@ -615,7 +659,10 @@ impl RealBook {
             &backend,
             &target.kind,
             changed_rows,
-            Caller::Desktop { preview_token },
+            Caller::Desktop {
+                preview_token,
+                unattended,
+            },
         )
     }
 
@@ -676,6 +723,9 @@ impl RealBook {
             Ok(plan) => plan,
             Err(error) => {
                 let result = Err(error);
+                if caller.keeps_quiet(&result) {
+                    return result.map(Step::Ready);
+                }
                 self.record_exchange_sync(profile, wallet, resolved, &result)?;
                 return if desktop {
                     self.exchange_outcome(wallet, result).map(Step::Ready)
@@ -685,15 +735,17 @@ impl RealBook {
             }
         };
         let check = source.clone();
+        let caller = std::sync::Arc::new(caller);
+        let asked = caller.clone();
         let profile = profile.to_owned();
         let wallet = wallet.to_owned();
         Ok(Step::read(
             source,
             grant,
             move |_| {
-                let token = match &caller {
+                let token = match &*asked {
                     Caller::Cli => None,
-                    Caller::Desktop { preview_token } => preview_token.as_deref(),
+                    Caller::Desktop { preview_token, .. } => preview_token.as_deref(),
                 };
                 read.fetch(token)
             },
@@ -718,6 +770,7 @@ impl RealBook {
                 if result
                     .as_ref()
                     .is_err_and(|e| e.code == "exchange_source_changed")
+                    || caller.keeps_quiet(&result)
                 {
                     return result;
                 }

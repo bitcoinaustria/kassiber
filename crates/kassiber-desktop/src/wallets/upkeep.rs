@@ -50,7 +50,8 @@ struct Turn {
     full: bool,
 }
 
-fn active(a: &App) -> bool {
+/// Whether Kassiber may keep the open book up to date by itself now.
+pub(super) fn active(a: &App) -> bool {
     // A scripted run never syncs unless it opts in, against a loopback server.
     a.prefs.keep_current
         && crate::txdetail::graph::auto::allowed_here()

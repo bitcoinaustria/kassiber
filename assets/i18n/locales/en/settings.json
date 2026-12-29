@@ -561,7 +561,7 @@
     "offlineEnvironment": "KASSIBER_NO_EGRESS already blocks wallet and backend connections. Offline mode also blocks AI providers and update checks.",
     "offlineFailed": "Could not change offline mode. Try again.",
     "stayCurrentLabel": "Keep wallets up to date",
-    "stayCurrentOn": "Kassiber syncs in the background, only with servers you chose.",
+    "stayCurrentOn": "Kassiber syncs in the background, only with servers and exchanges you set up.",
     "stayCurrentOff": "Wallets sync only when you ask.",
     "onScreenHeading": "Screen & clipboard",
     "clipboardLabel": "Clear clipboard after copy",

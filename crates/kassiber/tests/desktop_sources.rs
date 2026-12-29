@@ -893,6 +893,78 @@ fn kraken_key(server: &FakeService) -> serde_json::Value {
     json!({"exchange":"kraken","api_key":"test-key","api_secret":"c3ludGhldGlj","url":server.origin()})
 }
 
+/// Kassiber reads an exchange again by itself only once it synced before and is due. A failure that
+/// passes leaves the exchange as it was; a refused key is said, and is not tried again.
+#[test]
+fn an_exchange_that_is_due_is_read_quietly_until_its_key_is_refused() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering::SeqCst},
+        Arc,
+    };
+    let mut desk = exchange_desk();
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    let answer = Arc::new(AtomicUsize::new(0));
+    let current = answer.clone();
+    let server =
+        FakeService::start(
+            move |request| match (current.load(SeqCst), &*request.target) {
+                (0, _) => Reply::json(503, "{}"),
+                (1, _) => Reply::json(200, r#"{"error":["EAPI:Invalid key"]}"#),
+                (_, "/0/private/TradesHistory") => {
+                    Reply::json(200, r#"{"error":[],"result":{"trades":{},"count":0}}"#)
+                }
+                _ => Reply::json(200, r#"{"error":[],"result":{"ledger":{},"count":0}}"#),
+            },
+        )
+        .unwrap();
+    let mut daemon = support::Daemon::spawn(&desk, &[]);
+    let key = kraken_key(&server).to_string();
+    let created = daemon.step("save", "ui.connections.exchange.create", Some(&key));
+    let wallet = path(data(&created), &["wallet", "id"])
+        .and_then(text)
+        .unwrap();
+    let quiet = json!({"wallet":wallet,"unattended":true}).to_string();
+    let due = |daemon: &mut support::Daemon| {
+        let reply = daemon.step("status", "ui.connections.exchange.status", None);
+        get(&support::list(data(&reply), &["connections"])[0], "due") == Some(&Value::Bool(true))
+    };
+    let code = |reply: &Value| {
+        path(reply, &["error", "code"])
+            .and_then(text)
+            .map(str::to_owned)
+    };
+
+    // It never synced: the first contact stays the user's own.
+    assert!(!due(&mut daemon));
+    let refused = daemon.step("early", "ui.connections.exchange.sync", Some(&quiet));
+    assert_eq!(code(&refused).as_deref(), Some("stale_context"));
+    assert!(server.requests().is_empty());
+
+    seed_success(&desk, wallet);
+    assert!(due(&mut daemon));
+    let failed = daemon.step("down", "ui.connections.exchange.sync", Some(&quiet));
+    assert!(code(&failed).is_some());
+    let kept = json!({"status":"ok","at":PREVIOUS_SYNC});
+    assert_eq!(sync_config(&desk, wallet)["exchange_sync"], kept);
+    assert!(due(&mut daemon));
+
+    answer.store(1, SeqCst);
+    let denied = daemon.step("denied", "ui.connections.exchange.sync", Some(&quiet));
+    assert_eq!(code(&denied).as_deref(), Some("auth_error"));
+    let config = sync_config(&desk, wallet);
+    assert_eq!(config["exchange_sync"]["error"]["class"], "auth");
+    assert!(!due(&mut daemon), "a refused key waits for the user");
+
+    answer.store(2, SeqCst);
+    seed_success(&desk, wallet);
+    let synced = daemon.step("synced", "ui.connections.exchange.sync", Some(&quiet));
+    data(&synced);
+    assert_ne!(sync_config(&desk, wallet)["last_synced_at"], PREVIOUS_SYNC);
+    assert!(!due(&mut daemon), "just synced");
+    daemon.step("stop", "daemon.shutdown", None);
+    daemon.exit_cleanly();
+}
+
 #[test]
 fn a_saved_exchange_survives_shutdown_and_an_oversized_final_line_drains_its_sync() {
     use std::{

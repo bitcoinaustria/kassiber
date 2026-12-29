@@ -20,6 +20,7 @@
 
 pub mod model;
 pub mod refresh;
+pub mod upkeep;
 
 use rune::{Cx, El, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
@@ -95,6 +96,8 @@ pub struct State {
     pub attach_wallet: Option<String>,
     /// The title-bar refresh's exchange syncs.
     pub refresh: refresh::RefreshRun,
+    /// The exchanges Kassiber reads again by itself.
+    pub upkeep: upkeep::State,
 }
 
 /// `useExchangeSync` for the wallet on screen.
@@ -285,6 +288,9 @@ fn run_test(a: &mut App) {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
+        "wallets.exchange.upkeep_status" | "wallets.exchange.upkeep_sync" => {
+            upkeep::on_reply(app, tag, r);
+        }
         "wallets.exchange.refresh_status" | "wallets.exchange.refresh_sync" => {
             refresh::on_reply(app, tag, r)
         }

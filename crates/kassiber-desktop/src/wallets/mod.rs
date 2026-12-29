@@ -146,6 +146,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = add::poll(app, tx);
     changed |= live::poll(app, tx);
     changed |= upkeep::poll(app, tx);
+    changed |= add::exchange::upkeep::poll(app, tx);
     if !owns(app.route.path()) {
         return changed;
     }

@@ -1205,6 +1205,43 @@ pub fn record_exchange_sync(
     })
 }
 
+/// Whether waiting is all it takes: no answer from the user can help.
+pub fn exchange_error_passes(code: &str) -> bool {
+    matches!(
+        exchange_error_class(code),
+        "rate_limited" | "offline" | "network"
+    )
+}
+
+/// Whether Kassiber may read this exchange again by itself: it synced before
+/// with the saved key, and that is a day ago or the last attempt failed for a
+/// reason that passes. A refused key or an open question waits for the user.
+pub fn exchange_sync_due(conn: &Connection, wallet_id: &str) -> Result<bool, AppError> {
+    let stored: Option<(Option<String>, bool)> = conn
+        .query_row(
+            "SELECT config_json,coalesce(julianday(json_extract(config_json,'$.last_synced_at'))
+               <julianday('now','-1 day'),0)
+             FROM wallets WHERE id=?1 AND json_valid(config_json)
+             AND json_extract(config_json,'$.last_synced_at') IS NOT NULL
+             AND NOT coalesce(json_extract(config_json,'$.deprecated'),0)",
+            [wallet_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(crate::database_error)?;
+    let Some((config, old)) = stored else {
+        return Ok(false);
+    };
+    let record = exchange_sync_record(config.as_deref());
+    let code = (record.as_ref())
+        .and_then(|record| kassiber_envelope::get(record, "error"))
+        .and_then(|error| kassiber_envelope::get(error, "code"));
+    Ok(match code {
+        Some(code) => exchange_error_passes(&kassiber_envelope::py_str(code)),
+        None => old,
+    })
+}
+
 /// The persisted last exchange sync of a wallet, as the desktop sync card
 /// reads it (`None` before the first one). A failure reads as its class's
 /// envelope code and local explanation; stored provider text, from records
