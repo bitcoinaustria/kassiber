@@ -89,6 +89,8 @@ crypto units. For a price printed with 2 to 40 decimal places, half of
 its last decimal place times quantity can replace that absolute limit.
 These checks do not change the booked amounts.
 A market value or prior tax valuation is never an execution cross-check.
+For qTrade, a matching price cannot override a negative Market Amount or
+Base Amount. The order type already specifies the direction.
 
 BlockFi trade rows require a supported trade type. A contradictory type
 or an additional non-final status sends the file to review. Where an
@@ -198,3 +200,7 @@ offers no crypto column mapping for them.
   nonempty `wallet_address`. A batch transaction can pay several distinct
   wallets under the same transaction ID. Kassiber uses a digest of the
   name, ID or address for matching and shows the provider as the counterparty.
+- When a Blockchair file includes `Affected address/xpub`, each row needs
+  a value. Kassiber uses its digest to distinguish recipients of the same
+  transaction. Exports with only a direction in `Type` still work without
+  an account column.
