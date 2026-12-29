@@ -852,7 +852,13 @@ pub fn on_progress(app: &mut App, tag: &str, envelope: &Value) {
 /// holds only while the open book's row of that name is still this one (same kind and
 /// endpoint), and is persisted with it.
 pub fn choose(app: &mut App, row: RowId, model: String) {
-    app.assistant.selection = Some((row.name.clone(), model));
+    let selection = (row.name.clone(), model);
+    if app.assistant.selection.as_ref() != Some(&selection)
+        || app.assistant.selection_row.as_ref() != Some(&row)
+    {
+        chat::hold_queue(app);
+    }
+    app.assistant.selection = Some(selection);
     app.assistant.selection_row = Some(row);
 }
 
@@ -860,6 +866,7 @@ pub fn choose(app: &mut App, row: RowId, model: String) {
 /// book's enabled row of the name when the rows arrive (`picker::carry_selection`), and is
 /// dropped when there is none. Unlike a saved choice it is not judged as another book's.
 pub fn choose_here(app: &mut App, name: &str, model: &str) {
+    chat::hold_queue(app);
     app.assistant.selection = Some((name.to_owned(), model.to_owned()));
     app.assistant.selection_row = None;
     app.assistant.selection_settled = true;

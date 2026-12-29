@@ -1458,6 +1458,7 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         return book_permission(app, tk, r);
     }
     let key = format!("asst-approval-{}", r.call_id);
+    let hidden = r.requires_visible_preview() && app.prefs.hide_sensitive();
     let kind = if r.name == "ui.review.apply" {
         "review"
     } else if PLAN_BOUND.contains(&r.name.as_str()) {
@@ -1474,7 +1475,7 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         "tool"
     };
     // The common changes as the app's own card: what changes in plain terms, Apply / Decline.
-    let native = if kind == "tool" && !r.egresses {
+    let native = if !hidden && kind == "tool" && !r.egresses {
         super::action::parse(&r.name, &r.arguments_preview)
     } else {
         None
@@ -1582,7 +1583,14 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         );
     }
     let has_body = kind != "tool";
-    if has_body {
+    if hidden {
+        body = body.child(
+            text(t("assistant:consent.workbook.hidden"))
+                .font(tk.txs(500.0))
+                .color(tk.fg)
+                .wrap(),
+        );
+    } else if has_body {
         let bkey = format!("{key}-body");
         let open = is_open(app, &bkey, true);
         let label = t(if kind == "review" {
@@ -1729,6 +1737,7 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     }
     // Plan-bound and review approvals run exactly the plan the daemon showed.
     let can_approve = match kind {
+        _ if hidden => false,
         "review" => r
             .review_preview
             .as_ref()
@@ -1976,6 +1985,29 @@ pub fn wallet_request_card(app: &App, tk: &Tk, c: &ToolCall) -> Option<El> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn hidden_details_cannot_be_approved_through_an_old_button() {
+        use crate::assistant::chat;
+        for name in [
+            "ai.share_result",
+            "ui.transactions.metadata.update",
+            "ui.wallets.import_attachment.apply",
+        ] {
+            let mut app = chat::tests::ready_app();
+            crate::assistant::synthetic::load_consent(&mut app);
+            let card = &mut app.assistant.pending_consents[0];
+            card.name = name.into();
+            card.arguments_preview = json!({"selected":{},"output":"hidden"});
+            let id = card.call_id.clone();
+            app.prefs.privacy = crate::app::Privacy::HideAmounts;
+            chat::send_consent(&mut app, &id, "allow_once");
+            assert_eq!(app.assistant.pending_consents.len(), 1);
+            assert!(app.assistant.thread.decided.is_empty());
+            chat::send_consent(&mut app, &id, "deny");
+            assert!(app.assistant.pending_consents.is_empty());
+        }
+    }
 
     #[test]
     fn book_prompt_is_bound_to_the_running_answer_and_open_book() {

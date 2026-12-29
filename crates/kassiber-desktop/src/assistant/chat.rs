@@ -1261,6 +1261,16 @@ pub fn send_consent(app: &mut App, call_id: &str, decision: &str) {
     if !app.prefs.ai_features {
         return;
     }
+    if decision != "deny"
+        && app.prefs.hide_sensitive()
+        && app
+            .assistant
+            .pending_consents
+            .iter()
+            .any(|c| c.call_id == call_id && c.requires_visible_preview())
+    {
+        return;
+    }
     // The card fades out from here and the timeline notes the decision (`thread::work`).
     if let Some(c) = app
         .assistant
@@ -1415,7 +1425,7 @@ fn kept(messages: &[Msg]) -> Vec<Msg> {
         .collect()
 }
 
-fn hold_queue(app: &mut App) {
+pub(super) fn hold_queue(app: &mut App) {
     for row in &mut app.assistant.queued {
         row.held = true;
     }
@@ -1870,6 +1880,19 @@ pub(super) mod tests {
         let one = app.assistant.queued[1].id.clone();
         move_to_front(&mut app, &one);
         assert_eq!(app.assistant.queued[0].prompt, "One");
+    }
+
+    #[test]
+    fn changing_the_selected_model_holds_a_queued_question() {
+        let mut app = ready_app();
+        assert!(send_prompt(&mut app, "First?", None));
+        assert!(send_prompt(&mut app, "Second?", None));
+        let row = app.assistant.selection_row.clone().unwrap();
+        crate::assistant::choose(&mut app, row, "another-model".into());
+        abort(&mut app);
+        assert!(app.assistant.queued[0].held);
+        assert!(!send_next(&mut app));
+        assert_eq!(chats(&app).len(), 1);
     }
 
     /// A queued question owns the files it was submitted with: one still uploading, or attached

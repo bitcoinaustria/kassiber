@@ -144,6 +144,14 @@ pub struct Consent {
 }
 
 impl Consent {
+    pub fn requires_visible_preview(&self) -> bool {
+        matches!(
+            self.name.as_str(),
+            "ai.share_result" | "ui.wallets.import_attachment.apply"
+        ) || self.name == "ui.transactions.metadata.update"
+            && self.arguments_preview.get("selected").is_some()
+    }
+
     /// Keep the card, notice and screen reader announcement in the same language.
     pub fn display_summary(&self) -> String {
         use crate::i18n::{t, tc, tr};
