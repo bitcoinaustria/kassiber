@@ -296,7 +296,11 @@ pub(super) fn view(app: &App, tk: &Tk, a: &model::Answer) -> El {
         };
         let said = [
             line.date.clone(),
-            line.kind.clone(),
+            if b.ready() {
+                mask(&line.kind)
+            } else {
+                line.kind.clone()
+            },
             mask(&line.amount),
             mask(&line.total),
             mask(&line.fee),

@@ -380,11 +380,7 @@ impl State {
         let entries = entries.filter_map(|i| self.results.get(&i.key())?.as_ref());
         entries
             .flat_map(|e| e.held_rows.iter().map(|row| (row, e.label.as_str())))
-            .chain(
-                self.earlier
-                    .iter()
-                    .map(|(row, label)| (row, label.as_str())),
-            )
+            .chain(self.earlier.iter().map(|e| (&e.row, e.label.as_str())))
             .collect()
     }
 
@@ -732,6 +728,7 @@ fn undone(app: &mut App, r: &Reply) {
         request(app);
         return;
     }
+    st.earlier.retain(|e| e.undo.as_ref() != Some(&run.undo));
     for key in &run.files {
         st.undone.insert(key.clone());
     }
@@ -835,7 +832,7 @@ fn settled(app: &mut App, r: &Reply) {
 }
 
 fn record_answer(st: &mut State, row: &str, excluded: bool) {
-    st.earlier.retain(|(held, _)| held.transaction_id != row);
+    st.earlier.retain(|e| e.row.transaction_id != row);
     for entry in st.results.values_mut().flatten() {
         let before = entry.held_rows.len();
         entry.held_rows.retain(|h| h.transaction_id != row);
