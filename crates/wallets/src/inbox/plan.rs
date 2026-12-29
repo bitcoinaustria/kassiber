@@ -223,7 +223,13 @@ impl Planner<'_> {
             .take_reading(scope)
             .map_err(|error| Hold::Ask(Decision::refused(&error)))?;
         let records = &reading.records;
-        let found = target::evidence(self.conn, self.profile, file.format, digest, records)?;
+        let mut found = target::evidence(self.conn, self.profile, file.format, records)?;
+        found.wallets.extend(target::same_bytes(
+            self.conn,
+            self.profile,
+            file.format,
+            digest,
+        )?);
         Ok(Read { reading, found })
     }
 

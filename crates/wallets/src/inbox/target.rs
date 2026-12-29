@@ -242,13 +242,9 @@ pub(super) fn evidence(
     conn: &Connection,
     profile: &str,
     format: Format,
-    digest: &str,
     records: &[Normal],
 ) -> Result<Evidence, AppError> {
-    let mut found = Evidence {
-        wallets: same_bytes(conn, profile, format, digest)?,
-        ..Evidence::default()
-    };
+    let mut found = Evidence::default();
     let exchange = exchange_api::account(format, None);
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut swaps = repeat::SwapReferences::load(conn, profile, None, format)?;
@@ -485,7 +481,8 @@ pub(super) fn account(
     format: Format,
     records: &[Normal],
 ) -> Result<Account, AppError> {
-    if !matches!(format, Format::BinanceHistory | Format::Bitstamp) {
+    // Ledger Live can contain multiple accounts in one wallet.
+    if format == Format::LedgerLive || repeat::account_column(format).is_none() {
         return Ok(Account::Unknown);
     }
     let named = |fields: &Fields| Some(repeat::account(format, fields)).filter(|a| !a.is_empty());
