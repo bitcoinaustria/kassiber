@@ -168,7 +168,8 @@ fn service_backends(kind: &str, config: &Value) -> Option<Vec<String>> {
 }
 
 /// Wallets with another source than a chain server that are due: synced
-/// before, and a day ago or with a source that failed since.
+/// before with the access saved now, and a day ago or with a source that
+/// failed since.
 fn services(conn: &Connection, profile: &str) -> Result<Vec<(String, String, String)>, AppError> {
     let mut statement = conn
         .prepare(
@@ -184,6 +185,9 @@ fn services(conn: &Connection, profile: &str) -> Result<Vec<(String, String, Str
                 AND f.source_key LIKE '%:'||w.id) AS waits
              FROM wallets w WHERE w.profile_id=?1 AND json_valid(w.config_json))
              WHERE synced IS NOT NULL AND NOT coalesce(waits,0)
+             AND NOT EXISTS(SELECT 1 FROM backends b
+               WHERE instr(lower(config_json),'\"'||lower(b.name)||'\"')>0
+               AND julianday(b.updated_at)>julianday(synced))
              AND (coalesce(failed,0) OR julianday(synced)<julianday('now','-1 day'))
              ORDER BY synced,id",
         )

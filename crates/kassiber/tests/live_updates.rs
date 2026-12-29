@@ -528,6 +528,17 @@ fn a_store_and_a_node_that_are_due_are_read_again() {
     synced("2999-01-01T00:00:00Z");
     assert!(due(&mut daemon, &mut events).is_empty(), "just synced");
     synced(old);
+    let entered = |when: &str| {
+        desk.change(&format!(
+            "UPDATE backends SET updated_at='{when}' WHERE name IN ('shop','node')"
+        ));
+    };
+    entered("2026-01-01T00:00:00Z");
+    assert!(
+        due(&mut daemon, &mut events).is_empty(),
+        "a changed access is the user's to use first"
+    );
+    entered("2024-01-01T00:00:00Z");
     let rows = due(&mut daemon, &mut events);
     let names: Vec<_> = rows
         .iter()
