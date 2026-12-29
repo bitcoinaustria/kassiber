@@ -629,6 +629,47 @@ pub(super) fn identify(
     Ok(())
 }
 
+/// An execution or an explicit transaction output can distinguish equal
+/// movements at one instant. A bare transaction hash cannot identify an output.
+pub(super) enum Reference {
+    Execution(String),
+    Output(String),
+}
+
+impl Reference {
+    pub(super) fn of(fields: &super::Fields) -> Option<Self> {
+        let id = super::string(fields, "pricing_external_ref");
+        if id.is_empty() {
+            return None;
+        }
+        match super::string(fields, "kind").as_str() {
+            "swap" | "fee" => Some(Self::Execution(id)),
+            "buy" | "sell" if super::string(fields, "external_id").starts_with("history_") => {
+                Some(Self::Execution(id))
+            }
+            "deposit"
+                if super::string(fields, "external_id").starts_with("history_gemini:")
+                    && Self::indexed(&id) =>
+            {
+                Some(Self::Output(id))
+            }
+            _ => None,
+        }
+    }
+
+    fn indexed(id: &str) -> bool {
+        id.rsplit_once(':')
+            .is_some_and(|(hash, index)| !hash.is_empty() && index.parse::<u32>().is_ok())
+    }
+
+    pub(super) fn distinct(&self, prior: &str) -> bool {
+        match self {
+            Self::Execution(id) => !prior.is_empty() && prior != id,
+            Self::Output(id) => Self::indexed(prior) && prior != id,
+        }
+    }
+}
+
 /// Only an explicit account in the original statement distinguishes
 /// venues. The book's editable counterparty is not evidence of this.
 #[derive(Clone)]
@@ -640,6 +681,7 @@ impl HistoryVenue {
         let (prefix, _) = id.split_once(':')?;
         let source = by_name(prefix.trim_end_matches("-swap"))?;
         if !source.has_wallet_key()
+            && source != Source::BittyTax
             && !matches!(super::string(fields, "kind").as_str(), "swap" | "fee")
         {
             return None;
