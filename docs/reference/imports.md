@@ -998,7 +998,10 @@ finer than 1 msat in a unit other than BTC or L-BTC stays out (`amount`).
 `Ausgeführt`). Anything else Kassiber knows (`Pending`, `In Bearbeitung`,
 `Refunded`, `Cancelled`) is skipped. An unknown status, a blank or a number is
 a `label` question with the options `final` and `skip`; its `column` is the
-status column and the answer goes to `kinds`. A column mapped to a date
+status column and the answer goes to `statuses`. Older `final` answers in
+`kinds` are read as status confirmations. A `skip` in `kinds` applies only
+to the type, so an unknown status may need confirmation once more.
+A column mapped to a date
 or time can be named `Completed` or `Confirmed` without becoming a flag.
 
 A price per coin settles `fee_included` for fees in money: 0.01 x 60,000 is
