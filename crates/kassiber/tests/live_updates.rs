@@ -658,7 +658,11 @@ fn gives_way(wallet: &str) {
     assert!(begun.elapsed() < soon, "{:?}", begun.elapsed());
     let mut own = events.iter().filter(|event| event["request_id"] == "own");
     let ended = own.next_back().unwrap();
-    assert_eq!(ended["error"]["code"], "cancelled", "{ended}");
+    silent.store(false, SeqCst);
+    // A node is read directly, a store through a job.
+    let cancelled = ended["error"]["code"] == "cancelled"
+        || ended["data"]["completed"][0]["status"] == "cancelled";
+    assert!(cancelled, "{ended}");
     let kept: i64 = desk
         .connection()
         .query_row(
@@ -668,7 +672,6 @@ fn gives_way(wallet: &str) {
         )
         .unwrap();
     assert_eq!(kept, 0);
-    silent.store(false, SeqCst);
     daemon.close_stdin();
     daemon.exit_cleanly();
 }
