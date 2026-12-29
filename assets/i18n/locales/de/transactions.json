@@ -1367,8 +1367,8 @@
       "batchMixedCurrencies": "Diese Auszahlungen verwenden unterschiedliche Währungen. Markiere zuerst jene als nicht zugehörig, die den Preis dieser Transaktion nicht bestimmen sollen."
     },
     "freshness": {
-      "asOf": "BTCPay-Daten mit Stand {{when}}. BTCPay sendet Kassiber keine Updates; synchronisiere die Verbindung, um sie zu aktualisieren.",
-      "stale": "BTCPay-Daten mit Stand {{when}} sind möglicherweise veraltet. BTCPay sendet Kassiber keine Updates; synchronisiere die Verbindung, um sie zu aktualisieren.",
+      "asOf": "BTCPay-Daten mit Stand {{when}}.",
+      "stale": "BTCPay-Daten mit Stand {{when}} sind möglicherweise veraltet.",
       "failed": "Die letzte Aktualisierung aus BTCPay ist fehlgeschlagen. Diese Daten stammen vom {{when}} und sind möglicherweise veraltet.",
       "never": "Dieser Store wurde noch nicht aus BTCPay aktualisiert."
     }

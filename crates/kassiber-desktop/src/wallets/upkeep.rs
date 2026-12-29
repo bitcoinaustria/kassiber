@@ -1,7 +1,8 @@
 //! Kassiber syncs a wallet that is due by itself, instead of telling the user to.
 //!
 //! The daemon names the wallets (`crates/wallets/src/upkeep.rs`): synced before, over a server the
-//! user chose, and now failed, a day old or waiting for a confirmation. Each gets the same quiet
+//! user chose, and now failed, a day old or waiting for a confirmation; BTCPay stores and
+//! Lightning nodes too. Exchanges follow in `add/exchange/upkeep.rs`. Each gets the same quiet
 //! sync a live update does: pages stay readable beside it, it ends for anything the user does,
 //! and it leaves nothing behind unless it succeeds. So nothing here has to block or tell.
 
@@ -190,9 +191,10 @@ pub(crate) fn complete(a: &mut App, payments: BTreeMap<String, usize>) -> bool {
 
 /// Whether Kassiber is still taking care of this failed source, so the user need not hear of it.
 pub(crate) fn handles(a: &App, source: &Value) -> bool {
+    // The wallet's id ends the key; a store's account route names no wallet that is due.
     (source["source_key"].as_str())
-        .and_then(|key| key.strip_prefix("onchain_wallet:"))
-        .is_some_and(|id| handles_wallet(a, id))
+        .and_then(|key| key.rsplit_once(':'))
+        .is_some_and(|(_, id)| handles_wallet(a, id))
 }
 
 pub(crate) fn handles_wallet(a: &App, id: &str) -> bool {
@@ -361,6 +363,20 @@ mod tests {
             !complete(&mut a, missing("w")),
             "with the switch off it stays the user's"
         );
+    }
+
+    #[test]
+    fn a_failed_store_of_a_wallet_kassiber_looks_after_is_no_news() {
+        let a = due();
+        for (key, quiet) in [
+            ("btcpay_wallet:w", true),
+            ("btcpay_provenance:w", true),
+            ("btcpay_wallet:other", false),
+            ("btcpay_provenance:account:r1", false),
+            ("journals", false),
+        ] {
+            assert_eq!(handles(&a, &json!({"source_key": key})), quiet, "{key}");
+        }
     }
 
     #[test]

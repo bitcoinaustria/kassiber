@@ -22,6 +22,7 @@ const UNKNOWN_OCCURRED_AT: &str = kassiber_envelope::occurred_at::UNKNOWN;
 pub(crate) struct Context<'a> {
     pub gate: &'a Gate,
     pub book_id: &'a str,
+    pub cancel: &'a crate::scan::Cancellation,
 }
 
 /// `_json_dumps`: compact, key-sorted JSON.
@@ -484,13 +485,15 @@ pub(crate) fn sync_core_lightning(
         },
     )?;
     let consent = Consent::explicit_trigger(client.request());
+    let watch = ctx.cancel.watch(&consent);
     let snapshot = client.wallet_snapshot(
         Some(&consent),
         Instant::now() + Duration::from_secs(900),
         || Ok(()),
     );
+    drop(watch);
     consent.revoke();
-    let snapshot = snapshot?;
+    let snapshot = snapshot.map_err(|error| ctx.cancel.reason(error))?;
     let completed_at = clock.now();
     let records = cln_wallet_records(&snapshot, &snapshot_time(&completed_at))?;
     let node_id = Value::Str(snapshot.node_id.clone());
@@ -741,6 +744,7 @@ pub(crate) fn sync_lnd(
     )?;
     let consent = Consent::explicit_trigger(client.request());
     let deadline = Instant::now() + Duration::from_secs(900);
+    let watch = ctx.cancel.watch(&consent);
     let result = (|| {
         let history = client.wallet_history(Some(&consent), deadline)?;
         let network = Value::Str(history.network.clone());
@@ -821,8 +825,9 @@ pub(crate) fn sync_lnd(
             ),
         ]))
     })();
+    drop(watch);
     consent.revoke();
-    result
+    result.map_err(|error| ctx.cancel.reason(error))
 }
 
 #[cfg(test)]

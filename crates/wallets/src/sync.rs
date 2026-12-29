@@ -463,6 +463,13 @@ impl Sync {
             .collect()
     }
 
+    /// Every selected wallet is a Lightning node's.
+    pub(crate) fn only_nodes(&self) -> bool {
+        !self.selected.is_empty()
+            && (self.selected.iter())
+                .all(|w| matches!(or_text(field(&w.row, "kind")).as_str(), "coreln" | "lnd"))
+    }
+
     pub fn wallet_ids(&self) -> Vec<String> {
         self.selected
             .iter()
@@ -800,6 +807,7 @@ impl Sync {
         let node_ctx = node::Context {
             gate,
             book_id: &book_id,
+            cancel,
         };
         let mut results = Vec::new();
         for (index, ((wallet, grant), prepared)) in self

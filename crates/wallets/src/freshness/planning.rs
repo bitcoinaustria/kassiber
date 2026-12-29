@@ -54,6 +54,9 @@ impl<N: execution::Handler> execution::Handler for Combined<'_, N> {
                 .as_ref()
                 .is_some_and(|handler| handler.supports(kind))
     }
+    fn unattended(&self) -> bool {
+        self.native.unattended()
+    }
     fn prefetch(
         &mut self,
         conn: &Connection,
@@ -453,16 +456,23 @@ impl Plan {
         })
     }
 
-    /// The plan syncs one wallet's on-chain history and nothing beside it. A
-    /// full scan asks the same server for more of the same; the caller only
-    /// lets a wallet that is due have one.
-    pub(super) fn only_onchain_wallet(&self) -> bool {
+    /// The plan syncs one wallet from its own servers and nothing beside it. A
+    /// full scan asks them for more of the same; the caller only lets a wallet
+    /// that is due have one, or read a BTCPay store or a Lightning node.
+    pub(super) fn only_one_wallet(&self) -> bool {
+        const OWN: [&str; 3] = [
+            "onchain_wallet_history",
+            "btcpay_wallet_source",
+            "btcpay_provenance",
+        ];
+        let own = |specs: &[Value]| {
+            (specs.iter()).all(|spec| OWN.contains(&or_text(field(spec, "job_type")).as_str()))
+        };
         self.request.wallets_sync
             && self.request.journals == Some(false)
             && matches!(self.captured.wallets.as_slice(), [wallets] if wallets.len() == 1)
             && matches!(self.captured.specs.as_slice(), [specs]
-                if matches!(specs.as_slice(), [spec]
-                    if field(spec, "job_type") == &s("onchain_wallet_history")))
+                if own(specs) && (!specs.is_empty() || self.actions.iter().all(Sync::only_nodes)))
     }
 
     pub fn supports_wallets_sync(&self) -> bool {
@@ -626,11 +636,19 @@ impl Plan {
                 specs
             };
             execution::begin(conn)?;
-            // A sync the user did not start leaves the other wallets alone:
-            // recovering a job says that its wallet blocks reports.
-            let only = (specs.iter().find(|spec| super::unattended(spec)))
-                .map(|spec| or_text(field(spec, "source_key")));
-            let recovered = Queue::new(conn, sources).recover(Some(&id), only.as_deref())?;
+            let mut queue = Queue::new(conn, sources);
+            let recovered = if handler.unattended() {
+                // A sync the user did not start recovers only its own sources:
+                // recovering a job says that its wallet blocks reports.
+                let mut own = Vec::new();
+                for spec in specs {
+                    let source = or_text(field(spec, "source_key"));
+                    own.extend(queue.recover(Some(&id), Some(&source))?);
+                }
+                own
+            } else {
+                queue.recover(Some(&id), None)?
+            };
             execution::commit(conn)?;
             execution::begin(conn)?;
             let mut enqueued = Vec::new();

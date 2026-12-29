@@ -204,6 +204,7 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Native<'_, B> {
                 version: &self.version,
                 book_id: &self.book_id,
                 progress: Some(&emit),
+                cancel: Some(self.cancel),
             };
             let (synced, events) = crate::progress::collect(|| {
                 crate::sync::btcpay::sync_wallet(
@@ -284,6 +285,7 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Native<'_, B> {
                 version: &self.version,
                 book_id: &self.book_id,
                 progress: Some(&emit),
+                cancel: Some(self.cancel),
             };
             crate::sync::btcpay::enrichment_or_empty(
                 conn,
@@ -353,6 +355,7 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Native<'_, B> {
                 version: &self.version,
                 book_id: self.book_id.clone(),
                 progress: Some(&emit),
+                cancel: Some(self.cancel),
             };
             let args = dict([
                 ("account_route_id", s(route_id)),

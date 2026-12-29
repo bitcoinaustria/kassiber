@@ -43,8 +43,8 @@ changing external I/O, storage, credentials, diagnostics, or AI disclosure.
   syncs a wallet that is due by itself, also after launch, while **Keep wallets
   up to date** and online mode are on: only a wallet that synced before, only
   over the server the user chose for it, never over a merely seeded default. The
-  same switch covers an exchange that synced before with its saved key, once a
-  day. It must not block or slow a page. A server or provider the user has not chosen
+  same switch covers a BTCPay store, a Lightning node and an exchange that
+  synced before over their saved access, once a day. It must not block or slow a page. A server or provider the user has not chosen
   always needs a question first. The one display-read exception: opening a transaction in the desktop asks only its wallet's own
   sync backend for missing graph references (for a wallet without one, such as
   BTCPay history, the servers the user marked as run by themselves, else the

@@ -74,6 +74,7 @@ impl RealBook {
             version: crate::version::current(),
             book_id,
             progress: None,
+            cancel: None,
         })
     }
 
@@ -243,6 +244,7 @@ impl RealBook {
                         version: env.version,
                         book_id: &env.book_id,
                         progress: None,
+                        cancel: None,
                     },
                     args,
                 )

@@ -22,12 +22,33 @@
   {
     "id": "freshness-lifecycle-live-recovers-its-own",
     "file": "crates/wallets/src/freshness/planning.rs",
-    "find": ".recover(Some(&id), only.as_deref())?;",
-    "replace": ".recover(Some(&id), only.as_deref().and(None))?;",
+    "find": "let recovered = if handler.unattended() {",
+    "replace": "let recovered = if false {",
     "expect_failing": [
-      "a_live_sync_gives_way_and_leaves_nothing_behind"
+      "a_live_sync_gives_way_and_leaves_nothing_behind",
+      "a_store_and_a_node_that_are_due_are_read_again"
     ],
-    "rule": "A live sync leaves the interrupted jobs of other wallets alone, so it cannot make them block reports."
+    "rule": "A sync the user did not start leaves the interrupted jobs of other wallets alone, so it cannot make them block reports."
+  },
+  {
+    "id": "freshness-lifecycle-cancel-ends-a-waiting-service",
+    "file": "crates/wallets/src/scan.rs",
+    "find": "if cancel.cancelled() {",
+    "replace": "if false {",
+    "expect_failing": [
+      "a_silent_service_gives_way_to_the_user"
+    ],
+    "rule": "Cancelling a sync ends the request a store or node has not answered."
+  },
+  {
+    "id": "freshness-lifecycle-changed-service-waits",
+    "file": "crates/wallets/src/upkeep.rs",
+    "find": "AND NOT moved AND",
+    "replace": "AND",
+    "expect_failing": [
+      "a_store_and_a_node_that_are_due_are_read_again"
+    ],
+    "rule": "The first contact with another store or node than at the last sync is the user's own."
   },
   {
     "id": "freshness-lifecycle-cancel-ends-the-wait",

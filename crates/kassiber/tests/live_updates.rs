@@ -492,3 +492,209 @@ fn a_wallet_that_needs_its_whole_history_again_is_scanned_in_full() {
     daemon.close_stdin();
     daemon.exit_cleanly();
 }
+
+/// A BTCPay store and a Lightning node are read again over the access the user
+/// saved, by the same rules: only once each synced before, and only when due.
+#[test]
+fn a_store_and_a_node_that_are_due_are_read_again() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let service = kassiber_net::test_support::HandledProvider::start(move |request| {
+        seen.lock().unwrap().push(request.target.clone());
+        let body = if request.target.contains("/v1/getinfo") {
+            json!({"identity_pubkey": format!("02{}", "ab".repeat(32)), "alias": "node",
+                "synced_to_chain": true, "block_height": 1,
+                "chains": [{"chain": "bitcoin", "network": "signet"}]})
+        } else if request.target.contains("/api/v1/") {
+            json!([])
+        } else {
+            json!({})
+        };
+        (200, body.to_string())
+    })
+    .unwrap();
+    let mut desk = desk("tcp://127.0.0.1:9");
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    let url = service.base();
+    let old = "2025-01-01T00:00:00Z";
+    desk.change(&format!(
+        r#"INSERT INTO backends(name,kind,chain,network,url,token,config_json,created_at,updated_at) VALUES
+        ('shop','btcpay','bitcoin','signet','{url}','key','{{}}','2025','2025'),
+        ('node','lnd','bitcoin','signet','{url}','00ff','{{}}','2025','2025');
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
+        ('store1','w','p','Store','custom','{{"backend":"shop","sync_source":"btcpay","store_id":"s","payment_method_id":"BTC-CHAIN","chain":"bitcoin","network":"signet"}}','2025'),
+        ('node1','w','p','Node','lnd','{{"backend":"node","chain":"bitcoin","network":"signet"}}','2025');"#
+    ));
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    let mut events = Vec::new();
+    let due = |daemon: &mut Daemon, events: &mut Vec<Value>| {
+        let due = ask(daemon, LIVE, json!({}), events)["data"]["due"].clone();
+        let mut due = due.as_array().unwrap().clone();
+        due.sort_by_key(|row| row["wallet"].to_string());
+        due
+    };
+    // Neither synced before: the first contact stays the user's own.
+    assert!(due(&mut daemon, &mut events).is_empty());
+    let synced = |when: &str| {
+        desk.change(&format!(
+            "UPDATE wallets SET config_json=json_set(config_json,'$.last_synced_at','{when}') WHERE id IN ('node1','store1')"
+        ));
+    };
+    synced("2999-01-01T00:00:00Z");
+    assert!(due(&mut daemon, &mut events).is_empty(), "just synced");
+    synced(old);
+    let entered = |when: &str| {
+        desk.change(&format!(
+            "UPDATE backends SET updated_at='{when}' WHERE name IN ('shop','node')"
+        ));
+    };
+    entered("2026-01-01T00:00:00Z");
+    assert!(
+        due(&mut daemon, &mut events).is_empty(),
+        "a changed access is the user's to use first"
+    );
+    entered("2024-01-01T00:00:00Z");
+    let rows = due(&mut daemon, &mut events);
+    let names: Vec<_> = rows
+        .iter()
+        .map(|row| row["wallet"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["node1", "store1"]);
+    assert!(asked.lock().unwrap().is_empty(), "listing contacts nobody");
+    // Another store since the last sync, over the same access: the user's to read first.
+    let changed = ask(
+        &mut daemon,
+        "ui.wallets.update",
+        json!({"wallet": "store1", "expected_wallet_id": "store1", "store_id": "s2"}),
+        &mut events,
+    );
+    assert!(changed["error"].is_null(), "{changed}");
+    let left: Vec<_> = (due(&mut daemon, &mut events).iter())
+        .map(|row| row["wallet"].clone())
+        .collect();
+    desk.change(
+        r#"DELETE FROM settings WHERE key LIKE 'wallet_service_changed.%';
+        UPDATE wallets SET config_json=json_set(config_json,'$.store_id','s','$.btcpay_provenance',
+          json('[{"backend":"shop","store_id":"s","payment_method_id":"BTC-CHAIN"}]')) WHERE id='store1';
+        INSERT INTO freshness_jobs(id,profile_id,job_type,source_key,source_type,source_label,status,payload_json,created_at,updated_at)
+        VALUES('own','p','btcpay_provenance','btcpay_provenance:store1','btcpay_provenance','Store','running','{"wallet_id":"store1","wallet_label":"Store"}','2025','2025');
+        INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,status,state,updated_at)
+        VALUES('p','onchain_wallet:live','onchain_wallet','Live','fresh','fresh','2025');
+        INSERT INTO freshness_jobs(id,profile_id,job_type,source_key,source_type,source_label,status,created_at,updated_at)
+        VALUES('cut','p','onchain_wallet_history','onchain_wallet:live','onchain_wallet','Live','running','2025','2025');"#,
+    );
+    assert_eq!(left, ["node1"]);
+    let rows = due(&mut daemon, &mut events);
+
+    for (row, path) in rows.iter().zip(["/v1/", "/api/v1/stores/s/"]) {
+        let mut args = sync(Some(&row["binding"]));
+        (args["wallet"], args["expected_wallet_id"]) =
+            (row["wallet"].clone(), row["wallet"].clone());
+        let mut stale = args.clone();
+        stale["live_binding"] = json!("0");
+        let refused = ask(&mut daemon, SYNC, stale, &mut events);
+        assert_eq!(refused["error"]["code"], "stale_context", "{refused}");
+        assert!(asked.lock().unwrap().is_empty());
+        let reply = ask(&mut daemon, SYNC, args, &mut events);
+        assert_eq!(reply["data"]["results"][0]["status"], "synced", "{reply}");
+        let contacted = std::mem::take(&mut *asked.lock().unwrap());
+        assert!(
+            !contacted.is_empty() && contacted.iter().all(|target| target.contains(path)),
+            "{contacted:?}"
+        );
+    }
+    assert!(due(&mut daemon, &mut events).is_empty(), "both are current");
+    // The interrupted sync of another wallet is not theirs to touch.
+    let connection = desk.connection();
+    let cut = |sql: &str| connection.query_row(sql, [], |row| row.get::<_, String>(0));
+    assert_eq!(
+        cut("SELECT status FROM freshness_jobs WHERE id='cut'").unwrap(),
+        "running"
+    );
+    // Its own second source goes on after an interruption.
+    assert_eq!(
+        cut("SELECT status FROM freshness_jobs WHERE id='own'").unwrap(),
+        "done"
+    );
+    assert_eq!(
+        cut("SELECT status||blocking_reports FROM freshness_source_states WHERE source_key='onchain_wallet:live'").unwrap(),
+        "fresh0"
+    );
+    daemon.close_stdin();
+    daemon.exit_cleanly();
+}
+
+/// A node or a store that does not answer keeps nobody waiting: what the user
+/// does ends the read Kassiber started, and nothing of it stays.
+#[test]
+fn a_silent_service_gives_way_to_the_user() {
+    for wallet in ["node1", "store1"] {
+        gives_way(wallet);
+    }
+}
+
+fn gives_way(wallet: &str) {
+    let (arrived, started) = std::sync::mpsc::channel();
+    let silent = Arc::new(AtomicBool::new(true));
+    let held = silent.clone();
+    let node = kassiber_net::test_support::HandledProvider::start(move |_| {
+        let _ = arrived.send(());
+        // Not for ever: a failed test still has to end this thread.
+        for _ in 0..12_000 {
+            if !held.load(SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        (200, "{}".to_owned())
+    })
+    .unwrap();
+    let url = node.base();
+    let desk = desk("tcp://127.0.0.1:9");
+    desk.change(&format!(
+        r#"INSERT INTO backends(name,kind,chain,network,url,token,config_json,created_at,updated_at) VALUES
+        ('shop','btcpay','bitcoin','signet','{url}','key','{{}}','2024','2024'),
+        ('node','lnd','bitcoin','signet','{url}','00ff','{{}}','2024','2024');
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
+        ('store1','w','p','Store','custom','{{"backend":"shop","sync_source":"btcpay","store_id":"s","payment_method_id":"BTC-CHAIN","chain":"bitcoin","network":"signet","last_synced_at":"2025-01-01T00:00:00Z"}}','2025'),
+        ('node1','w','p','Node','lnd','{{"backend":"node","chain":"bitcoin","network":"signet","last_synced_at":"2025-01-01T00:00:00Z"}}','2025');"#
+    ));
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    let mut events = Vec::new();
+    let list = ask(&mut daemon, LIVE, json!({}), &mut events);
+    let due = list["data"]["due"].as_array().unwrap();
+    let row = due.iter().find(|row| row["wallet"] == wallet).unwrap();
+    let mut args = sync(Some(&row["binding"]));
+    (args["wallet"], args["expected_wallet_id"]) = (json!(wallet), json!(wallet));
+    args["expected_scope"] = json!({"workspace_id": "w", "profile_id": "p"});
+    daemon.request(SYNC, "own", Some(&args.to_string()));
+    let soon = std::time::Duration::from_secs(20);
+    started.recv_timeout(soon).unwrap();
+    let begun = std::time::Instant::now();
+    let changed = ask(
+        &mut daemon,
+        "ui.wallets.update",
+        json!({"wallet": "live", "expected_wallet_id": "live", "label": "Renamed"}),
+        &mut events,
+    );
+    assert!(changed["error"].is_null(), "{changed}");
+    assert!(begun.elapsed() < soon, "{:?}", begun.elapsed());
+    let mut own = events.iter().filter(|event| event["request_id"] == "own");
+    let ended = own.next_back().unwrap();
+    silent.store(false, SeqCst);
+    // A node is read directly, a store through a job.
+    let cancelled = ended["error"]["code"] == "cancelled"
+        || ended["data"]["completed"][0]["status"] == "cancelled";
+    assert!(cancelled, "{ended}");
+    let kept: i64 = desk
+        .connection()
+        .query_row(
+            "SELECT count(*) FROM freshness_source_states WHERE blocking_reports OR status='failed'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 0);
+    daemon.close_stdin();
+    daemon.exit_cleanly();
+}
