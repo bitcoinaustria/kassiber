@@ -674,7 +674,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) -> bool {
                     }
                 }
                 _ => {
-                    if app.reports.books.form.base.is_none() {
+                    if app.reports.books.form.base.is_some() {
+                        sale::unread(app, error_text(r, "onboarding:books.settings.loadError"));
+                    } else {
                         form(app).load_error =
                             Some(error_text(r, "onboarding:books.settings.loadError"));
                     }

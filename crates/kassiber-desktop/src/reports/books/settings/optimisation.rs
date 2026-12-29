@@ -131,7 +131,7 @@ pub(crate) fn page(app: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) 
     }
     let right = if current {
         summary()
-    } else if c.busy() || sale::waits(f) {
+    } else if c.busy() || sale::waits(f, Tab::Scenarios) {
         lc::inline_status(tk, t("common:state.loading"))
     } else {
         col()

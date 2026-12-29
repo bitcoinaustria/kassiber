@@ -17,22 +17,36 @@ pub(crate) struct State {
     error: Option<String>,
     trial: bool,
     moved: Moved,
-    /// Kassiber is bringing the figures up to date; the calculation of this tab follows by itself.
-    waits: Option<Tab>,
+    /// Kassiber is bringing the figures up to date; the calculations of these tabs follow by
+    /// themselves. Both can wait at once.
+    waits: Vec<Tab>,
 }
 
 /// The figures are out of date: whether the calculation of `tab` can wait for Kassiber.
 pub(super) fn wait(a: &mut App, r: &Reply, tab: Tab) -> bool {
     let waits = r.error_detail["code"] == "journals_stale" && !a.journals_need_user();
-    let Some(state) = &mut form(a).sale else {
+    let f = form(a);
+    let Some(state) = &mut f.sale else {
         return false;
     };
-    state.waits = (waits && state.moved.again(false)).then_some(tab);
-    state.waits.is_some()
+    state.waits.retain(|waiting| *waiting != tab);
+    let moved = if tab == Tab::Scenarios {
+        &mut f.comparison.moved
+    } else {
+        &mut state.moved
+    };
+    let waits = waits && moved.again(false);
+    if waits {
+        state.waits.push(tab);
+    }
+    waits
 }
 
-pub(super) fn waits(f: &Form) -> bool {
-    f.sale.as_ref().is_some_and(|state| state.waits.is_some())
+/// Whether the calculation of `tab` waits for the figures.
+pub(super) fn waits(f: &Form, tab: Tab) -> bool {
+    f.sale
+        .as_ref()
+        .is_some_and(|state| state.waits.contains(&tab))
 }
 
 /// Ends the wait: calculates with the new figures, or says why there are none. The user may
@@ -42,16 +56,45 @@ fn settle(a: &mut App) -> bool {
     let Some(state) = &mut form(a).sale else {
         return false;
     };
-    let Some(tab) = state.waits.take_if(|_| failed || settled) else {
+    if state.waits.is_empty() || !(failed || settled) {
         return false;
-    };
-    match (failed, tab == Tab::Scenarios) {
-        (true, false) => state.error = Some(comparison::label("stale")),
-        (true, true) => comparison::fail(a, "stale"),
-        (false, false) => request_selected(a),
-        (false, true) => comparison::preview(a),
+    }
+    for tab in std::mem::take(&mut state.waits) {
+        match (failed, tab == Tab::Scenarios) {
+            (true, false) => fail(a, comparison::label("stale")),
+            (true, true) => comparison::fail(a, "stale"),
+            (false, false) => request_selected(a),
+            (false, true) => comparison::preview(a),
+        }
     }
     true
+}
+
+fn fail(a: &mut App, why: String) {
+    if let Some(state) = &mut form(a).sale {
+        state.error = Some(why);
+    }
+}
+
+/// The book could not be read again. The shown figures may be older than it, so they go; after
+/// a few attempts the user reads why and can try again.
+pub(super) fn unread(a: &mut App, why: String) {
+    let Some(state) = &mut form(a).sale else {
+        return;
+    };
+    state.result = Value::Null;
+    let again = state.moved.again(false);
+    if !again {
+        state.stale = true;
+        state.error = Some(why.clone());
+    }
+    let c = &mut form(a).comparison;
+    c.reread |= c.outdated();
+    if again {
+        load_settings(a);
+    } else {
+        c.unread(why);
+    }
 }
 
 pub(super) fn loading(state: &State) -> bool {
@@ -103,7 +146,7 @@ pub(crate) fn open_report(a: &mut App) {
         error: None,
         trial: false,
         moved: Moved::default(),
-        waits: None,
+        waits: vec![],
     });
 }
 pub(super) fn from_sale(state: &State) -> bool {
@@ -160,7 +203,7 @@ pub(super) fn settings_read(a: &mut App, moved: bool) {
 pub(super) fn ask_again(a: &mut App) {
     if let Some(state) = &mut form(a).sale
         && state.ticket.is_none()
-        && state.waits.is_none()
+        && !state.waits.contains(&Tab::Sale)
         && (state.result.is_null() || state.error.is_some())
     {
         state.error = None;
@@ -836,7 +879,7 @@ mod tests {
             error: Some("failed".into()),
             trial: false,
             moved: Moved::default(),
-            waits: None,
+            waits: vec![],
         });
         f.comparison.submitted = json!({"pool":"wallet"});
         retry(&mut a);
@@ -869,7 +912,7 @@ mod tests {
             error: None,
             trial: false,
             moved: Moved::default(),
-            waits: None,
+            waits: vec![],
         });
         select(&mut a, true);
         assert!(form(&mut a).sale.as_ref().unwrap().trial);
@@ -957,7 +1000,7 @@ mod tests {
             error: None,
             trial: false,
             moved: Moved::default(),
-            waits: None,
+            waits: vec![],
         });
         request_selected(&mut a);
         let respond = |a: &mut App, tag: &str, data: Result<&Value, &str>| {
@@ -1002,11 +1045,12 @@ mod tests {
             };
             respond(&mut a, asked, Err("journals_stale"));
             let f = form(&mut a);
-            assert!(waits(f) && f.sale.as_ref().unwrap().error.is_none());
+            let waiting = if scenarios { Tab::Scenarios } else { Tab::Sale };
+            assert!(waits(f, waiting) && f.sale.as_ref().unwrap().error.is_none());
             assert_eq!(a.sent.len(), tag);
             // Wherever the user looks meanwhile.
             form(&mut a).tab = Tab::History;
-            assert!(follow(&mut a) && !waits(form(&mut a)));
+            assert!(follow(&mut a) && !waits(form(&mut a), waiting));
             let compares = a.sent.last().unwrap().1["compare"]["sale_year"].is_null();
             assert_eq!(compares, scenarios);
             assert_eq!(
@@ -1015,5 +1059,37 @@ mod tests {
                 "asked again once they are up to date"
             );
         }
+
+        // Both can wait at once, and both go on.
+        form(&mut a).tab = Tab::Sale;
+        for (scenarios, asked) in [(false, TAG), (true, "reports.books.comparison")] {
+            if scenarios {
+                form(&mut a).comparison.invalidate();
+                comparison::preview(&mut a);
+            } else {
+                request_selected(&mut a);
+            }
+            respond(&mut a, asked, Err("journals_stale"));
+        }
+        assert_eq!(form(&mut a).sale.as_ref().unwrap().waits.len(), 2);
+        let before = a.sent.len();
+        assert!(follow(&mut a));
+        assert_eq!(a.sent.len(), before + 2);
+
+        // A book that cannot be read again leaves no old figures behind, and says so.
+        let state = form(&mut a).sale.as_mut().unwrap();
+        (state.moved, state.ticket) = (Moved::default(), None);
+        state.result = json!({"sale":{}});
+        a.book_generation += 1;
+        assert!(follow(&mut a));
+        for n in 0..4 {
+            respond(&mut a, "reports.books.form_settings", Err("daemon_timeout"));
+            let state = form(&mut a).sale.as_ref().unwrap();
+            assert!(state.result.is_null());
+            assert_eq!(state.error.is_some(), n == 3);
+        }
+        assert!(form(&mut a).loading.is_none());
+        retry(&mut a);
+        assert!(form(&mut a).loading.is_some(), "the user can try again");
     }
 }
