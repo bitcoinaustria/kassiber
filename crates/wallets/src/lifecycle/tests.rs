@@ -492,6 +492,8 @@ fn a_changed_service_waits_for_the_users_first_sync() {
         json!({"btcpay_provenance":[route("S2"), route("S3")]}),
         json!({"backend":"other"}),
     ] {
+        synced(&conn, "2025-01-01T00:00:00Z");
+        conn.execute("DELETE FROM settings", []).unwrap();
         update(&conn, &id, config).unwrap();
         assert!(changed(&conn));
         // The user's own sync ends it.
