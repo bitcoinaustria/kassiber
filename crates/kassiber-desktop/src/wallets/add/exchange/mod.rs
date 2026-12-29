@@ -84,6 +84,8 @@ pub struct State {
     test: Option<SetupRead<Credentials>>,
     /// The running test belongs to a press on Add, which goes on when it passes.
     adding: bool,
+    /// The press on Add ended with a refusal further down the form: show it.
+    reveal: bool,
     pub(super) syncs: Vec<SyncRequest>,
     /// The wallet of each status read in flight, oldest first.
     pub statuses: std::collections::VecDeque<String>,
@@ -273,6 +275,17 @@ pub(super) fn adding(app: &App) -> bool {
     st(app).adding
 }
 
+const REFUSAL: &str = "exchange-test-refusal";
+
+/// Brings the reason into view after a press on Add that added nothing.
+pub(super) fn reveal(app: &mut App, tx: &mut Tx) -> bool {
+    let shown = std::mem::take(&mut stm(app).reveal);
+    if shown {
+        tx.scroll_into_view(REFUSAL);
+    }
+    shown
+}
+
 /// Add tests a key that was not tested yet, and goes on by itself when the test passes. A key
 /// the exchange reports as able to do more than read does not pass.
 pub(super) fn test_first(a: &mut App) -> bool {
@@ -342,6 +355,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             });
             if adding && tested(st(app)) {
                 crate::wallets::add::submit_setup(app);
+            } else if adding {
+                stm(app).reveal = true;
             }
         }
         "wallets.exchange.status" => {
@@ -981,7 +996,12 @@ pub fn panel(
             .as_ref()
             .filter(|_| model::same_credentials(&creds, Some(&o.credentials)))
     {
-        test = test.child(error_notice(tk, provider, e));
+        test = test.child(
+            col()
+                .key(REFUSAL)
+                .w_full()
+                .child(error_notice(tk, provider, e)),
+        );
     }
     out.child(test)
         .children(setup_progress(
@@ -1557,6 +1577,12 @@ mod test_reply_tests {
             }
             app.pump();
             assert!(!adding(&app));
+            // The reason is brought into view, once.
+            let tx = &mut Tx::default();
+            assert_eq!(
+                (reveal(&mut app, tx), reveal(&mut app, tx)),
+                (added == 0, false)
+            );
             assert_eq!(count(&app, CREATE), added);
         }
     }

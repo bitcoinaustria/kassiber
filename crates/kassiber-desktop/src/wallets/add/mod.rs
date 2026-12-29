@@ -1514,6 +1514,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         changed |= scanner::poll(app);
         changed |= usb::poll(app, tx);
         changed |= wasabi_connect::poll(app, tx);
+        changed |= exchange::reveal(app, tx);
         if let Some(key) = stm(app).focus_required.take() {
             tx.focus(key.to_owned(), true);
             changed = true;
