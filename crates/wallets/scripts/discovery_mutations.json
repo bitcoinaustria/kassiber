@@ -172,7 +172,7 @@
   {
     "id": "discovery-cancellation",
     "file": "crates/wallets/src/scan.rs",
-    "find": "if self.0.load(Ordering::SeqCst) {",
+    "find": "if self.cancelled() {",
     "replace": "if false {",
     "expect_failing": [
       "cancelled_discovery_returns_no_partial_result_and_stops_before_the_next_batch"
