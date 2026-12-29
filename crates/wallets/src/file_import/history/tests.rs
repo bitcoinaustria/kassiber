@@ -683,6 +683,40 @@ fn inclusive_totals_ignore_spot_prices_and_require_consistent_charges() {
 }
 
 #[test]
+fn legacy_trezor_totals_must_agree_with_the_direction_before_fee_calculation() {
+    let csv = include_str!("../../../../../docs/exchanges/samples/trezor/history_BTC.csv");
+    let parse = |kind: &str, total: &str| {
+        let mut table = Vec::new();
+        super::super::platform_csv::visit_inbox(csv, Some(','), |row| {
+            table.push(row);
+            Ok(())
+        })
+        .unwrap();
+        table[1][4] = kind.into();
+        table[1][6] = total.into();
+        prepare(
+            Source::Trezor,
+            std::path::Path::new("history_BTC.csv"),
+            &mut table,
+        )
+        .unwrap();
+        let (_, rows) = super::super::platform_csv::table(table).unwrap();
+        let target = tax_platform::Target {
+            scope: assets::Scope::Crypto,
+            wallet: "Test",
+        };
+        parse(Source::Trezor, rows, Some(target), &Clock::default()).map(|(rows, _)| rows)
+    };
+    let incoming = parse("IN", "1").unwrap();
+    assert_eq!(incoming[0].data["direction"], "inbound");
+    let outgoing = parse("OUT", "-1.001").unwrap();
+    assert_eq!(outgoing[0].data["direction"], "outbound");
+    assert_eq!(outgoing[0].data["fee"], "0.001");
+    assert!(parse("IN", "-1").is_err());
+    assert!(parse("OUT", "1.001").is_err());
+}
+
+#[test]
 fn ambiguous_filenames_and_colliding_context_are_never_authority() {
     for (source, file, head, body) in [
         (
