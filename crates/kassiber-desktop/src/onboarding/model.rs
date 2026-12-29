@@ -1318,6 +1318,26 @@ mod tests {
         assert!(f.identity_complete());
     }
 
+    /// A server typed without its scheme is judged by the address it is saved with.
+    #[test]
+    fn a_shorthand_ai_address_off_this_device_needs_the_acknowledgement() {
+        let mut f = form();
+        f.ai.route = Some("local");
+        f.ai.preset = Some("ollama");
+        f.ai.name = TextEdit::new("Ollama");
+        f.ai.kind = "local".into();
+        f.ai.base_url = TextEdit::new("localhost:11434/v1");
+        assert!(f.ai_complete());
+        assert_eq!(f.ai_choice().unwrap().kind, "local");
+        f.ai.base_url = TextEdit::new("inference.example.com/v1");
+        assert!(!f.ai_complete());
+        f.ai.remote_ack = true;
+        assert!(f.ai_complete());
+        let choice = f.ai_choice().unwrap();
+        assert_eq!(choice.base_url, "https://inference.example.com/v1");
+        assert!(choice.kind == "remote" && choice.acknowledged);
+    }
+
     /// Maple picked under "Through your subscription" (the Maple preset on the app way): the
     /// step waits for its key and the off-device acknowledgement, then saves an acknowledged
     /// `tee` provider with its key and fixed API format.

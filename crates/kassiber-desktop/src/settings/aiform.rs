@@ -13,7 +13,7 @@ use rune::{El, TextEdit, col, text};
 use serde_json::{Value, json};
 
 use super::controls::PressIf;
-use super::model::{auto_remote_reason, http_origin, is_native_locator};
+use super::model::{auto_remote_reason, http_origin, is_native_locator, with_scheme};
 use super::send;
 use crate::app::{App, Reply};
 use crate::i18n::{t, tr};
@@ -616,14 +616,15 @@ pub fn editing(f: &AiForm) -> bool {
 
 /// `syncEndpointSettings`.
 fn sync_endpoint(f: &mut AiForm) -> bool {
-    let current = f.base_url.text.trim().to_owned();
+    // An address with and without its scheme is the same server.
+    let current = with_scheme(&f.base_url.text);
     if f.settings_url.is_empty() {
         if !current.is_empty() {
             f.settings_url = current;
         }
         return false;
     }
-    if current == f.settings_url {
+    if current == with_scheme(&f.settings_url) {
         return false;
     }
     f.settings_url = current.clone();
@@ -656,7 +657,7 @@ fn guard_key(f: &mut AiForm) -> bool {
     if f.api_key.text.trim().is_empty() {
         return false;
     }
-    let origin = http_origin(&f.base_url.text);
+    let origin = http_origin(&with_scheme(&f.base_url.text));
     match &f.key_origin {
         None => {
             if origin.is_some() {
@@ -676,7 +677,7 @@ fn guard_key(f: &mut AiForm) -> bool {
 
 /// `applyUrlPosture`.
 fn url_posture(f: &mut AiForm) -> String {
-    match auto_remote_reason(&f.kind, &f.base_url.text) {
+    match auto_remote_reason(&f.kind, &with_scheme(&f.base_url.text)) {
         Some(r) => {
             f.kind = "remote".into();
             f.auto_remote = Some(r);
@@ -689,7 +690,7 @@ fn url_posture(f: &mut AiForm) -> String {
 
 /// Where prompts would go with the address as typed (`applyUrlPosture` without applying it).
 pub fn effective_kind(f: &AiForm) -> &str {
-    if auto_remote_reason(&f.kind, &f.base_url.text).is_some() {
+    if auto_remote_reason(&f.kind, &with_scheme(&f.base_url.text)).is_some() {
         "remote"
     } else {
         &f.kind
@@ -756,15 +757,15 @@ pub fn listed_models(f: &AiForm) -> Vec<String> {
         .collect()
 }
 
-/// `handleTest` (egress: only from Test connection).
 /// Shows the address with the scheme it is used with.
 fn complete_address(f: &mut AiForm) {
-    let url = super::model::with_scheme(&f.base_url.text);
+    let url = with_scheme(&f.base_url.text);
     if url != f.base_url.text.trim() {
         f.base_url = TextEdit::new(url);
     }
 }
 
+/// `handleTest` (egress: only from Test connection).
 pub fn handle_test(app: &mut App, slot: Slot) {
     // Onboarding has no book to ask yet: its choice is tested from the assistant later.
     if slot == Slot::Onboarding {
@@ -1375,5 +1376,33 @@ mod save_run_tests {
         on_reply(&mut app, "settings.aiform_key", &ok);
         assert!(app.settings.aiform.open, "the new form stays open");
         assert!(app.settings.aiform_save.is_none());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completing_an_address_is_no_other_server() {
+        let mut f = AiForm {
+            kind: "local".into(),
+            api_format: "auto",
+            base_url: te("inference.example.com/v1"),
+            api_key: te("key"),
+            ..AiForm::default()
+        };
+        assert!(!guard_key(&mut f));
+        touch_endpoint(&mut f);
+        (f.api_format, f.omit_store) = ("responses", true);
+        complete_address(&mut f);
+        assert_eq!(f.base_url.text, "https://inference.example.com/v1");
+        assert!(!sync_endpoint(&mut f) && !guard_key(&mut f));
+        assert_eq!((f.api_format, f.omit_store), ("responses", true));
+        assert_eq!(f.api_key.text, "key");
+        // Another server still starts over.
+        f.base_url = te("other.example.com/v1");
+        assert!(sync_endpoint(&mut f) && guard_key(&mut f));
+        assert_eq!(f.api_format, "auto");
     }
 }
