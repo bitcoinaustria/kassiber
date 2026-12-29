@@ -36,5 +36,5 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
         }
         .into();
     }
-    pair.event(&label, r.get("exchange"))
+    pair.event(&label, &account_key(r.get("wallet_address"))?)
 }
