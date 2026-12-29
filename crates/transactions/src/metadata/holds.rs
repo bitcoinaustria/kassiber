@@ -74,6 +74,9 @@ pub(super) fn waits(conn: &Connection, tx: &Value) -> Result<bool> {
 
 const ASIDE: &str = "Set aside: transaction ";
 const AGAIN: &str = "Counts again: transaction ";
+/// How every reason starts that the journal processing gives for leaving out a
+/// copy of another transaction (`journals::prebuild`).
+const AUTOMATIC: &str = "Auto-resolved";
 
 /// The reason of the edit that sets a row aside for another. It ties the two
 /// together, so only that edit is ever taken back.
@@ -91,11 +94,12 @@ pub(super) fn excluded_by_user(conn: &Connection, profile: &str) -> Result<Vec<S
         conn,
         "SELECT t.occurred_at FROM transactions t WHERE t.profile_id=?1 AND t.excluded=1
            AND (SELECT f.after_value='true' AND substr(COALESCE(e.reason,''),1,length(?2))<>?2
+                     AND substr(COALESCE(e.reason,''),1,length(?3))<>?3
                 FROM transaction_edit_events e JOIN transaction_edit_fields f ON f.event_id=e.id
                 WHERE e.transaction_id=t.id AND f.field='excluded'
                 ORDER BY e.rowid DESC LIMIT 1)
          ORDER BY t.occurred_at",
-        [profile, ASIDE],
+        [profile, ASIDE, AUTOMATIC],
     )?;
     Ok(left_out
         .iter()

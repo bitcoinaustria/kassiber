@@ -755,6 +755,7 @@
       "apply_one": "Unlink and recalculate",
       "apply_other": "Unlink {{count}} and recalculate",
       "applying": "Unlinking…",
+      "updated": "Your book changed meanwhile. This is the new result.",
       "stale": "The book changed since this check.",
       "retry": "Check again",
       "doneTitle_one": "Unlinked {{count}} transfer",

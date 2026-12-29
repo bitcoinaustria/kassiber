@@ -97,6 +97,17 @@ pub fn fix_refreshed(app: &mut App, ok: bool) {
 }
 
 pub fn on_fix_reply(app: &mut App, tag: &str, r: &Reply) {
+    fix_replied(app, tag, r);
+    let pressed = tag == "review.fix.apply";
+    if let Some(f) = &mut app.review.rv.fix
+        && matches!(f.phase, Phase::Stale)
+        && f.moved.again(pressed)
+    {
+        fix_check(app);
+    }
+}
+
+fn fix_replied(app: &mut App, tag: &str, r: &Reply) {
     let tag: &'static str = match tag {
         "review.fix.cases" => "review.fix.cases",
         "review.fix.plan" => "review.fix.plan",
@@ -243,6 +254,19 @@ pub fn prop_check(app: &mut App) {
 }
 
 pub fn on_prop_reply(app: &mut App, tag: &str, r: &Reply) {
+    prop_replied(app, tag, r);
+    let pressed = tag == "review.prop.apply";
+    // A batch of links starts over from its own list, which is being read again.
+    if let Some(p) = &mut app.review.rv.prop
+        && matches!(p.phase, Phase::Stale)
+        && !matches!(p.kind, PropKind::Links { .. })
+        && p.moved.again(pressed)
+    {
+        prop_check(app);
+    }
+}
+
+fn prop_replied(app: &mut App, tag: &str, r: &Reply) {
     let tag: &'static str = match tag {
         "review.prop.cases" => "review.prop.cases",
         "review.prop.plan" => "review.prop.plan",
@@ -498,6 +522,17 @@ pub fn tax_delta(tk: &Tk, artifact: &Value, hidden: bool) -> Option<El> {
     Some(c)
 }
 
+/// The result the user pressed on is gone; the one below is new and waits for a press.
+fn replaced(tk: &Tk, moved: state::Moved, phase: &Phase) -> Option<El> {
+    (moved.replaced && matches!(phase, Phase::Ready(..))).then(|| {
+        text(t("journals:quarantine.fix.updated"))
+            .font(tk.tsm(400.0))
+            .color(tk.fg)
+            .role("status")
+            .wrap()
+    })
+}
+
 /// The effect box both dialogs share (`kb-surface-inset p-3 text-sm`, a live status region).
 fn effect_box(
     tk: &Tk,
@@ -642,6 +677,7 @@ fn fix_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .then(|| tc("journals:quarantine.fix.nothing", picks.len(), &[]));
     let left = (f.left > 0 && f.phase.artifact().is_some())
         .then(|| tc("journals:quarantine.fix.leftOut", f.left, &[]));
+    c = c.children(replaced(tk, f.moved, &f.phase));
     let mut effect = effect_box(tk, "rv-fix-effect", &f.phase, None, left);
     if let Some(n) = nothing {
         effect = effect.child(text(n).font(tk.tsm(400.0)).color(tk.fg).wrap());
@@ -903,6 +939,7 @@ fn prop_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         c = c.child(list);
     }
     let delta = artifact.and_then(|a| tax_delta(tk, a, hidden));
+    c = c.children(replaced(tk, p.moved, &p.phase));
     c = c.child(effect_box(tk, "rv-prop-effect", &p.phase, delta, None).gap(tk.r(0.75)));
     c = c.child(text(foot).font(tk.txs(400.0)).color(tk.muted_fg).wrap());
     let applying = matches!(p.phase, Phase::Applying(..));
@@ -953,4 +990,60 @@ fn prop_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     }
     c = c.child(footer);
     kit::dialog(app, tk, layer, "rv-prop-dialog", 36.0, c, prop_close);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::{answer, answer_error, drop_answers, quiet_app};
+
+    fn reply(a: &mut App, kind: &str, data: Result<Value, &str>) {
+        drop_answers(a);
+        let id = (a.pending.iter())
+            .find(|(_, (_, k, _))| k == kind)
+            .map(|(id, _)| id.clone())
+            .expect(kind);
+        match data {
+            Ok(data) => answer(a, &id, kind, data),
+            Err(code) => answer_error(a, &id, json!({"code": code, "message": "Changed"})),
+        }
+        a.pump();
+    }
+    fn count(a: &App, kind: &str) -> usize {
+        a.sent.iter().filter(|(k, _)| k == kind).count()
+    }
+
+    /// A step whose book moves is checked again without a press, but never applied without one.
+    #[test]
+    fn a_step_the_book_moved_under_is_checked_again_and_waits_for_a_new_press() {
+        let mut a = quiet_app();
+        let ops = vec![json!({"type": "accept_prices", "transaction_ids": ["t"]})];
+        state::start_proposal(&mut a, PropKind::Accept, json!({}), ops);
+        reply(&mut a, "ui.review.cases", Ok(json!({"input_version": 1})));
+        let effects = json!({"entries_count": 1, "quarantine_count": 1,
+            "report_ready": true, "quarantines": []});
+        let plan = json!({"schema_version": 1, "workspace_id": "w", "profile_id": "p",
+            "base_input_version": 1, "digest": "a".repeat(64), "before": effects, "after": effects,
+            "operations": [{"type": "accept_prices", "transaction_ids": ["t"]}]});
+        reply(&mut a, "ui.review.plan", Ok(plan));
+        prop_confirm(&mut a);
+        assert_eq!(count(&a, "ui.review.apply"), 1);
+        let checks = count(&a, "ui.review.cases");
+
+        reply(&mut a, "ui.review.apply", Err("review_plan_stale"));
+        let p = a.review.rv.prop.as_ref().unwrap();
+        assert!(matches!(p.phase, Phase::Checking) && p.moved.replaced);
+        assert_eq!(count(&a, "ui.review.cases"), checks + 1);
+        assert_eq!(count(&a, "ui.review.apply"), 1, "only the user applies");
+
+        // A book that keeps moving does not keep the step checking for ever.
+        for _ in 0..2 {
+            reply(&mut a, "ui.review.cases", Err("review_plan_stale"));
+        }
+        let p = a.review.rv.prop.as_ref().unwrap();
+        assert!(matches!(p.phase, Phase::Checking));
+        reply(&mut a, "ui.review.cases", Err("review_plan_stale"));
+        let p = a.review.rv.prop.as_ref().unwrap();
+        assert!(matches!(p.phase, Phase::Stale), "{:?}", p.phase);
+    }
 }

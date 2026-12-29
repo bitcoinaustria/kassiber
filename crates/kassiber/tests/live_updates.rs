@@ -346,6 +346,21 @@ fn a_due_wallet_is_named_only_with_a_server_the_user_chose() {
         json!({"name": "fulcrum"}),
         &mut events,
     );
+    desk.change("DELETE FROM backends WHERE name='other'");
+    // Nor is one Kassiber came with that takes the place of a deleted default.
+    let default = |daemon: &mut Daemon, name: &str, events: &mut Vec<Value>| {
+        ask(daemon, DEFAULT, json!({ "name": name }), events);
+    };
+    let own = json!({"name": "mine", "kind": "electrum", "url": server.url(),
+        "chain": "bitcoin", "network": "regtest"});
+    let made = ask(&mut daemon, "ui.backends.create", own, &mut events);
+    assert!(made["error"].is_null(), "{made}");
+    default(&mut daemon, "mine", &mut events);
+    let args = json!({"name": "mine"});
+    let gone = ask(&mut daemon, "ui.backends.delete", args, &mut events);
+    assert_eq!(gone["data"]["default_backend"], "mempool", "{gone}");
+    assert_eq!(due(&mut daemon, &mut events), json!([]));
+    default(&mut daemon, "fulcrum", &mut events);
     let row = due(&mut daemon, &mut events)[0].clone();
 
     // Listing contacts nobody, and an outdated plan is refused.
