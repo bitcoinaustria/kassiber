@@ -103,6 +103,18 @@ fn score(
     if words::asset_class(words) {
         return (0, false);
     }
+    // A malformed neighbour must not demote a reported crypto ticker
+    // to the quote currency and leave the amount to default to BTC.
+    if matches!(words, [w] if matches!(w.as_str(), "currency" | "waehrung" | "ccy"))
+        && shape.codes > shape.fiat
+        && matches!(field, Field::Asset | Field::Currency)
+    {
+        return if field == Field::Asset {
+            (70, true)
+        } else {
+            (0, false)
+        };
+    }
     // Keep an explicit ticker column even if some codes are missing, malformed
     // or unfamiliar. Ignoring it would turn those rows into guessed BTC.
     let declared = named > 0

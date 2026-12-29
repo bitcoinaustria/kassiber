@@ -181,7 +181,7 @@ fn swap(format: Format, id: &str) -> Option<(&str, &str)> {
     .then_some((base, role))
 }
 
-fn account_column(format: Format) -> Option<&'static str> {
+pub(super) fn account_column(format: Format) -> Option<&'static str> {
     match format {
         Format::LedgerLive => Some("Account Name"),
         Format::BinanceHistory => Some("User_ID"),

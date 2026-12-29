@@ -156,6 +156,10 @@ For a file containing just one coin with no ticker, click the amount column
 and choose **Other coin…**. Enter the ticker and check the resulting asset and
 quantity. A ticker supplied this way applies only to this file. For mixed
 files keep the ticker column so Kassiber can check each row.
+When `Currency` identifies the crypto asset, an invalid ticker stops its row
+and leaves the valid tickers intact. A header such as `Amount (1M sats)`
+counts millions of satoshis. A saved choice to infer direction from signs
+also applies to exports containing only positive amounts.
 
 A provider reader that rejects decimal commas gets one retry for unambiguous
 numbers in known amount fields. For example, `0,002` can mean 0.002, while
