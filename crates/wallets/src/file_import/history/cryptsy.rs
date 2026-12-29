@@ -49,7 +49,7 @@ fn check(r: &Input<'_>, event: &Event) -> Checked<()> {
     let side = r.key("ordertype");
     let (base, quote) = oriented(event, &side)?;
     equal(
-        &net(event, quote, &side)?,
+        &net_total(event, quote, &side)?,
         &decimal(unsigned(r.get("net"))?)?,
     )?;
     let price = "price";
