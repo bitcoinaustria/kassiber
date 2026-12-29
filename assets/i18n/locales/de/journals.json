@@ -755,6 +755,7 @@
       "apply_one": "Verknüpfung aufheben und neu berechnen",
       "apply_other": "{{count}} Verknüpfungen aufheben und neu berechnen",
       "applying": "Wird aufgehoben…",
+      "updated": "Dein Buch hat sich inzwischen geändert. Das ist das neue Ergebnis.",
       "stale": "Das Buch hat sich seit der Prüfung geändert.",
       "retry": "Erneut prüfen",
       "doneTitle_one": "{{count}} Verknüpfung aufgehoben",

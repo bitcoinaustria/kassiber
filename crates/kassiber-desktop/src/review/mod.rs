@@ -108,6 +108,9 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     changed |= state::poll(app, tx);
     changed |= tools::poll(app, tx);
+    if path == "/reconcile" {
+        changed |= reconcile::poll(app, tx);
+    }
     changed
 }
 

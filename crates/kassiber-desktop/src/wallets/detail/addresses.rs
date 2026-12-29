@@ -243,7 +243,8 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
         return;
     }
     if changed {
-        s.error = Some(t("connections:explorer.changed"));
+        // Pages of two states never mix: read both again as the wallet is now.
+        d.addresses.due = Some(Instant::now());
         return;
     }
     if let Some(page) = &mut s.page {
@@ -871,7 +872,8 @@ mod tests {
             a.pump();
             let state = &a.wallets.detail.addresses.pages[0];
             let page = state.page.as_ref().unwrap();
-            assert_eq!(state.error.is_some(), changed);
+            assert!(state.error.is_none());
+            assert_eq!(a.wallets.detail.addresses.due.is_some(), changed);
             assert_eq!(
                 page["rows"].as_array().unwrap().len(),
                 if changed { 50 } else { 100 }

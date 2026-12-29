@@ -46,6 +46,8 @@ pub struct State {
     /// The failure label of the run in flight, and its args.
     failure: String,
     pending_args: Option<Value>,
+    /// The input the user is typing since the last check, and since when.
+    typed: Option<(Value, f64)>,
 }
 
 fn st(app: &mut App) -> &mut State {
@@ -324,6 +326,50 @@ fn on_check(app: &mut App) {
         t("review:reconcile.checkFailed"),
         args,
     );
+}
+
+fn input_of(rc: &State) -> Value {
+    let text = &rc.input.text;
+    let text = if text.trim().is_empty() { "" } else { text };
+    json!([text, rc.csv_text])
+}
+
+/// The list differs from what the shown result was checked with.
+fn list_changed(rc: &State) -> bool {
+    rc.checked_args.as_ref().is_some_and(|c| {
+        json!([c["text"].as_str().unwrap_or(""), c["csv_text"].as_str()]) != input_of(rc)
+    })
+}
+
+/// Checks a changed list again once typing stops, each list once. A result verified on chain
+/// stays until the user asks, since that took a server's answers.
+pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
+    const REST: f64 = 0.6;
+    let clock = app.clock;
+    let rc = st(app);
+    let verified = |v: &Value| v["summary"]["verified_on_chain"] == true;
+    if !list_changed(rc) || rc.checking || rc.verifying || rc.report.as_ref().is_some_and(verified)
+    {
+        return false;
+    }
+    let now = input_of(rc);
+    let since = match &rc.typed {
+        Some((input, since)) if *input == now => *since,
+        _ => {
+            rc.typed = Some((now, clock));
+            clock
+        }
+    };
+    // Infinity marks a list that was checked already.
+    if clock < since + REST {
+        if since.is_finite() {
+            tx.wake_after(std::time::Duration::from_secs_f64(since + REST - clock));
+        }
+        return false;
+    }
+    rc.typed = rc.typed.take().map(|(input, _)| (input, f64::INFINITY));
+    on_check(app);
+    true
 }
 
 /// Scenes: run the local check now.
@@ -1337,13 +1383,8 @@ fn results_column(
         .py(tk.r(0.75))
         .gap(tk.r(0.5))
         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border);
-    let checked = rc.checked_args.as_ref();
-    let list_changed = checked.is_some_and(|c| {
-        let trimmed = !rc.input.text.trim().is_empty();
-        c["text"].as_str().unwrap_or("") != if trimmed { rc.input.text.as_str() } else { "" }
-            || c["csv_text"].as_str().map(str::to_owned) != rc.csv_text
-    });
-    if list_changed {
+    // Any other changed list is checked again by itself.
+    if list_changed(rc) && sum["verified_on_chain"] == true {
         foot = foot.child(
             text(t("review:reconcile.listChanged"))
                 .font(tk.txs(500.0))
@@ -1529,6 +1570,42 @@ fn legs_breakdown(tk: &Tk, legs: &[Value], hidden: bool) -> El {
 mod tests {
     use super::*;
     use crate::app::Privacy;
+
+    #[test]
+    fn a_changed_list_is_checked_once_when_typing_stops() {
+        let mut a = crate::app::tests::quiet_app();
+        let tx = &mut Tx::default();
+        let checks = |a: &App| {
+            (a.sent.iter())
+                .filter(|(kind, _)| kind == "ui.wallets.identify")
+                .count()
+        };
+        a.review.rc.input = TextEdit::new("one");
+        assert!(!poll(&mut a, tx), "the first check is the user's");
+        a.review.rc.checked_args = Some(json!({"text": "one"}));
+        a.review.rc.report = Some(json!({"summary": {"verified_on_chain": false}}));
+        assert!(!poll(&mut a, tx), "nothing changed");
+        for typed in ["one t", "one tw", "one two"] {
+            a.review.rc.input = TextEdit::new(typed);
+            assert!(!poll(&mut a, tx));
+            a.clock += 0.3;
+        }
+        assert_eq!(checks(&a), 0);
+        a.clock += 0.6;
+        assert!(poll(&mut a, tx));
+        assert_eq!(checks(&a), 1);
+        // It failed: the same list is not checked over and over.
+        a.review.rc.checking = false;
+        a.clock += 10.0;
+        assert!(!poll(&mut a, tx));
+        // What a server answered stays until the user asks again.
+        a.review.rc.report = Some(json!({"summary": {"verified_on_chain": true}}));
+        a.review.rc.input = TextEdit::new("three");
+        a.clock += 10.0;
+        assert!(!poll(&mut a, tx));
+        a.clock += 10.0;
+        assert!(!poll(&mut a, tx));
+    }
 
     /// The daemon must get the address itself, whatever the page draws.
     #[test]

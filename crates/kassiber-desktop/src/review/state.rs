@@ -273,6 +273,24 @@ impl Phase {
     }
 }
 
+/// The book moved under an open step: how often it was checked again by itself, and whether the
+/// result the user pressed on was replaced, which the step then says.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Moved {
+    pub checks: u8,
+    pub replaced: bool,
+}
+
+impl Moved {
+    /// Checks again by itself, a few times. The user still presses for the new result.
+    pub fn again(&mut self, pressed: bool) -> bool {
+        const CHECKS: u8 = 3;
+        self.replaced |= pressed;
+        self.checks += 1;
+        self.checks <= CHECKS
+    }
+}
+
 /// The unpair step for picked pairs.
 pub struct Fix {
     pub items: Vec<Item>,
@@ -280,6 +298,7 @@ pub struct Fix {
     pub phase: Phase,
     pub targets: Vec<Item>,
     pub left: usize,
+    pub moved: Moved,
     token: u64,
 }
 
@@ -307,6 +326,7 @@ pub struct Proposal {
     pub scope: Value,
     pub ops: Vec<Value>,
     pub phase: Phase,
+    pub moved: Moved,
     token: u64,
 }
 
@@ -1535,6 +1555,7 @@ pub fn start_fix(app: &mut App, items: Vec<Item>, scope: Option<Value>) {
         r.token
     };
     rv(app).fix = Some(Fix {
+        moved: Moved::default(),
         items,
         scope,
         phase: Phase::Checking,
@@ -1553,6 +1574,7 @@ pub fn start_proposal(app: &mut App, kind: PropKind, scope: Value, ops: Vec<Valu
         r.token
     };
     rv(app).prop = Some(Proposal {
+        moved: Moved::default(),
         kind,
         scope,
         ops,
