@@ -20,7 +20,7 @@ pub struct Plan {
     pub(super) kinds: BTreeMap<String, (String, Option<&'static str>)>,
     pub(super) date_order: Option<Order>,
     pub(super) decimal: Option<char>,
-    pub(super) timezone: Option<String>,
+    pub(in crate::file_import) timezone: Option<String>,
     pub(super) no_type: Option<NoType>,
     pub(super) amount_includes_fee: Option<bool>,
     // Numeric corrections apply to one exact export only, never its successors.
@@ -189,7 +189,7 @@ impl Plan {
         if plan.repair.is_some()
             && object
                 .keys()
-                .any(|k| !matches!(k.as_str(), "repair" | "corrections"))
+                .any(|k| !matches!(k.as_str(), "repair" | "corrections" | "timezone"))
         {
             return Err(invalid("provider repair cannot remap columns"));
         }
@@ -269,6 +269,9 @@ impl Plan {
                 .collect();
             out["corrections"] = json!({"digest":self.digest,"cells":cells});
         }
+        if let Some(zone) = &self.timezone {
+            out["timezone"] = json!(zone);
+        }
         if self.repair.is_some() {
             return out;
         }
@@ -302,9 +305,6 @@ impl Plan {
         }
         if let Some(decimal) = self.decimal {
             out["decimal"] = json!(decimal.to_string());
-        }
-        if let Some(zone) = &self.timezone {
-            out["timezone"] = json!(zone);
         }
         if let Some(no_type) = self.no_type {
             out["no_type"] = json!(match no_type {
