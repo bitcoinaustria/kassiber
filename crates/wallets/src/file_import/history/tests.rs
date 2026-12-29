@@ -271,6 +271,30 @@ fn qtrade_rejects_negative_quantities_even_when_the_price_matches() {
 }
 
 #[test]
+fn nexo_incoming_output_must_agree_with_the_receipt_direction() {
+    let parse = |kind: &str, input: &str, output: &str| {
+        let csv = format!("Transaction,Type,Input Currency,Input Amount,Output Currency,Output Amount,Fee,Fee Currency,Details,Date / Time (UTC)\nexample,{kind},ETH,{input},ETH,{output},,,approved,2024-01-03");
+        read(Source::Nexo, &csv)
+    };
+    for kind in [
+        "Interest",
+        "Fixed Term Interest",
+        "Airdrop",
+        "Bonus",
+        "Top Up Crypto",
+        "Deposit",
+    ] {
+        assert!(parse(kind, "1", "1.00").is_ok(), "{kind}");
+        assert!(parse(kind, "1", "-1").is_err(), "{kind}");
+    }
+    for output in ["", "-"] {
+        assert!(parse("Interest", "1", output).is_ok());
+    }
+    assert!(parse("Withdrawal", "-1", "-1").is_ok());
+    assert!(parse("Withdrawal", "-1", "-2").is_err());
+}
+
+#[test]
 fn history_sign_checks_precede_magnitude_conversion() {
     let buy="Date,Transaction ID,Transaction Type,Currency,Amount,Fee,Net Amount,Asset Type,Asset Amount,Status\n2024-01-03 12:00:00 EST,example,Bitcoin Buy,USD,-$20000,$1,-$20001,BTC,-1,COMPLETE\n";
     assert!(read(Source::CashApp, buy).is_err());
