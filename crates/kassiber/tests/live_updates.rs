@@ -605,16 +605,22 @@ fn a_store_and_a_node_that_are_due_are_read_again() {
 /// the read Kassiber started.
 #[test]
 fn a_silent_node_gives_way_to_the_user() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
     let (arrived, started) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut open = Vec::new();
-        while let Ok((connection, _)) = listener.accept() {
-            open.push(connection);
-            let _ = arrived.send(());
+    let silent = Arc::new(AtomicBool::new(true));
+    let held = silent.clone();
+    let node = kassiber_net::test_support::HandledProvider::start(move |_| {
+        let _ = arrived.send(());
+        // Not for ever: a failed test still has to end this thread.
+        for _ in 0..12_000 {
+            if !held.load(SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-    });
+        (200, "{}".to_owned())
+    })
+    .unwrap();
+    let url = node.base();
     let desk = desk("tcp://127.0.0.1:9");
     desk.change(&format!(
         r#"INSERT INTO backends(name,kind,chain,network,url,token,config_json,created_at,updated_at) VALUES
@@ -642,6 +648,7 @@ fn a_silent_node_gives_way_to_the_user() {
     assert!(begun.elapsed() < soon, "{:?}", begun.elapsed());
     let mut own = events.iter().filter(|event| event["request_id"] == "own");
     assert_eq!(own.next_back().unwrap()["error"]["code"], "cancelled");
+    silent.store(false, SeqCst);
     daemon.close_stdin();
     daemon.exit_cleanly();
 }
