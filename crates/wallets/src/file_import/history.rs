@@ -534,6 +534,7 @@ pub(super) fn parse(
     super::settlement::check(&rows, owned)?;
     let mut events = Vec::with_capacity(rows.len());
     let mut referenced = BTreeSet::new();
+    let mut gemini_outputs = BTreeMap::new();
     for (i, row) in rows.iter().enumerate() {
         let input = Input {
             clock,
@@ -558,7 +559,9 @@ pub(super) fn parse(
         // An id-less export can contain two identical purchases. A
         // repeated explicit reference instead needs disambiguation before
         // it can produce a second purchase, even when the totals disagree.
-        if !event.id.is_empty() && !referenced.insert((event.venue.clone(), event.id.clone())) {
+        if (source == Source::Gemini && gemini::mixed_outputs(&input, &mut gemini_outputs))
+            || (!event.id.is_empty() && !referenced.insert((event.venue.clone(), event.id.clone())))
+        {
             return Err(AppError::new(
                 "validation",
                 format!("{} row {}: repeated transaction id", source.label(), i + 1),

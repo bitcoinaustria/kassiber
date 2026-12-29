@@ -236,6 +236,8 @@ fn gemini_output_indices_distinguish_deposits_and_preserve_duplicate_checks() {
     assert_eq!(pair("0", "1").unwrap().len(), 2);
     assert!(pair("1", "01").is_err());
     assert!(pair("", "").is_err());
+    assert!(pair("", "0").is_err());
+    assert!(pair("1", "").is_err());
     for invalid in ["-1", "1.5", "bad", "4294967296"] {
         assert!(pair("0", invalid).is_err(), "{invalid}");
     }
