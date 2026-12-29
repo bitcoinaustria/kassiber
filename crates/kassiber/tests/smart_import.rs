@@ -4581,6 +4581,33 @@ fn simultaneous_coinbase_pro_fills_keep_distinct_trade_ids() {
 }
 
 #[test]
+fn coinmetro_deposits_with_distinct_hashes_survive_partial_replays() {
+    let first = include_str!("../../../docs/exchanges/samples/coinmetro/coinmetro-deposit.csv");
+    let second = first.replace("example", "second");
+    let desk = fresh_book();
+    let initial = one_by_one(&desk, &[first]);
+    let wallet = &initial["items"][0]["wallet_id"];
+    assert!(wallet.is_string(), "{initial}");
+    let path = desk.base_path().join("more.csv");
+    let choice = json!([{"index":1,"wallet":wallet}]);
+    // Pricing may later cite another source. It cannot change the payment ID.
+    desk.change("UPDATE transactions SET pricing_external_ref='second'");
+    fs::write(&path, &second).unwrap();
+    let receipt = import(&desk, json!([path]), choice.clone());
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+    assert!(waiting(&desk).is_empty());
+    let both = format!("{}\n{}\n", first.trim_end(), second.lines().nth(1).unwrap());
+    for file in [both.as_str(), second.as_str(), first] {
+        fs::write(&path, file).unwrap();
+        let receipt = import(&desk, json!([path]), choice.clone());
+        assert_eq!(receipt["imported"], 0, "{receipt}");
+        assert!(waiting(&desk).is_empty());
+    }
+    assert_eq!(counted(&desk).0, 2);
+    assert_eq!(holding(&desk, "BTC"), 200_000_000_000);
+}
+
+#[test]
 fn simultaneous_kucoin_orders_have_independent_references() {
     for (pair, charge, legs) in [("ETH-USDC", "KCS", 3), ("BTC-EUR", "EUR", 1)] {
         let desk = fresh_book();
