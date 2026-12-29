@@ -893,6 +893,58 @@ fn kraken_key(server: &FakeService) -> serde_json::Value {
     json!({"exchange":"kraken","api_key":"test-key","api_secret":"c3ludGhldGlj","url":server.origin()})
 }
 
+/// The app can end a read it started by itself, which then leaves no trace. The user's own sync
+/// goes on.
+#[test]
+fn only_a_read_kassiber_started_can_be_ended_from_outside() {
+    use std::{sync::mpsc, time::Duration};
+    for unattended in [true, false] {
+        let mut desk = exchange_desk();
+        desk.env.remove("KASSIBER_NO_EGRESS");
+        let (arrived, started) = mpsc::channel();
+        let server = FakeService::start(move |_| {
+            arrived.send(()).unwrap();
+            Reply::json(200, r#"{"error":[],"result":{"trades":{},"count":0}}"#)
+                .chunked(7)
+                .held()
+        })
+        .unwrap();
+        let mut daemon = support::Daemon::spawn(&desk, &[]);
+        let key = kraken_key(&server).to_string();
+        let created = daemon.step("save", "ui.connections.exchange.create", Some(&key));
+        let wallet = path(data(&created), &["wallet", "id"])
+            .and_then(text)
+            .unwrap();
+        seed_success(&desk, wallet);
+        desk.change("UPDATE backends SET updated_at='2023-01-01T00:00:00Z' WHERE kind='kraken'");
+        let args = json!({"wallet":wallet,"unattended":unattended}).to_string();
+        daemon.request("ui.connections.exchange.sync", "own", Some(&args));
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        let stop = daemon.step(
+            "stop-read",
+            "ui.connections.exchange.cancel",
+            Some(r#"{"target_request_id":"own"}"#),
+        );
+        assert_eq!(
+            get(data(&stop), "cancelled"),
+            Some(&Value::Bool(unattended))
+        );
+        if unattended {
+            let ended = kassiber_pytext::loads(&daemon.terminal("own")).unwrap();
+            assert_eq!(
+                path(&ended, &["error", "code"]).and_then(text),
+                Some("cancelled")
+            );
+            assert_eq!(
+                sync_config(&desk, wallet)["exchange_sync"],
+                json!({"status":"ok","at":PREVIOUS_SYNC})
+            );
+        }
+        daemon.step("stop", "daemon.shutdown", None);
+        daemon.exit_cleanly();
+    }
+}
+
 /// Kassiber reads an exchange again by itself only once it synced before and is due. A failure that
 /// passes leaves the exchange as it was; a refused key is said, and is not tried again.
 #[test]
@@ -941,6 +993,12 @@ fn an_exchange_that_is_due_is_read_quietly_until_its_key_is_refused() {
     assert!(server.requests().is_empty());
 
     seed_success(&desk, wallet);
+    // The key was saved after that sync: its first use stays the user's own too.
+    assert!(!due(&mut daemon));
+    let changed = daemon.step("changed", "ui.connections.exchange.sync", Some(&quiet));
+    assert_eq!(code(&changed).as_deref(), Some("stale_context"));
+    assert!(server.requests().is_empty());
+    desk.change("UPDATE backends SET updated_at='2023-01-01T00:00:00Z' WHERE kind='kraken'");
     assert!(due(&mut daemon));
     let failed = daemon.step("down", "ui.connections.exchange.sync", Some(&quiet));
     assert!(code(&failed).is_some());

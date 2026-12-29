@@ -171,12 +171,14 @@ pub fn reset(app: &mut App, exchange: &str) {
     let statuses = std::mem::take(&mut s.statuses);
     // A title-bar run outlives the form (Codex 4660319610).
     let refresh = std::mem::take(&mut s.refresh);
+    let upkeep = std::mem::take(&mut s.upkeep);
     app.wallets.add.exchange = State {
         exchange: exchange.to_owned(),
         sync,
         syncs,
         statuses,
         refresh,
+        upkeep,
         ..State::default()
     };
 }

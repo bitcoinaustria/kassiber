@@ -241,6 +241,7 @@ pub(crate) fn set(a: &mut App, on: bool) {
         let args = json!({"target_request_id": request, "expected_scope": a.expected_scope()});
         a.send("ui.freshness.cancel", args, "wallets.upkeep.cancel");
     }
+    super::add::exchange::upkeep::stop(a);
 }
 
 #[cfg(test)]

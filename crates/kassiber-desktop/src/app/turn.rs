@@ -23,11 +23,27 @@ pub(super) struct Turn {
     due: f64,
 }
 
+/// What the daemon takes during a refresh, or what ends the refresh
+/// (`freshness_before_request`): it never waits, least of all going offline or a cancel.
+const AT_ONCE: [&str; 9] = [
+    "ui.network.offline.set",
+    "ui.wallets.live_updates",
+    "ui.profiles.separate",
+    "ui.profiles.delete",
+    "ui.profiles.switch",
+    "ui.backup.apply",
+    "ui.projects.create",
+    "ui.projects.select",
+    "ui.node.stop",
+];
+
 /// The arguments to send again. A second refresh is not a change, and a passphrase or a key is
 /// kept no longer than one request needs it.
 pub(super) fn kept(kind: &str, args: &Value) -> Option<Value> {
     let refresh = ["sync", "freshness"].iter().any(|word| kind.contains(word));
-    let waits = !refresh && !kinds::is_read(kind) && !kinds::is_streaming(kind);
+    let control =
+        AT_ONCE.contains(&kind) || kind.starts_with("daemon.") || kind.ends_with("cancel");
+    let waits = !refresh && !control && !kinds::is_read(kind) && !kinds::is_streaming(kind);
     (waits && !secret(args)).then(|| args.clone())
 }
 
@@ -231,6 +247,27 @@ mod tests {
         a.pump();
         assert!(a.turns.is_empty());
         assert!(!a.pending.contains_key(&first), "its caller hears why");
+    }
+
+    /// Going offline, a cancel or a lock is never held up by a save that waits.
+    #[test]
+    fn what_stops_something_does_not_queue_behind_a_save() {
+        let mut a = quiet_app();
+        let _first = save(&mut a);
+        drop_answers(&mut a);
+        let id = waiting(&a);
+        refuse(&mut a, &id, BUSY);
+        a.pump();
+        for kind in AT_ONCE.iter().chain(&[
+            "ui.connections.exchange.cancel",
+            "ui.freshness.cancel",
+            "daemon.lock",
+        ]) {
+            a.send(kind, json!({}), "t");
+            assert_eq!(a.turns.len(), 1, "{kind}");
+        }
+        a.send(KIND, json!({"transaction": "t2"}), "tx.edit");
+        assert_eq!(a.turns.len(), 2, "another change does");
     }
 
     #[test]
