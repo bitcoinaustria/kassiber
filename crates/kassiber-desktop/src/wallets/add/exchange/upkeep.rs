@@ -36,6 +36,11 @@ struct Running {
     ticket: Ticket,
 }
 
+/// Whether Kassiber reads this exchange right now, so a second sync would be refused.
+pub(super) fn reads(a: &App, wallet: &str) -> bool {
+    (st(a).upkeep.sync.as_ref()).is_some_and(|run| run.wallet == wallet)
+}
+
 /// The switch was turned off: the running read ends as well.
 pub(in crate::wallets) fn stop(a: &mut App) {
     if let Some(run) = &st(a).upkeep.sync {
@@ -142,6 +147,8 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
         a.shell.note(&title, Some(body), ToastTone::Error, clock);
     }
     refresh::card_follows(a, &id, r);
+    // The daemon recorded it: reports and the notification list read it as well.
+    a.refresh_reads();
 }
 
 /// The daemon keeps such a failure to itself, and so does the app
@@ -223,6 +230,9 @@ mod tests {
         assert_eq!(syncs(&a).len(), 1);
         assert_eq!(syncs(&a)[0]["wallet"], "kraken");
         assert_eq!(syncs(&a)[0]["unattended"], true);
+        // Sync now waits for it instead of being refused.
+        assert!(super::super::pending_for(&a, "kraken"));
+        assert!(!super::super::pending_for(&a, "bitvavo"));
         respond(&mut a, SYNC, json!({"imported": 0, "updated": 0}));
         step(&mut a);
         assert_eq!(syncs(&a).len(), 1);
@@ -287,6 +297,8 @@ mod tests {
         fail(&mut a, "auth_error");
         assert_eq!(a.shell.recent.len(), 1);
         assert!(a.toasts.is_empty());
+        // Reports and the notification list read what the daemon recorded.
+        assert!(waiting_for(&a, "status"));
         step(&mut a);
         respond(&mut a, STATUS, status(false));
         a.clock += LOOK * 2.0;
