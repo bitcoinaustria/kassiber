@@ -1175,6 +1175,27 @@ fn an_import_without_an_undo_id_cannot_be_undone() {
 }
 
 #[test]
+fn redropping_a_folder_preserves_outstanding_receipt_questions() {
+    let mut a = half();
+    let mut answer = done(&[1], "u1");
+    answer["items"][0]["held"] = json!(2);
+    answer["items"][0]["held_rows"] = json!([{"transaction_id":"t1"}]);
+    deliver(&mut a, APPLY, answer);
+    drop_in(&mut a, &["/exports"]);
+    let files = json!([ready(1, "bitstamp_csv"), ready(2, "cointracking_csv")]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    assert_eq!(
+        sent(&a, PLAN).last().unwrap()["files"],
+        json!([{"index":2,"digest":"hash-2"}])
+    );
+    let question = json!({"index":2,"need":"wallet","wallets":["w1"]});
+    deliver(&mut a, PLAN, plan(vec![], vec![question]));
+    assert_eq!(held(&mut a), ["t1"]);
+    assert_eq!(st(&mut a).summary().held, 2);
+    assert_eq!(sent(&a, APPLY).len(), 1);
+}
+
+#[test]
 fn undo_remembers_a_renamed_wallet_after_redrop_replaces_its_receipt() {
     let mut a = half();
     deliver(&mut a, APPLY, done(&[1], "u1"));
