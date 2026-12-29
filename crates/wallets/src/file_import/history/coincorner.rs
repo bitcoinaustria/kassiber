@@ -48,6 +48,11 @@ fn check(r: &Input<'_>, event: &Event) -> Checked<()> {
     {
         return Err(FEE);
     }
-    check_net_amount(r.get("gross"), r.get("fee"), r.get("net"))?;
+    let gross = r.get("gross");
+    let net = r.get("net");
+    if gross.starts_with('-') != net.starts_with('-') {
+        return Err(AMOUNT);
+    }
+    check_net_amount(gross, r.get("fee"), net)?;
     Ok(())
 }

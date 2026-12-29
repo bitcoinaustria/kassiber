@@ -91,6 +91,9 @@ These checks do not change the booked amounts.
 A market value or prior tax valuation is never an execution cross-check.
 For qTrade, a matching price cannot override a negative Market Amount or
 Base Amount. The order type already specifies the direction.
+Cash App allows signed cash flows but rejects negative fees. CoinCorner
+checks that the gross and net quantities have the same sign before comparing
+their magnitudes.
 
 BlockFi trade rows require a supported trade type. A contradictory type
 or an additional non-final status sends the file to review. Where an
@@ -189,8 +192,9 @@ offers no crypto column mapping for them.
 - All history readers operate on the selected file. A swap and its fees
   belong to the account named in the export. Equal trades at the same
   instant in different named accounts remain separate. BittyTax's Wallet
-  also distinguishes deposits and withdrawals. Trades with distinct execution
-  IDs remain separate even for identical fills at one instant. Repeated explicit
+  also distinguishes deposits and withdrawals. Distinct references from
+  the same provider keep equal fills or movements separate at one instant.
+  The original reference survives later price updates. Repeated explicit
   references within an account need review. Identical rows without references
   keep their occurrence counts. Changed quantities, unknown actions and
   ambiguous headers cannot cause a partial file to be committed on drop.
