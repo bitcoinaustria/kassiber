@@ -85,7 +85,10 @@ counts, by Smart Import's [rule and code](smart-import.md#tax-tools) and in one
 place for every exchange. A row that may be one of the tool's within 26 hours is
 stored for review: excluded, in the review queue and tagged with the tool that
 has it (`held_for_review`). A conflicting amount for the same asset and
-direction at the same instant on a named exchange also waits. A missing
+direction at the same instant on a named exchange also waits. Including that
+row leaves the other amount counted. If a matching pass exceeds 400,000
+candidate pairs or same-instant conflicts, the sync fails with
+`import_comparison_limit` before storing any of its transactions. A missing
 transaction counts even within the period the tool exported. Each tool row
 matches at most one incoming row. A unique withdrawal at the same exchange
 and instant with identical principal and stated fee stays out even if one

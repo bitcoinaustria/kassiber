@@ -3361,6 +3361,29 @@ fn holding(desk: &Desk, asset: &str) -> i64 {
 const VAVO_ETH: &str = "Timezone,Date,Time,Type,Currency,Amount,Quote Currency,Quote Price,Received / Paid Currency,Received / Paid Amount,Fee currency,Fee amount,Status,Transaction ID\nUTC,2024-07-09,02:00:00,buy,ETH,1.2345678912,EUR,2500,EUR,-3086.67,EUR,0.25,Completed,a1\n";
 
 #[test]
+fn too_many_possible_matches_leave_the_whole_file_for_review() {
+    let desk = fresh_book();
+    let mut tool = format!("{}\n", COINTRACKING.lines().next().unwrap());
+    let mut own = format!("{}\n", BITSTAMP.lines().next().unwrap());
+    // 640 distinct purchases on each side, all within the matching window.
+    for id in 1..=640 {
+        let time = format!("{:02}:{:02}Z", id / 60, id % 60);
+        tool.push_str(&format!(
+            "Trade,0.02,BTC,600,EUR,,,Bitstamp,,,2024-01-02T11:{time},\n"
+        ));
+        own.push_str(&format!("{id},Main Account,Market,Buy,2024-01-02T10:{time},0.02,BTC,600,EUR,30000,EUR,0,EUR,{id}\n"));
+    }
+    one_by_one(&desk, &[&tool]);
+    let path = desk.base_path().join("own.csv");
+    fs::write(&path, own).unwrap();
+    let (plan, _) = chosen_plan(&desk, json!([path]), json!([]));
+    assert_eq!(plan["decisions"][0]["need"], "rows");
+    assert_eq!(plan["decisions"][0]["detail"]["reason"], "limit");
+    assert_eq!(plan["items"], json!([]));
+    assert_eq!(holding(&desk, "BTC"), 1_280_000_000_000);
+}
+
+#[test]
 fn a_tax_tool_first_only_holds_matching_rows_in_its_accounts_time() {
     // Rounded to eight decimals an hour later, under any account name.
     for account in ["Bitvavo", "My exchange", ""] {

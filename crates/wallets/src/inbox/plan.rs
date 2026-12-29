@@ -60,6 +60,9 @@ impl Decision {
 
     /// The refusal where one file is imported by name and cannot be asked.
     pub(super) fn error(&self) -> AppError {
+        if self.need == "rows" && self.reason == "limit" {
+            return gaps::comparison_limit();
+        }
         if self.need == "overlap" {
             return AppError::new(
                 "import_changed_rows",
@@ -102,7 +105,11 @@ impl From<Decision> for Hold {
 }
 impl From<AppError> for Hold {
     fn from(error: AppError) -> Self {
-        Self::Fail(error)
+        if error.code == gaps::COMPARISON_LIMIT {
+            Self::Ask(Decision::new("rows", "limit"))
+        } else {
+            Self::Fail(error)
+        }
     }
 }
 

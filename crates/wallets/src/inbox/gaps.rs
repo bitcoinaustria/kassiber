@@ -414,6 +414,21 @@ pub(super) struct Heard {
     pub tools: BTreeSet<String>,
 }
 
+// Bound each comparison before sorting or cloning transaction IDs. A partial
+// set would change which rows count and which are held for review.
+const MAX_PAIRS: usize = 400_000;
+pub(super) const COMPARISON_LIMIT: &str = "import_comparison_limit";
+
+pub(super) fn comparison_limit() -> AppError {
+    AppError::new(
+        COMPARISON_LIMIT,
+        "Too many possible matches with existing transactions",
+    )
+    .with_hint("Nothing was imported. Try an export covering a shorter period.")
+}
+
+type Matches = BTreeMap<usize, (i64, Vec<usize>)>;
+
 /// Matches the closest rows first, so that a repeated amount meets its own
 /// row. Each stored row answers for one; what is left over could also be
 /// meant. Returns the stored rows of each incoming one, and how far apart.
@@ -421,7 +436,7 @@ fn pair_up(
     ours: &[(usize, Movement)],
     theirs: &[Theirs],
     mut alike: impl FnMut(usize, &Movement, usize) -> bool,
-) -> BTreeMap<usize, (i64, Vec<usize>)> {
+) -> Result<Matches, AppError> {
     let mut amounts = Lookup::default();
     for (index, row) in theirs.iter().enumerate() {
         amounts.add(index, &row.movement);
@@ -431,6 +446,9 @@ fn pair_up(
         for other in amounts.near(movement, &movement.direction) {
             let their = &theirs[other].movement;
             if movement.fits(their) && alike(*at, movement, other) {
+                if pairs.len() == MAX_PAIRS {
+                    return Err(comparison_limit());
+                }
                 pairs.push(((movement.at - their.at).abs(), index, other));
             }
         }
@@ -451,7 +469,7 @@ fn pair_up(
             }
         }
     }
-    found
+    Ok(found)
 }
 
 fn movements(records: &[(usize, &Fields)]) -> Result<Vec<(usize, Movement)>, AppError> {
@@ -580,7 +598,7 @@ fn told_by_tables(
             (true, false) => !passed_there(&their.movement, &their.wallet),
             (true, true) => passed_here(movement) == passed_there(&their.movement, &their.wallet),
         }
-    });
+    })?;
     for (at, (_, repeats)) in pairs {
         found.insert(at, told_by(&theirs, repeats));
     }
@@ -633,7 +651,7 @@ fn told_by_tools(
         *candidates.entry(at).or_default() += 1;
         uses[other] += 1;
         true
-    });
+    })?;
     let fields: BTreeMap<_, _> = records.iter().copied().collect();
     for (at, (apart, repeats)) in pairs {
         let index = repeats[0];
@@ -663,16 +681,19 @@ fn told_by_tools(
                 .push(index);
         }
     }
+    let mut remaining = MAX_PAIRS;
     for (at, m) in &ours {
         if found.contains_key(at) {
             continue;
         }
         if let Some(indices) = instants.get(&(m.at, &m.asset, &m.direction)) {
-            let conflicts: Vec<_> = indices
-                .iter()
-                .copied()
-                .filter(|&idx| !m.fits(&theirs[idx].movement) && !passed_on(m, idx))
-                .collect();
+            let mut conflicts = Vec::new();
+            for &idx in indices {
+                if !m.fits(&theirs[idx].movement) && !passed_on(m, idx) {
+                    remaining = remaining.checked_sub(1).ok_or_else(comparison_limit)?;
+                    conflicts.push(idx);
+                }
+            }
             if !conflicts.is_empty() {
                 let mut conflict = told_by(&theirs, conflicts);
                 conflict.reason = OTHER_AMOUNT;
@@ -709,7 +730,7 @@ pub(super) fn shifted(
     let names: Vec<String> = theirs.iter().map(|row| plain(&row.account)).collect();
     let pairs = pair_up(&movements(records)?, &theirs, |at, _, other| {
         same_name(&accounts[&at], &names[other])
-    });
+    })?;
     let moved = pairs.into_iter().filter(|(_, (apart, _))| *apart > 0);
     Ok(moved
         .map(|(at, (_, repeats))| (at, told_by(&theirs, repeats)))
@@ -855,7 +876,13 @@ pub(in crate::file_import) fn settle_sync(
             Some(_) => "cointracking",
             None => TABLE,
         });
-        records[*at].repeats = told.repeats;
+        // The tool tag replaces the reason on sync. Only real repeat links
+        // can authorize setting aside another row when this one is included.
+        records[*at].repeats = if told.reason == REPEATS {
+            told.repeats
+        } else {
+            Vec::new()
+        };
     }
     let kept = |at: &mut usize| {
         *at += 1;
