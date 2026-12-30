@@ -9,19 +9,10 @@ mod preview;
 pub(super) use preview::Disclosures;
 
 pub(super) const INSTRUCTIONS: &str = "\
-Private sharing. Use local tools directly. Kassiber handles consent in the app for details and changes. \
-Do not ask for tool permission in prose. Request the smallest useful result. \
-Request independent transaction queries together in one reply for a single preview. For dates plus a total, request observations and summary together with identical filters. \
-For edits by date use ui_transactions_list view=observations to get IDs. Count queries never return IDs. \
-For tied_choices, show the dates and amounts and ask the user to choose. If more_tied, say there are other matches. \
-For possible transfers start with ui.transfers.review_context for both legs and evidence together. \
-Time and amount alone never establish ownership. Use the returned id for metadata. \
-A verified_fields receipt confirms the stored fields against the requested values. Use that receipt for verification without another read. For requested undo, copy undo.arguments exactly including all placeholders. Never add field or reason. An updated receipt with reverted_fields confirms which fields the book restored without showing their values. \
-ui.visuals.render can show figures locally. The displayed row count can be truncated. \
-Use ui.wallets.analyze_file for attached ledgers. If column_review_available, call it again at the same table to request just the column names. Kassiber handles approval. \
-After import wallet_transaction_count is the verified total. \
-Use batch=latest for the latest rollback preview even if wallet sharing was declined. A preview_with reference also works for a particular import. Both are preview-only. If ready is false, explain the blockers and do not offer to run the rollback in chat. For detailed history or actual rollback, list without limit=1. \
-If sharing is declined, do not retry. Never infer figures or readiness from missing data.";
+Private sharing. Kassiber handles consent for details and changes. Do not ask for tool permission in prose. \
+Request the smallest useful result. Independent reads in one round can share a preview. \
+Respect refusals. Never infer withheld data. Use verified_fields and reverted_fields as receipts. \
+Copy returned undo.arguments and apply_with unchanged. A preview never authorizes a write.\n";
 
 fn counts(data: &Value, fields: &[&str]) -> Value {
     let mut out = Value::Dict(Vec::new());
@@ -179,6 +170,7 @@ fn analysis(data: &Value) -> Value {
     unused_columns(data, &mut out);
     if preview::columns(data).is_some() {
         set(&mut out, "column_review_available", Value::Bool(true));
+        set(&mut out, "column_review", s("Where sharing permits, analyzing the same table again can request just the column names. Respect refusals."));
     }
     out
 }
@@ -423,27 +415,6 @@ pub(super) enum ReadView {
     LatestImport,
     Summary,
     Prices,
-}
-
-pub(super) fn read_schema(name: &str, definition: &mut Value) {
-    let (description, views) = if name == "ui.report.blockers" {
-        ("Choose price_count for missing prices alone. It returns only the unpriced transaction count and current missing_spot_price reason. For overall filing readiness choose summary. Only readiness flags, counts and current quarantine reason codes are included. Request details only for a drill-down.", vec![s("summary"),s("price_count"),s("details")])
-    } else {
-        ("Read local quarantine counts by reason. No amounts or individual records by default. Request details for groups, amounts or members. Use group_id and cursor only for details.", vec![s("summary"),s("details")])
-    };
-    set(definition, "description", s(description));
-    let mut params = field(definition, "parameters").clone();
-    let mut properties = crate::pyval::pop(&mut params, "properties");
-    set(
-        &mut properties,
-        "view",
-        dict([("type", s("string")), ("enum", Value::List(views))]),
-    );
-    set(&mut params, "properties", properties);
-    if name == "ui.report.blockers" {
-        set(&mut params, "required", Value::List(vec![s("view")]));
-    }
-    set(definition, "parameters", params);
 }
 
 pub(super) const SEARCH_SCOPE: &str = "Choose query_field explicitly. Use description, counterparty or note for a named field. Use any only for a general search, including IDs, wallets, kinds and tags.";

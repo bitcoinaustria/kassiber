@@ -9,8 +9,7 @@ use std::hash::BuildHasher;
 
 use super::{private, rank};
 
-pub(super) const GUIDE: &str = "
-Use display_locally=true for totals (view=summary), rankings (ui_transactions_extremes with which), and ranked edits. Kassiber shows exact figures directly with your reply. For a runner-up request limit=2. For dates plus a total use observations for dates and a local summary for totals. For a ranked edit get limit=1, then copy edit_reference as transaction into ui_transactions_metadata_update. Never show this reference in prose. If tied ask the user to choose from the displayed entries. A displayed result already answers that part of the question. Briefly refer to it in the user's language. Never guess its values or request them again just to repeat them. Set display_locally=false only if you must analyze the figures yourself. A wallet label works directly, without listing wallets. A single summary returns both directions with exact counts and amounts. Never name a date, amount or wallet from a hidden result. Never present an internal undo or edit reference as a user action.";
+pub(super) const GUIDE: &str = "\nUse display_locally=true to show figures directly to the user. Request details only for analysis. Never guess or repeat hidden values. Use edit_reference as the transaction for a requested edit. Keep internal references out of prose.";
 
 pub(super) fn offer(definition: &mut Value) {
     let Some(name) = text(field(definition, "name")) else {
@@ -22,11 +21,10 @@ pub(super) fn offer(definition: &mut Value) {
     ) {
         return;
     }
-    let mut params = pop(definition, "parameters");
-    let mut props = pop(&mut params, "properties");
-    set(&mut props,"display_locally",dict([("type",s("boolean")),("description",s("Use true for view=summary or extremes to show figures directly to the user, including dates, BTC and sats for ranked entries. A unique limit=1 extreme can return an edit_reference."))]));
-    set(&mut params, "properties", props);
-    set(definition, "parameters", params);
+    super::parameter(definition, "display_locally", dict([
+        ("type",s("boolean")),
+        ("description",s("Show exact figures locally for view=summary or extremes. A unique limit=1 extreme can return an edit_reference."))
+    ]), &[]);
 }
 
 pub(super) fn requested(name: &str, args: &mut Value, minimized: bool) -> Result<bool, AppError> {
@@ -153,7 +151,6 @@ impl Display {
             ("ok", Value::Bool(true)),
             ("displayed_locally", Value::Bool(true)),
             ("details_withheld", Value::Bool(true)),
-            ("guidance",s("The user sees the exact result. Do not supply dates, amounts or names for it. Current date is unrelated. Say only that it is displayed locally, then answer any other questions or perform the requested edit.")),
         ]);
         let mut card = only(
             args,

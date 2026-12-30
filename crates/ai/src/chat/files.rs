@@ -645,13 +645,8 @@ pub fn chat_files_note(state: &Value, views: &[(String, ChatFileView)]) -> Strin
             "To add rows from an image or PDF to the book, read it with ui.wallets.read_document (a vision model on this computer) and import its ready rows with ui.wallets.import_document.plan and, after the user approves, .apply. Never type figures from a file into the book yourself.",
         );
     }
-    if has_table && private {
-        guidance.insert(0,"For a ledger, use ui.wallets.analyze_file first. Row numbers include the header and blank rows. For a requested import, continue with ui.wallets.import_attachment.plan and, when ready, .apply with just the returned apply_with object. No cells are needed to import a recognized table. For evidence or ambiguous layouts, inspect the manifest before asking for specific rows. Never infer ownership, retype amounts or apply an import the user did not request.");
-    } else if has_table {
-        guidance.insert(
-            0,
-            "Start with ui.chat_files.inspect. For evidence, use ui.chat_files.artifacts, ui.chat_files.keys and ui.chat_files.match. Read all pages. Distinguish exact matches from leads. An address or key in a file does not establish ownership. An invoice does not prove payment. Never repeat signing material. Only propose adding a wallet the user identifies as theirs, using ui.chat_files.wallets.plan and its separate confirmation. Never infer ownership from a file or add every key. Use ui.chat_files.reference.plan to keep a selected document link with a matched payment without opening the link. Report unresolved cases as numbered questions with sheet and cell references. For ledger tables, inspect the suggested rows with ui.wallets.analyze_file. For a requested import, explain ui.wallets.import_attachment.plan before calling .apply with just the returned apply_with object. Auto and Full access can apply immediately. Never re-type amounts or dates from any file into an import; the importer reads them from the file.",
-        );
+    if has_table {
+        guidance.push("Use file IDs and import plans. Never retype amounts or dates, infer ownership from a key, treat an invoice as payment, or repeat signing material. A wallet requires explicit identification and confirmation. Apply only requested imports.");
     }
     format!(
         "Kassiber note for this turn: the user attached these files to the chat.\n{}\n{}",

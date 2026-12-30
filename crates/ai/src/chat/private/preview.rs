@@ -1,12 +1,13 @@
 //! A private answer can reuse the same small, already shared result. It
 //! cannot transfer consent to a different result, purpose, book or answer.
 use super::{automatic, counts, ranked_details, totals, transfer_review};
-use crate::executor::model_copy;
+use crate::executor::{model_copy, ParsedCall};
 use crate::projections::only;
 use crate::pyval::{field, text};
 use kassiber_envelope::{dict, get, s, set, truthy};
 use kassiber_pyjson::Value;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{hash_map::RandomState, BTreeSet};
 use std::hash::BuildHasher;
 
@@ -34,15 +35,13 @@ enum Review {
 #[derive(Default)]
 pub(in crate::chat) struct Disclosures {
     review: Review,
-    defer_slot: Option<usize>,
     pending: Vec<Pending>,
     declined: BTreeSet<String>,
     approved: BTreeSet<[u8; 32]>,
     approved_identities: BTreeSet<[u8; 32]>,
     compared_ids: BTreeSet<String>,
     page_names: RandomState,
-    pages: Vec<(String, String, String)>,
-    batches: Vec<(String, String)>,
+    reads: Vec<(String, String, String)>,
     undo: Vec<(String, Value, Value)>,
 }
 
@@ -212,13 +211,61 @@ impl Disclosures {
         Ok(())
     }
 
-    /// One answer's read-only reference. Never substitute it in rollback
-    /// itself, which requires a separate complete plan and authorization.
-    pub(in crate::chat) fn batch(&self, reference: &Value) -> Option<&str> {
-        self.batches
+    // Only the same read tool in this answer may expand an opaque argument.
+    // The provider, the consent preview and the transcript keep the reference.
+    fn reference(&mut self, tool: &str, raw: String) -> String {
+        let tag = self.page_names.hash_one(tool);
+        let index = self.reads.len() + 1;
+        let id = if tool == "ui.imports.rollback.plan" {
+            // A repeated batch ID would link wallet-filtered and book-wide lookups.
+            format!("preview-{tag:016x}-{index}")
+        } else {
+            if let Some((_, id, _)) = self
+                .reads
+                .iter()
+                .find(|(t, _, value)| t == tool && *value == raw)
+            {
+                return id.clone();
+            }
+            format!("page-{:08x}-{index}", tag as u32)
+        };
+        self.reads.push((tool.into(), id.clone(), raw));
+        id
+    }
+
+    fn lookup(&self, tool: &str, reference: &Value) -> Option<&str> {
+        let Value::Str(id) = reference else {
+            return None;
+        };
+        self.reads
             .iter()
-            .find(|(token, _)| reference == &s(token.as_str()))
-            .map(|(_, id)| id.as_str())
+            .find(|(t, key, _)| t == tool && id.is(key.as_str()))
+            .map(|(_, _, raw)| raw.as_str())
+    }
+
+    pub(in crate::chat) fn local_read<'a>(
+        &self,
+        name: &str,
+        call: &'a ParsedCall,
+    ) -> Option<Cow<'a, ParsedCall>> {
+        let key = match name {
+            "ui.transactions.list" | "ui.transactions.search"
+                if get(&call.arguments, "cursor").is_some() =>
+            {
+                "cursor"
+            }
+            "ui.imports.rollback.plan"
+                if text(field(&call.arguments, "batch"))
+                    .is_some_and(|id| id.starts_with("preview-")) =>
+            {
+                "batch"
+            }
+            _ => return Some(Cow::Borrowed(call)),
+        };
+        let raw = self.lookup(name, field(&call.arguments, key))?;
+        let mut local = call.clone();
+        set(&mut local.arguments, key, s(raw));
+        Some(Cow::Owned(local))
     }
 
     fn import_preview(&mut self, name: &str, args: &Value, result: &Value) -> Option<Value> {
@@ -235,19 +282,14 @@ impl Disclosures {
                     return Some(dict([("found", Value::Bool(false))]));
                 };
                 let id = text(get(batch, "id")?)?;
-                let token = format!(
-                    "preview-{:016x}-{}",
-                    self.page_names.hash_one("import"),
-                    self.batches.len() + 1
-                );
-                self.batches.push((token.clone(), id));
+                let token = self.reference("ui.imports.rollback.plan", id);
                 Some(dict([
                     ("found", Value::Bool(true)),
                     ("preview_with", dict([("batch", s(token))])),
                 ]))
             }
             "ui.imports.rollback.plan" => {
-                let id = self.batch(get(args, "batch")?)?;
+                let id = self.lookup(name, get(args, "batch")?)?;
                 if get(get(data, "batch")?, "id") != Some(&s(id)) {
                     return None;
                 }
@@ -268,38 +310,12 @@ impl Disclosures {
         let Some(cursor) = text(field(data, "nextCursor")) else {
             return;
         };
-        let reference = match self
-            .pages
-            .iter()
-            .find(|(tool, _, raw)| tool == name && *raw == cursor)
-        {
-            Some((_, reference, _)) => reference.clone(),
-            None => {
-                let reference = format!(
-                    "page-{:08x}-{}",
-                    self.page_names.hash_one(name) as u32,
-                    self.pages.len() + 1
-                );
-                self.pages
-                    .push((name.to_owned(), reference.clone(), cursor));
-                reference
-            }
-        };
+        let reference = self.reference(name, cursor);
         let mut envelope = crate::pyval::pop(safe, "envelope");
         let mut data = crate::pyval::pop(&mut envelope, "data");
         set(&mut data, "nextCursor", s(reference));
         set(&mut envelope, "data", data);
         set(safe, "envelope", envelope);
-    }
-
-    pub(in crate::chat) fn cursor(&self, name: &str, reference: &Value) -> Option<&str> {
-        let Value::Str(key) = reference else {
-            return None;
-        };
-        self.pages
-            .iter()
-            .find(|(tool, id, _)| tool == name && key.is(id.as_str()))
-            .map(|(_, _, raw)| raw.as_str())
     }
 
     fn accept(&mut self, compact: &Value, digest: [u8; 32]) {
@@ -318,16 +334,11 @@ impl Disclosures {
         }
     }
 
-    pub(in crate::chat) fn defer(&mut self, slot: usize) {
-        self.defer_slot = Some(slot);
-    }
-
     pub(in crate::chat) fn finish_round<E>(
         &mut self,
         items: &mut [Value],
         ask: impl FnOnce(&str, &str) -> Result<bool, E>,
     ) -> Result<(), E> {
-        self.defer_slot = None;
         let pending = std::mem::take(&mut self.pending);
         let Some(first) = pending.first() else {
             return Ok(());
@@ -367,6 +378,7 @@ impl Disclosures {
         name: &str,
         args: &Value,
         safe: &Value,
+        group_slot: Option<usize>,
         ask: impl FnOnce(&str) -> Result<bool, E>,
     ) -> Result<String, E> {
         if !self.declined.contains(name) {
@@ -411,17 +423,6 @@ impl Disclosures {
                     && matches!(get(field(&summary, "summary"), "verified_fields"), Some(Value::List(fields)) if !fields.is_empty())
                 {
                     set(&mut summary, "verification", s("The book verified these fields against the requested values. No further read is needed to confirm this edit."));
-                }
-                if matches!(name, "ui.transactions.list" | "ui.transactions.search")
-                    && !self.declined.contains("transactions")
-                    && text(field(field(field(safe, "envelope"), "data"), "view")).as_deref()
-                        == Some("count")
-                {
-                    set(
-                        &mut summary,
-                        "next_step",
-                        kassiber_envelope::s("This was a count. For IDs before an edit, request view=observations with the same filters. Kassiber handles sharing approval."),
-                    );
                 }
                 return Ok(model_copy(&summary));
             }
@@ -525,14 +526,9 @@ impl Disclosures {
                 }
             }
         }
-        if let (Some(slot), Some(compact)) = (self.defer_slot, compact.as_ref()) {
-            if matches!(
-                name,
-                "ui.transactions.list"
-                    | "ui.transactions.search"
-                    | "ui.transactions.extremes"
-                    | "ui.transfers.review_context"
-            ) {
+        // Only transaction reads can be grouped by the caller.
+        if let (Some(slot), Some(compact)) = (group_slot, compact.as_ref()) {
+            if purpose == "transactions" {
                 self.pending.push(Pending {
                     slot,
                     source: name.into(),
@@ -719,6 +715,39 @@ mod tests {
     use kassiber_envelope::s;
 
     #[test]
+    fn import_previews_do_not_link_a_wallet_to_the_latest_batch() {
+        let mut d = Disclosures::default();
+        let data = dict([("batches", Value::List(vec![dict([("id", s("hidden"))])]))]);
+        let result = dict([
+            ("ok", Value::Bool(true)),
+            ("envelope", dict([("data", data)])),
+        ]);
+        let mut preview = |args: &Value| {
+            let summary = d.import_preview("ui.imports.list", args, &result).unwrap();
+            text(field(field(&summary, "preview_with"), "batch")).unwrap()
+        };
+        let mut args = dict([("limit", Value::from(1))]);
+        let latest = preview(&args);
+        set(&mut args, "wallet", s("example"));
+        assert_ne!(latest, preview(&args));
+    }
+
+    #[test]
+    fn private_read_references_are_local_to_their_tool_and_answer() {
+        let mut d = Disclosures::default();
+        let tool = "ui.imports.rollback.plan";
+        let token = d.reference(tool, "secret-batch".into());
+        let call = ParsedCall::new("one", tool, dict([("batch", s(token.as_str()))]));
+        let local = d.local_read(tool, &call).unwrap();
+        assert_eq!(field(&local.arguments, "batch"), &s("secret-batch"));
+        assert_eq!(field(&call.arguments, "batch"), &s(token.as_str()));
+        assert!(Disclosures::default().local_read(tool, &call).is_none());
+        let list = "ui.transactions.list";
+        let wrong = ParsedCall::new("two", list, dict([("cursor", s(token))]));
+        assert!(d.local_read(list, &wrong).is_none());
+    }
+
+    #[test]
     fn empty_map_validation_suggests_omitting_the_key_without_echoing_file_data() {
         let denied = crate::executor::tool_result_denied("validation", None);
         let args = dict([
@@ -726,7 +755,7 @@ mod tests {
             ("column_map", Value::Dict(Vec::new())),
         ]);
         let output = Disclosures::default()
-            .output::<()>(crate::chat::attachment::PLAN, &args, &denied, |_| {
+            .output::<()>(crate::chat::attachment::PLAN, &args, &denied, None, |_| {
                 panic!("unexpected approval")
             })
             .unwrap();
@@ -765,9 +794,13 @@ mod tests {
             ]))
             .unwrap();
             let output = Disclosures::new(&args, full_provider)
-                .output::<()>("ui.wallets.read_document", &Value::Null, &result, |_| {
-                    panic!("unexpected approval")
-                })
+                .output::<()>(
+                    "ui.wallets.read_document",
+                    &Value::Null,
+                    &result,
+                    None,
+                    |_| panic!("unexpected approval"),
+                )
                 .unwrap();
             assert!(!output.contains("hidden"));
             assert_eq!(output.contains("sample-row"), share_rows);
@@ -783,11 +816,14 @@ mod tests {
             let mut d = Disclosures::default();
             let mut items = Vec::new();
             for slot in 0..2 {
-                d.defer(slot);
                 let withheld = d
-                    .output::<()>("ui.transfers.review_context", &Value::Null, &result, |_| {
-                        panic!("asked early")
-                    })
+                    .output::<()>(
+                        "ui.transfers.review_context",
+                        &Value::Null,
+                        &result,
+                        Some(slot),
+                        |_| panic!("asked early"),
+                    )
                     .unwrap();
                 items.push(dict([("output", s(withheld))]));
             }
@@ -893,6 +929,7 @@ mod tests {
                 "ui.transactions.extremes",
                 &Value::Null,
                 &result,
+                None,
                 |preview| {
                     assert!(!preview.contains("canary") && !preview.contains("9999"));
                     Ok::<_, ()>(true)
@@ -919,6 +956,7 @@ mod tests {
                 "ui.transactions.resolve",
                 &dict([("query", s("b"))]),
                 &lookup,
+                None,
                 |_| -> Result<bool, ()> { panic!("already approved") },
             )
             .unwrap();
@@ -950,7 +988,7 @@ mod tests {
             "ui.transfers.suggest",
         ] {
             let out = sharing
-                .output(name, &Value::Null, &safe, |_| {
+                .output(name, &Value::Null, &safe, None, |_| {
                     prompts += 1;
                     Ok::<_, ()>(false)
                 })

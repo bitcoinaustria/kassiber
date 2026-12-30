@@ -467,8 +467,8 @@
   {
     "id": "R67-cut-off-note-reaches-the-next-turn",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "                insert_auto_tool_context_message(&mut messages, &note);\n            }\n        }\n        let table = chat_kinds",
-    "replace": "                drop(note);\n            }\n        }\n        let table = chat_kinds",
+    "find": "\n                insert_auto_tool_context_message(&mut messages, &note);",
+    "replace": "\n                drop(note);",
     "expect_failing": [
       "a_turn_cut_off_by_its_budget_is_kept_and_its_next_turn_knows_what_it_did"
     ],

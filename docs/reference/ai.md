@@ -1700,7 +1700,11 @@ with a notice to read again if needed. It keeps the last two rounds,
 call IDs, errors and write receipts. This bounds replay of selected
 reads only. Native agents manage their own context. A request for a
 known but unavailable tool can suggest a loadable area. The model
-chooses whether to load it and what to call next.
+chooses whether to load it and what to call next. Tool schemas describe
+the available operations. Kassiber enforces disclosure, consent and
+accounting checks independently of the model's choice of steps.
+Import and review plans use single-use references. Only the matching
+apply tool can redeem one in a later round of the same answer.
 
 Tool control stays top-level; generation options still live under `options`.
 When enabled, Kassiber prepends a compact Kassiber skill-aware system prompt,

@@ -927,11 +927,7 @@ fn load_tool_areas(call: &ParsedCall, state: &mut Value) -> Value {
         Value::List(pending) => pending,
         _ => Vec::new(),
     };
-    pending.extend(
-        added
-            .iter()
-            .map(|tool| crate::chat::attachment::definition(tool)),
-    );
+    pending.extend(added.iter().map(|tool| crate::chat::definition(tool)));
     kassiber_envelope::set(state, "pending_tool_definitions", Value::List(pending));
     dict([
         ("ok", Value::Bool(true)),
