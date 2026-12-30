@@ -440,6 +440,51 @@ fn decisions_in_other_views_retire_receipt_actions_only_after_confirmation() {
     assert!(sent(&a, SETTLE).is_empty());
 }
 
+#[test]
+fn reverting_an_import_answer_reopens_review_through_the_live_queue() {
+    const REVERT: &str = "ui.transactions.history.revert";
+    let queue = "ui.transactions.list";
+    for counts in [true, false] {
+        let mut a = two();
+        let mut result = done(&[1, 2], "u1");
+        result["items"][0]["held"] = json!(1);
+        result["items"][0]["held_rows"] = json!([{"transaction_id":"t1"}]);
+        deliver(&mut a, APPLY, result);
+        batch::settle(&mut a, "t1", counts);
+        answered(&mut a, SETTLE, json!({"updated":true}));
+        assert!(held(&mut a).is_empty());
+        crate::wallets::on_leave(&mut a, "/imports");
+        a.route = Route("/transactions".into());
+        let revert = |a: &mut App, tag: &str, field: &str| {
+            a.send(REVERT, json!({}), "txd.revert");
+            answered(
+                a,
+                REVERT,
+                json!({"reverted_fields":[field],"transaction":{
+                    "transaction_id":"t1","review_status":"review","excluded":true,
+                    "tags":[{"code":tag}]}}),
+            );
+        };
+        revert(&mut a, "other", "review_status");
+        revert(&mut a, "import-review", "note");
+        assert!(!list::review_overflow(&a));
+        revert(&mut a, "import-review", "review_status");
+        a.route = Route("/review".into());
+        crate::review::poll(&mut a, &mut rune::Tx::default());
+        assert_eq!(sent(&a, queue).len(), 1);
+        answered(
+            &mut a,
+            queue,
+            json!({"total":1,"txs":[{"transaction_id":"t1"}]}),
+        );
+        assert!(list::review_card(&a, &a.tk()).is_some());
+        a.book_generation += 1;
+        crate::review::poll(&mut a, &mut rune::Tx::default());
+        answered(&mut a, queue, json!({"total":0,"txs":[]}));
+        assert!(list::review_card(&a, &a.tk()).is_none());
+    }
+}
+
 /// Each held row is one question: its answer is saved, and the row goes.
 #[test]
 fn held_rows_are_answered_on_the_page() {

@@ -889,7 +889,22 @@ fn reviewed_elsewhere(app: &mut App, r: &Reply) {
             return;
         }
         SETTLE => &r.data,
-        "ui.transactions.history.revert" => &r.data["transaction"],
+        "ui.transactions.history.revert" => {
+            let tx = &r.data["transaction"];
+            // An answer retires its receipt action. If history reopens the
+            // question, use the book's queue instead of replaying old choices.
+            if tx["review_status"] == "review"
+                && r.data["reverted_fields"]
+                    .as_array()
+                    .is_some_and(|fields| fields.iter().any(|f| f == "review_status"))
+                && tx["tags"]
+                    .as_array()
+                    .is_some_and(|tags| tags.iter().any(|tag| tag["code"] == "import-review"))
+            {
+                app.wallets.imports.inbox.earlier_overflow = true;
+            }
+            tx
+        }
         _ => return,
     };
     // Clearing the review note on an unconfirmed transaction returns null.
