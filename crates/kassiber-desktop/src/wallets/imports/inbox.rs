@@ -941,15 +941,27 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
     } else if let Some(plan) = &mut st.plan {
         plan.keep(st.preview.as_ref(), &preview);
     }
-    // Replaying identical bytes skips previously imported transactions.
-    // Keep their outstanding decisions until answered or undone.
-    let present: BTreeSet<_> = preview
-        .files
+    st.preview = Some(preview);
+    if let Some(table) = &table {
+        st.tables.insert(table.digest.clone(), table.name.clone());
+    }
+    st.adopt();
+    // A rescan reads inherited paths too. After adopting mapped tables,
+    // move questions off any receipt the new list can no longer display.
+    let present: BTreeSet<_> = st
+        .preview
         .iter()
+        .flat_map(|p| &p.files)
         .filter(|i| i.candidate())
         .map(Item::key)
         .collect();
-    for key in again {
+    let mut replaced: BTreeSet<_> = again.into_iter().collect();
+    for (key, entry) in &st.results {
+        if entry.as_ref().is_some_and(|e| e.held > 0) && !present.contains(key) {
+            replaced.insert(key.clone());
+        }
+    }
+    for key in replaced {
         let Some(Some(entry)) = st.results.remove(&key) else {
             continue;
         };
@@ -968,11 +980,6 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
             st.keep_questions(entry, undo);
         }
     }
-    st.preview = Some(preview);
-    if let Some(table) = &table {
-        st.tables.insert(table.digest.clone(), table.name.clone());
-    }
-    st.adopt();
     st.paths = if st.rows().is_empty() {
         Vec::new()
     } else {
