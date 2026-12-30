@@ -36,6 +36,7 @@ const TAG: &str = "wallets.inbox.preview";
 
 struct Earlier {
     row: batch::Held,
+    wallet_id: Option<String>,
     label: String,
     // The receipt can disappear while its import can still be undone.
     undo: Option<String>,
@@ -351,6 +352,7 @@ impl State {
         self.earlier
             .extend(entry.held_rows.into_iter().take(take).map(|row| Earlier {
                 row,
+                wallet_id: entry.wallet_id.clone(),
                 label: entry.label.clone(),
                 undo: undo.clone(),
             }));
