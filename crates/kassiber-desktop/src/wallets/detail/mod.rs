@@ -29,6 +29,7 @@ pub(crate) mod labels;
 pub(crate) mod menu;
 mod notices;
 mod originals;
+pub(crate) use originals::original_restored;
 mod overview;
 mod pages;
 pub(crate) mod signers;

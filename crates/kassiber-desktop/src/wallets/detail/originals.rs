@@ -133,12 +133,27 @@ fn show(app: &mut App, index: usize, start: usize, member: usize) {
     st.failed = false;
     st.page = Value::Null;
 }
+/// A pinned transaction can restore a file while its wallet shows a
+/// failed or pending preview. Drop that answer without opening any rows.
+pub(crate) fn original_restored(app: &mut App, batch: &str) {
+    let st = &app.wallets.detail.originals;
+    if let Some(index) = st.selected
+        && (st.failed || st.ticket.is_some())
+        && st.sources.get(index).is_some_and(|s| s["batch"] == batch)
+        && !app.locked
+        && st.scope == app.expected_scope()
+    {
+        toggle(app, index);
+    }
+}
+
 fn toggle(app: &mut App, index: usize) {
     let st = &mut app.wallets.detail.originals;
     if st.selected == Some(index) {
         st.selected = None;
         st.page = Value::Null;
         st.ticket = None;
+        st.failed = false;
     } else {
         show(app, index, 1, 0)
     }
@@ -484,6 +499,42 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn a_restore_retires_only_the_matching_wallet_preview_in_the_same_book() {
+        let mut a = book();
+        assert!(poll(&mut a));
+        let id = pending(&a, LIST);
+        deliver(
+            &mut a,
+            id,
+            LIST,
+            json!({"sources":[{"batch":"batch","sha256":"digest"}]}),
+        );
+        toggle(&mut a, 0);
+        let id = pending(&a, PAGE);
+        deliver_result(&mut a, id, PAGE, Value::Null, Some("missing".into()));
+        let before = a.sent.len();
+        original_restored(&mut a, "other");
+        a.locked = true;
+        original_restored(&mut a, "batch");
+        a.locked = false;
+        a.wallets.detail.originals.scope["profile_id"] = json!("elsewhere");
+        original_restored(&mut a, "batch");
+        assert!(a.wallets.detail.originals.failed);
+        a.wallets.detail.originals.scope = a.expected_scope();
+        original_restored(&mut a, "batch");
+        assert!(!a.wallets.detail.originals.failed);
+        assert!(a.wallets.detail.originals.selected.is_none());
+        assert_eq!(a.sent.len(), before);
+
+        toggle(&mut a, 0);
+        let id = pending(&a, PAGE);
+        original_restored(&mut a, "batch");
+        deliver_result(&mut a, id, PAGE, Value::Null, Some("late".into()));
+        assert!(!a.wallets.detail.originals.failed);
+        assert!(a.wallets.detail.originals.selected.is_none());
     }
 
     #[test]

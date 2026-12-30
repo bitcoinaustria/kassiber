@@ -166,6 +166,7 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
             return;
         }
         if r.error.is_none() {
+            crate::wallets::detail::original_restored(app, &restore.batch);
             refresh_siblings(app, restore.panel, &restore.batch);
         }
         Some(restore.panel)
