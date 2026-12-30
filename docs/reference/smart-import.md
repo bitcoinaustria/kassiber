@@ -57,14 +57,20 @@ files could not be imported. A saved transaction awaiting review remains
 excluded until you decide. Missing prices refer to the whole book.
 Click the provider or file count below the result to see completed files,
 destinations, identical copies, empty exports and rows left out. A single
-file opens directly. **Show transactions** opens the matching wallet when
+file opens directly. **Show transactions** shows all years and opens the matching wallet when
 there is just one. While decisions or failures need attention, look for it
 under **…**. Use the same menu to add files or a folder, or choose **Undo
 import** to reverse the whole drop. Once the import finishes, you can drop
-another export anywhere on the page.
-The next drop replaces the file totals and undo history. Up to 50 pending
+another export anywhere on the page. If reading a selection fails, **Try again**
+reads that selection while the previous results stay visible.
+The next drop after a finished import replaces the file totals and undo history. Up to 50 pending
 questions from earlier drops remain available in the same session. Review
 links to the transaction queue for any others.
+
+For a Wasabi bundle found in a folder, the wallet is saved before the
+one-time file import. If that step fails, retry in the same setup with the
+same name to use the saved wallet. The file must still match the reviewed
+copy. Saving a wallet without importing its file leaves the file pending.
 
 The command line shows the same plan first and waits for `--confirm`. If a
 file needs a decision, you can answer for just that file while the rest continue.
@@ -347,6 +353,11 @@ in one transaction, newest first. The journals run again. If counting a held
 row set an earlier transaction aside, Undo counts that transaction again
 and records the reversal in its history. An earlier reversal or a later
 decision about that transaction stays in place.
+
+After Undo, adding another file leaves the undone files stopped, even if
+their contents changed. Drop them again or explicitly import the list.
+If the database is busy, retry **Undo import** to continue with the last
+run that still needs to be undone.
 
 If the connection drops during Undo, Smart Import checks the affected
 files again and waits for your next action. If that import had unanswered

@@ -231,6 +231,7 @@ pub(super) enum Notice {
     Changed(BTreeSet<String>),
     /// The import can no longer be undone here.
     Gone(BTreeSet<String>),
+    UndoRetry,
 }
 
 impl Notice {
@@ -261,6 +262,7 @@ impl Notice {
             Self::Lost => "connections:inbox.lost",
             Self::Changed(_) => "connections:inbox.undoChanged",
             Self::Gone(_) => "connections:inbox.undoGone",
+            Self::UndoRetry => "connections:inbox.undoRetry",
         }
     }
 }
@@ -405,7 +407,7 @@ impl State {
     /// The plan on screen no longer holds; the rows keep showing it until the next one.
     pub(super) fn expire(&mut self) {
         self.planning = None;
-        self.failed = false;
+        self.failed = None;
         if let Some(plan) = &mut self.plan {
             plan.args = Value::Null;
         }
@@ -566,7 +568,7 @@ fn args(app: &App) -> Option<Value> {
 /// Asks for the plan when there is none for the list as it is now.
 pub(super) fn request(app: &mut App) -> bool {
     let st = &app.wallets.imports.inbox;
-    if st.planning.is_some() || st.failed || st.plan.as_ref().is_some_and(Plan::current) {
+    if st.planning.is_some() || st.failed.is_some() || st.plan.as_ref().is_some_and(Plan::current) {
         return false;
     }
     let Some(args) = args(app) else { return false };
@@ -734,10 +736,15 @@ fn undone(app: &mut App, r: &Reply) {
         if r.error_detail["details"]["cause"] == "changed_since" {
             st.notice = Some(Notice::Changed(st.wallets_of(&run.files)));
             st.runs.push(run);
-        } else {
+        } else if r.error_detail["code"] == "inbox_undo_unavailable"
+            && r.error_detail["details"]["cause"] == "expired"
+        {
             let mut files = run.files;
             files.extend(st.runs.drain(..).flat_map(|run| run.files));
             st.notice = Some(Notice::Gone(st.wallets_of(&files)));
+        } else {
+            st.runs.push(run);
+            st.notice = Some(Notice::UndoRetry);
         }
         renew(app);
         request(app);
@@ -1076,7 +1083,7 @@ fn planned(app: &mut App, r: &Reply) {
         }
         (None, None) => {
             st.go = None;
-            st.failed = true;
+            st.failed = Some(st.current_selection());
         }
     }
 }

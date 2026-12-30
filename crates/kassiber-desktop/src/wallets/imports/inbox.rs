@@ -97,7 +97,8 @@ pub(super) struct State {
     /// The file whose row is opened.
     opened: Option<String>,
     shown: usize,
-    failed: bool,
+    /// Empty paths mean the picker failed before making a selection.
+    failed: Option<Selection>,
     hover: bool,
     /// A request the daemon's exit cut off was sent again.
     repeated: bool,
@@ -108,13 +109,29 @@ pub(super) struct State {
 /// A preview on its way.
 struct Reading {
     ticket: Ticket,
+    selection: Selection,
+    table: Option<Table>,
+}
+
+/// Keep a failed drop separate from the preview still on screen.
+#[derive(Default)]
+struct Selection {
     paths: Vec<String>,
     /// It takes the place of a finished list.
     fresh: bool,
     /// Files of the list that were dropped once more: they are looked at once more.
     again: Vec<String>,
-    /// The matched table this read is for.
-    table: Option<Table>,
+    /// Only a direct drop can open a column preview automatically.
+    direct: bool,
+}
+
+impl State {
+    fn current_selection(&self) -> Selection {
+        Selection {
+            paths: self.paths.clone(),
+            ..Selection::default()
+        }
+    }
 }
 
 /// A table with its columns matched on their own page, to be imported as a file of the drop.
@@ -438,7 +455,7 @@ fn inspect(app: &mut App, paths: &[PathBuf]) {
     let scope = app.expected_scope();
     let st = &mut app.wallets.imports.inbox;
     let Some(paths) = paths else {
-        st.failed = true;
+        st.failed = Some(Selection::default());
         return;
     };
     let fresh = !st.open();
@@ -452,16 +469,22 @@ fn inspect(app: &mut App, paths: &[PathBuf]) {
         .map(Item::key)
         .collect();
     st.hold();
-    for key in &again {
-        st.stopped.remove(key);
-    }
     for path in paths {
         if !all.contains(&path) {
             all.push(path);
         }
     }
     st.go = Some(scope);
-    read(app, all, fresh, again, None);
+    read(
+        app,
+        Selection {
+            paths: all,
+            fresh,
+            again,
+            direct: true,
+        },
+        None,
+    );
 }
 
 /// Imports a table whose columns were matched: a file of the list, or a drop of its own. It goes
@@ -493,7 +516,14 @@ pub(crate) fn import_table(app: &mut App, table: Table) -> bool {
     if st.has(&table.digest) {
         take(app, table);
     } else {
-        read(app, paths, false, Vec::new(), Some(table));
+        read(
+            app,
+            Selection {
+                paths,
+                ..Selection::default()
+            },
+            Some(table),
+        );
     }
     true
 }
@@ -531,18 +561,16 @@ pub(crate) fn importing_table(app: &App) -> bool {
     st.matching.is_some() && st.working()
 }
 
-fn read(app: &mut App, paths: Vec<String>, fresh: bool, again: Vec<String>, table: Option<Table>) {
-    let ticket = app.send_ticket(KIND, json!({"paths": paths}), TAG);
+fn read(app: &mut App, selection: Selection, table: Option<Table>) {
+    let ticket = app.send_ticket(KIND, json!({"paths": selection.paths}), TAG);
     let st = &mut app.wallets.imports.inbox;
+    st.failed = None;
     st.ticket = Some(Reading {
         ticket,
-        paths,
-        fresh,
-        again,
+        selection,
         table,
     });
     st.planning = None;
-    st.failed = false;
     st.menu = None;
     st.edit = None;
 }
@@ -551,22 +579,30 @@ fn read(app: &mut App, paths: Vec<String>, fresh: bool, again: Vec<String>, tabl
 fn again(app: &mut App) {
     let st = &app.wallets.imports.inbox;
     if active(app) && !st.working() && !st.paths.is_empty() {
-        let paths = st.paths.clone();
-        read(app, paths, false, Vec::new(), None);
+        read(app, st.current_selection(), None);
     }
 }
 
-/// Try again: a file was fixed or the read failed. That is the go for what was not planned yet.
+/// Try again applies to the failed selection. A row's own reread action
+/// always applies to the files shown on screen.
 fn retry(app: &mut App) {
+    if active(app)
+        && !app.wallets.imports.inbox.working()
+        && let Some(selection) = app.wallets.imports.inbox.failed.take()
+    {
+        reread(app, selection);
+    }
+}
+
+fn reread(app: &mut App, selection: Selection) {
+    if !active(app) || app.wallets.imports.inbox.working() || selection.paths.is_empty() {
+        return;
+    }
     let scope = app.expected_scope();
-    if !app.wallets.imports.inbox.working() {
-        app.wallets.imports.inbox.hold();
-    }
-    again(app);
     let st = &mut app.wallets.imports.inbox;
-    if st.ticket.is_some() && st.go.is_none() {
-        st.go = Some(scope);
-    }
+    st.hold();
+    st.go = Some(scope);
+    read(app, selection, None);
 }
 
 enum Pick {
@@ -595,14 +631,14 @@ fn picked(
         (Pick::Table(wallet), Ok(Some(paths))) => {
             let [path] = paths.as_slice() else { return };
             let Some(path) = path.to_str() else {
-                app.wallets.imports.inbox.failed = true;
+                app.wallets.imports.inbox.failed = Some(Selection::default());
                 return;
             };
             columns::open(app, columns::Source::File(path.to_owned()), wallet);
         }
         (_, Ok(Some(paths))) => inspect(app, &paths),
         (_, Ok(None)) => (),
-        (_, Err(_)) => app.wallets.imports.inbox.failed = true,
+        (_, Err(_)) => app.wallets.imports.inbox.failed = Some(Selection::default()),
     }
 }
 
@@ -906,11 +942,7 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
     let may_go = batch::may_go(app);
     let st = &mut app.wallets.imports.inbox;
     let Some(Reading {
-        paths,
-        fresh,
-        again,
-        table,
-        ..
+        selection, table, ..
     }) = st.ticket.take()
     else {
         return;
@@ -921,20 +953,30 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     if st.cut_off(r) {
-        return read(app, paths, fresh, again, table);
+        return read(app, selection, table);
     }
     let preview = (r.error.is_none() && r.kind == KIND)
         .then(|| Preview::deserialize(&r.data).ok())
         .flatten();
     // What was there before stays when the new selection cannot be read.
-    st.failed = preview.is_none() && table.is_none();
     let Some(preview) = preview else {
         st.go = None;
         if table.is_some() {
             batch::unmatched(app, r.error.clone());
+        } else {
+            st.failed = Some(Selection {
+                direct: false,
+                ..selection
+            });
         }
         return;
     };
+    let Selection {
+        paths,
+        fresh,
+        again,
+        direct,
+    } = selection;
     if fresh {
         let go = st.go.take();
         st.clear_files();
@@ -942,11 +984,29 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
     } else if let Some(plan) = &mut st.plan {
         plan.keep(st.preview.as_ref(), &preview);
     }
-    st.preview = Some(preview);
+    // Release only explicit redrops, and only after the new preview succeeded.
+    for key in &again {
+        st.stopped.remove(key);
+    }
+    let previous = st.preview.replace(preview);
     if let Some(table) = &table {
         st.tables.insert(table.digest.clone(), table.name.clone());
     }
     st.adopt();
+    // Inherited files may have changed contents or moved within a folder
+    // listing. The preview exposes only basenames, so keep ambiguous matches
+    // stopped together. Never transfer a destination or mapping by name.
+    let stopped_names: BTreeSet<_> = previous
+        .iter()
+        .flat_map(|p| &p.files)
+        .filter(|item| st.stopped.contains(&item.key()))
+        .map(|item| &item.name)
+        .collect();
+    for item in st.preview.iter().flat_map(|p| &p.files) {
+        if stopped_names.contains(&item.name) {
+            st.stopped.insert(item.key());
+        }
+    }
     // A rescan reads inherited paths too. After adopting mapped tables,
     // move questions off any receipt the new list can no longer display.
     let present: BTreeSet<_> = st
@@ -995,7 +1055,8 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
     }
     // A single, directly chosen table can go straight to its read-only
     // preview. Never navigate on a retry, a folder scan or a mixed drop.
-    if fresh
+    if direct
+        && fresh
         && may_go
         && let Some(preview) = &st.preview
         && !preview.truncated

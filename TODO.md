@@ -2748,7 +2748,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   for other missing formats.
 - [x] Read Coinbase retail activity with title rows, Coinbase Pro fills,
   selected Binance.US `User ID,Time` transactions and additional
-  [Smart Import histories](docs/exchanges/history.md#implemented-coverage).
+  [Smart Import histories](docs/exchanges/history.md#8-implemented-coverage).
 - [ ] Verify those layouts with original exports. Extend split account
   records, internal transfers and localized variants with independent samples.
 - [ ] Read Relai and Bison exports, which need real files first.

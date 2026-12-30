@@ -37,6 +37,7 @@ pub(super) enum Menu {
 pub(super) struct Edit {
     pub index: usize,
     pub zone: bool,
+    pub back: String,
     pub text: TextEdit,
 }
 
@@ -442,18 +443,18 @@ fn field(app: &App, tk: &Tk, item: &Item, edit: &Edit) -> El {
                     let edit = st.edit.get_or_insert_with(|| Edit {
                         index: 0,
                         zone: false,
+                        back: String::new(),
                         text: TextEdit::default(),
                     });
                     &mut edit.text
                 })
                 .on_submit(|a: &mut App, tx: &mut Tx| {
                     let edit = a.wallets.imports.inbox.edit.as_ref();
-                    let back = edit.map(|e| (e.index, e.zone));
+                    let back = edit.map(|e| e.back.clone());
                     commit(a);
                     // Back to the control the field stood in for.
-                    if let Some((index, zone)) = back {
-                        let control = if zone { "need" } else { "to" };
-                        tx.focus(format!("inbox-{control}-{index}"), true);
+                    if let Some(back) = back {
+                        tx.focus(back, true);
                     }
                 })
                 .on_focus_change(|a: &mut App, inside: bool, _: &mut Tx| {
@@ -464,12 +465,13 @@ fn field(app: &App, tk: &Tk, item: &Item, edit: &Edit) -> El {
         )
 }
 
-fn edit(app: &mut App, tx: &mut Tx, index: usize, zone: bool, value: &str) {
+fn edit(app: &mut App, tx: &mut Tx, index: usize, zone: bool, value: &str, back: String) {
     let st = &mut app.wallets.imports.inbox;
     st.menu = None;
     st.edit = Some(Edit {
         index,
         zone,
+        back,
         text: TextEdit::new(value),
     });
     tx.focus(FIELD, true);
@@ -525,16 +527,17 @@ fn destination(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Ent
 
 fn pencil(app: &App, tk: &Tk, item: &Item, label: String) -> El {
     let index = item.index;
+    let back = format!("inbox-rename-{index}");
     button::icon_button(
         tk,
-        format!("inbox-rename-{index}"),
+        back.clone(),
         Variant::Ghost,
         tk.r(1.75),
         &I::PENCIL,
         tk.r(0.75),
         Place::of(app, item).rename_label(),
     )
-    .on_press(move |a: &mut App, tx: &mut Tx| edit(a, tx, index, false, &label))
+    .on_press(move |a: &mut App, tx: &mut Tx| edit(a, tx, index, false, &label, back.clone()))
 }
 
 /// Whether a planned file's wallet is new, and its name. A choice shows at once; its plan follows.
@@ -678,9 +681,11 @@ fn zone_menu(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, anchor: &str)
         })
         .collect();
     entries.push(MenuEntry::Sep);
+    let back = anchor.to_owned();
     entries.push(MenuEntry::Item(
-        MenuItem::new(t("connections:inbox.zoneOther"))
-            .on_select_tx(move |a: &mut App, tx: &mut Tx| edit(a, tx, index, true, "")),
+        MenuItem::new(t("connections:inbox.zoneOther")).on_select_tx(
+            move |a: &mut App, tx: &mut Tx| edit(a, tx, index, true, "", back.clone()),
+        ),
     ));
     mount(tk, layer, anchor, entries);
 }
@@ -745,7 +750,7 @@ fn decide(
         None => action.on_press(move |a: &mut App, tx: &mut Tx| match need {
             Need::Overlap => batch::choose(a, index, |c| c.overlap = true),
             Need::Rows if skips => batch::choose(a, index, |c| c.skip_rows = true),
-            Need::Rows => super::retry(a),
+            Need::Rows => super::reread(a, a.wallets.imports.inbox.current_selection()),
             Need::Companion => pick(a, tx, false),
             _ => open_file(a, index),
         }),
@@ -1549,9 +1554,9 @@ fn transaction_route(st: &State) -> String {
     match labels.first() {
         Some(Some(label)) if labels.len() == 1 => {
             let label = crate::wallets::detail::notices_enc(label);
-            format!("/transactions?wallet={label}")
+            format!("/transactions?period=all&wallet={label}")
         }
-        _ => "/transactions".to_owned(),
+        _ => "/transactions?period=all".to_owned(),
     }
 }
 
@@ -1787,8 +1792,8 @@ fn problems(app: &App, tk: &Tk) -> Vec<El> {
         });
         out.push(alert(tk, "notice", tk.warn.text, words, runs));
     }
-    if st.failed {
-        let retry = (!st.paths.is_empty() && !st.working()).then(|| {
+    if let Some(failed) = &st.failed {
+        let retry = (!failed.paths.is_empty() && !st.working()).then(|| {
             button(
                 tk,
                 "inbox-again",

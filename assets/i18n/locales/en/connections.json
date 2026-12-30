@@ -112,6 +112,7 @@
     "refused": "Couldn’t save this import. Check the files before trying again.",
     "lost": "Connection interrupted. Check what’s already in your book before retrying.",
     "undoChanged": "Not undone: something was changed since.",
+    "undoRetry": "Could not undo the import. Try Undo import again.",
     "undoGone": "Undo is no longer available here.",
     "runs": "Import runs",
     "renameFailed": "The name could not be changed.",

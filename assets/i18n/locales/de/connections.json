@@ -112,6 +112,7 @@
     "refused": "Import konnte nicht gespeichert werden. Prüfe die Dateien vor dem nächsten Versuch.",
     "lost": "Verbindung unterbrochen. Prüfe vor dem nächsten Versuch, was bereits im Buch ist.",
     "undoChanged": "Nicht rückgängig gemacht: Seitdem wurde etwas geändert.",
+    "undoRetry": "Import konnte nicht rückgängig gemacht werden. Versuche es erneut.",
     "undoGone": "Rückgängig geht hier nicht mehr.",
     "runs": "Importläufe",
     "renameFailed": "Der Name konnte nicht geändert werden.",
