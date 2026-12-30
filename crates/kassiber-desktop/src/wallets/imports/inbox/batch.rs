@@ -417,7 +417,7 @@ impl State {
         self.stopped.extend(self.keys(planned));
     }
 
-    /// `files` are not in the book: they stay in the list and wait for the user.
+    /// These files need a new plan and an explicit choice before importing again.
     fn stop(&mut self, files: Vec<String>) {
         for key in files {
             self.results.remove(&key);
@@ -700,7 +700,15 @@ fn undone(app: &mut App, r: &Reply) {
     let st = &mut app.wallets.imports.inbox;
     st.applying = None;
     let Some(run) = st.runs.pop() else { return };
-    if lost(r, UNDO) {
+    let uncertain = lost(r, UNDO);
+    if uncertain || r.error.is_none() {
+        // A replaced receipt can still have questions from this run. After
+        // a lost reply only the live queue can say which rows still exist.
+        let before = st.earlier.len();
+        st.earlier.retain(|e| e.undo.as_ref() != Some(&run.undo));
+        st.earlier_overflow |= uncertain && st.earlier.len() != before;
+    }
+    if uncertain {
         // The session lost all undo tokens. Only this run may have been
         // removed. Earlier imports never received an undo request.
         st.undoing = false;
@@ -709,14 +717,12 @@ fn undone(app: &mut App, r: &Reply) {
         // Keep destination IDs for the core to check. A previous explicit
         // "new" request must not bypass that check on retry.
         for key in &run.files {
+            let entry = st.results.get(key).and_then(Option::as_ref);
+            st.earlier_overflow |= entry.is_some_and(|e| e.held > 0);
             if let Some(choice) = st.choices.get_mut(key)
                 && choice.wallet.as_deref() == Some("new")
             {
-                choice.wallet = st
-                    .results
-                    .get(key)
-                    .and_then(Option::as_ref)
-                    .and_then(|entry| entry.wallet_id.clone());
+                choice.wallet = entry.and_then(|e| e.wallet_id.clone());
             }
         }
         st.stop(run.files);
@@ -737,7 +743,6 @@ fn undone(app: &mut App, r: &Reply) {
         request(app);
         return;
     }
-    st.earlier.retain(|e| e.undo.as_ref() != Some(&run.undo));
     for key in &run.files {
         st.undone.insert(key.clone());
     }

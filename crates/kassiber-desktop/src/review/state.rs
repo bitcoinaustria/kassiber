@@ -464,8 +464,8 @@ pub fn mount(app: &mut App) {
 }
 
 fn load_blockers(app: &mut App) {
-    // Excluded imports can need review even with clean journals. Only a
-    // capped receipt needs an independent check of the transaction queue.
+    // Excluded imports can need review even with clean journals. A capped
+    // receipt or lost Undo reply can leave rows only the live queue knows.
     let queue = crate::wallets::imports::review_overflow(app).then(|| {
         app.send_ticket(
             "ui.transactions.list",
