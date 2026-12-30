@@ -3461,6 +3461,97 @@ fn a_tax_tool_first_only_holds_matching_rows_in_its_accounts_time() {
     }
 }
 
+fn direct_file(desk: &Desk, command: &str, wallet: &str, csv: &str) -> Value {
+    let path = desk.base_path().join("direct.csv");
+    fs::write(&path, csv).unwrap();
+    let result = desk
+        .command(&[
+            "wallets",
+            command,
+            "--wallet",
+            wallet,
+            "--file",
+            path.to_str().unwrap(),
+        ])
+        .env("KASSIBER_NO_EGRESS", "1")
+        .output()
+        .unwrap();
+    let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(result.status.success(), "{reply}");
+    reply["data"].clone()
+}
+
+#[test]
+fn direct_and_smart_exchange_imports_hold_the_same_purchase_and_fill_the_same_gap() {
+    for (purchase, pending) in [
+        (SHARED.to_owned(), 0),
+        (
+            SHARED.replace("T10:00", "T10:30").replace(",,,,2", ",,,,"),
+            1,
+        ),
+    ] {
+        for smart in [false, true] {
+            let desk = fresh_book();
+            one_by_one(&desk, &[&blockpit(&[&purchase])]);
+            add_wallet(&desk, "stamp", "Bitstamp", "bitstamp");
+            let csv = stamp_history(&[2, 8]);
+            for _ in 0..2 {
+                if smart {
+                    one_by_one(&desk, &[&csv]);
+                } else {
+                    direct_file(&desk, "import-bitstamp", "stamp", &csv);
+                }
+                assert_eq!(counted(&desk), (2, 4_000_000_000), "smart={smart}");
+                assert_eq!(waiting(&desk).len(), pending, "smart={smart} {purchase}");
+            }
+        }
+    }
+}
+
+#[test]
+fn direct_file_preserves_coverage_when_the_tax_tool_included_a_withdrawal_fee() {
+    let desk = fresh_book();
+    add_wallet(&desk, "stamp", "Bitstamp", "bitstamp");
+    desk.change("UPDATE wallets SET config_json=json_set(config_json,'$.asset_scope','crypto') WHERE id='stamp'");
+    let tool =
+        cointracking(&["Withdrawal,,,0.0201,BTC,0.0001,BTC,Bitstamp,,,2024-01-02T10:00:00Z,"]);
+    one_by_one(&desk, &[&tool]);
+    let header = BITSTAMP.lines().next().unwrap();
+    let own = format!("{header}\n42,Main Account,Withdrawal,,2024-01-02T10:00:00Z,0.02,BTC,,,,,0.0001,BTC,\n43,Main Account,Deposit,,2024-01-12T10:00:00Z,1.25,ETH,,,,,,,\n");
+    let report = direct_file(&desk, "import-bitstamp", "stamp", &own);
+    assert_eq!(report["already_in_book"], 1, "{report}");
+    assert!(waiting(&desk).is_empty());
+    assert_eq!(holding(&desk, "BTC"), -2_010_000_000);
+    assert_eq!(holding(&desk, "ETH"), 125_000_000_000);
+    let coverage: (i64,i64,i64,String,String) = desk.connection().query_row(
+       "SELECT rows_read,rows_inserted,rows_skipped,first_row_at,last_row_at FROM import_batches WHERE wallet_id='stamp'", [],
+       |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).unwrap();
+    assert_eq!((coverage.0, coverage.1, coverage.2), (2, 1, 1));
+    assert!(coverage.3.starts_with("2024-01-02") && coverage.4.starts_with("2024-01-12"));
+}
+
+#[test]
+fn direct_tax_export_after_the_exchange_only_adds_unrepresented_accounts() {
+    let desk = fresh_book();
+    add_wallet(&desk, "stamp", "Bitstamp", "bitstamp");
+    add_wallet(&desk, "tool", "Blockpit", "blockpit");
+    direct_file(&desk, "import-bitstamp", "stamp", &stamp_history(&[2]));
+    let more = SHARED
+        .replace("Bitstamp", "Kraken")
+        .replace("01-02T", "01-08T")
+        .replace(",,,,2", ",,,,8");
+    for _ in 0..2 {
+        direct_file(
+            &desk,
+            "import-blockpit",
+            "tool",
+            &blockpit(&[SHARED, &more]),
+        );
+        assert_eq!(counted(&desk), (2, 4_000_000_000));
+        assert!(waiting(&desk).is_empty());
+    }
+}
+
 #[test]
 fn a_missing_asset_counts_and_a_fee_inclusive_withdrawal_counts_once() {
     let tool = cointracking(&[

@@ -1341,6 +1341,22 @@ import time; a user statement such as "no activity after 2025-12-31"
 (`wallets attest-coverage`) closes a coverage gap only from the source's covered
 end onward and changes nothing else.
 
+## Cross-source checks for direct files
+
+Choosing an exchange wallet in setup or with `wallets import-*` selects
+the destination. Full exchange exports still use the
+[Smart Import comparison](smart-import.md#what-kassiber-decides) under
+the book's write lock. Exact repeats stay out, uncertain matches wait
+excluded for review, and missing transactions count. The receipt names
+`already_in_book`, `held_for_review`, `unclear_swaps` and `payments_priced`
+when applicable. A conflict requiring a choice between sources directs
+the user to Smart Import. Evidence-only matching keeps its own rules.
+
+A direct Blockpit or CoinTracking file uses the same
+[account rule](smart-import.md#tax-tools) as a single-file Smart Import.
+A represented account can therefore leave out a purchase the exchange
+export did not contain. Review coverage before relying on the result.
+
 ## Import runs and rolling one back
 
 File imports normally record a run (`import_batches`), so an import that

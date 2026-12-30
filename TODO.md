@@ -2727,8 +2727,8 @@ See [tax countries](docs/reference/tax-countries.md) and
 - [x] After a tax export, Smart Import and exchange syncs count missing
   transactions even inside the exported period. Match withdrawals across fee
   conventions and [keep genuine conflicts for review](docs/reference/exchange-contract.md#after-a-tax-tool).
-- [ ] Apply the same checks to direct exchange file imports
-  (`wallets import-*` and the source's setup), which still compare IDs only.
+- [x] Apply the same checks to [direct exchange file imports](docs/reference/imports.md#cross-source-checks-for-direct-files)
+  (`wallets import-*` and the source's setup).
 - [ ] Hold a swap the book may have for review instead of leaving it out by name,
   which needs a pair that can wait for its legs to be included.
 - [ ] When the exchange's own data matches a tax tool's rows one to one, exclude

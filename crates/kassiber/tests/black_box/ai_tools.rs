@@ -1317,7 +1317,17 @@ fn test_chat_file_tools_read_and_match_an_attached_workbook() {
 /// daemon must carry the selection through approval, storage and rollback.
 #[test]
 fn test_a_ledger_table_is_imported_from_the_sheet_and_rows_it_is_on() {
+    check_ledger_import(false);
+    check_ledger_import(true);
+}
+
+fn check_ledger_import(overlap: bool) {
     let sandbox = sandbox("reports");
+    // The sample book has another BTC withdrawal at the exact time of the
+    // workbook's sale. Exercise both an independent sale and a held one.
+    if !overlap {
+        sandbox.sql("UPDATE transactions SET occurred_at='2025-02-02T00:00:00Z' WHERE id='no-tax'");
+    }
     let file = sandbox.base.join("Buchhaltung Mustermann.xlsx");
     std::fs::write(&file, journal_workbook()).unwrap();
     let files = attachment(&file, "spreadsheet");
@@ -1398,19 +1408,34 @@ fn test_a_ledger_table_is_imported_from_the_sheet_and_rows_it_is_on() {
         "{runs}"
     );
 
-    // Rolled back: the rows are gone again.
+    // A held row has a review tag that the assistant cannot silently drop.
     let rollback = send(
         "ui_imports_rollback_plan",
         json!({"batch": batch}),
         "rollback_plan",
     );
     let reviewed = &rollback["envelope"]["data"];
+    assert_eq!(reviewed["ready"], !overlap, "{reviewed}");
     let undone = send(
         "ui_imports_rollback",
         json!({"batch": batch, "plan_digest": reviewed["plan_digest"],
             "expected_input_version": reviewed["input_version"]}),
         "rollback",
     );
+    if overlap {
+        assert_eq!(reviewed["also_removed"]["transaction_tags"], 1);
+        assert_eq!(undone["reason"], "rollback_blocked", "{undone}");
+        assert_eq!(rows().len(), 3);
+        assert_eq!(
+            sandbox.query_strings(
+                "SELECT t.occurred_at FROM transactions t
+            JOIN transaction_tags tt ON tt.transaction_id=t.id JOIN tags g ON g.id=tt.tag_id
+            WHERE g.code='import-review' AND t.excluded=1"
+            ),
+            ["2025-02-01T00:00:00Z"]
+        );
+        return;
+    }
     assert_eq!(undone["ok"], true, "{undone}");
     assert_eq!(rows(), Vec::<String>::new());
     assert_eq!(count(), before);

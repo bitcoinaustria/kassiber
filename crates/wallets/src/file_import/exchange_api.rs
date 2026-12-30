@@ -485,6 +485,7 @@ pub fn publish(
                 None,
                 Some(&source),
                 None,
+                None,
                 &mut selected,
             )?;
             if let Some((key, rows)) = kept {

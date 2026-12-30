@@ -2849,6 +2849,34 @@ fn run(
             &voided,
         )?;
     }
+    // The Smart Import plan has already resolved its rows. A direct
+    // transaction export needs the same check in the final wallet.
+    let direct = if reviewed.is_none()
+        && mode != Some("relevant")
+        && (exchange_api::file_exchange(request.format)
+            || request.format.migration()
+            || request.format.evidence()
+            || matches!(
+                request.format,
+                Format::BinanceHistory
+                    | Format::LedgerLive
+                    | Format::Strike
+                    | Format::TwentyOne
+                    | Format::TradeRepublic
+                    | Format::River
+                    | Format::Phoenix
+                    | Format::Ledger
+            )) {
+        let wallet = destination.expect("wallet import");
+        let coverage = RunCoverage::of(&records, FileSnapshot::default());
+        let facts = inbox::direct(&lock, &request, &wallet.id, &mut rows, &mut records)?;
+        if let Some(input) = parsed_file {
+            evidence::archive_enrichment(conn, &request, input, &facts.prices, &mut ids)?;
+        }
+        Some((facts, coverage))
+    } else {
+        None
+    };
     let mut selected = vec![];
     let result = if mode == Some("relevant") {
         let mut sources = vec![];
@@ -2873,9 +2901,52 @@ fn run(
             .as_deref(),
             None,
             parsed_file,
+            direct
+                .as_ref()
+                .map(|(facts, coverage)| (coverage, facts.skipped + facts.unclear)),
             &mut selected,
         )
         .and_then(|mut result| {
+            if let Some((facts, _)) = direct {
+                if let (true, Some(Py::Str(batch))) = (
+                    facts.review,
+                    kassiber_envelope::get(&result, "import_batch_id"),
+                ) {
+                    let workspace: String = conn
+                        .query_row(
+                            "SELECT workspace_id FROM profiles WHERE id=?",
+                            [&request.profile_id],
+                            |r| r.get(0),
+                        )
+                        .map_err(database_error)?;
+                    let held = inbox::queue_for_review(
+                        conn,
+                        (&workspace, &request.profile_id),
+                        batch.as_str().expect("batch id"),
+                    )?;
+                    if !held.is_empty() {
+                        kassiber_envelope::set(
+                            &mut result,
+                            "held_for_review",
+                            Py::from(held.len() as i64),
+                        );
+                    }
+                }
+                let priced = facts.prices.iter().filter(|p| p.changed).count();
+                if priced > 0 {
+                    invalidate_journals(conn, &request.profile_id)?;
+                    kassiber_envelope::set(&mut result, "journal_invalidated", Py::Bool(true));
+                }
+                for (key, n) in [
+                    ("already_in_book", facts.skipped),
+                    ("unclear_swaps", facts.unclear),
+                    ("payments_priced", priced),
+                ] {
+                    if n > 0 {
+                        kassiber_envelope::set(&mut result, key, Py::from(n as i64));
+                    }
+                }
+            }
             // Both legs of each provider-reported swap are stored; pair them.
             let wallet = wallet.as_ref().expect("wallet import");
             let pairs = swaps::pair(conn, &request.profile_id, &rows, &records, &selected)?;
@@ -3948,6 +4019,7 @@ fn apply(
         column_map_json,
         None,
         parsed.map(|snapshot| ParsedFile::Path(snapshot, None)),
+        None,
         &mut vec![],
     )
 }
@@ -3977,6 +4049,8 @@ fn apply_records(
     column_map_json: Option<&str>,
     api_source: Option<&str>,
     parsed: Option<ParsedFile<'_>>,
+    // Coverage includes rows reconciled before insertion.
+    direct: Option<(&RunCoverage, usize)>,
     // Out: the transaction each record is now (`Inserted::selected`).
     selected: &mut Vec<Option<Selected>>,
 ) -> Result<Py, AppError> {
@@ -4070,6 +4144,7 @@ fn apply_records(
         Some(&screen),
         exchange_api::account(request.format, api_source),
     )?;
+    let skipped = skipped + direct.map_or(0, |(_, skipped)| skipped as i64);
     *selected = chosen;
     if !inserted_ids.is_empty() {
         kassiber_store::semantics::mark_unclassified_movements(conn, profile)
@@ -4213,7 +4288,16 @@ fn apply_records(
             Some(ParsedFile::Screened(file)) => file.snapshot(),
             None => FileSnapshot::default(),
         };
-        let run = RunCoverage::of(records, snapshot);
+        let run = match direct {
+            Some((original, _)) => RunCoverage {
+                first_row_at: original.first_row_at.clone(),
+                last_row_at: original.last_row_at.clone(),
+                rows_read: original.rows_read,
+                file_sha256: snapshot.sha256,
+                file_size: snapshot.size,
+            },
+            None => RunCoverage::of(records, snapshot),
+        };
         conn.execute("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,column_map_json,imported_at,rows_inserted,rows_updated,rows_skipped,first_row_at,last_row_at,rows_read,file_sha256,file_size) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![batch,workspace,profile,wallet.id,format,std::path::Path::new(&request.file).file_name().unwrap_or_default().to_string_lossy(),column_map_json,ids.time(conn)?,inserted_ids.len() as i64,if request.format.evidence() || request.format.active() { updated_count } else { 0 },skipped,run.first_row_at,run.last_row_at,run.rows_read,run.file_sha256,run.file_size]).map_err(database_error)?;
         if let Some(input) = parsed {
             evidence::archive(

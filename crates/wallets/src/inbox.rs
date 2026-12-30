@@ -30,6 +30,8 @@ mod issues;
 mod overlap;
 #[path = "inbox/plan.rs"]
 mod plan;
+pub(super) use plan::direct;
+pub(super) use step::queue_for_review;
 #[path = "inbox/same.rs"]
 mod same;
 #[path = "inbox/step.rs"]
@@ -152,6 +154,26 @@ struct Waiting {
 }
 
 impl Waiting {
+    fn mark(
+        &self,
+        conn: &super::Connection,
+        profile: &str,
+        record: &mut Record,
+        taken: &mut std::collections::BTreeSet<String>,
+    ) -> Result<(), AppError> {
+        record.hold = Some(self.reason);
+        for row in &self.rows {
+            let found = if self.reason == REPEATS {
+                row.find(conn, profile, taken)?
+            } else {
+                row.find(conn, profile, &mut Default::default())?
+            };
+            record.repeats.extend(found);
+        }
+
+        Ok(())
+    }
+
     fn new(reason: &'static str, rows: Vec<same::Twin>) -> Self {
         Self { reason, rows }
     }
@@ -544,15 +566,7 @@ impl SelectedFile {
         let mut taken = std::collections::BTreeSet::new();
         for (at, record) in kept.zip(records) {
             if let Some(waiting) = self.held.get(&at) {
-                record.hold = Some(waiting.reason);
-                for row in &waiting.rows {
-                    let found = if waiting.reason == REPEATS {
-                        row.find(conn, profile, &mut taken)?
-                    } else {
-                        row.find(conn, profile, &mut Default::default())?
-                    };
-                    record.repeats.extend(found);
-                }
+                waiting.mark(conn, profile, record, &mut taken)?;
             }
         }
         Ok(())

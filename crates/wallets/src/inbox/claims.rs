@@ -44,9 +44,13 @@ pub(super) struct Repeats {
 
 impl Claims {
     /// Every row the book counts. An excluded row holds no coins.
-    pub(super) fn load(conn: &Connection, profile: &str) -> Result<Self, AppError> {
+    pub(super) fn load(
+        conn: &Connection,
+        profile: &str,
+        native: Option<Format>,
+    ) -> Result<Self, AppError> {
         let mut claims = Self::default();
-        claims.read_counted(conn, profile, None)?;
+        claims.read_counted(conn, profile, None, native)?;
         Ok(claims)
     }
 
@@ -57,6 +61,7 @@ impl Claims {
         conn: &Connection,
         profile: &str,
         added: Option<(&str, usize)>,
+        native: Option<Format>,
     ) -> Result<(), AppError> {
         let (filter, key) = match added {
             None => ("t.profile_id=?", profile),
@@ -81,6 +86,9 @@ impl Claims {
             if format.is_empty() {
                 format = format!("{}_csv", string(&fields, "wallet_kind"));
             }
+            // In a direct import the native reader owns its own IDs, including
+            // split accounts, changed prices and incompatible asset scopes.
+            if native.is_some_and(|reader| reader.name()==format) {continue;}
             let wallet = string(&fields, "wallet_id");
             if let Some(terms) = Terms::of(&format, &fields) {
                 // Trial IDs are private to the plan. Apply finds new rows by their fields.

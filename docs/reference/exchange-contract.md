@@ -80,7 +80,7 @@ the exchange reports it.
 
 ### After a tax tool
 
-A sync compares its new rows with those a CoinTracking or Blockpit wallet
+Direct exchange file imports and syncs compare new rows with those a CoinTracking or Blockpit wallet
 counts, by Smart Import's [rule and code](smart-import.md#tax-tools) and in one
 place for every exchange. A row that may be one of the tool's within 26 hours is
 stored for review: excluded, in the review queue and tagged with the tool that
@@ -94,7 +94,10 @@ matches at most one incoming row. A unique withdrawal at the same exchange
 and instant with identical principal and stated fee stays out even if one
 source includes the fee in the amount. Such withdrawals and both legs of a
 swap the tool has count towards `in_tax_tool`. A swap it only may have is left out and
-counted (`unclear_swaps`).
+counted (`unclear_swaps`). A direct file reports matches as
+`already_in_book` across sources and includes them in its skipped count.
+Its coverage still describes the full file. Provider corrections within
+the destination wallet keep their existing changed-row review.
 
 A row the wallet already has is never touched, so an answer stands. Rows the
 tool files under another exchange are not compared. An account name Kassiber

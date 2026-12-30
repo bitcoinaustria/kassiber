@@ -193,7 +193,40 @@ fn record_at(records: &[Normal], at: usize) -> Option<&Normal> {
     (records.binary_search_by_key(&at, |row| row.at).ok()).map(|found| &records[found])
 }
 
-impl Planner<'_> {
+/// Row decisions are independent of file selection and destination discovery.
+/// A named import has one destination and no other files in its plan.
+struct Resolved {
+    out: BTreeMap<usize, String>,
+    held: BTreeMap<usize, Waiting>,
+    holders: BTreeSet<String>,
+    elsewhere: BTreeMap<usize, String>,
+    unclear: BTreeSet<usize>,
+    links: BTreeSet<usize>,
+    touched: BTreeSet<String>,
+}
+
+impl<'a> Planner<'a> {
+    fn new(
+        trial: &'a WriteLock<'a>,
+        workspace: &'a str,
+        profile: &'a str,
+        choices: &'a BTreeMap<usize, Choice>,
+        native: Option<Format>,
+    ) -> Result<Self, AppError> {
+        Ok(Self {
+            conn: trial,
+            profile,
+            workspace,
+            choices,
+            claims: Claims::load(trial, profile, native)?,
+            created: BTreeMap::new(),
+            batches: BTreeMap::new(),
+            steps: vec![],
+            items: vec![],
+            decisions: BTreeMap::new(),
+        })
+    }
+
     fn is_new(&self, wallet: &str) -> bool {
         self.created.values().any(|id| id == wallet)
     }
@@ -534,7 +567,7 @@ impl Planner<'_> {
         let mut same_book = groups.len() == 1;
         for (destination, (accounts, files)) in groups {
             let own = self.wallet_id(&destination).unwrap_or_default();
-            let known = accounts.known(self.conn, self.profile, &own)?;
+            let known = accounts.known(self.conn, self.profile, &own, true)?;
             for (index, mut prepared, digest, choice) in files {
                 if !std::mem::take(&mut same_book) {
                     let mut file = prepared.file;
@@ -560,26 +593,21 @@ impl Planner<'_> {
         Ok(())
     }
 
-    fn finish(
-        &mut self,
-        index: usize,
-        prepared: Prepared,
-        choice: &Choice,
+    #[allow(clippy::too_many_arguments)]
+    fn reconcile(
+        &self,
+        wallet: &str,
+        format: Format,
+        rows: &[import::csv::Row],
+        records: &[Normal],
+        found: &target::Evidence,
         known: Option<&Known>,
-    ) -> Result<(), Hold> {
-        let Prepared {
-            mut file,
-            read: Read { reading, found },
-            mut destination,
-            mut how,
-        } = prepared;
-        let records = &reading.records;
+        decided: bool,
+    ) -> Result<Resolved, Hold> {
         let fields: Vec<_> = records
             .iter()
             .map(|row| (row.at, &row.record.fields))
             .collect();
-        let decided = choice.overlap == Some(true);
-        let wallet = self.wallet_id(&destination).unwrap_or_default();
         let ask = |reason, wallets: Vec<String>, files: BTreeSet<usize>| -> Hold {
             Decision::new("overlap", reason)
                 .wallets(wallets)
@@ -597,7 +625,7 @@ impl Planner<'_> {
         let mut held = BTreeMap::<usize, Waiting>::new();
         for conflict in &found.conflicts {
             let at = conflict.at;
-            let here = conflict.wallets.is_empty() || conflict.wallets.contains(&wallet);
+            let here = conflict.wallets.is_empty() || conflict.wallets.contains(wallet);
             // What the user excluded in one wallet does not come back in
             // another.
             let excluded = conflict.reason == "excluded";
@@ -606,7 +634,7 @@ impl Planner<'_> {
             }
             let holder = || {
                 let holder = conflict.wallets.first().cloned();
-                holder.unwrap_or_else(|| wallet.clone())
+                holder.unwrap_or_else(|| wallet.to_owned())
             };
             // The importer leaves a row it finds in its own wallet alone.
             let stored = conflict.reason == "changed" && (conflict.same_coins || decided);
@@ -634,21 +662,21 @@ impl Planner<'_> {
         // What another source told before, by its own clock: a tax tool the
         // account's rows, or this very wallet the tool's.
         let mut touched = BTreeSet::new();
-        let mut told = if !file.format.migration() {
-            let kind = (!matches!(file.format, Format::Ledger | Format::History(_)))
-                .then(|| provider(file.format).1);
-            let heard = gaps::told(self.conn, self.profile, kind, &wallet, &fields)?;
+        let mut told = if !format.migration() {
+            let kind = (!matches!(format, Format::Ledger | Format::History(_)))
+                .then(|| provider(format).1);
+            let heard = gaps::told(self.conn, self.profile, kind, wallet, &fields)?;
             touched.extend(heard.tools);
             heard.rows
         } else if wallet.is_empty() {
             BTreeMap::new()
         } else {
-            for (at, id) in target::redated(self.conn, &wallet, file.format, records)? {
+            for (at, id) in target::redated(self.conn, wallet, format, records)? {
                 wait(&mut held, at, Waiting::new(REPEATS, twins(&[id])?));
             }
-            gaps::shifted(self.conn, &wallet, &fields)?
+            gaps::shifted(self.conn, wallet, &fields)?
         };
-        let repeats = self.claims.repeats(&wallet, file.format, records, decided);
+        let repeats = self.claims.repeats(wallet, format, records, decided);
         links.extend(repeats.files);
         for (at, holder) in repeats.rows {
             if holder != wallet {
@@ -661,12 +689,12 @@ impl Planner<'_> {
             wait(&mut held, at, waiting);
         }
         told.retain(|at, _| !out.contains_key(at));
-        touched.remove(&wallet);
+        touched.remove(wallet);
         for (&at, told) in &told {
             if told.same_withdrawal && !held.contains_key(&at) {
-                out.insert(at, told.wallet.clone());
-                elsewhere.insert(at, told.wallet.clone());
-                holders.insert(told.wallet.clone());
+                out.insert(at, told.wallet.to_owned());
+                elsewhere.insert(at, told.wallet.to_owned());
+                holders.insert(told.wallet.to_owned());
             } else {
                 wait(
                     &mut held,
@@ -678,21 +706,21 @@ impl Planner<'_> {
         held.retain(|at, _| !out.contains_key(at));
         links.extend(self.sources(&touched));
         let before = out.len();
-        let unclear = gaps::settle_swaps(&reading.rows, &fields, &mut out, &mut held, &told);
+        let unclear = gaps::settle_swaps(rows, &fields, &mut out, &mut held, &told);
         if out.len() > before {
             for (at, told) in &told {
                 if out
                     .get(at)
-                    .is_some_and(|holder| *holder == told.wallet && *holder != wallet)
+                    .is_some_and(|holder| *holder == told.wallet && holder != wallet)
                 {
-                    elsewhere.insert(*at, told.wallet.clone());
-                    holders.insert(told.wallet.clone());
+                    elsewhere.insert(*at, told.wallet.to_owned());
+                    holders.insert(told.wallet.to_owned());
                 }
             }
         }
         // Bull Bitcoin's and Wasabi's readers route rows by what the book
         // holds, so a position names no stored row there.
-        let mut unsafe_to_hold = matches!(file.format, Format::BullWallet | Format::Wasabi);
+        let mut unsafe_to_hold = matches!(format, Format::BullWallet | Format::Wasabi);
         for &at in held.keys() {
             if let Some(row) = record_at(records, at).filter(|_| !unsafe_to_hold) {
                 unsafe_to_hold = names_shared(self.conn, self.profile, row)?;
@@ -704,6 +732,51 @@ impl Planner<'_> {
         }
         elsewhere.retain(|at, _| out.contains_key(at));
         links.extend(self.sources(&holders));
+
+        Ok(Resolved {
+            out,
+            held,
+            holders,
+            elsewhere,
+            unclear,
+            links,
+            touched,
+        })
+    }
+
+    fn finish(
+        &mut self,
+        index: usize,
+        prepared: Prepared,
+        choice: &Choice,
+        known: Option<&Known>,
+    ) -> Result<(), Hold> {
+        let Prepared {
+            mut file,
+            read: Read { reading, found },
+            mut destination,
+            mut how,
+        } = prepared;
+        let records = &reading.records;
+        let decided = choice.overlap == Some(true);
+        let wallet = self.wallet_id(&destination).unwrap_or_default();
+        let Resolved {
+            out,
+            held,
+            holders,
+            elsewhere,
+            unclear,
+            mut links,
+            mut touched,
+        } = self.reconcile(
+            &wallet,
+            file.format,
+            &reading.rows,
+            records,
+            &found,
+            known,
+            decided,
+        )?;
         let nothing = !records.is_empty() && out.len() + unclear.len() == records.len();
         if nothing {
             // No wallet and no run for a file that brings nothing.
@@ -992,7 +1065,7 @@ impl Planner<'_> {
                 && effect.item["imported"].as_u64().unwrap_or_default() > 0
         }) {
             self.claims
-                .read_counted(self.conn, self.profile, Some((batch, step.index)))?;
+                .read_counted(self.conn, self.profile, Some((batch, step.index)), None)?;
         }
         if !step.file.keep {
             step.file.reading = None;
@@ -1107,18 +1180,7 @@ pub(super) fn draft(
     files: &[Value],
     mut ready: BTreeMap<usize, SelectedFile>,
 ) -> Result<Draft, AppError> {
-    let mut planner = Planner {
-        conn: trial,
-        profile,
-        workspace,
-        choices,
-        claims: Claims::load(trial, profile)?,
-        created: BTreeMap::new(),
-        batches: BTreeMap::new(),
-        steps: vec![],
-        items: vec![],
-        decisions: BTreeMap::new(),
-    };
+    let mut planner = Planner::new(trial, workspace, profile, choices, None)?;
     let skipped =
         |index: &usize| choices.get(index).and_then(|choice| choice.overlap) == Some(false);
     ready.retain(|index, _| !skipped(index));
@@ -1205,4 +1267,115 @@ pub(super) fn draft(
         decisions: planner.decisions,
         groups,
     })
+}
+
+/// Direct file imports already know the destination and have normalized the
+/// records with its scope. Reuse exactly the batch comparison under the writer
+/// lock, without reopening the file or changing an explicit wallet selection.
+pub(in crate::file_import) fn direct(
+    lock: &WriteLock<'_>,
+    request: &import::Request,
+    wallet: &str,
+    rows: &mut Vec<import::csv::Row>,
+    records: &mut Vec<import::Record>,
+) -> Result<Direct, AppError> {
+    let profile = &request.profile_id;
+    let format = request.format;
+    let choices = BTreeMap::new();
+    let workspace: String = lock
+        .query_row(
+            "SELECT workspace_id FROM profiles WHERE id=?",
+            [profile],
+            |row| row.get(0),
+        )
+        .map_err(database_error)?;
+    let planner = Planner::new(lock, &workspace, profile, &choices, Some(format))?;
+    let normal: Vec<_> = std::mem::take(records)
+        .into_iter()
+        .enumerate()
+        .map(|(at, record)| {
+            let (proof, account) = import::repeat::receipt(format, &record.fields);
+            Normal {
+                at,
+                record,
+                proof,
+                account,
+            }
+        })
+        .collect();
+    let found = target::evidence(lock, profile, format, &normal)?;
+    if found.incomplete {
+        return Err(gaps::comparison_limit());
+    }
+    let known = if format.migration() {
+        let mut accounts = Accounts::new(lock, profile)?;
+        accounts.add(1, &normal)?;
+        Some(accounts.known(lock, profile, wallet, false)?)
+    } else {
+        None
+    };
+    // A changed source ID in the named wallet still goes through the file
+    // importer's own correction check, including its bound interactive answer.
+    let mut found = found;
+    found
+        .conflicts
+        .retain(|c| c.reason == "excluded" && !c.wallets.contains(wallet));
+    let mut resolved = planner
+        .reconcile(wallet, format, rows, &normal, &found, known.as_ref(), false)
+        .map_err(|why| match why {
+            Hold::Fail(error) => error,
+            Hold::Ask(d) if d.need == "overlap" => AppError::new(
+                "import_overlap",
+                "This export needs a decision about overlapping transactions",
+            )
+            .with_hint("Open the file in Smart Import to review the overlap."),
+            Hold::Ask(d) => d.error(),
+        })?;
+    // Same-wallet rows must still pass through the provider's idempotent
+    // update path to learn corrected fees, markers and prices.
+    resolved.out.retain(|_, holder| holder != wallet);
+    let mut prices = Vec::new();
+    if let Some(known) = known {
+        for (at, id) in known.prices(1) {
+            if resolved.out.contains_key(&at) {
+                let record = &normal[at].record;
+                let changed = import::exchange::price_stored(lock, profile, record, &id)?;
+                prices.push(import::evidence::MatchedPayment::new(id, record, changed));
+            }
+        }
+        if !resolved.elsewhere.is_empty() {
+            gaps::stop_reading(lock, wallet)?;
+        }
+    }
+    for id in resolved.touched {
+        gaps::stop_reading(lock, &id)?;
+    }
+    let keep = |at: &usize| !resolved.out.contains_key(at) && !resolved.unclear.contains(at);
+    let mut at = 0;
+    rows.retain(|_| {
+        let kept = keep(&at);
+        at += 1;
+        kept
+    });
+    let mut taken = BTreeSet::new();
+    for mut row in normal.into_iter().filter(|row| keep(&row.at)) {
+        if let Some(waiting) = resolved.held.get(&row.at) {
+            waiting.mark(lock, profile, &mut row.record, &mut taken)?;
+        }
+        records.push(row.record);
+    }
+    Ok(Direct {
+        review: !resolved.held.is_empty(),
+        skipped: resolved.out.len(),
+        unclear: resolved.unclear.len(),
+        prices,
+    })
+}
+
+#[derive(Default)]
+pub(in crate::file_import) struct Direct {
+    pub review: bool,
+    pub skipped: usize,
+    pub unclear: usize,
+    pub prices: Vec<import::evidence::MatchedPayment>,
 }

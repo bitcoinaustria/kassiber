@@ -487,7 +487,7 @@ impl Step {
 /// Puts the rows a run stored for review into the review queue: they are in
 /// the book and count nothing until the user includes them. An order whose
 /// transaction the book has is no question, and stays excluded as its proof.
-fn queue_for_review(
+pub(in crate::file_import) fn queue_for_review(
     conn: &Connection,
     (workspace, profile): (&str, &str),
     batch: &str,

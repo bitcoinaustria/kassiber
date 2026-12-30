@@ -51,7 +51,12 @@ impl Book {
     /// All but the tool's own wallet: its rows are what the tool said before.
     /// A row held for review counts nothing, so it holds no account either;
     /// one the user excluded was in the book and keeps its account out.
-    fn load(conn: &Connection, profile: &str, own: &str) -> Result<Self, AppError> {
+    fn load(
+        conn: &Connection,
+        profile: &str,
+        own: &str,
+        include_chain: bool,
+    ) -> Result<Self, AppError> {
         let mut book = Self {
             rows: Vec::new(),
             amounts: Lookup::default(),
@@ -77,6 +82,11 @@ impl Book {
         for fields in &rows {
             let wallet = string(fields, "wallet_id");
             let kind = string(fields, "wallet_kind");
+            // Direct tax-tool files have their own authoritative chain
+            // reconciliation. It needs the observations, including exclusions.
+            if !include_chain && matches!(kind.as_str(), "descriptor" | "silent-payment" | "xpub") {
+                continue;
+            }
             let label = string(fields, "wallet_label");
             let mut names = vec![plain(&label)];
             book.labels.entry(wallet.clone()).or_insert(label);
@@ -196,8 +206,9 @@ impl Accounts {
         conn: &Connection,
         profile: &str,
         own: &str,
+        include_chain: bool,
     ) -> Result<Known, AppError> {
-        let book = Book::load(conn, profile, own)?;
+        let book = Book::load(conn, profile, own, include_chain)?;
         let mut known = Known::default();
         let mut claims = BTreeMap::<usize, Vec<(usize, usize)>>::new();
         for (account, rows) in &self.lines {
