@@ -62,7 +62,7 @@ pub(super) struct State {
     results: BTreeMap<String, Option<batch::Entry>>,
     /// Outstanding decisions from replaced receipts, independent of file keys.
     earlier: Vec<Earlier>,
-    /// Consult the live queue for rows beyond the receipt limit or from an unconfirmed Undo.
+    /// Consult the live queue for overflow, unconfirmed Undo or reopened import questions.
     earlier_overflow: bool,
     /// Files of an import that was refused or undone: they wait for the user.
     stopped: BTreeSet<String>,

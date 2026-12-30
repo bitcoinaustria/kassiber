@@ -114,7 +114,9 @@ individual questions across replaced receipts. Undoing an import removes
 its questions. When you delete a wallet in the desktop app, Smart Import
 and Review also remove pending questions for that wallet's transactions.
 If the import held back more rows, a separate link opens the transaction
-review queue. Review hides this link when a fresh check confirms that
+review queue. If you undo an import decision in transaction history and
+the row needs review again, use the same link to find it.
+Review hides this link when a fresh check confirms that
 no transactions in the book still have review status. The original receipt
 cannot identify individual decisions beyond its first 50 rows.
 When the receipt is gone, use **Tools** in Review
