@@ -182,6 +182,8 @@ Smart Import matches existing transactions to find the wallet. A filename
 or matching columns alone cannot identify it. If several wallets match,
 choose one in the wallet menu. You can also select a destination yourself. Returning to the list leaves the file
 there. Files Kassiber cannot read as tables stay out of the import.
+To correct a currency, open the **Total** or **Price** column menu and
+choose **More** for the full list of supported currencies.
 You can change a remembered type such as Income to Salary, Mining or
 Staking by reopening the answered questions. Check the updated preview
 before importing.
