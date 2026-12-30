@@ -1855,6 +1855,57 @@ fn a_sparrow_wallet_file_opens_an_empty_descriptor_form_and_is_never_sent() {
     );
 }
 
+#[test]
+fn retrying_a_folder_bundle_import_reuses_the_committed_wallet() {
+    let mut a = reviews();
+    open_file(&mut a, 6);
+    a.wallets.add.form.label = rune::TextEdit::new("History");
+    add::submit_setup(&mut a);
+    let create = "ui.wallets.create";
+    let import = "ui.wallets.import_file";
+    assert!(sent(&a, create)[0].get("source_file").is_none());
+    answered(
+        &mut a,
+        create,
+        json!({"wallet":{"id":"created","label":"History"}}),
+    );
+    reject(&mut a, import, "database_busy");
+    assert!(!st(&mut a).results.contains_key("hash-6"));
+    add::submit_setup(&mut a);
+    assert_eq!(sent(&a, create).len(), 1);
+    let requests = sent(&a, import);
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0], requests[1]);
+    assert_eq!(requests[1]["wallet"], "created");
+    assert_eq!(requests[1]["inbox"]["digest"], "hash-6");
+    answered(&mut a, import, json!({"imported":1}));
+    assert!(st(&mut a).results.contains_key("hash-6"));
+}
+
+#[test]
+fn saving_without_sync_or_switching_wasabi_inputs_leaves_the_bundle_pending() {
+    let mut a = reviews();
+    st(&mut a).paths = vec!["/private/wasabi.json".into()];
+    open_file(&mut a, 6);
+    a.wallets.add.form.label = rune::TextEdit::new("History");
+    a.wallets.add.form.sync_after = false;
+    add::submit_setup(&mut a);
+    answered(
+        &mut a,
+        "ui.wallets.create",
+        json!({"wallet":{"id":"created"}}),
+    );
+    assert!(!st(&mut a).results.contains_key("hash-6"));
+    for mode in ["connect", "rpc"] {
+        let mut a = reviews();
+        open_file(&mut a, 6);
+        a.wallets.add.form.wasabi_mode = mode;
+        add::inputs_changed(&mut a);
+        assert!(a.wallets.add.form.inbox.is_none());
+        assert!(a.wallets.add.form.source_file.text.is_empty());
+    }
+}
+
 /// Column mapping and labels start with the file loaded: by its path when it was chosen itself,
 /// by the reviewed selection when it was found in a folder.
 #[test]

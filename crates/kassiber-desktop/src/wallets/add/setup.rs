@@ -41,6 +41,9 @@ fn clear(key: &'static str) -> impl Fn(&mut App) + 'static {
         }
         s.errors.remove(key);
         s.required_hint = None;
+        if key == "sourceFile" {
+            super::inputs_changed(a);
+        }
     }
 }
 
