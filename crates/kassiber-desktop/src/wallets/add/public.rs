@@ -83,6 +83,11 @@ pub(super) fn reset(a: &mut App) {
     super::submit::coverage_inputs_changed(a);
 }
 
+pub(super) fn edited(a: &mut App) {
+    stm(a).form.inbox = None;
+    reset(a);
+}
+
 pub(super) fn editable(a: &App) -> bool {
     available(a)
         && !submitting(a)
@@ -161,10 +166,7 @@ pub(super) fn file(a: &mut App, path: Option<&Path>) {
         refuse(a);
         return;
     };
-    let s = stm(a);
-    s.form.script_type.clear();
-    s.form.wallet_material = TextEdit::default();
-    request(a, json!({"source_file":path}));
+    replace_export(a, json!({"source_file":path}));
 }
 
 /// An export read by a connected device or the camera. It is checked like any other, and only
@@ -173,10 +175,15 @@ pub(super) fn from_reader(a: &mut App, export: String) {
     if !editable(a) {
         return;
     }
+    replace_export(a, json!({"wallet_material":export}));
+}
+
+fn replace_export(a: &mut App, args: Value) {
     let s = stm(a);
+    s.form.inbox = None;
     s.form.script_type.clear();
     s.form.wallet_material = TextEdit::default();
-    request(a, json!({"wallet_material":export}));
+    request(a, args);
 }
 
 /// A file of a Smart Import preview, by its paths, index and digest.
@@ -245,7 +252,9 @@ pub(super) fn answer(a: &mut App, r: &Reply) {
     }
     if r.error.is_none() {
         if let Some(key) = r.data["bare_key"].as_str() {
-            super::on_material_scanned(a, key.to_owned());
+            // The account still comes from the same export. Only its script
+            // type needs to be chosen before the next review.
+            super::set_material(a, key.to_owned());
             return;
         }
         if let Some(network) = r.data["network"].as_str().filter(|n| !n.is_empty())
@@ -448,6 +457,52 @@ mod tests {
             wallet_material::detect(text).kind,
             wallet_material::Kind::Unknown
         );
+    }
+
+    #[test]
+    fn replacing_a_public_export_does_not_finish_the_inbox_file() {
+        for replacement in ["unchanged", "file", "reader", "scan", "paste"] {
+            let mut a = crate::app::tests::quiet_app();
+            a.route = crate::app::Route("/imports".into());
+            a.locked = false;
+            a.prefs.privacy = Privacy::Normal;
+            super::super::open_inbox_export(&mut a, json!({}), "original".into());
+            let id = request_id(&a);
+            let mut original = account();
+            original["wallet_material"] = json!(super::super::PUBLIC_SAMPLE);
+            result(&mut a, &id, json!([original]));
+            assert!(review(&a).is_some());
+            if replacement != "unchanged" {
+                setup_back(&mut a);
+                let material = super::super::PUBLIC_SAMPLE.replace("4ba43603", "4ba43604");
+                match replacement {
+                    "file" => file(&mut a, Some(Path::new("/replacement"))),
+                    "reader" => from_reader(&mut a, material.clone()),
+                    "scan" => {
+                        super::super::on_material_scanned(&mut a, material.clone());
+                        preview(&mut a);
+                    }
+                    _ => {
+                        stm(&mut a).form.wallet_material = TextEdit::new(&material);
+                        edited(&mut a);
+                        preview(&mut a);
+                    }
+                }
+                let id = request_id(&a);
+                let mut other = account();
+                other["wallet_material"] = json!(material);
+                result(&mut a, &id, json!([other]));
+            }
+            stm(&mut a).form.label = TextEdit::new("Reviewed account");
+            submit::submit(&mut a);
+            let job = st(&a).job.as_ref().expect(replacement);
+            let binding = job.form.inbox_file().map(|file| file.key.as_str());
+            assert_eq!(
+                binding,
+                (replacement == "unchanged").then_some("original"),
+                "{replacement}"
+            );
+        }
     }
 
     #[test]

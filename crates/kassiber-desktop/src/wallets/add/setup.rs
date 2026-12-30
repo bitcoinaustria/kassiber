@@ -1434,7 +1434,7 @@ fn descriptor_fields(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> V
             None,
             Some(|a: &mut App| {
                 if selected(a).id == "descriptor" {
-                    public::reset(a);
+                    public::edited(a);
                     let material = &st(a).form.wallet_material.text;
                     if material.len() > 1024 * 1024 || wallet_material::private_fields(material) {
                         stm(a).form.wallet_material = rune::TextEdit::default();
