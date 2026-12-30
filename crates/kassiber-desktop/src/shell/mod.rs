@@ -1496,7 +1496,7 @@ mod tests {
             !rt.state
                 .sent
                 .iter()
-                .any(|(kind, _)| kind.starts_with("ui.chat.") || kind.starts_with("ui.ai."))
+                .any(|(kind, _)| kind.starts_with("ui.chat.") || kind.starts_with("ai."))
         );
     }
 

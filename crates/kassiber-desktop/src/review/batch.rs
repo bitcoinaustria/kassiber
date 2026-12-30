@@ -212,8 +212,7 @@ pub(super) fn summary(
             .unwrap_or(""),
     );
     panel
-        .px(tk.r(1.25))
-        .py(tk.r(0.875))
+        .padding(tk.card_pad())
         .child(top)
         .child(flow)
         .child(crate::custody::kit::rule(tk))

@@ -467,7 +467,7 @@ fn transfers(
                     || super::batch::quantity(&c["swap_fee_msat"]) == Some(0))
         });
 
-    let page_size = 20;
+    let page_size = state::TRANSFER_PAGE;
     let pages = cands.len().div_ceil(page_size);
     let page = trs.page.min(pages.saturating_sub(1));
     let refreshing = Review::refreshing(app);
@@ -512,7 +512,7 @@ fn transfers(
         ));
     } else if trs.expanded && !cands.is_empty() {
         let has_selection = !trs.selected.is_empty();
-        let select = tc("review:checks.select", eligible, &[]);
+        let select = tc("review:checks.select", eligible.min(state::MAX_BATCH), &[]);
         let mut left = row().pl(tk.r(0.5)).center_y().flex_wrap().gap(tk.r(0.625));
         if has_selection || eligible > 0 {
             let label = if has_selection {

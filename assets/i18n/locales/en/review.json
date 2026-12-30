@@ -1826,7 +1826,7 @@
     "ready_one": "{{count}} exact match",
     "ready_other": "{{count}} exact matches",
     "eligible": "No competing matches",
-    "limit": "Preview the first 250 exact matches together. The rest stay in the queue.",
+    "limit": "Deselect rows until at most 250 exact matches remain selected for preview.",
     "show_one": "Show {{count}} suggestion",
     "show_other": "Show all {{count}} suggestions",
     "ai": "Review with AI",
