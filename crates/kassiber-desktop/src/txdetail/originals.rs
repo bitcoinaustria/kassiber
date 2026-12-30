@@ -45,6 +45,29 @@ pub(super) struct State {
     failed: bool,
 }
 impl State {
+    fn update_list(&mut self, data: &Value) {
+        if self.list == *data {
+            return;
+        }
+        // A newly saved export can move to the front. Keep the preview
+        // with its exact source, including a page still in flight.
+        let selected = self.selected.and_then(|i| {
+            let file = &self.list["sources"][i];
+            let batch = file["batch"].as_str()?;
+            let hash = file["sha256"].as_str()?;
+            data["sources"]
+                .as_array()?
+                .iter()
+                .position(|f| f["saved"] == true && f["batch"] == batch && f["sha256"] == hash)
+        });
+        if selected.is_some() {
+            self.selected = selected;
+        } else {
+            self.close();
+        }
+        self.list = data.clone();
+    }
+
     pub(super) fn close(&mut self) -> bool {
         // A separate attachment export can be pending with the preview closed.
         if !self.expanded {
@@ -125,10 +148,7 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
             if o.originals.list_failed {
                 return;
             }
-            if o.originals.list != r.data {
-                o.originals.close();
-            }
-            o.originals.list = r.data.clone();
+            o.originals.update_list(&r.data);
         }
         return;
     }
@@ -232,9 +252,9 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
         if let Some(i) = restored {
             st.list["sources"][i]["saved"] = json!(true);
             show(app, to.panel, i, None);
-        } else {
-            read(app, &to);
         }
+        // Only the core knows the import sequence and which exports remain.
+        read(app, &to);
     } else {
         app.toast(
             ToastTone::Success,

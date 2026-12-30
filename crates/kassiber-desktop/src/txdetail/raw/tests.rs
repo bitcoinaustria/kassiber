@@ -516,6 +516,54 @@ fn original_list_can_retry_an_initial_failure_and_keeps_the_last_success() {
 }
 
 #[test]
+fn restoring_a_newer_export_refreshes_the_default_and_keeps_its_preview() {
+    use crate::txdetail::originals;
+    let mut rt = original_panel();
+    let list = "ui.attachments.import_sources";
+    let restore = "ui.attachments.restore_original";
+    let preview = "ui.attachments.preview_original";
+    let old = json!({"name":"old.csv","batch":"prior","sha256":"old","saved":true});
+    let mut new = json!({"name":"new.csv","batch":"latest","sha256":"new","saved":false});
+    rt.update(|a, _| {
+        let to = a.detail.open.as_ref().unwrap().target(Value::Null);
+        originals::read(a, &to);
+        deliver(a, list, json!({"encrypted":true,"sources":[old,new]}));
+    });
+    rt.settle_all();
+    rt.frame(1. / 60.);
+    rt.click("txd-src-toggle");
+    rt.update(|a, _| {
+        assert_eq!(a.sent.last().unwrap().1["batch"], "prior");
+        deliver(a, preview, json!({}));
+        let panel = a.detail.open.as_ref().unwrap().serial;
+        originals::request(a, panel, restore, &new, json!({"path":"new.csv"}));
+        deliver(a, restore, json!({"saved":true}));
+        assert_eq!(a.sent.iter().filter(|(k, _)| k == list).count(), 2);
+        new["saved"] = json!(true);
+        deliver(a, list, json!({"encrypted":true,"sources":[new,old]}));
+        assert_eq!(
+            a.sent.iter().rev().find(|(k, _)| k == preview).unwrap().1["batch"],
+            "latest"
+        );
+        deliver(
+            a,
+            preview,
+            json!({"header":["ID"],"start":1,"end":1,"total":1,"matched":1,
+            "rows":[{"number":2,"cells":["match"],"hit":true}]}),
+        );
+    });
+    rt.settle_all();
+    rt.frame(1. / 60.);
+    assert!(rt.find("txd-evidence-hit-0").is_some());
+    rt.click("txd-src-toggle");
+    rt.settle_all();
+    rt.frame(1. / 60.);
+    assert!(rt.find("txd-src-list").is_none());
+    rt.click("txd-src-toggle");
+    assert_eq!(rt.state.sent.last().unwrap().1["batch"], "latest");
+}
+
+#[test]
 fn import_original_expands_in_place_and_drops_private_rows_on_lock() {
     use crate::txdetail::originals;
     let mut rt = original_panel();
