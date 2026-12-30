@@ -67,6 +67,10 @@ The next drop after a finished import replaces the file totals and undo history.
 questions from earlier drops remain available in the same session. Review
 links to the transaction queue for any others.
 
+If the connection drops before Kassiber receives the import result, the
+files stay stopped while Smart Import checks them again. Open the transaction
+review queue to find any rows that were saved but still need a decision.
+
 For a Wasabi bundle found in a folder, the wallet is saved before the
 one-time file import. If that step fails, retry in the same setup with the
 same name to use the saved wallet. The file must still match the reviewed
