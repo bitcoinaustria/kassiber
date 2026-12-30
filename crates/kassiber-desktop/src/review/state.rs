@@ -710,8 +710,10 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     // In selection mode the checkbox stays mounted across changes to the selection.
     if let Some(i) = rv(app).tr.focus_row.take() {
         let cands = app.review.rv.tr.candidates();
-        if let Some(c) = cands.get(i.min(cands.len().saturating_sub(1))) {
+        let index = i.min(cands.len().saturating_sub(1));
+        if let Some(c) = cands.get(index) {
             let key = if app.review.rv.tr.expanded {
+                rv(app).tr.page = index / TRANSFER_PAGE;
                 format!("rv-select-{}", model::candidate_key(c))
             } else {
                 super::inbox::primary_key(c)
@@ -1395,6 +1397,7 @@ fn finish_undo(app: &mut App, error: Option<String>) {
 
 // ---- A batch of exact matches ------------------------------------------------------------------
 pub const MAX_BATCH: usize = 250;
+pub(super) const TRANSFER_PAGE: usize = 20;
 
 pub fn select_exact(app: &mut App) {
     let tr = &mut rv(app).tr;
@@ -1761,6 +1764,9 @@ mod remount_tests {
         select_exact(&mut a);
         let mut rows = a.review.rv.tr.candidates();
         assert_eq!(exact_selection(&a.review.rv.tr, &rows).len(), 250);
+        toggle_selected(&mut a, &model::candidate_key(&rows[250]));
+        assert!(exact_selection(&a.review.rv.tr, &rows).is_empty());
+        toggle_selected(&mut a, &model::candidate_key(&rows[250]));
         a.review.rv.tr.page = 3;
         toggle_selected(&mut a, &model::candidate_key(&rows[65]));
         let tr = &mut a.review.rv.tr;
@@ -1774,6 +1780,12 @@ mod remount_tests {
         assert!(exact_selection(tr, &rows).is_empty());
         tr.selected.clear();
         assert!(exact_selection(tr, &rows).is_empty());
+        tr.selected.insert(model::candidate_key(&rows[2]));
+        tr.selected.insert(model::candidate_key(&rows[65]));
+        a.route = crate::app::Route("/review".into());
+        dismiss_selected(&mut a);
+        poll(&mut a, &mut rune::Tx::default());
+        assert_eq!(a.review.rv.tr.page, 0);
     }
 
     #[test]

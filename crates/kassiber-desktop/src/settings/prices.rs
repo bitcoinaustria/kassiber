@@ -29,6 +29,7 @@ pub struct Prices {
     /// transactions still left without a price then: more of them are a new gap.
     spent: BTreeMap<(Source, String), Left>,
     error: Option<String>,
+    status_error: Option<String>,
     /// The claims on the newest status and on the running download, with the source it asks. A
     /// new book drops both, and with them the answers of the old one.
     status: Option<Ticket>,
@@ -93,6 +94,10 @@ fn total(coins: &Coins) -> usize {
 }
 
 impl Prices {
+    fn errors(&self) -> impl Iterator<Item = &String> {
+        self.status_error.iter().chain(&self.error)
+    }
+
     /// The coins each source can still help, and those left to the owner.
     fn split(&self) -> (Coins, Coins, Coins) {
         let can = |row: &Value, source: Source| {
@@ -203,7 +208,8 @@ fn price_status(
     let offline = crate::shell::offline(app);
     let pending = st.running.is_some() || st.after_import.is_some();
     let gaps = show_pairs && st.scope == app.expected_scope() && !st.needs.is_empty();
-    if !(offline && show_offline_without_gaps) && !pending && !gaps && st.error.is_none() {
+    if !(offline && show_offline_without_gaps) && !pending && !gaps && st.errors().next().is_none()
+    {
         return None;
     }
     let mut panel = col()
@@ -219,7 +225,7 @@ fn price_status(
                 .wrap(),
         );
     }
-    if let Some(error) = &st.error {
+    for error in st.errors() {
         panel = panel.child(error_line(tk, error.clone()));
     }
     if gaps && !pending {
@@ -309,6 +315,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match (tag, &r.error) {
         (STATUS, None) => {
             let state = &mut app.settings.prices;
+            state.status_error = None;
             state.update(pairs(&r.data));
             if state.running.is_none()
                 && let Some(book) = state.after_import.take()
@@ -320,7 +327,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         (STATUS, Some(error)) => {
             if app.settings.prices.after_import.take().is_some() {
-                app.settings.prices.error = Some(error.clone());
+                app.settings.prices.status_error = Some(error.clone());
             }
         }
         (LOAD, None) => {
@@ -328,7 +335,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             let of = |status: &'static str| rows.iter().filter(move |row| row["status"] == status);
             let loaded = coins(of("loaded"));
             // What still lacks a price after a complete answer, the source does not have.
-            let complete = r.data["error"].is_null();
+            // An import committed during this download can extend the date range
+            // for the same pair. Let its own one-shot status check decide.
+            let newer_import =
+                source == Source::Kraken && app.settings.prices.after_import.is_some();
+            let complete = r.data["error"].is_null() && !newer_import;
             for row in &rows {
                 let left = match row["status"].as_str() {
                     Some("not_listed") => Left::Never,
@@ -500,14 +511,14 @@ pub fn view(app: &App, tk: &Tk) -> Option<El> {
         "historyUnlistedHint",
         None,
     );
-    if rows.is_empty() && state.error.is_none() {
+    if rows.is_empty() && state.errors().next().is_none() {
         return None;
     }
     let mut g = group().title(t("settings:marketData.historyHeading"));
     for row in rows {
         g = g.row(row);
     }
-    if let Some(error) = &state.error {
+    for error in state.errors() {
         g = g.row(error_line(tk, error.clone()).py(tk.r(0.875)));
     }
     Some(g.build(app, tk))
@@ -554,7 +565,7 @@ pub fn offer(app: &App, tk: &Tk, key: &str, assets: &[&str]) -> Option<(El, El)>
             .wrap()
             .max_w(tk.r(48.0)),
     );
-    if let Some(error) = &state.error {
+    for error in state.errors() {
         note = note.child(error_line(tk, error.clone()));
     }
     Some((load, note))
@@ -602,6 +613,27 @@ mod tests {
         answer(app, &id, "ui.rates.history.fetch", data);
         app.pump();
         assert!(app.settings.prices.running.is_none());
+    }
+
+    #[test]
+    fn a_recovered_local_status_clears_only_its_own_error() {
+        let mut app = quiet_app();
+        let kind = "ui.rates.history.status";
+        app.settings.prices.after_import = Some("book".into());
+        app.settings.prices.error = Some("journal".into());
+        let (id, ticket) = inject_ticket(&mut app, kind, STATUS);
+        app.settings.prices.status = Some(ticket);
+        crate::app::tests::refuse(&mut app, &id, "database_busy");
+        app.pump();
+        assert_eq!(app.settings.prices.errors().count(), 2);
+        let (id, ticket) = inject_ticket(&mut app, kind, STATUS);
+        app.settings.prices.status = Some(ticket);
+        answer(&mut app, &id, kind, json!({"pairs":[]}));
+        app.pump();
+        assert_eq!(
+            app.settings.prices.errors().collect::<Vec<_>>(),
+            ["journal"]
+        );
     }
 
     /// Only the newest status counts, and a download of the book before this one changes nothing.

@@ -99,6 +99,8 @@ pub struct Form {
     pub source_file: TextEdit,
     /// The Smart Import file this setup was opened with.
     pub inbox: Option<InboxFile>,
+    /// A one-time file can fail after wallet creation has committed.
+    pending_file: Option<PendingFile>,
     /// Bisq's Funds > Transactions export, read beside the trade history.
     pub companion_file: TextEdit,
     /// The IANA zone of the computer that wrote a local-time export (Bisq).
@@ -249,6 +251,7 @@ impl Form {
             target_wallet: String::new(),
             source_file: te(""),
             inbox: None,
+            pending_file: None,
             companion_file: te(""),
             source_timezone: te(""),
             amount_includes_fee: None,
@@ -668,9 +671,20 @@ pub struct InboxFile {
     pub selection: Option<Value>,
 }
 
+#[derive(Clone)]
+struct PendingFile {
+    wallet: String,
+    label: String,
+    file: InboxFile,
+    scope: Value,
+}
+
 impl Form {
     /// The Smart Import file, unless the user picked another one since.
     fn inbox_file(&self) -> Option<&InboxFile> {
+        if self.wasabi_mode != "bundle-file" {
+            return None;
+        }
         self.inbox.as_ref().filter(|f| {
             f.shown.is_empty()
                 || [&self.source_file, &self.bip329_file]
@@ -829,6 +843,18 @@ pub fn reset_form(app: &mut App, src: &'static Source) {
 /// old inputs.
 pub fn inputs_changed(app: &mut App) {
     let s = stm(app);
+    if s.form.inbox_file().is_none() {
+        // A basename from a folder isn't a usable path outside this binding.
+        if s.form
+            .inbox
+            .as_ref()
+            .is_some_and(|file| file.selection.is_some() && file.shown == s.form.source_file.text)
+        {
+            s.form.source_file = TextEdit::default();
+        }
+        s.form.inbox = None;
+        s.form.pending_file = None;
+    }
     s.last_import = None;
     s.refused = None;
     s.asset_notice = None;

@@ -522,6 +522,36 @@ fn a_word_is_first_asked_for_its_plain_meaning() {
     assert_eq!(names(q.meanings().0), ["Deposit", "Withdrawal", "Transfer"]);
 }
 
+#[test]
+fn the_mapping_menu_only_carries_compatible_units_to_another_field() {
+    for (unit, fiat) in [
+        ("ETH", false),
+        ("USDT", false),
+        ("EUR", true),
+        ("ZAR", true),
+    ] {
+        let column = Column {
+            field: "fee".into(),
+            unit: Some(unit.into()),
+            ..Column::default()
+        };
+        let (mut menu, more) = model::choices(&Value::Null, &column);
+        menu.extend(more);
+        for field in ["received", "sent", "amount", "price", "total"] {
+            let compatible = match field {
+                "price" | "total" => fiat,
+                "amount" => !fiat,
+                _ => true,
+            };
+            assert!(
+                menu.contains(&choice(field, compatible.then_some(unit))),
+                "{field} {unit}"
+            );
+            assert_eq!(menu.contains(&choice(field, Some(unit))), compatible);
+        }
+    }
+}
+
 /// Every unit bitcoin is counted in fits an amount and a fee, never a price. BTC and sats come
 /// first, the rest further down, and the choice goes out as the daemon's own code.
 #[test]

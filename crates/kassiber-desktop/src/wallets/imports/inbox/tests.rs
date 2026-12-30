@@ -1064,6 +1064,53 @@ fn a_go_for_one_file_leaves_the_waiting_ones() {
 }
 
 #[test]
+fn retry_reads_the_failed_drop_and_preserves_the_visible_list_until_success() {
+    let mut a = start();
+    drop_in(&mut a, &["/exports"]);
+    reject(&mut a, KIND, "validation");
+    retry(&mut a);
+    retry(&mut a);
+    assert_eq!(sent(&a, KIND).len(), 2);
+    assert_eq!(sent(&a, KIND)[1], &json!({"paths":["/exports"]}));
+    let files = json!([ready(1, "bitstamp_csv")]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    let question = json!({"index":1,"need":"wallet","wallets":["w1"]});
+    deliver(&mut a, PLAN, plan(vec![], vec![question]));
+    drop_in(&mut a, &["/more.csv"]);
+    reject(&mut a, KIND, "validation");
+    assert_eq!(st(&mut a).paths, ["/exports"]);
+    assert_eq!(st(&mut a).rows().len(), 1);
+    retry(&mut a);
+    assert_eq!(
+        sent(&a, KIND)[3],
+        &json!({"paths":["/exports","/more.csv"]})
+    );
+}
+
+#[test]
+fn changed_files_stay_stopped_across_folder_rescans_even_with_duplicate_names() {
+    let mut a = imported();
+    batch::undo(&mut a);
+    deliver(&mut a, UNDO, json!({"removed":6}));
+    deliver(&mut a, PLAN, one_item());
+    drop_in(&mut a, &["/more.csv"]);
+    let mut changed = ready(1, "bitstamp_csv");
+    changed["digest"] = json!("changed");
+    let mut other = ready(2, "bitstamp_csv");
+    other["name"] = changed["name"].clone();
+    other["digest"] = json!("ambiguous");
+    let files = json!([changed, other, ready(3, "river_csv")]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    let items = vec![
+        planned(1, "bitstamp_csv", "Bitstamp", Some("w1")),
+        planned(2, "bitstamp_csv", "Bitstamp", Some("w1")),
+        planned(3, "river_csv", "River", None),
+    ];
+    deliver(&mut a, PLAN, plan(items, vec![]));
+    assert_eq!(sent(&a, APPLY)[1]["selected"], json!([3]));
+}
+
+#[test]
 fn undo_takes_back_the_import_and_nothing_goes_again_by_itself() {
     let mut a = imported();
     batch::undo(&mut a);
@@ -1123,13 +1170,31 @@ fn undo_takes_back_every_import_of_the_list() {
     deliver(&mut a, PLAN, plan(vec![item], vec![]));
     deliver(&mut a, APPLY, done(&[2], "u2"));
     batch::undo(&mut a);
+    reject(&mut a, UNDO, "database_busy");
+    assert_eq!(st(&mut a).notice, Some(batch::Notice::UndoRetry));
+    assert_eq!(st(&mut a).runs.len(), 2);
+    assert!(!st(&mut a).undoing);
+    assert_eq!(sent(&a, UNDO).len(), 1);
+    batch::undo(&mut a);
     deliver(&mut a, UNDO, json!({"removed":3}));
     deliver(&mut a, UNDO, json!({"removed":3}));
     let ids: Vec<_> = sent(&a, UNDO).iter().map(|v| v["undo"].clone()).collect();
-    assert_eq!(ids, ["u2", "u1"]);
+    assert_eq!(ids, ["u2", "u2", "u1"]);
     assert_eq!(stopped(&mut a), ["hash-1", "hash-2"]);
     // The answer named a wallet the Undo removed.
     assert!(st(&mut a).choices.is_empty());
+}
+
+fn expire_undo(a: &mut App) {
+    let id = pending(a, UNDO);
+    drop_answers(a);
+    refuse_as(
+        a,
+        &id,
+        json!({"code":"inbox_undo_unavailable","message":"Expired",
+        "details":{"cause":"expired"}}),
+    );
+    a.pump();
 }
 
 #[test]
@@ -1147,9 +1212,9 @@ fn a_refused_undo_changes_nothing_and_names_the_import_runs() {
     assert_eq!(list.notice, Some(batch::Notice::Changed(wallets())));
     assert_eq!((list.runs.len(), list.results.len()), (1, 2));
     assert!(!list.working());
-    // Any other refusal: the daemon knows the id no more. The rows still say what is in the book.
+    // The daemon explicitly reports the token expired.
     batch::undo(&mut a);
-    reject(&mut a, UNDO, "validation");
+    expire_undo(&mut a);
     let list = st(&mut a);
     assert_eq!(list.notice, Some(batch::Notice::Gone(wallets())));
     assert_eq!((list.runs.len(), list.results.len()), (0, 2));
@@ -1169,7 +1234,7 @@ fn an_undo_that_covers_only_the_last_import_leaves_the_others_as_they_are() {
     deliver(&mut a, APPLY, done(&[2], "u2"));
     batch::undo(&mut a);
     deliver(&mut a, UNDO, json!({"removed":3}));
-    reject(&mut a, UNDO, "validation");
+    expire_undo(&mut a);
     deliver(&mut a, PLAN, plan(vec![item], vec![]));
     assert_eq!(stopped(&mut a), ["hash-2"]);
     let list = st(&mut a);
@@ -1476,7 +1541,7 @@ fn more_files_replace_a_finished_list() {
     drop_in(&mut a, &["/later.csv"]);
     assert_eq!(sent(&a, KIND)[1], &json!({"paths":["/later.csv"]}));
     reject(&mut a, KIND, "validation");
-    assert!(st(&mut a).failed && st(&mut a).go.is_none());
+    assert!(st(&mut a).failed.is_some() && st(&mut a).go.is_none());
     assert_eq!((st(&mut a).rows().len(), st(&mut a).runs.len()), (2, 1));
     drop_in(&mut a, &["/later.csv"]);
     let files = json!([ready(1, "bitstamp_csv")]);
@@ -1495,10 +1560,10 @@ fn a_refused_choice_goes_back_to_the_last_one_that_worked() {
     batch::choose(&mut a, 1, |c| c.timezone = Some("Nowhere".into()));
     reject(&mut a, PLAN, "validation");
     assert!(sent(&a, PLAN)[2].get("choices").is_none());
-    assert!(!st(&mut a).failed && st(&mut a).go.is_none());
+    assert!(st(&mut a).failed.is_none() && st(&mut a).go.is_none());
     // A refusal without a choice to blame is said, and nothing asks again by itself.
     reject(&mut a, PLAN, "import_preview_stale");
-    assert!(st(&mut a).failed);
+    assert!(st(&mut a).failed.is_some());
     assert!(!poll(&mut a));
     // Try again is the user's go.
     retry(&mut a);
@@ -1521,10 +1586,10 @@ fn a_read_cut_off_by_the_daemons_exit_is_sent_once_more() {
     deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
     reject(&mut a, PLAN, "daemon_exited");
     assert_eq!(sent(&a, PLAN).len(), 2);
-    assert!(!st(&mut a).failed);
+    assert!(st(&mut a).failed.is_none());
     reject(&mut a, PLAN, "daemon_exited");
     assert_eq!(sent(&a, PLAN).len(), 2);
-    assert!(st(&mut a).failed);
+    assert!(st(&mut a).failed.is_some());
 }
 
 #[test]
@@ -1643,7 +1708,7 @@ fn linked_files_are_imported_and_directed_together() {
         }
         deliver(&mut a, PLAN, plan(items, vec![]));
         if missing {
-            assert!(st(&mut a).plan.is_none() && st(&mut a).failed);
+            assert!(st(&mut a).plan.is_none() && st(&mut a).failed.is_some());
             assert!(sent(&a, APPLY).is_empty());
             continue;
         }
@@ -1679,7 +1744,7 @@ fn a_plan_about_other_files_is_refused() {
     deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
     let items = vec![planned(4, "bitstamp_csv", "Bitstamp", None)];
     deliver(&mut a, PLAN, plan(items, vec![]));
-    assert!(st(&mut a).plan.is_none() && st(&mut a).failed);
+    assert!(st(&mut a).plan.is_none() && st(&mut a).failed.is_some());
     assert!(sent(&a, APPLY).is_empty());
 }
 
@@ -1853,6 +1918,57 @@ fn a_sparrow_wallet_file_opens_an_empty_descriptor_form_and_is_never_sent() {
             .iter()
             .all(|(_, args)| !args.to_string().contains("private"))
     );
+}
+
+#[test]
+fn retrying_a_folder_bundle_import_reuses_the_committed_wallet() {
+    let mut a = reviews();
+    open_file(&mut a, 6);
+    a.wallets.add.form.label = rune::TextEdit::new("History");
+    add::submit_setup(&mut a);
+    let create = "ui.wallets.create";
+    let import = "ui.wallets.import_file";
+    assert!(sent(&a, create)[0].get("source_file").is_none());
+    answered(
+        &mut a,
+        create,
+        json!({"wallet":{"id":"created","label":"History"}}),
+    );
+    reject(&mut a, import, "database_busy");
+    assert!(!st(&mut a).results.contains_key("hash-6"));
+    add::submit_setup(&mut a);
+    assert_eq!(sent(&a, create).len(), 1);
+    let requests = sent(&a, import);
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0], requests[1]);
+    assert_eq!(requests[1]["wallet"], "created");
+    assert_eq!(requests[1]["inbox"]["digest"], "hash-6");
+    answered(&mut a, import, json!({"imported":1}));
+    assert!(st(&mut a).results.contains_key("hash-6"));
+}
+
+#[test]
+fn saving_without_sync_or_switching_wasabi_inputs_leaves_the_bundle_pending() {
+    let mut a = reviews();
+    st(&mut a).paths = vec!["/private/wasabi.json".into()];
+    open_file(&mut a, 6);
+    a.wallets.add.form.label = rune::TextEdit::new("History");
+    a.wallets.add.form.sync_after = false;
+    add::submit_setup(&mut a);
+    answered(
+        &mut a,
+        "ui.wallets.create",
+        json!({"wallet":{"id":"created"}}),
+    );
+    assert!(!st(&mut a).results.contains_key("hash-6"));
+    for mode in ["connect", "rpc"] {
+        let mut a = reviews();
+        open_file(&mut a, 6);
+        a.wallets.add.form.wasabi_mode = mode;
+        add::inputs_changed(&mut a);
+        assert!(a.wallets.add.form.inbox.is_none());
+        assert!(a.wallets.add.form.source_file.text.is_empty());
+    }
 }
 
 /// Column mapping and labels start with the file loaded: by its path when it was chosen itself,
@@ -2622,6 +2738,37 @@ fn a_changed_import_fills_existing_gaps_once_and_refreshes_open_review() {
 }
 
 #[test]
+fn an_import_during_a_fetch_can_extend_the_same_pairs_date_range_only_once() {
+    use crate::settings::prices;
+    let local = "ui.rates.history.status";
+    let fetch = "ui.rates.history.fetch";
+    for case in ["loaded", "not_listed", "offline"] {
+        let mut a = start();
+        price_book(&mut a, "p", false, false);
+        let book = prices::online_book(&a);
+        let gap = json!({"pairs":[{"pair":"ETH-EUR","available":true,"transactions":1}]});
+        prices::after_import(&mut a, book.clone());
+        answered(&mut a, local, gap.clone());
+        prices::after_import(&mut a, book);
+        answered(&mut a, local, gap.clone());
+        assert_eq!(sent(&a, fetch).len(), 1);
+        let status = if case == "not_listed" { case } else { "loaded" };
+        let result = json!({"pairs":[{"pair":"ETH-EUR","status":status,"transactions":1}]});
+        answered(&mut a, fetch, result.clone());
+        price_book(&mut a, "p", case == "offline", false);
+        answered(&mut a, local, gap.clone());
+        if case == "loaded" {
+            assert_eq!(sent(&a, fetch).len(), 2);
+            answered(&mut a, fetch, result);
+            answered(&mut a, local, gap);
+            assert_eq!(sent(&a, fetch).len(), 2);
+        } else {
+            assert_eq!(sent(&a, fetch).len(), 1);
+        }
+    }
+}
+
+#[test]
 fn only_counting_a_held_row_checks_prices_again() {
     for counts in [false, true] {
         let mut a = holding();
@@ -2777,7 +2924,7 @@ fn receipt_reveals_one_file_directly_and_offline_only_explains_actual_gaps() {
     assert!(rt.find("import-kraken-once").is_none());
     assert!(sent(&rt.state, "ui.rates.history.fetch").is_empty());
     rt.click("inbox-transactions");
-    assert_eq!(rt.state.route.0, "/transactions?wallet=Kraken");
+    assert_eq!(rt.state.route.0, "/transactions?period=all&wallet=Kraken");
 }
 
 #[cfg(feature = "tooling")]
@@ -2802,6 +2949,6 @@ fn pending_review_keeps_the_transactions_link_in_the_menu() {
         rt.frame(1. / 60.);
     }
     rt.click("inbox-actions-list-item0");
-    assert_eq!(rt.state.route.0, "/transactions");
+    assert_eq!(rt.state.route.0, "/transactions?period=all");
     assert!(sent(&rt.state, SETTLE).is_empty());
 }

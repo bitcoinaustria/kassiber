@@ -37,6 +37,9 @@ After a desktop Smart Import adds or updates transactions, Kassiber
 automatically checks the open book for missing prices. It does the same
 when you count a held import row. For pairs Kraken can cover, it loads
 public history and recalculates the journals. No Kraken account is needed.
+If another import finishes during a download, Kassiber checks the remaining
+gaps again. It can fetch the same pair once more for the new dates while
+the same book is open and online.
 Opening a page, previewing a file, importing only duplicates and leaving
 a row out do not start a download. Offline imports stay local. Going back
 online does not replay them. You can load the remaining prices in Review

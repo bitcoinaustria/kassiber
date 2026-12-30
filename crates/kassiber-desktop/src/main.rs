@@ -22,6 +22,9 @@ mod demo;
 mod fixtures;
 mod format;
 mod gpu;
+#[path = "../../transactions/src/fiat.rs"]
+#[rustfmt::skip]
+mod fiat;
 mod i18n;
 mod icons;
 mod kinds;

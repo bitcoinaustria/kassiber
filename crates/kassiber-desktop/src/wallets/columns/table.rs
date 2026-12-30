@@ -111,6 +111,7 @@ struct Col {
     label: String,
     /// Left out of the import.
     quiet: bool,
+    numeric: bool,
     /// The date: it stays while the others scroll sideways.
     pinned: bool,
     w: f32,
@@ -159,6 +160,10 @@ fn columns(app: &App, tk: &Tk, s: &State, a: &Answer, room: f32) -> Vec<Col> {
                 index: column.index,
                 quiet: choice.field == "ignore" && !pending,
                 pinned: choice.field == "date",
+                numeric: matches!(
+                    choice.field.as_str(),
+                    "amount" | "sent" | "received" | "fee" | "price" | "total"
+                ),
                 label,
                 w,
             }
@@ -193,6 +198,7 @@ fn columns(app: &App, tk: &Tk, s: &State, a: &Answer, room: f32) -> Vec<Col> {
             label,
             quiet: true,
             pinned: false,
+            numeric: false,
             w,
         });
     }
@@ -438,17 +444,7 @@ fn raw(app: &App, tk: &Tk, cols: &[Col], i: usize) -> El {
             .as_ref()
             .and_then(|a| a.booked.get(i))
             .is_some_and(|b| b.row == number && b.status == "error");
-        let editable = !hidden
-            && (problem || replacement.is_some())
-            && s.answer.as_ref().is_some_and(|a| {
-                a.columns.iter().any(|c| {
-                    c.index == column
-                        && matches!(
-                            c.field.as_str(),
-                            "amount" | "sent" | "received" | "fee" | "price" | "total"
-                        )
-                })
-            });
+        let editable = !hidden && c.numeric && (problem || replacement.is_some());
         let ink = if c.quiet {
             tk.muted_fg.alpha(tk.muted_fg.a * 0.6)
         } else {
@@ -460,6 +456,9 @@ fn raw(app: &App, tk: &Tk, cols: &[Col], i: usize) -> El {
             .pl(tk.r(INSET))
             .pr(tk.r(0.5))
             .role("cell");
+        if c.numeric {
+            cell = cell.justify_end();
+        }
         if editable {
             let caption = if value.is_empty() {
                 t("connections:columns.correct")

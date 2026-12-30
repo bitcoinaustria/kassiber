@@ -1634,6 +1634,17 @@ fn submit_file_wallet(app: &mut App, label: &str) {
         return;
     }
     let rpc = m.source_format == Some("wasabi_bundle") && f.wasabi_mode != "bundle-file";
+    if let Some(pending) = &f.pending_file
+        && f.inbox_file() == Some(&pending.file)
+        && pending.label == label
+        && pending.scope == app.expected_scope()
+    {
+        let mut args =
+            json!({"wallet":pending.wallet,"source_format":fmt,"source_file":txt(&f.source_file)});
+        bisq_args(f, fmt, &mut args);
+        send_job(app, Stage::ImportFile, "ui.wallets.import_file", args);
+        return;
+    }
     // A provider file that may hold other crypto assets is read first, so its source keeps them
     // (docs/reference/imports.md#choosing-the-assets-before-the-first-import).
     let asks = !rpc && crate::wallets::asset_choice::FILE_FORMATS.contains(&fmt);
@@ -1896,13 +1907,18 @@ fn finish_job(app: &mut App, job: Job) {
     if !job.dismissed {
         stm(app).progress = None;
     }
-    let went_well = !matches!(&job.done, Some((.., ToastTone::Error | ToastTone::Info)));
+    // A new Wasabi wallet can also be saved without importing its bundle.
+    let imported = if meta(job.source_id).source_format == Some("wasabi_bundle") {
+        matches!(job.stage, Stage::ImportFile | Stage::Sync) && !job.cancelling
+    } else {
+        !matches!(&job.done, Some((.., ToastTone::Error | ToastTone::Info)))
+    };
     if let Some((title, body, tone)) = job.done {
         app.toast(tone, &title, Some(body), Some("connection-setup"));
     }
     app.refresh_reads();
     app.send("ui.wallets.list", Value::Null, "wallets.add.wallets");
-    if let Some(file) = job.form.inbox_file().filter(|_| went_well) {
+    if let Some(file) = job.form.inbox_file().filter(|_| imported) {
         crate::wallets::imports::finished(app, &file.key);
     }
     if !job.dismissed {
@@ -2441,12 +2457,25 @@ fn on_job(app: &mut App, r: &Reply) {
                     "ui.wallets.import_file",
                     args,
                 );
-            } else if let Some(args) = job.import_after.take() {
+            } else if let Some(mut args) = job.import_after.take() {
                 if job.dismissed {
                     // Closed before its import: skipped like the sync it stands in for.
                     job.syncs.push_back(SyncTarget::Label(job.label.clone()));
                     next_sync_job(app, job);
                 } else {
+                    if let Some(file) = job.form.inbox_file().filter(|f| f.selection.is_some())
+                        && let Some(id) = d["wallet"]["id"].as_str()
+                    {
+                        args["wallet"] = json!(id);
+                        if st(app).form.inbox_file() == Some(file) {
+                            stm(app).form.pending_file = Some(super::PendingFile {
+                                wallet: id.to_owned(),
+                                label: job.label.clone(),
+                                file: file.clone(),
+                                scope: app.expected_scope(),
+                            });
+                        }
+                    }
                     dispatch_job(app, job, Stage::ImportFile, "ui.wallets.import_file", args);
                 }
             } else {
@@ -2460,6 +2489,9 @@ fn on_job(app: &mut App, r: &Reply) {
                 return fail_job(app, job, t("connections:add.enrichment.nothingToAdd"));
             }
             if !job.dismissed {
+                if job.form.inbox_file() == st(app).form.inbox_file() {
+                    stm(app).form.pending_file = None;
+                }
                 set_last_import(app, &mut job, d.clone());
             }
             app.wallets.imports_done += 1;
@@ -2784,6 +2816,9 @@ fn on_job(app: &mut App, r: &Reply) {
                 && let Some(summary) = import_result_from_sync(res)
             {
                 set_last_import(app, &mut job, summary);
+            }
+            if result.is_none() {
+                job.form.inbox = None;
             }
             if results.is_empty()
                 || results

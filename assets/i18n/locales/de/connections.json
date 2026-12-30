@@ -112,6 +112,7 @@
     "refused": "Import konnte nicht gespeichert werden. Prüfe die Dateien vor dem nächsten Versuch.",
     "lost": "Verbindung unterbrochen. Prüfe vor dem nächsten Versuch, was bereits im Buch ist.",
     "undoChanged": "Nicht rückgängig gemacht: Seitdem wurde etwas geändert.",
+    "undoRetry": "Import konnte nicht rückgängig gemacht werden. Versuche es erneut.",
     "undoGone": "Rückgängig geht hier nicht mehr.",
     "runs": "Importläufe",
     "renameFailed": "Der Name konnte nicht geändert werden.",
@@ -3423,8 +3424,8 @@
       "salary": "Gehalt",
       "lending_interest": "Kreditzinsen",
       "fork": "Fork",
-      "gift_received": "Geschenk erhalten",
-      "gift_sent": "Geschenk gegeben"
+      "gift_received": "Schenkung erhalten",
+      "gift_sent": "Schenkung gegeben"
     },
     "reason": {
       "label": "Bedeutung noch offen",

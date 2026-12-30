@@ -90,7 +90,7 @@ impl State {
             parts.remove(0)
         } else if questions + held > 0 || !self.earlier.is_empty() {
             t("connections:inbox.needInput")
-        } else if failed > 0 || self.failed {
+        } else if failed > 0 || self.failed.is_some() {
             t("connections:inbox.stopped")
         } else if self.planning.is_some() {
             t("connections:inbox.busy")

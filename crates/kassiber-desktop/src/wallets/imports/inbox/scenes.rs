@@ -396,6 +396,7 @@ pub(in crate::wallets::imports) fn scene_rename(app: &mut App) {
     app.wallets.imports.inbox.edit = Some(super::list::Edit {
         index: 3,
         zone: false,
+        back: "inbox-rename-3".into(),
         text: TextEdit::new("Bitvavo archive"),
     });
 }
@@ -579,5 +580,5 @@ pub(in crate::wallets::imports) fn scene_failed(app: &mut App) {
     let st = &mut app.wallets.imports.inbox;
     st.plan = None;
     st.paths = vec!["example".into()];
-    st.failed = true;
+    st.failed = Some(st.current_selection());
 }

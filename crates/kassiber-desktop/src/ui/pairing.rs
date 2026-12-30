@@ -21,7 +21,7 @@ impl Size {
         note: Option<El>,
     ) -> El {
         let (gap, style) = match self {
-            Self::Detail => (0.7, tk.txl(600.)),
+            Self::Detail => (0.75, tk.txl(600.)),
             Self::List => (0.5, tk.tsm(500.)),
         };
         row().min_w(0.).center_y().gap(tk.r(gap)).child(icon).child(
