@@ -873,6 +873,15 @@ pub fn run_turn(
         args["expected_provider"] = json!({"name":row.name,"kind":row.kind,"base_url":row.base_url,
                 "agent_access": if restricted(app) {"restricted"} else {"full"}});
     }
+    // Only Keep going sends without a composer snapshot or evidence request.
+    if asked.is_none()
+        && evidence.is_none()
+        && base
+            .last()
+            .is_some_and(|m| m.finish_reason.as_deref() == Some("tool_loop_max_iterations"))
+    {
+        args["resume_work"] = json!(true);
+    }
     if read_pin {
         args["read_pinned_entity"] = json!(true);
     }
@@ -2169,6 +2178,7 @@ pub(super) mod tests {
         assert!(paused_at(&app, &a1) && can_keep_going(&app));
         keep_going(&mut app);
         let (_, a2) = running(&mut app);
+        assert_eq!(chats(&app)[1]["resume_work"], true);
         assert!(chats(&app)[1].get("attachments").is_none());
         assert_eq!(chats(&app)[1]["screen_context"], Value::Null);
         assert_eq!(
@@ -2191,6 +2201,33 @@ pub(super) mod tests {
         assert!(!paused_at(&app, &a1) && !paused_at(&app, &a2));
         keep_going(&mut app);
         assert_eq!(chats(&app).len(), 2);
+    }
+
+    #[test]
+    fn only_keep_going_opts_in_to_the_private_continuation_note() {
+        for explicit in [false, true] {
+            let mut app = ready_app();
+            set_permission_mode(&mut app, PermissionMode::Approval);
+            assert!(send_prompt(&mut app, "Check", None));
+            let (request, _) = running(&mut app);
+            crate::app::tests::answer(
+                &mut app,
+                &request,
+                "ai.chat",
+                json!({"finish_reason": "tool_loop_max_iterations"}),
+            );
+            app.pump();
+            if explicit {
+                keep_going(&mut app);
+            } else {
+                assert!(send_prompt(
+                    &mut app,
+                    &t("assistant:message.keepGoingPrompt"),
+                    None
+                ));
+            }
+            assert_eq!(chats(&app)[1]["resume_work"] == true, explicit);
+        }
     }
 
     #[test]

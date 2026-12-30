@@ -1687,7 +1687,7 @@ keeps a bounded list of tool names and outcome codes in memory for the same
 book, saved or temporary chat ID and exact conversation history.
 If two turns have identical visible histories in that chat but different
 tool outcomes, the daemon omits the ambiguous note.
-In Private a client must explicitly request the note with `resume_work`.
+In Private the desktop explicitly requests the note with **Keep going**.
 The note contains neither arguments nor results and grants no permissions.
 Attachment-only checks skip it.
 After a restart the assistant relies on the visible conversation and the book.
