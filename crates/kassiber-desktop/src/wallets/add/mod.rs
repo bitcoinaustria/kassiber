@@ -872,6 +872,13 @@ pub fn select_source_for_setup(app: &mut App, id: &str) {
 
 /// The scanner's result (`onMaterialScanned`).
 pub fn on_material_scanned(app: &mut App, material: String) {
+    if public::editable(app) {
+        stm(app).form.inbox = None;
+    }
+    set_material(app, material);
+}
+
+fn set_material(app: &mut App, material: String) {
     if selected(app).id == "descriptor" {
         if !public::editable(app) {
             return;
