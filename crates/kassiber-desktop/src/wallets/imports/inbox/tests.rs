@@ -1302,6 +1302,39 @@ fn redropping_a_folder_preserves_outstanding_receipt_questions() {
 }
 
 #[test]
+fn adding_an_unrelated_file_keeps_questions_from_a_changed_previous_export() {
+    let mut a = half();
+    let mut answer = done(&[1], "u1");
+    answer["items"][0]["held"] = json!(1);
+    answer["items"][0]["held_rows"] = json!([{"transaction_id":"t1"}]);
+    deliver(&mut a, APPLY, answer);
+
+    drop_in(&mut a, &["/other.csv"]);
+    assert_eq!(
+        sent(&a, KIND).last().unwrap()["paths"],
+        json!(["/exports", "/other.csv"])
+    );
+    let mut changed = ready(1, "bitstamp_csv");
+    changed["digest"] = json!("changed");
+    let files = json!([
+        changed,
+        ready(2, "cointracking_csv"),
+        ready(3, "kraken_csv")
+    ]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    assert_eq!(held(&mut a), ["t1"]);
+    assert_eq!(st(&mut a).summary().held, 1);
+    assert!(!list::review_overflow(&a));
+
+    crate::wallets::on_leave(&mut a, "/imports");
+    a.route = Route("/review".into());
+    assert!(list::review_card(&a, &a.tk()).is_some());
+    batch::settle(&mut a, "t1", false);
+    answered(&mut a, SETTLE, json!({"updated":true}));
+    assert!(list::review_card(&a, &a.tk()).is_none());
+}
+
+#[test]
 fn replacing_an_export_keeps_its_questions_until_the_import_is_undone() {
     let mut a = half();
     let mut answer = done(&[1], "u1");
