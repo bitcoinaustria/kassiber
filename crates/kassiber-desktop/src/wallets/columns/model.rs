@@ -39,8 +39,6 @@ pub(super) fn coin(unit: &str) -> Option<&'static str> {
     let known = COIN.contains(&unit);
     known.then_some(if unit == "LBTC" { "LBTC" } else { "BTC" })
 }
-/// Fiat codes the menu offers for a column in money.
-const CURRENCIES: usize = 6;
 
 fn takes(field: &str, unit: &str) -> bool {
     match field {
@@ -261,7 +259,8 @@ pub(super) fn choices(plan: &Value, column: &Column) -> (Vec<Choice>, Vec<Choice
         units.partition(|u| !crate::fiat::FIAT_CODES.contains(u));
     let (beside, below): (Vec<&str>, Vec<&str>) =
         coins.into_iter().partition(|u| COMMON.contains(u));
-    let below = below.into_iter().chain(fiat.into_iter().take(CURRENCIES));
+    // The core puts the book's currency and common alternatives first.
+    let below = below.into_iter().chain(fiat);
 
     let mut near = vec![now.clone()];
     if now.field != "fee" {

@@ -205,6 +205,29 @@ fn a_columns_menu_starts_short_and_keeps_every_field_within_reach() {
     assert_eq!(total.unit, None);
 }
 
+#[test]
+fn a_resolved_money_column_can_switch_to_any_offered_currency() {
+    let codes = [
+        "EUR", "USD", "CHF", "GBP", "AED", "ARS", "AUD", "JPY", "SEK",
+    ];
+    for field in ["total", "price"] {
+        let column = Column {
+            field: field.into(),
+            unit: Some("EUR".into()),
+            units: codes.map(str::to_owned).to_vec(),
+            ..Column::default()
+        };
+        let (near, more) = model::choices(&Value::Null, &column);
+        assert_eq!(near[0], choice(field, Some("EUR")));
+        for code in &codes[1..] {
+            let to = choice(field, Some(code));
+            assert!(more.contains(&to), "{field} {code}");
+            let plan = model::set_column(&Value::Null, std::slice::from_ref(&column), 0, &to);
+            assert_eq!(plan["columns"][0]["unit"], *code);
+        }
+    }
+}
+
 /// Import hands Smart Import the plan on screen: no wallet is made first and nothing is written
 /// before its answer.
 #[test]

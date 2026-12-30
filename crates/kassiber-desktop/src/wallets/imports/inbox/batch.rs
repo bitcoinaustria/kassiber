@@ -1142,6 +1142,8 @@ fn applied(app: &mut App, r: &Reply) {
     let book = st.applying_book.take();
     if r.error.is_some() || r.kind != APPLY {
         let notice = Notice::for_apply(r);
+        // The write may have committed. A rescan cannot recreate its held rows.
+        st.earlier_overflow |= notice == Notice::Lost;
         let words = notice.key();
         st.notice = Some(notice);
         // What the book holds now decides. Nothing goes again by itself.

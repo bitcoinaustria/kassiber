@@ -821,6 +821,28 @@ fn a_refused_or_lost_import_is_read_again_and_waits_for_the_user() {
 }
 
 #[test]
+fn only_an_unanswered_import_needs_the_live_queue_after_replanning() {
+    for (code, uncertain) in [("daemon_exited", true), ("validation", false)] {
+        let mut a = two();
+        reject(&mut a, APPLY, code);
+        let files = json!([ready(1, "bitstamp_csv"), ready(2, "cointracking_csv")]);
+        deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+        deliver(&mut a, PLAN, plan(vec![], vec![]));
+        assert!(held(&mut a).is_empty());
+        crate::wallets::on_leave(&mut a, "/imports");
+        a.route = Route("/review".into());
+        crate::review::poll(&mut a, &mut rune::Tx::default());
+        let queue = "ui.transactions.list";
+        assert_eq!(sent(&a, queue).len(), usize::from(uncertain));
+        if uncertain {
+            answered(&mut a, queue, json!({"total":1,"txs":[{"id":"t1"}]}));
+            assert!(list::review_card(&a, &a.tk()).is_some());
+        }
+        assert_eq!(sent(&a, APPLY).len(), 1);
+    }
+}
+
+#[test]
 fn an_answer_imports_its_file_at_once() {
     let mut a = planning();
     let question = json!({"index":1,"need":"wallet","wallets":["w1","w2"]});
