@@ -63,6 +63,10 @@ const OPTIONS: &[(&str, &[&str])] = &[
             "import_evidence_links",
         ],
     ),
+    (
+        groups::IMPORT_HISTORY,
+        &["import_history", "import_history_changes"],
+    ),
     (groups::BITCOIN_ACCOUNTS, &["bitcoin_account_memberships"]),
     (groups::BITCOIN_SIGNERS, &["bitcoin_signer_events"]),
     (groups::PROVIDER_TRADE_HOLDS, &["provider_trade_holds"]),

@@ -2881,7 +2881,7 @@ fn an_order_taken_from_the_review_stays_taken() {
 
 const UNDO: &str = "ui.wallets.inbox_undo";
 
-/// One daemon session, which is what remembers an import.
+/// One daemon session with its quick Undo IDs.
 struct Session {
     daemon: support::Daemon,
     asked: usize,
@@ -2916,8 +2916,8 @@ impl Session {
     }
 }
 
-/// Every stored row but what the journals and the search index rebuild, and
-/// the counters that only ever go up.
+/// Compare book contents separately from retained reversal receipts,
+/// derived tables and monotonic counters.
 fn stored(desk: &Desk) -> BTreeMap<String, Vec<String>> {
     let mut tables = desk.tables();
     tables.retain(|name, _| {
@@ -2928,7 +2928,9 @@ fn stored(desk: &Desk) -> BTreeMap<String, Vec<String>> {
             "profiles",
             "schema_migration_",
         ];
-        !rebuilt.iter().any(|prefix| name.starts_with(prefix))
+        name != "import_history"
+            && name != "import_history_changes"
+            && !rebuilt.iter().any(|prefix| name.starts_with(prefix))
     });
     tables
 }
@@ -2940,7 +2942,7 @@ fn assert_restored(desk: &Desk, before: &BTreeMap<String, Vec<String>>) {
 }
 
 #[test]
-fn an_undone_drop_leaves_the_book_byte_for_byte_as_it_was() {
+fn an_undone_drop_restores_the_original_book_contents() {
     let desk = fresh_book();
     add_wallet(&desk, "cold", "Cold", "address");
     received(&desk, "in", "cold", "2022-05-01T18:20:00Z", 1_000_000_000);
@@ -3121,13 +3123,28 @@ fn a_session_undoes_its_imports_newest_first() {
     let done = session.undo(&first["undo"]);
     assert_eq!(done["data"]["removed"], 1, "{done}");
     assert_restored(&desk, &empty);
-    // Nothing is stored, so the next session knows nothing of an import.
+    // A restart expires quick Undo. The saved receipt requires a preview.
     let last = session.import_files(json!([path]));
     session.daemon.exit_cleanly();
     let mut another = Session::new(&desk);
     let refused = another.undo(&last["undo"]);
     assert_eq!(refused["error"]["details"]["cause"], "expired", "{refused}");
+    let list = another.ask("ui.imports.list", &json!({"history":true}));
+    let name = &list["data"]["history"][0]["id"];
+    assert_eq!(name, &format!("whole:{}", last["undo"].as_str().unwrap()));
+    let preview = another.ask("ui.imports.rollback", &json!({"batch":name,"dry_run":true}));
+    assert_eq!(preview["data"]["transactions_to_delete"], 2, "{preview}");
+    let done = another.ask(
+        "ui.imports.rollback",
+        &json!({
+            "batch":name, "confirm":"DELETE", "plan_digest":preview["data"]["plan_digest"],
+            "expected_scope":scope
+        }),
+    );
+    assert_eq!(done["data"]["applied"], true, "{done}");
     another.daemon.exit_cleanly();
+    assert_restored(&desk, &empty);
+    assert!(desk.tables()["import_history_changes"].is_empty());
 }
 
 #[test]
@@ -5323,6 +5340,131 @@ fn encrypted_managed_files_migrate_verify_and_copy_without_plaintext() {
     }
 }
 
+fn import_cli(desk: &Desk, args: &[&str]) -> Value {
+    let result = desk
+        .command(args)
+        .env("KASSIBER_NO_EGRESS", "1")
+        .output()
+        .unwrap();
+    serde_json::from_slice(&result.stdout).unwrap()
+}
+
+#[test]
+fn direct_import_has_a_guarded_persistent_preview_and_a_reversal_receipt() {
+    for encrypted in [false, true] {
+        let mut desk = fresh_book();
+        if encrypted {
+            desk.encrypt("evidence-fixture");
+            desk.change("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','w','p','treasury','Treasury','asset','BTC','fixed')");
+        }
+        add_wallet(&desk, "stamp", "Bitstamp", "bitstamp");
+        direct_file(&desk, "import-bitstamp", "stamp", &stamp_history(&[2, 8]));
+        let history = || import_cli(&desk, &["imports", "list", "--history"]);
+        let latest = history();
+        let item = &latest["data"]["history"][0];
+        assert_eq!(item["inserted"], 2, "{latest}");
+        assert_eq!(item["can_preview"], true);
+        let id = item["id"].as_str().unwrap();
+        let list = import_cli(&desk, &["imports", "list"]);
+        assert_eq!(list["data"]["batches"][0]["whole_import"], id, "{list}");
+        let preview = || import_cli(&desk, &["imports", "rollback", "--batch", id]);
+        let plan = preview();
+        assert_eq!(plan["data"]["transactions_to_delete"], 2, "{plan}");
+        assert_eq!(counted(&desk), (2, 4_000_000_000));
+        let apply = |digest: &str| {
+            import_cli(
+                &desk,
+                &[
+                    "imports",
+                    "rollback",
+                    "--batch",
+                    id,
+                    "--confirm",
+                    "--plan-digest",
+                    digest,
+                ],
+            )
+        };
+        assert_eq!(apply("stale")["error"]["code"], "rollback_plan_stale");
+        assert_eq!(counted(&desk), (2, 4_000_000_000));
+        let done = apply(plan["data"]["plan_digest"].as_str().unwrap());
+        assert_eq!(done["data"]["removed"], 2, "{done}");
+        assert_eq!(counted(&desk), (0, 0));
+        let after = history();
+        assert!(
+            after["data"]["history"][0]["undone_at"].is_string(),
+            "{after}"
+        );
+        assert_eq!(after["data"]["history"][0]["can_preview"], false);
+        assert!(preview()["error"].is_object());
+        assert!(!latest.to_string().contains("direct.csv"));
+    }
+}
+
+#[test]
+fn encrypted_history_protects_later_work_and_rejects_altered_receipts() {
+    let mut desk = fresh_book();
+    desk.encrypt("evidence-fixture");
+    desk.change("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','w','p','treasury','Treasury','asset','BTC','fixed')");
+    add_wallet(&desk, "stamp", "Bitstamp", "bitstamp");
+    direct_file(&desk, "import-bitstamp", "stamp", &stamp_history(&[2]));
+    let history =
+        || import_cli(&desk, &["imports", "list", "--history"])["data"]["history"].clone();
+    let first = history()[0]["id"].as_str().unwrap().to_owned();
+    let preview = |id: &str| import_cli(&desk, &["imports", "rollback", "--batch", id]);
+    direct_file(&desk, "import-bitstamp", "stamp", &stamp_history(&[8]));
+    assert_eq!(preview(&first)["error"]["code"], "inbox_undo_unavailable");
+    let last = history()[0]["id"].as_str().unwrap().to_owned();
+    let older = import_cli(
+        &desk,
+        &[
+            "imports",
+            "list",
+            "--history",
+            "--before",
+            &last,
+            "--limit",
+            "1",
+        ],
+    );
+    assert_eq!(older["data"]["history"][0]["id"], first, "{older}");
+    assert_eq!(older["data"]["history"][0]["can_preview"], false);
+    let plan = preview(&last);
+    assert_eq!(plan["data"]["transactions_to_delete"], 1, "{plan}");
+    desk.change(
+        "UPDATE transactions SET description='later work' WHERE occurred_at GLOB '2024-01-08*'",
+    );
+    let result = import_cli(
+        &desk,
+        &[
+            "imports",
+            "rollback",
+            "--batch",
+            &last,
+            "--confirm",
+            "--plan-digest",
+            plan["data"]["plan_digest"].as_str().unwrap(),
+        ],
+    );
+    assert!(result["error"].is_object(), "{result}");
+    assert_eq!(
+        desk.connection()
+            .query_row(
+                "SELECT count(*) FROM transactions WHERE description='later work'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        1
+    );
+    desk.change(
+        "UPDATE import_history_changes SET original_rowid=original_rowid+20 WHERE ordinal=0",
+    );
+    assert_eq!(preview(&last)["error"]["code"], "inbox_undo_unavailable");
+    assert_eq!(counted(&desk), (2, 4_000_000_000));
+    assert!(history()[0]["undone_at"].is_null());
+}
+
 #[test]
 fn encrypted_repeat_and_undo_do_not_leave_orphan_originals() {
     let mut desk = fresh_book();
@@ -5358,11 +5500,117 @@ fn encrypted_repeat_and_undo_do_not_leave_orphan_originals() {
     args["batch"] = item["batch"].clone();
     args["sha256"] = item["sha256"].clone();
     assert!(session.ask("ui.attachments.preview_original", &args)["data"]["rows"].is_array());
-    let undone = session.undo(&receipt["undo"]);
-    assert_eq!(undone["kind"], UNDO, "{undone}");
-    assert_eq!(count(), 0);
-    assert!(session.ask("ui.attachments.preview_original", &args)["error"].is_object());
     session.daemon.exit_cleanly();
+    let mut session = Session::new(&desk);
+    session.ask(
+        "daemon.unlock",
+        &json!({"auth_response":{"passphrase_secret":"evidence-fixture"}}),
+    );
+    let list = session.ask("ui.imports.list", &json!({"history":true}));
+    let name = &list["data"]["history"][1]["id"];
+    let preview = session.ask("ui.imports.rollback", &json!({"batch":name,"dry_run":true}));
+    assert_eq!(preview["data"]["wallets_removed"], 1, "{preview}");
+    assert_eq!(preview["data"]["import_originals_removed"], 1);
+    assert_eq!(count(), 1);
+    // Even a valid persisted inbox ID cannot bypass a new history preview.
+    assert_eq!(
+        session.undo(&receipt["undo"])["error"]["code"],
+        "inbox_undo_unavailable"
+    );
+    assert_eq!(count(), 1);
+    let undone = session.ask(
+        "ui.imports.rollback",
+        &json!({
+            "batch":name, "confirm":"DELETE", "plan_digest":preview["data"]["plan_digest"],
+            "expected_scope":{"workspace_id":"w","profile_id":"p"}
+        }),
+    );
+    assert_eq!(undone["data"]["applied"], true, "{undone}");
+    assert_eq!(count(), 0);
+    assert_eq!(
+        desk.connection()
+            .query_row(
+                "SELECT count(*) FROM import_history WHERE undone_at IS NOT NULL",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        desk.connection()
+            .query_row("SELECT count(*) FROM import_history_changes", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    session.daemon.exit_cleanly();
+    let mut session = Session::new(&desk);
+    session.ask(
+        "daemon.unlock",
+        &json!({"auth_response":{"passphrase_secret":"evidence-fixture"}}),
+    );
+    assert!(session.ask("ui.attachments.preview_original", &args)["error"].is_object());
+    let fresh = session.import_files(json!([file]));
+    let quick = session.undo(&fresh["undo"]);
+    assert_eq!(quick["kind"], UNDO, "{quick}");
+    assert_eq!(count(), 0);
+    session.daemon.exit_cleanly();
+}
+
+#[test]
+fn plain_history_restores_previous_values_after_restart_without_saving_originals() {
+    let desk = fresh_book();
+    add_wallet(&desk, "cold", "Cold", "address");
+    received(&desk, "in", "cold", "2022-05-01T18:20:00Z", 1_000_000_000);
+    // A current estimate survives the journal refresh. A rate without a
+    // timestamp would immediately expire when the journals rebuild.
+    desk.change(
+        "UPDATE transactions SET fiat_rate=21873, fiat_rate_exact='21873',
+        fiat_value=218.73, fiat_value_exact='218.73', fiat_price_source='rates_cache',
+        pricing_source_kind='fmv_provider', pricing_provider='kraken',
+        pricing_quality='exact', pricing_timestamp='2022-05-01T18:20:00Z'",
+    );
+    let path = folder(&desk, &[&blockpit(&[&BUY.replace("Kraken", "Relai")])]);
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["items"][0]["updated"], 1, "{plan}");
+    assert!(!desk.tables().contains_key("import_history"));
+    let done = apply_folder(&desk, &args);
+    assert_eq!(done["data"]["updated"], 1, "{done}");
+    let price = || {
+        desk.connection()
+            .query_row(
+                "SELECT fiat_value_exact FROM transactions WHERE id='in'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(price(), "350");
+    let previous: String = desk.connection().query_row("SELECT prior FROM import_history_changes WHERE table_name='transactions' AND column_name='fiat_value_exact'", [], |r| r.get(0)).unwrap();
+    assert_eq!(previous, "218.73");
+    assert!(!desk.tables().contains_key("import_originals"));
+    let list = import_cli(&desk, &["imports", "list", "--history"]);
+    assert!(!list.to_string().contains("218.73"));
+    let id = list["data"]["history"][0]["id"].as_str().unwrap();
+    let preview = import_cli(&desk, &["imports", "rollback", "--batch", id]);
+    assert_eq!(preview["data"]["restored"], 1, "{preview}");
+    assert_eq!(price(), "350");
+    let done = import_cli(
+        &desk,
+        &[
+            "imports",
+            "rollback",
+            "--batch",
+            id,
+            "--confirm",
+            "--plan-digest",
+            preview["data"]["plan_digest"].as_str().unwrap(),
+        ],
+    );
+    assert_eq!(done["data"]["restored"], 1, "{done}");
+    assert_eq!(price(), "218.73");
+    assert!(desk.tables()["import_history_changes"].is_empty());
 }
 
 #[test]

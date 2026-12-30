@@ -1,6 +1,8 @@
-//! Takes a confirmed Smart Import back: every row it wrote, in one
-//! transaction, or nothing. It is refused once anything rests on those rows.
-//! A session keeps its last imports, and undoes them newest first.
+//! Reverse a file import in one transaction, newest first. The book keeps
+//! the prior values. A later dependency prevents reversal.
+#[path = "history.rs"]
+pub mod history;
+
 use crate::bind_rows;
 use kassiber_envelope::{dict, s, AppError};
 use kassiber_pyjson::Value;
@@ -11,54 +13,32 @@ use kassiber_wallets::{database_error, invalidate_journals};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The imports of this session that can still be taken back, oldest first.
+/// Only the inbox that applied this import can use its quick Undo.
+/// A saved receipt from history requires a new preview and confirmation.
 #[derive(Default)]
-pub struct Undos(Vec<Undo>);
-
-/// How many imports a session remembers, and how many changed rows of them.
-const KEPT: usize = 32;
-const KEPT_ROWS: usize = 500_000;
+pub struct Undos(BTreeSet<String>);
 
 impl Undos {
-    /// Adds an import and returns the id that undoes it, if it brought
-    /// anything. A run without new rows is only remembered: it goes with the
-    /// import before it.
-    pub fn push(&mut self, undo: Option<Undo>) -> Option<String> {
-        let undo = undo?;
-        let id = (!undo.quiet()).then(|| undo.id.clone());
-        self.0.push(undo);
-        let rows = |undos: &[Undo]| undos.iter().map(|undo| undo.changes.len()).sum::<usize>();
-        while self.0.len() > KEPT || self.0.len() > 1 && rows(&self.0) > KEPT_ROWS {
-            self.0.remove(0);
-        }
-        id
+    pub fn remember(&mut self, id: &str) {
+        self.0.insert(id.to_owned());
     }
 
-    /// Takes one import back, and the runs after it that brought nothing. A
-    /// later import that did bring something and is still in the book makes it
-    /// `changed_since`.
     pub fn undo(&mut self, conn: &Connection, profile: &str, id: &str) -> Result<Value, AppError> {
-        let known = |undo: &Undo| undo.id == id && !undo.quiet();
-        let at = self.0.iter().position(known).ok_or_else(expired)?;
-        let after = &self.0[at + 1..];
-        let last = if after.iter().all(Undo::quiet) {
-            self.0.len()
-        } else {
-            at + 1
-        };
-        let result = apply(&self.0[at..last], conn, profile)?;
-        self.0.drain(at..last);
+        if !self.0.contains(id) {
+            return Err(expired());
+        }
+        let result = history::undo(conn, profile, id)?;
+        self.0.remove(id);
         Ok(result)
     }
 }
 
-/// One apply that can still be taken back. Held in memory, never stored.
-pub struct Undo {
-    pub id: String,
+/// One recorded import, including all its file runs.
+struct Undo {
+    id: String,
     book: (String, String),
     changes: Vec<Change>,
-    /// The rows it wrote and all that refers to them, right after its
-    /// journals.
+    /// The rows it wrote and their dependencies at the end of the import.
     settled: [u8; 32],
 }
 
@@ -228,8 +208,8 @@ impl Undo {
         })
     }
 
-    /// Call after the import's own journal step. `None` when it wrote nothing.
-    pub fn settle(
+    /// Capture the import under the writer lock. `None` when it wrote nothing.
+    fn settle(
         conn: &Connection,
         profile: &str,
         changes: Vec<Change>,

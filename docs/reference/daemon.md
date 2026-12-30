@@ -1704,8 +1704,7 @@ and `confirm: true`. A refusal carries `details.cause`. The server recomputes th
 book and input revision under the write lock. It commits all selected
 imports together and returns per-file `batch_id` and `wallet_id`, counts, the
 [`held_rows`](smart-import.md#what-each-file-adds), journal
-status and `undo`, an opaque id or null if nothing changed. The session goes
-on, because it alone remembers how to take the import back.
+status and `undo`, an opaque id or null if nothing changed. The session stays open for subsequent actions.
 
 The apply operation stays local. When online, the desktop follows a changed
 import or a decision to count a held import row with a local
@@ -1716,12 +1715,25 @@ import or a decision to count a held import row with a local
 `ui.wallets.inbox_undo` takes `undo`, `expected_scope` and `confirm: true`. It
 [takes that import back](smart-import.md#undo) in one transaction, runs the
 journal step and returns `removed` and `restored` transactions,
-`wallets_removed` and `journals`. The session keeps its last 32 imports; undo
-several newest first. A refusal is `inbox_undo_unavailable` with
+`wallets_removed` and `journals`. Undo several newest first. All books
+persist the receipt using the book's own encryption setting. Quick Undo
+accepts only Smart Import actions from the open session. After reopening,
+preview and confirm through `ui.imports.rollback`.
+A refusal is `inbox_undo_unavailable` with
 `details.cause`: `changed_since` when anything rests on the import, including a
 newer one still in the book, or `expired` when this process does not know the
-id (undone already, a lock or a restart).
-None of these operations is a chat or MCP tool.
+id (already undone, or the book was locked or reopened).
+None of these inbox operations is a chat or MCP tool.
+
+`ui.imports.list` accepts `history: true` without a wallet for the active
+book's whole imports, including reversals. The `history` array is newest
+first. Page with `limit` and the last ID as `before`. A run can also have
+a `whole_import` reference. Supply that `whole:` ID as `batch` to
+`ui.imports.rollback` for the whole action. Preview with `dry_run: true`,
+then confirm with the active scope, `confirm: "DELETE"` and the returned
+`plan_digest`. The preview includes `runs`, `transactions_to_delete`,
+`restored`, `wallets_removed` and `import_originals_removed`. The writer
+rechecks the book and its dependencies before changing anything.
 
 An edit that includes or excludes a row
 [held by an import](smart-import.md#rows-the-book-already-has) can change a

@@ -661,11 +661,13 @@
   {
    "name": "ui.imports.list",
    "wire_name": "ui_imports_list",
-   "description": "List this book's file-import runs, newest first: id, wallet_id, format, rows inserted/updated/skipped, rows still present, column map.",
+   "description": "List this book's file-import runs, newest first: id, wallet_id, format, rows inserted/updated/skipped, rows still present, column map. Use history without wallet for whole imports and reversals. Pass the last whole import ID as before for older entries.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
     "properties": {
+     "history": { "type": "boolean" },
+     "before": { "type": "string", "minLength": 1 },
      "wallet": {
       "type": "string",
       "minLength": 1
@@ -686,7 +688,7 @@
   {
    "name": "ui.imports.rollback.plan",
    "wire_name": "ui_imports_rollback_plan",
-   "description": "Show what rolling back one import run would delete: its rows and any reviewed work attached to them, plus plan_digest and input_version. Runs whose rollback would delete reviewed work are blocked here and stay with the desktop.",
+   "description": "Preview one run or the whole import named by a whole: ID. Check what would be restored or deleted, including its rows and any reviewed work attached to them, plus plan_digest and input_version. Runs whose rollback would delete reviewed work are blocked here and stay with the desktop.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,

@@ -1,7 +1,7 @@
 //! What one confirmed Smart Import wrote, row by row, so that it can be taken
 //! back whole. SQLite names every row a statement, a trigger or a cascade
 //! touches; the snapshot the plan ran on has the same rows as they were.
-//! The record lives in memory only and holds no value of a new row.
+//! The trace holds no value of a new row. The book saves the changes for Undo.
 use super::super::{database_error, Connection};
 use kassiber_envelope::AppError;
 use kassiber_store::rusqlite::{hooks::Action, types::Value as Sql, OptionalExtension};
@@ -77,7 +77,9 @@ impl Trace {
             .collect::<Result<BTreeSet<_>, _>>()
             .map_err(database_error)?;
         let mut changes = Vec::new();
-        for (table, rowid) in rows.unwrap_or_default() {
+        let rows =
+            rows.map_err(|_| AppError::new("internal_error", "Could not record import changes."))?;
+        for (table, rowid) in rows {
             if !seen.insert((table.clone(), rowid)) {
                 continue;
             }

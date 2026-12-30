@@ -569,6 +569,11 @@ fn test_attachment_import_flow_matches_python() {
     t.mask(|text| {
         let text = number_hex(text, "plan_digest\":\"", 64);
         let text = number_hex(&text, "plan_digest\\\":\\\"", 64);
+        // Receipt IDs and the hashes of generated wallet and transaction IDs.
+        let text = number_hex(&text, "whole:", 32);
+        let text = number_hex(&text, "id=t:\"", 32);
+        let text = number_hex(&text, "settled=b:", 64);
+        let text = number_hex(&text, "checksum=b:", 64);
         // An imported row's fingerprint hashes its new wallet's id.
         number_hex(&text, "fingerprint=t:\"", 64)
     });

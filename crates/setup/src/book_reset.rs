@@ -437,6 +437,10 @@ pub fn discard_profile(conn: &Connection, profile_id: &str) -> Result<Vec<(Strin
             &["parked_attachment_contents"][..],
         ),
         (
+            kassiber_store::optional::IMPORT_HISTORY,
+            &["import_history_changes", "import_history"][..],
+        ),
+        (
             kassiber_store::optional::IMPORT_EVIDENCE,
             &[
                 "import_evidence_links",

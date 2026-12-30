@@ -43,9 +43,9 @@
 > {"args":{"arguments":{"amount_includes_fee":true,"wallet":"Exchange import"},"call_id":"call_prese… [514 bytes fnv128 ea1877feec2a1316f2be1e4afe5a06d6]
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4325 bytes fnv128 df34c141484888a06c0cd9756ecc8293]
 > {"args":{"arguments":{},"call_id":"call_runs","name":"ui_imports_list","state":{"chat_files":[{"fi… [432 bytes fnv128 9873ff01199aa72bdb4c81317da9c8bd]
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [1272 bytes fnv128 70baac6fdbca2ca32e82dcff9c332171]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [1328 bytes fnv128 84f6dcfcb72dcbc7bbb88d8b96429cc7]
 > {"args":{"arguments":{"batch":"<uuid#1>"},"call_id":"call_rollback","name":"ui_imports_rollback_pl… [467 bytes fnv128 ffe94f0c8a8928494fbc9b0181ba29f5]
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [1598 bytes fnv128 f574f0748fd7789e4cc543dbdbfdf435]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [1654 bytes fnv128 90738a84aee78b28182568a2dd220ced]
 === book changes after the flow
 - chain_index_clock: id=i:1 | revision=i:27
 - chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:16
@@ -59,4 +59,4 @@
 + chain_index_dirty: source_table=t:"transactions" | source_key=i:8 | revision=i:33
 + chain_index_dirty: source_table=t:"wallets" | source_key=i:-1 | revision=i:28
 + import_batch_transactions: batch_id=t:"<uuid>" | transaction_id=t:"<uuid>" | source_position=i:1
-… [7139 bytes, 21 lines fnv128 8f163ee341c33124e1846adc64bae7e5]
+… [8983 bytes, 30 lines fnv128 56bd8e2756bfee04c93b642aa7451fcd]

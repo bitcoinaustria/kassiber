@@ -578,7 +578,23 @@ fn undo_takes_a_table_back_with_its_wallet_and_its_matching() {
     };
     let undone = undo(&mut session, &done["undo"]);
     assert_eq!(undone["data"]["wallets_removed"], 1, "{undone}");
-    assert_eq!(kept(&desk), before);
+    // Undo keeps one dated receipt. Even the prior import's saved values
+    // must otherwise be identical to what was there before this drop.
+    let mut after = kept(&desk);
+    let history = after.get_mut("import_history").unwrap();
+    let old = &before["import_history"];
+    assert_eq!(history.len(), old.len() + 1);
+    let reversed: String = desk
+        .connection()
+        .query_row(
+            "SELECT id FROM import_history WHERE undone_at IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(done["undo"], reversed);
+    history.retain(|row| old.contains(row));
+    assert_eq!(after, before);
     // And in again.
     let again = session.drop(&[&table], choices);
     assert_eq!(again["imported"], done["imported"], "{again}");

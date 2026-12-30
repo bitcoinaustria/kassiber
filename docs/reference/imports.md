@@ -1357,6 +1357,39 @@ A direct Blockpit or CoinTracking file uses the same
 A represented account can therefore leave out a purchase the exchange
 export did not contain. Review coverage before relying on the result.
 
+## Whole import history
+
+Every book records each confirmed Smart Import selection as one
+action. A direct wallet file, a matched table and an approved staged
+ledger import each get the same protection. An API sync, a chain scan and
+a bank statement have different lifecycles. This history starts with new
+imports. It cannot reconstruct previous values for older runs.
+
+In **Imports → Import history**, select **Undo entire import** to see
+how many transactions and connections would be removed, which transaction
+values would be restored and how many saved originals would disappear.
+The history keeps dates and counts after a reversal. **Roll back file** in
+connection details still targets only that run.
+
+```sh
+kassiber imports list --history
+kassiber imports list --history --before 'whole:<last-id>'
+kassiber imports rollback --batch 'whole:<id>'
+kassiber imports rollback --batch 'whole:<id>' --confirm --plan-digest '<digest>'
+```
+
+The first rollback command previews the changes and supplies the digest.
+The second rechecks them and applies all of them together. A more recent
+import that changed the book must be undone first. Later repeats that
+only recorded coverage go with it. The [dependency checks](smart-import.md#undo)
+protect subsequent work. An older preview can become stale, so preview
+again before confirming.
+
+Undo records use the book's encryption setting. **An unencrypted book
+stores previous values in plain text**, including private information that
+an import replaced. Only encrypted books save the original file. See
+[retention](privacy-and-security.md#selected-exports).
+
 ## Import runs and rolling one back
 
 File imports normally record a run (`import_batches`), so an import that

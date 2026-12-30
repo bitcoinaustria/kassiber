@@ -149,7 +149,7 @@ pub fn list_for_ai(
     full_access: bool,
 ) -> Result<Value, ToolError> {
     let payload = book.import_runs(ImportRuns::List(arguments))?;
-    if full_access {
+    if full_access || matches!(get(&payload, "history"), Some(Value::List(_))) {
         return Ok(payload);
     }
     let batches = match get(&payload, "batches") {
@@ -182,6 +182,16 @@ fn reviewed_scope(book: &mut dyn Book, batch: &str) -> Result<(Value, String), T
         ]));
     }
     for (field, code, message) in [
+        (
+            "wallets_removed",
+            "rollback_removes_wallets",
+            "Undo would remove a connection. Review it locally.",
+        ),
+        (
+            "restored",
+            "rollback_restores_transactions",
+            "Undo would restore earlier transaction values. Review them locally.",
+        ),
         (
             "also_removed",
             "rollback_removes_reviewed_work",
@@ -466,6 +476,8 @@ mod tests {
             "custody_legs_detached",
             "checkpoint_attachments_detached",
             "import_originals_removed",
+            "wallets_removed",
+            "restored",
         ] {
             let mut book = Runs {
                 plan: plan(Value::Dict(Vec::new())),

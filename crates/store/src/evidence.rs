@@ -83,12 +83,16 @@ fn database_size(conn: &Connection) -> Result<u64> {
     let pages: u32 = conn
         .pragma_query_value(None, "page_count", |r| r.get(0))
         .map_err(db)?;
-    // SQLCipher returns the configured page size as decimal text.
-    let size = conn
-        .pragma_query_value(None, "cipher_page_size", |r| r.get::<_, String>(0))
-        .map_err(db)?
-        .parse::<u32>()
-        .map_err(|_| invalid())?;
+    let size = if encrypted(conn).map_err(db)? {
+        // SQLCipher returns the configured page size as decimal text.
+        conn.pragma_query_value(None, "cipher_page_size", |r| r.get::<_, String>(0))
+            .map_err(db)?
+            .parse::<u32>()
+            .map_err(|_| invalid())?
+    } else {
+        conn.pragma_query_value(None, "page_size", |r| r.get::<_, u32>(0))
+            .map_err(db)?
+    };
     Ok(u64::from(pages) * u64::from(size))
 }
 
@@ -274,6 +278,15 @@ fn migrate_up_to(conn: &Connection, root: &Path, limit: u64) -> Result<()> {
         tx.commit().map_err(db)?;
     }
     Ok(())
+}
+
+#[test]
+fn plain_history_uses_the_books_sqlite_page_size_for_the_backup_limit() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA page_size=8192; CREATE TABLE example(value TEXT);")
+        .unwrap();
+    assert!(!encrypted(&conn).unwrap());
+    assert_eq!(database_size(&conn).unwrap(), 2 * 8192);
 }
 
 #[test]

@@ -23,7 +23,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kassiber_envelope::{dict, s, set, AppError};
-use kassiber_imports::undo::{Undo, Undos};
+use kassiber_imports::undo::{history, Undos};
 use kassiber_ownership::{OwnerLease, OwnerNamespace};
 use kassiber_paths::{Context, ResolveOptions};
 use kassiber_pyjson::Value;
@@ -1136,8 +1136,7 @@ struct RealBook {
     /// The last history read from Wasabi, until it is imported, another one
     /// is read or the book closes. Never stored.
     wasabi_read: Option<WasabiRead>,
-    /// This session's Smart Imports, until their undo or the book closes. They
-    /// hold earlier values of the rows those imports changed. Never stored.
+    /// Quick Undo IDs for this session. Earlier values live in the book.
     inbox_undos: Undos,
     /// The book a planned sale loaded, for the next question about it. It holds
     /// transactions, so it goes when the book closes or locks. Never stored.
@@ -1940,18 +1939,26 @@ impl RealBook {
             .ok_or_else(|| AppError::new("internal_error", "book is closed"))
     }
 
-    /// Plans, or confirms, the selected exports.
-    fn inbox_run(
-        &self,
+    /// One confirmed file import and its history are a single
+    /// write. Keep previews out of history and release the hook on errors.
+    fn file_with_history(
+        &mut self,
         profile: &str,
-        args: &Value,
-        apply: bool,
-    ) -> Result<(Value, Connection), AppError> {
-        let conn = self.conn()?;
-        // Simulate with the real provider readers on a private copy. No
-        // live write lock is held while looking through a selected folder.
-        let copy = private_copy(conn)?;
-        kassiber_wallets::inbox::batch::keeping(conn, copy, profile, args, apply)
+        import: impl FnOnce(&Connection, &Connection) -> Result<Value, AppError>,
+    ) -> Result<Value, AppError> {
+        let trace = Trace::start(self.conn_mut()?)?;
+        let result = (|| {
+            let conn = self.conn()?;
+            let copy = private_copy(conn)?;
+            let lock = kassiber_store::WriteLock::begin(conn, "file_with_history")
+                .map_err(kassiber_wallets::database_error)?;
+            let result = import(&lock, &copy)?;
+            history::record(&lock, profile, &trace, &copy)?;
+            lock.commit().map_err(kassiber_wallets::database_error)?;
+            Ok(result)
+        })();
+        Trace::stop(self.conn_mut()?)?;
+        result
     }
 
     fn conn_mut(&mut self) -> Result<&mut Connection, AppError> {
@@ -3863,7 +3870,9 @@ impl Book for RealBook {
             });
         #[cfg(not(feature = "test-harness"))]
         let identity = None;
-        kassiber_wallets::file_import::execute(self.conn()?, request, identity.as_ref())
+        self.file_with_history(&request.profile_id.clone(), |conn, _| {
+            kassiber_wallets::file_import::execute(conn, request, identity.as_ref())
+        })
     }
     fn import_exchange_api(
         &mut self,
@@ -3891,12 +3900,14 @@ impl Book for RealBook {
             });
         #[cfg(not(feature = "test-harness"))]
         let identity = None;
-        kassiber_wallets::file_import::execute_with_ledger_map(
-            self.conn()?,
-            request,
-            column_map.as_ref(),
-            identity.as_ref(),
-        )
+        self.file_with_history(&request.profile_id.clone(), |conn, _| {
+            kassiber_wallets::file_import::execute_with_ledger_map(
+                conn,
+                request,
+                column_map.as_ref(),
+                identity.as_ref(),
+            )
+        })
     }
     fn import_table(
         &mut self,
@@ -3906,11 +3917,11 @@ impl Book for RealBook {
         plan: kassiber_wallets::file_import::table_match::Plan,
         keep: bool,
     ) -> Result<Value, AppError> {
-        let conn = self.conn()?;
-        let copy = private_copy(conn)?;
-        kassiber_wallets::inbox::batch::import_table(
-            conn, copy, profile_id, file, wallet, plan, keep,
-        )
+        self.file_with_history(profile_id, |conn, copy| {
+            kassiber_wallets::inbox::batch::import_table(
+                conn, copy, profile_id, file, wallet, plan, keep,
+            )
+        })
     }
     fn table_memory(
         &self,
@@ -3933,7 +3944,11 @@ impl Book for RealBook {
             });
         #[cfg(not(feature = "test-harness"))]
         let identity = None;
-        kassiber_wallets::file_import::samourai::execute(self.conn()?, request, identity.as_ref())
+        let (_, profile) =
+            self.resolve_scope(request.workspace.as_ref(), request.profile.as_ref())?;
+        self.file_with_history(&profile, |conn, _| {
+            kassiber_wallets::file_import::samourai::execute(conn, request, identity.as_ref())
+        })
     }
     fn attachment_import(
         &mut self,
@@ -3941,14 +3956,23 @@ impl Book for RealBook {
     ) -> Result<Value, AppError> {
         let import = import_identity();
         let wallet = wallet_identity();
-        kassiber_wallets::file_import::attachment::plan_or_apply(
-            self.conn()?,
-            request,
-            &kassiber_wallets::file_import::attachment::Identities {
-                import: import.as_ref(),
-                wallet: wallet.as_ref(),
-            },
-        )
+        let apply = request.expected.is_some();
+        let profile = request.profile_id;
+        let run = |conn: &Connection| {
+            kassiber_wallets::file_import::attachment::plan_or_apply(
+                conn,
+                request,
+                &kassiber_wallets::file_import::attachment::Identities {
+                    import: import.as_ref(),
+                    wallet: wallet.as_ref(),
+                },
+            )
+        };
+        if apply {
+            self.file_with_history(profile, |conn, _| run(conn))
+        } else {
+            run(self.conn()?)
+        }
     }
     fn workbook_match(
         &mut self,
@@ -4087,27 +4111,38 @@ impl Book for RealBook {
     }
     fn inbox_batch(&mut self, args: &Value, apply: bool) -> Result<Value, AppError> {
         let (_, profile) = self.resolve_scope(None, None)?;
-        let trace = match apply {
-            true => Some(Trace::start(self.conn_mut()?)?),
-            false => None,
-        };
-        let Some(trace) = trace else {
-            return Ok(self.inbox_run(&profile, args, false)?.0);
-        };
-        // The journal step belongs to the import: it links and prices what
-        // the files brought.
-        let result = self
-            .inbox_run(&profile, args, true)
-            .and_then(|(result, before)| Ok((self.finish_import(result, &profile)?, before)));
+        if !apply {
+            let conn = self.conn()?;
+            return kassiber_wallets::inbox::batch::execute(
+                conn,
+                private_copy(conn)?,
+                &profile,
+                args,
+                false,
+            );
+        }
+        let trace = Trace::start(self.conn_mut()?)?;
+        let mut id = None;
+        let applied = (|| {
+            let conn = self.conn()?;
+            let copy = private_copy(conn)?;
+            kassiber_wallets::inbox::batch::keeping_with(
+                conn,
+                copy,
+                &profile,
+                args,
+                true,
+                |lock, before| {
+                    id = history::record(lock, &profile, &trace, before)?;
+                    Ok(())
+                },
+            )
+        })();
         Trace::stop(self.conn_mut()?)?;
-        let (mut result, before) = result?;
-        // The import is in the book by now. Without this record, the undo of
-        // its single runs remains.
-        let conn = self.conn()?;
-        let changes = trace.changes(conn, &before).unwrap_or_default();
-        let undo =
-            changes.and_then(|changes| Undo::settle(conn, &profile, changes).unwrap_or_default());
-        let id = self.inbox_undos.push(undo);
+        let mut result = self.finish_import(applied?.0, &profile)?;
+        if let Some(id) = &id {
+            self.inbox_undos.remember(id);
+        }
         set(&mut result, "undo", id.map_or(Value::Null, s));
         Ok(result)
     }
@@ -4130,12 +4165,14 @@ impl Book for RealBook {
                 column_map,
             } => self.import_ledger_file(request, column_map)?,
             DesktopImport::WasabiPayload { request, payload } => {
-                kassiber_wallets::file_import::execute_wasabi_payload(
-                    self.conn()?,
-                    request,
-                    payload,
-                    import_identity().as_ref(),
-                )?
+                self.file_with_history(&profile_id, |conn, _| {
+                    kassiber_wallets::file_import::execute_wasabi_payload(
+                        conn,
+                        request,
+                        payload,
+                        import_identity().as_ref(),
+                    )
+                })?
             }
             DesktopImport::WasabiRead { request, read } => {
                 let held = self
@@ -4149,12 +4186,15 @@ impl Book for RealBook {
                         )
                         .with_hint("Choose the wallet again to read its history.")
                     })?;
-                let imported = kassiber_wallets::file_import::execute_wasabi_payload(
-                    self.conn()?,
-                    request,
-                    held.bundle.clone(),
-                    import_identity().as_ref(),
-                )?;
+                let bundle = held.bundle.clone();
+                let imported = self.file_with_history(&profile_id, |conn, _| {
+                    kassiber_wallets::file_import::execute_wasabi_payload(
+                        conn,
+                        request,
+                        bundle,
+                        import_identity().as_ref(),
+                    )
+                })?;
                 self.wasabi_read = None;
                 imported
             }
@@ -4322,7 +4362,18 @@ impl Book for RealBook {
         Ok(Value::List(result))
     }
     fn import_runs(&mut self, operation: kassiber_imports::Operation) -> Result<Value, AppError> {
-        kassiber_imports::execute(self.conn()?, operation)
+        let refresh = match &operation {
+            kassiber_imports::Operation::Rollback {
+                profile_id, batch, ..
+            } if batch.starts_with("whole:") => Some(profile_id.clone()),
+            _ => None,
+        };
+        let result = kassiber_imports::execute(self.conn()?, operation)?;
+        if let Some(profile) = refresh {
+            self.finish_import(result, &profile)
+        } else {
+            Ok(result)
+        }
     }
     fn is_initialized(&self) -> Result<bool, AppError> {
         if setting(self.conn()?, "app_version")?.is_some_and(|v| !v.is_empty()) {

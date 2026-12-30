@@ -15,6 +15,26 @@ pub fn execute(
     match namespace.text("imports_command") {
         Some("list") => {
             let limit = namespace.get("limit").cloned().unwrap_or(Value::Null);
+            if namespace.flag("history") {
+                if namespace.text("wallet").is_some() {
+                    return Err(AppError::new(
+                        "validation",
+                        "Whole imports can span wallets. Omit --wallet to list history.",
+                    ));
+                }
+                let history = book.import_runs(Operation::History {
+                    profile_id,
+                    limit,
+                    before: namespace.text("before").map(str::to_owned),
+                })?;
+                return Ok(("imports.list", dict([("history", history)])));
+            }
+            if namespace.text("before").is_some() {
+                return Err(AppError::new(
+                    "validation",
+                    "The before cursor requires import history.",
+                ));
+            }
             let batches = book.import_runs(Operation::List {
                 profile_id,
                 wallet: namespace

@@ -386,8 +386,11 @@ a checkpoint, another transaction in a new wallet, a later file import that
 brought something, or a later sync of a wallet it wrote to. A new name for a
 source, prices the rates cache filled in and rebuilt journals are no reason.
 
-Kassiber keeps what it needs for this in memory only, for the last 32 imports of
-the session. It is gone after a lock or a restart, and the command line has none.
+All books keep [whole-import history](imports.md#whole-import-history)
+across locks and restarts. Quick Undo expires when the session ends.
+Open **Imports → Import history** to preview and confirm a reversal later.
+In an unencrypted book, previous values are stored in plain text.
+Only encrypted books can save the original file.
 Each file still has its own
 [import run](imports.md#import-runs-and-rolling-one-back) to roll back. That
 removes the run's rows but does not reverse updates to earlier records, such as

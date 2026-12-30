@@ -2729,6 +2729,8 @@ See [tax countries](docs/reference/tax-countries.md) and
   conventions and [keep genuine conflicts for review](docs/reference/exchange-contract.md#after-a-tax-tool).
 - [x] Apply the same checks to [direct exchange file imports](docs/reference/imports.md#cross-source-checks-for-direct-files)
   (`wallets import-*` and the source's setup).
+- [x] Keep [whole file import receipts and Undo](docs/reference/imports.md#whole-import-history)
+  across locks and restarts using the book's encryption setting, with a guarded preview.
 - [ ] Hold a swap the book may have for review instead of leaving it out by name,
   which needs a pair that can wait for its legs to be included.
 - [ ] When the exchange's own data matches a tax tool's rows one to one, exclude

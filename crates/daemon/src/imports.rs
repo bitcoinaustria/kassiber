@@ -107,6 +107,26 @@ pub(crate) fn list(book: &mut dyn Book, args: &Value) -> Result<Value, AppError>
     let (_, profile_id) = book.resolve_scope(None, None)?;
     let wallet = optional_string(args, "wallet")?;
     let limit = get(args, "limit").cloned().unwrap_or(Value::Null);
+    if get(args, "history") == Some(&Value::Bool(true)) {
+        if wallet.is_some() {
+            return Err(AppError::new(
+                "validation",
+                "Whole imports can span wallets. Omit the wallet to list history.",
+            ));
+        }
+        let history = book.import_runs(Operation::History {
+            profile_id,
+            limit,
+            before: optional_string(args, "before")?,
+        })?;
+        return Ok(dict([("history", history)]));
+    }
+    if optional_string(args, "before")?.is_some() {
+        return Err(AppError::new(
+            "validation",
+            "The before cursor requires import history.",
+        ));
+    }
     let batches = book.import_runs(Operation::List {
         profile_id,
         wallet,

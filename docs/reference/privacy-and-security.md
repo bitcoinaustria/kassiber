@@ -965,10 +965,23 @@ it afterwards. Planning can invoke it when a plain table has a header the
 book remembers, or when the user explicitly assigns columns. The desktop
 keeps paths, wallet labels and the plan token in the import screen and
 discards the selection on navigation. No path-based inbox operation is
-available to chat or MCP. For Undo, the daemon keeps the changes of the
-session's last 32 imports in memory: row numbers, and the earlier values of
-rows they updated. They are never stored or logged and go with a lock or the
-process. The `undo` id says nothing about them. Confirmation scans the selection again and checks
+available to chat or MCP.
+
+For [whole-import Undo](imports.md#whole-import-history), each book
+saves row identities and the earlier values of columns a file import
+changed or removed. **Unencrypted books store these values in plain
+text.** Anyone with access to the database or its backups may see prior
+labels, paths or wallet configuration. Encrypted books protect the same
+data with SQLCipher and may also retain superseded original file bytes.
+Plain books never save the original file for Undo.
+
+A whole-import reversal or full profile wipe removes the corresponding
+previous values from the live history. Deleting a connection or rolling
+back a single run leaves that history intact. Older backups can still
+contain these values. History listings show dates, opaque IDs and counts.
+No interface returns the stored previous values or logs them.
+
+Confirmation scans the selection again and checks
 it against the plan. The provider rows, file size and hash all come from
 the same in-memory copy of each confirmed file. The writer never reopens
 the source to record the run. The book stores file names, hashes and original
@@ -998,8 +1011,8 @@ are recorded with the import mapping and never modify the saved bytes. No
 original or preview is sent to chat or MCP. **Save an unencrypted copy**
 writes a new plaintext file at the chosen destination. Treat it as sensitive.
 Neither import nor migration removes the file selected by the user.
-Older builds may refuse to open a project after its first encrypted original
-or attachment. See [database compatibility](database-compatibility.md#opt-in-schema-groups).
+Older builds may refuse to open a project after its first recorded import,
+encrypted original or attachment. See [database compatibility](database-compatibility.md#opt-in-schema-groups).
 
 On Unix, Smart Import opens each path component relative to its open parent
 without following links. It lists folders through those handles and checks

@@ -65,6 +65,11 @@ pub fn list_limit(value: Option<&Value>) -> Result<i64, AppError> {
 
 /// Operations expose only run identities and redacted projections to transports.
 pub enum Operation {
+    History {
+        before: Option<String>,
+        profile_id: String,
+        limit: Value,
+    },
     List {
         profile_id: String,
         wallet: Option<String>,
@@ -90,6 +95,26 @@ pub enum Operation {
 /// savepoint, so a failed cascade or invalidation cannot leave partial writes.
 pub fn execute(conn: &Connection, operation: Operation) -> Result<Value, AppError> {
     match operation {
+        Operation::History {
+            profile_id,
+            limit,
+            before,
+        } => undo::history::list(
+            conn,
+            &profile_id,
+            list_limit(Some(&limit))?,
+            before.as_deref(),
+        ),
+        Operation::Plan { profile_id, batch } if batch.starts_with("whole:") => {
+            undo::history::rollback(conn, &profile_id, &batch[6..], None)
+        }
+        Operation::Rollback {
+            profile_id,
+            batch,
+            plan_digest,
+        } if batch.starts_with("whole:") => {
+            undo::history::rollback(conn, &profile_id, &batch[6..], Some(&plan_digest))
+        }
         Operation::List {
             profile_id,
             wallet,
@@ -195,6 +220,9 @@ impl Batch {
                 Value::Bool(self.inserted > 0 && remaining == 0),
             ),
         ]);
+        if let Some(reference) = undo::history::reference(conn, profile, &self.id)? {
+            kassiber_envelope::set(&mut payload, "whole_import", s(reference));
+        }
         if remaining > 0 {
             if let Some(review) = kassiber_wallets::file_import::legacy::review(
                 conn,

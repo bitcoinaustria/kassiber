@@ -192,14 +192,14 @@ fn scan(
 /// version of rows stand that this reading would change.
 pub fn import_table(
     live: &Connection,
-    copy: Connection,
+    copy: &Connection,
     profile: &str,
     file: PathBuf,
     wallet: &str,
     columns: Plan,
     keep: bool,
 ) -> Result<Py, AppError> {
-    let wallet = crate::resolve(&copy, profile, wallet)?;
+    let wallet = crate::resolve(copy, profile, wallet)?;
     let choice = Choice {
         wallet: Some(wallet.id.clone()),
         overlap: keep.then_some(true),
@@ -207,7 +207,7 @@ pub fn import_table(
         ..Choice::default()
     };
     let choices = BTreeMap::from([(1, choice)]);
-    let mut scan = scan(&copy, profile, &[file], &choices)?;
+    let mut scan = scan(copy, profile, &[file], &choices)?;
     let ready = scan.batch.take().unwrap_or_default();
     if ready.is_empty() {
         return Err(scan.refused.unwrap_or_else(|| {
@@ -227,8 +227,8 @@ pub fn import_table(
         )
         .map_err(database_error)?;
     let scope = (workspace.as_str(), profile);
-    let before = import::attachment::input_version(&copy, profile)?;
-    let trial = WriteLock::begin(&copy, "inbox_trial").map_err(database_error)?;
+    let before = import::attachment::input_version(copy, profile)?;
+    let trial = WriteLock::begin(copy, "inbox_trial").map_err(database_error)?;
     let draft = plan::draft(&trial, scope, &choices, &scan.files, ready)?;
     trial.rollback().map_err(database_error)?;
     let (Some(step), Some(item)) = (draft.steps.first(), draft.items.first()) else {
@@ -270,6 +270,19 @@ pub fn keeping(
     profile: &str,
     args: &Py,
     apply: bool,
+) -> Result<(Py, Connection), AppError> {
+    keeping_with(live, copy, profile, args, apply, |_, _| Ok(()))
+}
+
+/// Capture the confirmed changes while the same writer still owns them.
+/// Folder scanning and trial imports remain outside the live transaction.
+pub fn keeping_with(
+    live: &Connection,
+    copy: Connection,
+    profile: &str,
+    args: &Py,
+    apply: bool,
+    before_commit: impl FnOnce(&WriteLock<'_>, &Connection) -> Result<(), AppError>,
 ) -> Result<(Py, Connection), AppError> {
     let paths = crate::smart_import::selected_paths(get(args, "paths"))?;
     let args = to_json(args);
@@ -460,6 +473,7 @@ pub fn keeping(
         &json!({"items":receipt,"imported":totals[0],"updated":totals[1],"skipped":totals[2]}),
     )
     .map_err(|_| stale("plan_changed"))?;
+    before_commit(&lock, &copy)?;
     lock.commit().map_err(database_error)?;
     Ok((result, copy))
 }

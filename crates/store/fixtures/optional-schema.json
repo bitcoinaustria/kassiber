@@ -22,6 +22,26 @@
       "CREATE TABLE parked_attachment_contents (attachment_id TEXT PRIMARY KEY NOT NULL, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, content BLOB NOT NULL)"
     ]
   ],
+  "import_history": [
+    [
+      "index",
+      "idx_import_history_batch",
+      "import_history_changes",
+      "CREATE INDEX idx_import_history_batch ON import_history_changes(profile_id,batch_id) WHERE batch_id IS NOT NULL"
+    ],
+    [
+      "table",
+      "import_history",
+      "import_history",
+      "CREATE TABLE import_history (sequence INTEGER PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, id TEXT NOT NULL, instance TEXT NOT NULL, created_at TEXT NOT NULL, undone_at TEXT, quiet INTEGER NOT NULL CHECK(quiet IN (0,1)), runs INTEGER NOT NULL, inserted INTEGER NOT NULL, modified INTEGER NOT NULL, settled BLOB NOT NULL, checksum BLOB NOT NULL, UNIQUE(profile_id,id))"
+    ],
+    [
+      "table",
+      "import_history_changes",
+      "import_history_changes",
+      "CREATE TABLE import_history_changes (profile_id TEXT NOT NULL, history_id TEXT NOT NULL, ordinal INTEGER NOT NULL, table_name TEXT NOT NULL, original_rowid INTEGER NOT NULL, action TEXT NOT NULL CHECK(action IN ('insert','update','delete')), column_name TEXT, prior BLOB, batch_id TEXT, PRIMARY KEY(profile_id,history_id,ordinal), FOREIGN KEY(profile_id,history_id) REFERENCES import_history(profile_id,id) ON DELETE CASCADE)"
+    ]
+  ],
   "import_evidence": [
     [
       "index",

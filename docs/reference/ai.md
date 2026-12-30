@@ -2345,7 +2345,12 @@ transaction ids, never the values; a file whose rows look like rows the book
 has under another id or amount is a blocker (`import_changed_rows`) the user
 answers in the desktop or CLI ([re-importing](imports.md#re-importing-a-newer-export)). Only file
 and exchange wallets, or a new `custom` wallet, are targets. Applied imports
-are ordinary import runs. The list and rollback plan can flag
+are ordinary import runs. `ui_imports_list` with `history: true` returns the
+active book's whole-import receipts, with dates and counts only. A
+`whole:` ID can be previewed as the batch. Removing a connection or
+restoring earlier transaction values also requires local review. The
+assistant never receives the previous values stored for Undo.
+The list and rollback plan can flag
 [older imports](imports.md#checking-older-files) with an `import_review`
 reason and row count. The warning exposes no source keys or cell values.
 `ui_imports_list`, `ui_imports_rollback_plan` and the

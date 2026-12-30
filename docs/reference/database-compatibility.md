@@ -1084,6 +1084,18 @@ Encrypted projects create `managed_evidence` when storing a managed file
 or migrating an existing one. `attachment_contents` follows the attachment
 identity. A keep-decisions reset moves those bytes to
 `parked_attachment_contents` until the corresponding decision rebinds.
+Both plain and encrypted books add the optional `import_history` group
+on the first recorded file import. `import_history` keeps the ordered profile receipts.
+`import_history_changes` stores ordered typed previous values and links
+runs to receipts. These values inherit the book's encryption setting and
+remain in plain text in unencrypted books. The import and its history
+commit together. Older books
+get no invented before-images. Full wipe clears both tables for that
+profile. Separation copies a profile's history, but a different database
+instance cannot replay the old changes. Network partition refuses books
+using this feature. Older Rust builds that do not know this group refuse
+the database after first use.
+
 The `import_evidence` group stores `import_originals` by profile and digest,
 `import_sources` by run and digest, and `import_evidence_links` for transactions
 including previously existing payments. After a [re-import](imports.md#re-importing-a-newer-export),
