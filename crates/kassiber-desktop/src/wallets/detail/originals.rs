@@ -24,7 +24,8 @@ pub(super) struct State {
     sources: Vec<Value>,
     prices: Vec<Value>,
     list_failed: bool,
-    ticket: Option<Ticket>,
+    listing: Option<Ticket>,
+    preview: Option<Ticket>,
     selected: Option<usize>,
     page: Value,
     failed: bool,
@@ -52,31 +53,55 @@ pub(super) fn poll(app: &mut App) -> bool {
     if st.scope == scope || scope["profile_id"].is_null() {
         return false;
     }
-    let args = json!({"wallet":app.wallets.detail.wallet,"expected_scope":scope});
-    let ticket = app.send_ticket(LIST, args, TAG);
     app.wallets.detail.originals = State {
         scope,
-        ticket: Some(ticket),
         ..State::default()
     };
+    read_list(app);
     true
+}
+
+fn read_list(app: &mut App) {
+    let d = &app.wallets.detail;
+    let args = json!({"wallet":d.wallet,"expected_scope":d.originals.scope});
+    let ticket = app.send_independent(LIST, args, TAG).1;
+    let st = &mut app.wallets.detail.originals;
+    st.listing = Some(ticket);
+    st.list_failed = false;
 }
 
 pub(super) fn reply(app: &mut App, r: &Reply) {
     let st = &app.wallets.detail.originals;
+    let ticket = if r.kind == LIST {
+        &st.listing
+    } else {
+        &st.preview
+    };
     if !active(app)
         || app.expected_scope() != st.scope
-        || !st.ticket.as_ref().is_some_and(|t| t.answers(app))
+        || !ticket.as_ref().is_some_and(|t| t.answers(app))
     {
         return;
     }
     let st = &mut app.wallets.detail.originals;
-    st.ticket = None;
     if r.kind == LIST {
+        st.listing = None;
         let Some(sources) = r.data["sources"].as_array().filter(|_| r.error.is_none()) else {
             st.list_failed = true;
             return;
         };
+        // A newly restored file can move the selected file, even mid-request.
+        if let Some(index) = st.selected {
+            let file = &st.sources[index];
+            if let Some(next) = sources
+                .iter()
+                .position(|s| s["batch"] == file["batch"] && s["sha256"] == file["sha256"])
+            {
+                st.selected = Some(next);
+            } else {
+                st.close();
+            }
+        }
         st.sources = sources.clone();
         // One later export can cover several runs. Show that file once.
         let mut seen = std::collections::BTreeSet::new();
@@ -90,6 +115,7 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
             })
             .collect();
     } else {
+        st.preview = None;
         st.failed = r.error.is_some();
         st.page = r.data.clone();
     }
@@ -102,8 +128,7 @@ pub(super) fn list_failed(app: &App) -> bool {
 
 pub(super) fn retry(app: &mut App) {
     if list_failed(app) {
-        app.wallets.detail.originals = State::default();
-        poll(app);
+        read_list(app);
     }
 }
 
@@ -126,34 +151,42 @@ fn show(app: &mut App, index: usize, start: usize, member: usize) {
     };
     let args = json!({"wallet":app.wallets.detail.wallet,"batch":source["batch"],"sha256":source["sha256"],
         "expected_scope":st.scope,"start":start,"member":member});
-    let ticket = app.send_ticket(PAGE, args, TAG);
+    let ticket = app.send_independent(PAGE, args, TAG).1;
     let st = &mut app.wallets.detail.originals;
     st.selected = Some(index);
-    st.ticket = Some(ticket);
+    st.preview = Some(ticket);
     st.failed = false;
     st.page = Value::Null;
 }
-/// A pinned transaction can restore a file while its wallet shows a
-/// failed or pending preview. Drop that answer without opening any rows.
+/// A missing original is absent from the wallet list, including for linked
+/// price evidence. Replace even a pending list without requesting any rows.
 pub(crate) fn original_restored(app: &mut App, batch: &str) {
     let st = &app.wallets.detail.originals;
+    if !active(app) || st.scope.is_null() || st.scope != app.expected_scope() {
+        return;
+    }
     if let Some(index) = st.selected
-        && (st.failed || st.ticket.is_some())
+        && (st.failed || st.preview.is_some())
         && st.sources.get(index).is_some_and(|s| s["batch"] == batch)
-        && !app.locked
-        && st.scope == app.expected_scope()
     {
-        toggle(app, index);
+        app.wallets.detail.originals.close();
+    }
+    read_list(app);
+}
+
+impl State {
+    fn close(&mut self) {
+        self.selected = None;
+        self.page = Value::Null;
+        self.preview = None;
+        self.failed = false;
     }
 }
 
 fn toggle(app: &mut App, index: usize) {
     let st = &mut app.wallets.detail.originals;
     if st.selected == Some(index) {
-        st.selected = None;
-        st.page = Value::Null;
-        st.ticket = None;
-        st.failed = false;
+        st.close();
     } else {
         show(app, index, 1, 0)
     }
@@ -253,7 +286,7 @@ pub(super) fn view(app: &App, tk: &Tk, b: &Value, i: usize) -> Option<El> {
             ),
         );
     }
-    if st.ticket.is_some() {
+    if st.preview.is_some() {
         return Some(panel.child(ui::loading(tk.r(1.), tk.muted_fg)));
     }
     let member = st.page["member"].as_u64().unwrap_or_default() as usize;
@@ -502,6 +535,56 @@ mod tests {
     }
 
     #[test]
+    fn a_restore_refreshes_missing_sources_and_supersedes_an_older_list() {
+        for pending_list in [false, true] {
+            let mut a = book();
+            assert!(poll(&mut a));
+            let old = pending(&a, LIST);
+            if !pending_list {
+                deliver(&mut a, old.clone(), LIST, json!({"sources":[]}));
+            }
+            original_restored(&mut a, "batch");
+            if pending_list {
+                deliver(&mut a, old, LIST, json!({"sources":[]}));
+            }
+            let id = pending(&a, LIST);
+            deliver(
+                &mut a,
+                id,
+                LIST,
+                json!({"sources":[{"batch":"batch","sha256":"restored"}]}),
+            );
+            assert!(!poll(&mut a));
+            assert!(a.sent.iter().all(|(kind, _)| kind != PAGE));
+            toggle(&mut a, 0);
+            assert_eq!(a.sent.last().unwrap().1["sha256"], "restored");
+        }
+    }
+
+    #[test]
+    fn restoring_another_file_keeps_the_pending_preview_with_its_source() {
+        let mut a = book();
+        assert!(poll(&mut a));
+        let id = pending(&a, LIST);
+        let file = json!({"batch":"batch","sha256":"existing"});
+        deliver(&mut a, id, LIST, json!({"sources":[file]}));
+        toggle(&mut a, 0);
+        let page = pending(&a, PAGE);
+        original_restored(&mut a, "restored");
+        let id = pending(&a, LIST);
+        deliver(
+            &mut a,
+            id,
+            LIST,
+            json!({"sources":[{"batch":"restored","sha256":"new"},file]}),
+        );
+        deliver(&mut a, page, PAGE, json!({"rows":["existing"]}));
+        let st = &a.wallets.detail.originals;
+        assert_eq!(st.selected, Some(1));
+        assert_eq!(st.page["rows"][0], "existing");
+    }
+
+    #[test]
     fn a_restore_retires_only_the_matching_wallet_preview_in_the_same_book() {
         let mut a = book();
         assert!(poll(&mut a));
@@ -515,19 +598,20 @@ mod tests {
         toggle(&mut a, 0);
         let id = pending(&a, PAGE);
         deliver_result(&mut a, id, PAGE, Value::Null, Some("missing".into()));
-        let before = a.sent.len();
         original_restored(&mut a, "other");
+        let before = a.sent.len();
         a.locked = true;
         original_restored(&mut a, "batch");
         a.locked = false;
         a.wallets.detail.originals.scope["profile_id"] = json!("elsewhere");
         original_restored(&mut a, "batch");
         assert!(a.wallets.detail.originals.failed);
+        assert_eq!(a.sent.len(), before);
         a.wallets.detail.originals.scope = a.expected_scope();
         original_restored(&mut a, "batch");
         assert!(!a.wallets.detail.originals.failed);
         assert!(a.wallets.detail.originals.selected.is_none());
-        assert_eq!(a.sent.len(), before);
+        assert_eq!(a.sent[before].0, LIST);
 
         toggle(&mut a, 0);
         let id = pending(&a, PAGE);
