@@ -5,12 +5,18 @@ use rune::{Cx, El, KeyEvent, Tx, col};
 use crate::app::{App, Reply};
 use crate::theme::Tk;
 
+mod history;
 mod inbox;
 mod sources;
 
 #[derive(Default)]
 pub struct State {
     inbox: inbox::State,
+    history: history::History,
+}
+
+pub(super) fn reversed(app: &mut App, id: &str) {
+    app.wallets.imports.inbox.reversed(id);
 }
 
 pub(super) use inbox::{Table, import_table, importing_table, pick_table};
@@ -23,6 +29,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let height = rune::memo::layout_size("app-main")
         .map(|[_, h]| h)
         .unwrap_or_else(|| crate::ui::feedback::free_height(app, tk, 0.));
+    if !app.prefs.hide_sensitive() && !super::detail::switching_book(app) {
+        super::detail::rollback(app, tk, layer);
+    }
     let page = col()
         .key("imports-page")
         .w_full()
@@ -31,7 +40,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .gap(tk.section_gap())
         .fill(tk.background)
         .items_center()
-        .child(inbox::view(app, cx, tk, layer).max_w(tk.r(56.)));
+        .child(inbox::view(app, cx, tk, layer).max_w(tk.r(56.)))
+        .children(history::view(app, tk));
     inbox::dropping(app, tk, page)
 }
 
@@ -45,21 +55,27 @@ pub(super) fn pause(app: &mut App) {
 }
 
 pub(super) fn leave(app: &mut App) {
+    app.wallets.detail.rollback = None;
+    app.wallets.imports.history = history::History::default();
     app.wallets.imports.inbox.leave();
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    history::reply(app, tag, r);
     inbox::reply(app, tag, r);
 }
 
 pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
-    matches!(ev.key, rune::Key::Escape) && inbox::dismiss(app)
+    matches!(ev.key, rune::Key::Escape)
+        && ((app.route.path() == "/imports" && app.wallets.detail.rollback.take().is_some())
+            || inbox::dismiss(app))
 }
 
 pub fn prime(_app: &mut App) {}
 
 pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-imports", |a| super::scene_route(a, "/imports")),
+    ("wallets-import-history", history::scene),
     ("wallets-smart-import", inbox::scene),
     ("wallets-smart-import-one", inbox::scene_one),
     ("wallets-smart-import-update", inbox::scene_update),

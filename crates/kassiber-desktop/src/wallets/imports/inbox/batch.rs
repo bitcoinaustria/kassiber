@@ -419,6 +419,19 @@ impl State {
         self.stopped.extend(self.keys(planned));
     }
 
+    /// A whole import undone from connection details has the same effects
+    /// on the live receipt as Undo here. Never start the next Undo from it.
+    pub(in crate::wallets) fn reversed(&mut self, id: &str) {
+        self.earlier
+            .retain(|entry| entry.undo.as_deref() != Some(id));
+        if let Some(at) = self.runs.iter().position(|run| run.undo == id) {
+            let run = self.runs.remove(at);
+            self.undone.extend(run.files.iter().cloned());
+            self.forget_wallets(&run.created);
+            self.stop(run.files);
+        }
+    }
+
     /// These files need a new plan and an explicit choice before importing again.
     fn stop(&mut self, files: Vec<String>) {
         for key in files {

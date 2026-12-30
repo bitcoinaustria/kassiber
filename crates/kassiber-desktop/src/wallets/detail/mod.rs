@@ -20,6 +20,8 @@ mod coin_help;
 mod coins;
 mod descriptor;
 mod dialogs;
+pub(super) use coins::date_label;
+pub(super) use dialogs::rollback;
 pub(super) mod hero;
 pub(super) mod history;
 mod info;
@@ -1784,6 +1786,18 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-detail-long-details", long_details),
     ("wallets-detail-import-original", originals::scene),
+    ("wallets-detail-import-undo", |app| {
+        originals::scene(app);
+        app.wallets.detail.rollback = Some(Rollback {
+            batch: serde_json::json!({"id":"whole:example"}),
+            plan: Some(
+                serde_json::json!({"whole_import":true,"runs":2,"transactions_to_delete":12,"wallets_removed":1,"restored":3,"import_originals_removed":2,"plan_digest":"example"}),
+            ),
+            plan_pending: false,
+            pending: false,
+            error: None,
+        });
+    }),
     ("wallets-detail-import-retry", originals::retry_scene),
     // The rollback confirmation of an import whose file name has no space or hyphen to break
     // at: the whole name stays inside the dialog. Nothing is planned or deleted.

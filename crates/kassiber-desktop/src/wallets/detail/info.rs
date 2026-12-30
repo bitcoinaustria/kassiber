@@ -377,6 +377,11 @@ pub(crate) fn rollback_warnings(plan: &Value, tk: &Tk) -> Vec<El> {
             "wasabi_coins_cleared",
             "connections:detail.imports.coinsCleared",
         ),
+        ("restored", "connections:detail.imports.restored"),
+        (
+            "wallets_removed",
+            "connections:detail.imports.connectionsRemoved",
+        ),
         (
             "import_originals_removed",
             "connections:detail.imports.originalsRemoved",
@@ -456,14 +461,32 @@ fn imports(app: &App, tk: &Tk) -> Option<El> {
                 &t("connections:detail.imports.mapped"),
             ));
         }
+        let whole = s(b, "whole_import").map(|id| {
+            let mut receipt = b.clone();
+            receipt["id"] = Value::String(id.to_owned());
+            button(
+                tk,
+                format!("wd-whole-import-{i}"),
+                Variant::Outline,
+                Size::Xs,
+                None,
+                &t("connections:detail.imports.whole"),
+                true,
+            )
+            .on_press(move |a: &mut App| super::actions::open_rollback(a, receipt.clone()))
+        });
         let batch = b.clone();
         let mut rb = button(
             tk,
             format!("wd-rollback-{i}"),
             Variant::Outline,
-            Size::Sm,
+            Size::Xs,
             Some(&I::ROTATE_CCW),
-            &t("connections:detail.imports.rollback"),
+            &t(if whole.is_some() {
+                "connections:detail.imports.onlyFile"
+            } else {
+                "connections:detail.imports.rollback"
+            }),
             present > 0.0,
         );
         if present > 0.0 {
@@ -484,6 +507,7 @@ fn imports(app: &App, tk: &Tk) -> Option<El> {
         };
         let mut item = row()
             .w_full()
+            .flex_wrap()
             .py(tk.r(0.75))
             .gap(tk.r(0.5))
             .center_y()
@@ -494,7 +518,14 @@ fn imports(app: &App, tk: &Tk) -> Option<El> {
                     .child(title)
                     .child(text(summary).font(tk.txs(400.0)).color(tk.muted_fg)),
             )
-            .children((!price_evidence).then_some(rb));
+            .child(
+                row()
+                    .flex_wrap()
+                    .gap(tk.r(0.5))
+                    .center_y()
+                    .children((!price_evidence).then_some(rb))
+                    .children(whole),
+            );
         if let Some(preview) = super::originals::view(app, tk, b, i) {
             item = col().min_w(0.).w_full().child(item).child(preview);
         }

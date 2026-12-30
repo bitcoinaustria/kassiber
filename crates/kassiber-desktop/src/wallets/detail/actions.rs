@@ -1213,6 +1213,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             {
                 rb.plan_pending = false;
                 match &r.error {
+                    Some(_) if r.error_detail["code"] == "inbox_undo_unavailable" => {
+                        rb.error = Some(t("connections:detail.imports.unavailable"));
+                    }
                     Some(e) => rb.error = Some(e.clone()),
                     None => rb.plan = Some(r.data.clone()),
                 }
@@ -1237,6 +1240,31 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 }
             }
             None => {
+                if r.data["whole_import"] == true {
+                    app.wallets.detail.rollback = None;
+                    if let Some(id) =
+                        s(&r.data["batch"], "id").and_then(|id| id.strip_prefix("whole:"))
+                    {
+                        crate::wallets::imports::reversed(app, id);
+                    }
+                    app.toast(
+                        ToastTone::Success,
+                        &t("connections:detail.imports.wholeDone"),
+                        None,
+                        Some("import-rollback"),
+                    );
+                    if r.data["wallets_removed"].as_u64().unwrap_or(0) > 0
+                        && crate::wallets::route_id(app).is_some()
+                    {
+                        app.route = crate::app::Route("/connections".into());
+                    }
+                    if crate::wallets::route_id(app).is_some() {
+                        super::reload(app);
+                    } else {
+                        app.refresh_reads();
+                    }
+                    return;
+                }
                 if let Some(rb) = app.wallets.detail.rollback.take() {
                     let n = r
                         .data

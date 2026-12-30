@@ -353,7 +353,7 @@ pub(super) fn scene(app: &mut App) {
     d.tab = Tab::Details;
     d.encrypted = true;
     d.imports = vec![
-        json!({"id":"example","source_filename":"Kraken-Ledgers.csv","rows_present":12,"imported_at":"2026-03-01T10:00:00Z"}),
+        json!({"id":"example","whole_import":"whole:example","source_filename":"Kraken-Ledgers.csv","rows_present":12,"imported_at":"2026-03-01T10:00:00Z"}),
     ];
     d.originals = State {
         scope,

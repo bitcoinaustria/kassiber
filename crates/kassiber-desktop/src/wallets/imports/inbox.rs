@@ -235,6 +235,7 @@ fn active(app: &App) -> bool {
 fn free(app: &App) -> bool {
     !app.locked
         && !app.switching()
+        && app.wallets.detail.rollback.is_none()
         && !app.ov.add_open
         && !add::submitting(app)
         && !app.shell.settings_open
@@ -247,7 +248,7 @@ impl State {
     }
 
     /// From the user's go to its result: more files and answers wait for it.
-    fn working(&self) -> bool {
+    pub(super) fn working(&self) -> bool {
         self.busy() || self.go.is_some()
     }
 

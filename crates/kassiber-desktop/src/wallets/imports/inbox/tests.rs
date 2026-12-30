@@ -915,6 +915,17 @@ fn undo_takes_an_import_that_brought_nothing_along() {
 }
 
 #[test]
+fn history_undo_stops_the_matching_drop_without_sending_another_request() {
+    let mut a = imported();
+    super::super::reversed(&mut a, "other");
+    assert_eq!(st(&mut a).runs.len(), 1);
+    super::super::reversed(&mut a, "u1");
+    assert!(st(&mut a).runs.is_empty());
+    assert_eq!(stopped(&mut a), ["hash-1", "hash-2"]);
+    assert!(sent(&a, UNDO).is_empty());
+}
+
+#[test]
 fn undone_files_are_told_from_those_that_never_were_in() {
     let mut a = imported();
     batch::undo(&mut a);
