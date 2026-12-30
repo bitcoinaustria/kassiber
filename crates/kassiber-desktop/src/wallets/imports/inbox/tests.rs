@@ -1207,6 +1207,48 @@ fn an_undo_goes_on_only_in_view_and_never_twice() {
 }
 
 #[test]
+fn a_lost_undo_checks_live_review_even_for_one_held_row() {
+    for replaced in [false, true] {
+        let mut a = half();
+        let mut result = done(&[1], "u1");
+        result["items"][0]["held"] = json!(1);
+        result["items"][0]["held_rows"] = json!([{"transaction_id":"t1"}]);
+        deliver(&mut a, APPLY, result);
+        if replaced {
+            drop_in(&mut a, &["/other.csv"]);
+            let mut changed = ready(1, "bitstamp_csv");
+            changed["digest"] = json!("changed");
+            let files = json!([
+                changed,
+                ready(2, "cointracking_csv"),
+                ready(3, "kraken_csv")
+            ]);
+            deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+            deliver(&mut a, PLAN, plan(vec![], vec![]));
+        }
+        assert_eq!(held(&mut a), ["t1"]);
+        assert!(!list::review_overflow(&a));
+        batch::undo(&mut a);
+        reject(&mut a, UNDO, "daemon_exited");
+        assert!(list::review_overflow(&a));
+        // The row may no longer exist. Don't send an answer from the old receipt.
+        assert!(held(&mut a).is_empty());
+        crate::wallets::on_leave(&mut a, "/imports");
+        a.route = Route("/review".into());
+        crate::review::poll(&mut a, &mut rune::Tx::default());
+        let queue = "ui.transactions.list";
+        assert_eq!(sent(&a, queue).last().unwrap()["status"], "review");
+        answered(&mut a, queue, json!({"total":1,"txs":[{"id":"t1"}]}));
+        assert!(list::review_card(&a, &a.tk()).is_some());
+        a.book_generation += 1;
+        crate::review::poll(&mut a, &mut rune::Tx::default());
+        answered(&mut a, queue, json!({"total":0,"txs":[]}));
+        assert!(list::review_card(&a, &a.tk()).is_none());
+        assert_eq!(sent(&a, UNDO).len(), 1);
+    }
+}
+
+#[test]
 fn a_lost_undo_rechecks_the_renamed_destination_without_creating_a_second_wallet() {
     let mut a = imported();
     batch::rename(&mut a, 1, "Old trades");

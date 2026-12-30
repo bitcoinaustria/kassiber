@@ -349,7 +349,9 @@ and records the reversal in its history. An earlier reversal or a later
 decision about that transaction stays in place.
 
 If the connection drops during Undo, Smart Import checks the affected
-files again and waits for your next action. Earlier imports stay in the
+files again and waits for your next action. If that import had unanswered
+questions, Smart Import and Review link to the transaction review queue.
+It shows which rows still need a decision. Earlier imports stay in the
 book if their undo never started. If the chosen wallet is gone, choose
 a destination before importing again.
 
