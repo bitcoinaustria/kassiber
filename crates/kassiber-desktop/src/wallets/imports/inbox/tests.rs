@@ -2622,6 +2622,37 @@ fn a_changed_import_fills_existing_gaps_once_and_refreshes_open_review() {
 }
 
 #[test]
+fn an_import_during_a_fetch_can_extend_the_same_pairs_date_range_only_once() {
+    use crate::settings::prices;
+    let local = "ui.rates.history.status";
+    let fetch = "ui.rates.history.fetch";
+    for case in ["loaded", "not_listed", "offline"] {
+        let mut a = start();
+        price_book(&mut a, "p", false, false);
+        let book = prices::online_book(&a);
+        let gap = json!({"pairs":[{"pair":"ETH-EUR","available":true,"transactions":1}]});
+        prices::after_import(&mut a, book.clone());
+        answered(&mut a, local, gap.clone());
+        prices::after_import(&mut a, book);
+        answered(&mut a, local, gap.clone());
+        assert_eq!(sent(&a, fetch).len(), 1);
+        let status = if case == "not_listed" { case } else { "loaded" };
+        let result = json!({"pairs":[{"pair":"ETH-EUR","status":status,"transactions":1}]});
+        answered(&mut a, fetch, result.clone());
+        price_book(&mut a, "p", case == "offline", false);
+        answered(&mut a, local, gap.clone());
+        if case == "loaded" {
+            assert_eq!(sent(&a, fetch).len(), 2);
+            answered(&mut a, fetch, result);
+            answered(&mut a, local, gap);
+            assert_eq!(sent(&a, fetch).len(), 2);
+        } else {
+            assert_eq!(sent(&a, fetch).len(), 1);
+        }
+    }
+}
+
+#[test]
 fn only_counting_a_held_row_checks_prices_again() {
     for counts in [false, true] {
         let mut a = holding();
