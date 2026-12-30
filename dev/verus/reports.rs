@@ -56,4 +56,10 @@ fn quarantine(position: i64) -> (blocking: bool)
 {
 // @period
 }
+
+fn held(position: i64) -> (blocking: bool)
+    ensures blocking == (position <= 0),
+{
+// @held
+}
 }

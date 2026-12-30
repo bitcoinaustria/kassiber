@@ -12809,5 +12809,55 @@
       "nodes_funded_together_share_the_fee"
     ],
     "rule": "A funding fee its observations disagree on is unknown."
+  },
+  {
+    "id": "held-cause-count",
+    "file": "crates/reports/src/held.rs",
+    "find": "fields.push((\"cause_count\", Value::Int(causes.len().into())));",
+    "replace": "fields.push((\"cause_count\", Value::Int(count.into())));",
+    "expect_failing": [
+      "a_refusal_names_the_cause_before_the_rows_waiting_on_it"
+    ],
+    "rule": "A refusal counts the transactions that need an answer apart from those waiting on them."
+  },
+  {
+    "id": "held-cause-outside",
+    "file": "crates/reports/src/held.rs",
+    "find": "refused.contains(cause) && !waiting",
+    "replace": "!waiting",
+    "expect_failing": [
+      "a_refusal_names_the_cause_before_the_rows_waiting_on_it"
+    ],
+    "rule": "A row whose cause lies outside the file stands for itself."
+  },
+  {
+    "id": "excluded-by-user-line",
+    "file": "crates/reports/src/austrian.rs",
+    "find": "calendar::vienna(&at)?.0 <= year",
+    "replace": "calendar::vienna(&at)?.0 == year",
+    "expect_failing": [
+      "the_austrian_form_counts_what_the_user_left_out"
+    ],
+    "rule": "An excluded transaction of an earlier year changes this year's cost basis, so the form counts it."
+  },
+  {
+    "id": "excluded-by-user-aside",
+    "file": "crates/transactions/src/metadata/holds.rs",
+    "find": " AND substr(COALESCE(e.reason,''),1,length(?2))<>?2",
+    "replace": " AND ?2=?2",
+    "expect_failing": [
+      "the_austrian_form_counts_what_the_user_left_out"
+    ],
+    "rule": "A row another one counts for is no gap in the figures."
+  },
+  {
+    "id": "summary-held-last-month",
+    "file": "crates/reports/src/export_request.rs",
+    "find": "history::next(history::floor(last, \"month\")?, \"month\")",
+    "replace": "history::next(last, \"hour\")",
+    "expect_failing": [
+      "final_reports_wait_for_quarantines_dated_up_to_their_end"
+    ],
+    "rule": "The summary shows its last month whole, so a held transaction anywhere in it blocks the final file."
   }
 ]

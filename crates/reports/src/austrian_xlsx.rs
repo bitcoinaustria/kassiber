@@ -177,6 +177,8 @@ mod tests {
             .unwrap();
         conn.execute_batch("UPDATE profiles SET tax_country='at' WHERE id='p'")
             .unwrap();
+        conn.execute_batch("DELETE FROM journal_quarantines")
+            .unwrap();
         let args = dict([("year", Value::Int(2025.into()))]);
         let result = export_request::execute(
             conn,

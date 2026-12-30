@@ -21,6 +21,10 @@ pub(crate) struct Viewer {
     page: u64,
     ticket: Option<Ticket>,
     collateral: Option<String>,
+    /// The transactions a final preview was refused for.
+    pub(super) quarantine: Option<super::report::Quarantine>,
+    /// The report to offer as a draft beside them.
+    pub(super) draft: Option<super::report::Draft>,
     sheets: Vec<Sheet>,
     detail: Option<(u64, Image)>,
     layout: Option<Layout>,
@@ -185,6 +189,8 @@ impl Viewer {
             page,
             ticket: Some(ticket),
             collateral: None,
+            quarantine: None,
+            draft: None,
             zoom,
             status_pending: previous
                 .is_none_or(|(p, keep_status)| !keep_status || p.layout.is_none()),
@@ -224,6 +230,11 @@ impl Viewer {
                     &reply.error_detail["details"],
                 )
             }),
+            quarantine: reply
+                .error
+                .as_ref()
+                .and_then(|_| super::report::Quarantine::refused(&reply.error_detail)),
+            draft: None,
             zoom: self.zoom,
             sheets: Vec::new(),
             detail: None,
@@ -801,6 +812,8 @@ impl Viewer {
                         Some(Action::Collateral(id.clone())),
                         None,
                     )
+                } else if let Some(q) = &self.quarantine {
+                    super::report::files::quarantine_notice(tk, q, self.draft, false, false)
                 } else {
                     crate::ui::error_box(tk, t("reports:print.failed"))
                 },

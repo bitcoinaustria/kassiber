@@ -135,6 +135,97 @@ pub(super) fn freshness(conn: &Connection, profile: &Value) -> Result<()> {
         ("sources", Value::List(sources)),
     ])))
 }
+/// Final export admission: refused while a quarantined transaction dated up
+/// to the report's last day is missing from its figures. An earlier one
+/// blocks as well, since its cost basis carries forward, and one in a wallet
+/// the report leaves out still belongs to the shared pool. A payment waiting
+/// for its first block has no date and belongs to no period yet.
+fn quarantines(
+    conn: &Connection,
+    profile: &Value,
+    command: &str,
+    args: &Value,
+    sources: &dyn Sources,
+) -> Result<()> {
+    // The handoff, exit-tax and wealth writers admit or disclose quarantines
+    // themselves.
+    let name = command
+        .trim_start_matches("ui.")
+        .trim_start_matches("reports.export")
+        .replace('_', "-");
+    let austrian = name.starts_with("-austrian-e1kv");
+    if !austrian
+        && !matches!(
+            name.as_str(),
+            "-pdf" | "-summary-pdf" | "-xlsx" | "-csv" | "-capital-gains-csv"
+        )
+    {
+        return Ok(());
+    }
+    let candidates = rows(conn, "SELECT jq.transaction_id,jq.reason,t.occurred_at,COALESCE(t.external_id,'') AS external_id,w.label AS wallet FROM journal_quarantines jq JOIN transactions t ON t.id=jq.transaction_id JOIN wallets w ON w.id=t.wallet_id WHERE jq.profile_id=? ORDER BY t.occurred_at,jq.transaction_id", [text(profile, "id")])?;
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    // Only a scope the writer applies may let a later transaction pass: the
+    // full report covers every year whatever the request names, and holdings
+    // of today on the cover need every transaction.
+    let summary = name == "-summary-pdf";
+    let scoped = (austrian || summary || name == "-capital-gains-csv")
+        && !truthy(value(args, "include_snapshot"));
+    let year = match value(args, "year") {
+        Value::Null if austrian => return Ok(()),
+        Value::Null => None,
+        year => match austrian::normalize_tax_year(year) {
+            Ok(year) if scoped => Some(year_handoff::Period::of(conn, profile, year)?),
+            // A year the writer cannot read is refused there, or ignored.
+            _ => None,
+        },
+    };
+    // The summary ends now unless it names an end.
+    let end = match value(args, "end") {
+        _ if !scoped || !summary || year.is_some() => None,
+        end if truthy(end) => history::parse(end, "end")?,
+        _ => history::parse(&s(sources.now(conn)?), "now")?,
+    };
+    // Its monthly balances run to the end of the last month they touch.
+    let last = match &year {
+        Some(year) if summary => kassiber_rates::time::parse(&year.end).map(|end| end - 1),
+        _ => end,
+    };
+    let months_end = last
+        .map(|last| history::next(history::floor(last, "month")?, "month"))
+        .transpose()?;
+    let mut blocking = Vec::new();
+    for row in candidates {
+        let at = text(&row, "occurred_at");
+        if kassiber_envelope::occurred_at::is_unknown(&at) {
+            if text(&row, "reason") != "pending_onchain_confirmation" {
+                blocking.push(row);
+            }
+            continue;
+        }
+        let blocks = match (&year, months_end) {
+            (_, Some(end)) => kassiber_rates::time::parse(&at).is_none_or(|at| at < end),
+            (Some(year), None) => year.position(&at)? <= 0,
+            (None, None) => true,
+        };
+        if blocks {
+            blocking.push(row);
+        }
+    }
+    if blocking.is_empty() {
+        return Ok(());
+    }
+    // Quarantines are the last run's: stale journals and other blockers
+    // keep their own refusal.
+    require_context(conn, profile, austrian)?;
+    Err(AppError::new(
+        "report_quarantined",
+        "Final report export is blocked by quarantined transactions.",
+    )
+    .with_hint("Resolve or exclude them, then process journals again. A quarantined transaction is missing from the figures, and later cost basis builds on it.")
+    .with_details(dict(held::details(conn, &text(profile, "id"), blocking)?)))
+}
 pub(super) fn wallet_args(kind: &str, args: &Value) -> Result<Value> {
     let wallets = value(args, "wallets");
     let wallet = value(args, "wallet");
@@ -455,6 +546,7 @@ fn resolve_target<'a>(
         {
             let (_, profile) = kassiber_setup::references::scope(conn, raw)?;
             freshness(conn, &profile)?;
+            quarantines(conn, &profile, command, raw, sources)?;
         }
         let target = csv_bundle_path(
             command,
@@ -1100,6 +1192,10 @@ fn resolve(
             ))
         }
     };
+    // After the request itself is known to be valid.
+    if desktop && !draft {
+        quarantines(conn, &profile, command, raw, sources)?;
+    }
     Ok(Resolved {
         draft_filename: draft_filename || draft_mode(&args),
         native,
@@ -1400,6 +1496,8 @@ mod tests {
             .unwrap();
         conn.execute_batch("UPDATE profiles SET tax_country='at' WHERE id='p'")
             .unwrap();
+        conn.execute_batch("DELETE FROM journal_quarantines")
+            .unwrap();
         // Cold has a disposal in tax year 2025. Hot has separate income.
         for period in [
             r#""year":2025"#,
@@ -1439,6 +1537,249 @@ mod tests {
                 assert_eq!(int(&layout, "pages"), int(&direct.metadata, "pages"));
                 assert!(int(&layout, "pages") > 0);
             }
+        }
+    }
+
+    /// A quarantined transaction is missing from the figures, and the cost
+    /// basis after it: final files wait, drafts and earlier years do not.
+    #[test]
+    fn final_reports_wait_for_quarantines_dated_up_to_their_end() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch("UPDATE profiles SET tax_country='at' WHERE id='p'")
+            .unwrap();
+        struct Counting(std::cell::Cell<u32>);
+        impl Sources for Counting {
+            fn uuid(&self, _: &Connection) -> Result<String> {
+                self.0.set(self.0.get() + 1);
+                Ok(format!("00000000-0000-0000-0000-{:012}", self.0.get()))
+            }
+            fn now(&self, conn: &Connection) -> Result<String> {
+                Fixed.now(conn)
+            }
+        }
+        let sources = Counting(Default::default());
+        let run = |kind: &str, args: &str| {
+            let args = kassiber_pytext::loads(args).unwrap();
+            let command = format!("ui.reports.export_{kind}");
+            execute(conn, &command, &args, &root.path().join("out"), &sources)
+                .map_err(|error| error.code)
+        };
+        let refused = |kind: &str, args: &str| {
+            assert_eq!(
+                run(kind, args).unwrap_err(),
+                "report_quarantined",
+                "{kind} {args}"
+            )
+        };
+        let written = |kind: &str, args: &str| {
+            run(kind, args).unwrap_or_else(|code| panic!("{kind} {args}: {code}"));
+        };
+        // `no-tax`, 1 February 2025, belongs to 2025 and carries into 2026.
+        for kind in [
+            "austrian_e1kv_pdf",
+            "austrian_e1kv_xlsx",
+            "austrian_e1kv_csv",
+            "capital_gains_csv",
+        ] {
+            refused(kind, r#"{"year":2025}"#);
+            refused(kind, r#"{"year":2026}"#);
+            written(kind, r#"{"year":2024}"#);
+        }
+        for kind in ["pdf", "xlsx", "csv", "capital_gains_csv"] {
+            refused(kind, "{}");
+        }
+        refused("summary_pdf", r#"{"year":2025}"#);
+        refused("summary_pdf", r#"{"end":"2025-02-01T00:00:00Z"}"#);
+        written("summary_pdf", r#"{"end":"2025-01-31T00:00:00Z"}"#);
+        // Writers that ignore an end date cover the held transaction anyway.
+        for kind in ["pdf", "xlsx", "csv", "capital_gains_csv"] {
+            refused(kind, r#"{"end":"2025-01-31T00:00:00Z"}"#);
+        }
+        for kind in ["xlsx", "csv"] {
+            refused(kind, r#"{"include_snapshot":"yes"}"#);
+        }
+        // Without an end the summary stops now, before a later transaction.
+        refused("summary_pdf", "{}");
+        let dated = |at: &str| {
+            conn.execute_batch(&format!(
+                "UPDATE transactions SET occurred_at='{at}' WHERE id='no-tax'"
+            ))
+            .unwrap()
+        };
+        dated("2027-02-01T00:00:00Z");
+        written("summary_pdf", "{}");
+        // The summary's last month is shown whole, past the end it names and
+        // past the hour in which the Austrian year ends.
+        dated("2025-02-20T00:00:00Z");
+        refused("summary_pdf", r#"{"end":"2025-02-10T00:00:00Z"}"#);
+        dated("2025-12-31T23:30:00Z");
+        refused("summary_pdf", r#"{"year":2025}"#);
+        written("austrian_e1kv_pdf", r#"{"year":2025}"#);
+        dated("2025-02-01T00:00:00Z");
+        // What the owner holds today needs every transaction.
+        refused("summary_pdf", r#"{"year":2024,"include_snapshot":true}"#);
+        for kind in ["austrian_e1kv_pdf", "austrian_e1kv_xlsx"] {
+            written(kind, r#"{"year":2025,"draft":true}"#);
+        }
+        written("pdf", r#"{"draft":true}"#);
+
+        // The refusal names the rows; the CLI and the preview refuse alike.
+        let args = dict([("year", Value::Int(2025.into()))]);
+        let target = root.path().join("cli.pdf");
+        let mut cli = args.clone();
+        replace(&mut cli, "file", s(target.to_str().unwrap()));
+        let error =
+            execute(conn, "reports.export-austrian", &cli, root.path(), &Fixed).unwrap_err();
+        let details = error.details.unwrap();
+        assert_eq!(
+            (error.code.as_str(), int(&details, "count")),
+            ("report_quarantined", 1)
+        );
+        let row = &artifact_csv::list(value(&details, "transactions"))[0];
+        assert_eq!(
+            (text(row, "transaction_ref"), text(row, "reason")),
+            ("no-tax".into(), "missing_price".into())
+        );
+        assert!(!target.exists());
+        let preview = dict([
+            ("report", s("austrian_e1kv")),
+            ("page", Value::Int(1.into())),
+            ("options", args),
+        ]);
+        assert_eq!(
+            preview_layout(conn, &preview, &Fixed).unwrap_err().code,
+            "report_quarantined"
+        );
+
+        // Stale journals say so themselves: their quarantines may be gone.
+        conn.execute_batch("UPDATE profiles SET last_processed_tx_count=9 WHERE id='p'")
+            .unwrap();
+        assert_eq!(run("pdf", "{}").unwrap_err(), "app_error");
+        conn.execute_batch("UPDATE profiles SET last_processed_tx_count=4 WHERE id='p'")
+            .unwrap();
+        refused("pdf", "{}");
+
+        // Without a time: a payment waiting for its block is in no period
+        // yet, anything else could be in every one.
+        let undated = |reason: &str| {
+            conn.execute_batch(&format!(
+                "UPDATE transactions SET occurred_at='1970-01-01T00:00:00Z' WHERE id='no-tax';
+                 UPDATE journal_quarantines SET reason='{reason}'"
+            ))
+            .unwrap();
+        };
+        undated("pending_onchain_confirmation");
+        written("austrian_e1kv_xlsx", r#"{"year":2025}"#);
+        undated("missing_price");
+        refused("austrian_e1kv_xlsx", r#"{"year":2024}"#);
+    }
+
+    /// One missing price can hold back everything after it: the refusal says
+    /// so and names the cause first, wherever it falls in time.
+    #[test]
+    fn a_refusal_names_the_cause_before_the_rows_waiting_on_it() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch(
+            r#"UPDATE profiles SET tax_country='at' WHERE id='p';
+            UPDATE journal_quarantines SET reason='missing_spot_price';
+            UPDATE transactions SET occurred_at='2024-12-30T12:00:00Z' WHERE id='out';
+            INSERT INTO journal_quarantines(transaction_id,workspace_id,profile_id,reason,detail_json,created_at) VALUES
+             ('out','ws','p','transfer_pair_dependency_blocked','{"blocked_by_transaction_ids":["no-tax"]}','fixed'),
+             ('earn','ws','p','missing_spot_price','{}','fixed');"#,
+        )
+        .unwrap();
+        let refusal = |year: i64| {
+            let args = dict([("year", Value::Int(year.into()))]);
+            let error = execute(
+                conn,
+                "ui.reports.export_austrian_e1kv_pdf",
+                &args,
+                root.path(),
+                &Fixed,
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "report_quarantined");
+            let details = error.details.unwrap();
+            let named: Vec<_> = artifact_csv::list(value(&details, "transactions"))
+                .iter()
+                .map(|row| text(row, "transaction_ref"))
+                .collect();
+            (
+                int(&details, "count"),
+                value(&details, "cause_count").clone(),
+                named.join(" "),
+            )
+        };
+        assert_eq!(
+            refusal(2025),
+            (3, Value::Int(2.into()), "earn no-tax out".into())
+        );
+        // The cause is dated after this year, so the row stands for itself.
+        assert_eq!(refusal(2024), (1, Value::Null, "out".into()));
+    }
+
+    /// The form says how many transactions the user left out, up to its last
+    /// day. Duplicates Kassiber set aside are no gap and stay unmentioned.
+    #[test]
+    fn the_austrian_form_counts_what_the_user_left_out() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch("UPDATE profiles SET tax_country='at' WHERE id='p'")
+            .unwrap();
+        let (workspace, profile) =
+            kassiber_setup::references::scope(conn, &dict::<&str>([])).unwrap();
+        let shown = |year: i64| {
+            let args = dict([("year", Value::Int(year.into()))]);
+            let model = austrian_pdf::model(conn, &workspace, &profile, &args, &Fixed).unwrap();
+            let count = value(
+                value(value(&model, "report"), "data_quality"),
+                "excluded_by_user",
+            )
+            .clone();
+            let line = report_design::austrian(&model).sections[0]
+                .blocks
+                .iter()
+                .find_map(|block| match block {
+                    report_design::Block::Facts(facts) => {
+                        facts.iter().find(|fact| fact.key == "excluded_by_user")
+                    }
+                    _ => None,
+                })
+                .map(|fact| format!("{}: {}", fact.label, fact.display.clone().unwrap()));
+            (count, line)
+        };
+        // The book's excluded row was left out without the user.
+        assert_eq!(shown(2026), (Value::Null, None));
+        let edit = |id: &str, transaction: &str, reason: &str| {
+            conn.execute_batch(&format!(
+                "UPDATE transactions SET excluded=1 WHERE id='{transaction}';
+                 INSERT INTO transaction_edit_events(id,workspace_id,profile_id,transaction_id,source,reason,changed_at) VALUES('{id}','ws','p','{transaction}','gui','{reason}','fixed');
+                 INSERT INTO transaction_edit_fields(id,event_id,field,before_value,after_value) VALUES('f{id}','{id}','excluded','false','true')"
+            ))
+            .unwrap()
+        };
+        edit("1", "no-tax", "Not mine");
+        edit("2", "out", "Set aside: transaction in counts instead");
+        assert_eq!(shown(2024), (Value::Null, None));
+        for year in [2025, 2026] {
+            assert_eq!(
+                shown(year),
+                (
+                    Value::Int(1.into()),
+                    Some(format!("Vom Nutzer ausgeschlossen: 1 (bis 31.12.{year})"))
+                )
+            );
         }
     }
 
@@ -1499,13 +1840,24 @@ mod tests {
             conn.execute_batch(include_str!("../tests/data/book.sql"))
                 .unwrap();
             conn.execute_batch(&text(case, "sql")).unwrap();
-            let result = execute(
-                conn,
-                &text(case, "kind"),
-                value(case, "args"),
-                &root.path().join("exports"),
-                &Fixed,
-            );
+            let run = || {
+                execute(
+                    conn,
+                    &text(case, "kind"),
+                    value(case, "args"),
+                    &root.path().join("exports"),
+                    &Fixed,
+                )
+            };
+            // Python wrote final files beside an unresolved transaction. The
+            // recorded cases keep their figures once it is resolved.
+            let mut result = run();
+            if matches!(&result, Err(e) if e.code == "report_quarantined") {
+                assert!(!root.path().join("exports").exists());
+                conn.execute_batch("DELETE FROM journal_quarantines")
+                    .unwrap();
+                result = run();
+            }
             let actual = match result {
                 Ok(v) => dict([("ok", v)]),
                 Err(e) => dict([(

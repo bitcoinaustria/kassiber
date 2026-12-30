@@ -149,7 +149,7 @@ fn merge(row: &mut Value, fields: Value) {
         }
     }
 }
-struct Period {
+pub(super) struct Period {
     year: i64,
     /// The book calendar's zone; `None` is UTC.
     zone: Option<&'static str>,
@@ -157,7 +157,7 @@ struct Period {
     /// country's zone (`tax_years::book_cut`).
     book: Option<kassiber_tax_countries::BookCalendar>,
     start: String,
-    end: String,
+    pub(super) end: String,
 }
 impl Period {
     #[cfg(test)]
@@ -166,7 +166,7 @@ impl Period {
     }
     /// The handoff period of the book `profile`: its own tax year when it
     /// has one.
-    fn of(conn: &Connection, profile: &Value, year: i64) -> Result<Self> {
+    pub(super) fn of(conn: &Connection, profile: &Value, year: i64) -> Result<Self> {
         Self::with_book(profile, year, crate::tax_years::book_cut(conn, profile)?)
     }
     fn with_book(
@@ -228,7 +228,7 @@ impl Period {
             .ok_or_else(|| AppError::new("internal_error", "date value out of range"))?;
         Ok((date[..4].parse().unwrap(), date[..10].into()))
     }
-    fn position(&self, raw: &str) -> Result<i64> {
+    pub(super) fn position(&self, raw: &str) -> Result<i64> {
         Ok((self.date(raw)?.0 - self.year).signum())
     }
 }
@@ -309,11 +309,11 @@ fn quarantine(conn: &Connection, profile: &Value, period: &Period) -> Result<()>
     if blocking.is_empty() {
         return Ok(());
     }
+    let mut details = vec![("year", Value::Int(period.year.into()))];
+    details.extend(held::details(conn, &text(profile, "id"), blocking)?);
     Err(AppError::new("year_handoff_quarantined", format!("The {} handoff is blocked by quarantined transactions.", period.year))
         .with_hint(format!("Resolve or exclude every quarantined transaction dated in or before {}, then process journals again. A quarantined row is missing from the journal, so balances would not add up.", period.year))
-        .with_details(dict([("year", Value::Int(period.year.into())), ("count", Value::Int(blocking.len().into())), ("transactions", Value::List(blocking.iter().take(20).map(|r| dict([
-            ("transaction_ref", value(r,"transaction_id").clone()), ("transaction_id", value(r,"external_id").clone()), ("wallet", value(r,"wallet").clone()), ("occurred_at",value(r,"occurred_at").clone()), ("reason",value(r,"reason").clone())
-        ])).collect()))])))
+        .with_details(dict(details)))
 }
 fn rates(
     conn: &Connection,

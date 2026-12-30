@@ -39,6 +39,20 @@ pub struct LockUi {
     pub use_passphrase: bool,
     /// Caps Lock as the last key typed into the passphrase saw it.
     pub caps_lock: bool,
+    /// How the restore ended that closed these books.
+    pub restore: Option<Restore>,
+}
+
+/// A backup restore's outcome. The lock it ends with clears every other message, so it stays on
+/// the lock screen until the books open.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Restore {
+    pub ok: bool,
+    pub text: String,
+    /// The copy of the data from before; its path never shows on the lock screen.
+    pub copy: Option<String>,
+    /// Why the copy could not be shown: toasts do not show on the lock screen.
+    pub problem: Option<String>,
 }
 
 impl Default for LockUi {
@@ -59,6 +73,7 @@ impl Default for LockUi {
             enroll_touch_id: None,
             use_passphrase: false,
             caps_lock: false,
+            restore: None,
         }
     }
 }
@@ -137,6 +152,74 @@ pub fn lock(app: &mut App) {
     app.lock_session(true);
 }
 
+/// [`lock`], keeping a restore's outcome on the lock screen.
+pub fn lock_after_restore(app: &mut App, restore: Restore) {
+    lock(app);
+    app.lock.restore = Some(restore);
+}
+
+/// Says on the lock screen that the copy could not be shown; false where no restore is told.
+pub fn restore_problem(app: &mut App, text: String) -> bool {
+    match app.lock.restore.as_mut().filter(|_| app.locked) {
+        Some(r) => {
+            r.problem = Some(text);
+            true
+        }
+        None => false,
+    }
+}
+
+/// The restore's outcome over the way in, with the recovery copy one press away.
+fn restore_note(tk: &Tk, r: &Restore) -> El {
+    let (glyph, ink) = if r.ok {
+        (&I::CIRCLE_CHECK, tk.good.text)
+    } else {
+        (&I::CIRCLE_ALERT, tk.destructive)
+    };
+    let mut words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(tk.r(0.25))
+        .child(text(r.text.clone()).font(tk.tsm(400.0)).color(tk.fg).wrap());
+    if let Some(path) = r.copy.clone() {
+        words = words.child(
+            row().child(
+                button::button(
+                    tk,
+                    "sh-lock-restore-copy",
+                    Variant::Link,
+                    Size::Sm,
+                    None,
+                    &t("chrome:lock.restoreCopy"),
+                    true,
+                )
+                .on_press(move |a: &mut App| {
+                    let show = crate::toastopen::for_path(&path, false)
+                        .into_iter()
+                        .find(|act| act.id == "reveal");
+                    match show {
+                        Some(act) => (act.run)(a),
+                        None => {
+                            restore_problem(a, t("chrome:lock.restoreCopyMissing"));
+                        }
+                    }
+                }),
+            ),
+        );
+    }
+    if let Some(problem) = &r.problem {
+        words = words.child(crate::ui::feedback::field_error(tk, problem.clone(), true));
+    }
+    row()
+        .key("sh-lock-restore")
+        .w_full()
+        .gap(tk.r(0.5))
+        .items_start()
+        .role(if r.ok { "status" } else { "alert" })
+        .child(ic(glyph, tk.r(1.0), ink).mt(tk.r(0.125)))
+        .child(words)
+}
+
 /// The lock screen's submit: the passphrase (or, for a plaintext book, nothing) to the daemon.
 /// When the unlock should also save it for Touch ID, the passphrase is kept until it succeeds.
 pub fn unlock(app: &mut App) {
@@ -182,6 +265,9 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
         .w(FORM_W)
         .items_center()
         .gap(tk.r(0.75));
+    if let Some(r) = &l.restore {
+        form = form.child(restore_note(tk, r));
+    }
     // The way in, the reserved line and the other way in (with Touch ID leading, its way out
     // comes before the line), then the Touch ID notes.
     let blocked = busy || l.retry_seconds > 0;

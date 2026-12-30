@@ -480,6 +480,13 @@ pub fn report(
     }
     let mut quarantines: Vec<_> = quarantines.into_iter().collect();
     quarantines.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    // An earlier purchase left out changes this year's cost basis as well.
+    let mut left_out = 0i64;
+    for at in kassiber_transactions::metadata::excluded_by_user(conn, &id)? {
+        if kassiber_envelope::occurred_at::is_unknown(&at) || calendar::vienna(&at)?.0 <= year {
+            left_out += 1;
+        }
+    }
     let mismatches = details
         .iter()
         .filter(|row| {
@@ -566,6 +573,27 @@ pub fn report(
         "AT-REVIEW-GATE",
         constant("AUSTRIAN_E1KV_REVIEW_GATE"),
     ));
+    let mut quality = dict([
+        (
+            "quarantines",
+            Value::List(
+                quarantines
+                    .into_iter()
+                    .map(|(reason, count)| {
+                        dict([("reason", s(reason)), ("count", Value::Int(count.into()))])
+                    })
+                    .collect(),
+            ),
+        ),
+        ("kennzahl_mismatches", Value::List(mismatches)),
+    ]);
+    if left_out > 0 {
+        replace(
+            &mut quality,
+            "excluded_by_user",
+            Value::Int(left_out.into()),
+        );
+    }
     Ok(dict([
         ("workspace", value(workspace, "label").clone()),
         ("profile", value(profile, "label").clone()),
@@ -582,22 +610,6 @@ pub fn report(
         ("section_order", constant("AUSTRIAN_TAX_SECTION_ORDER")),
         ("sections", sections),
         ("rows", Value::List(details)),
-        (
-            "data_quality",
-            dict([
-                (
-                    "quarantines",
-                    Value::List(
-                        quarantines
-                            .into_iter()
-                            .map(|(reason, count)| {
-                                dict([("reason", s(reason)), ("count", Value::Int(count.into()))])
-                            })
-                            .collect(),
-                    ),
-                ),
-                ("kennzahl_mismatches", Value::List(mismatches)),
-            ]),
-        ),
+        ("data_quality", quality),
     ]))
 }

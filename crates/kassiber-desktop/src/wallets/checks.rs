@@ -456,8 +456,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 return;
             }
             app.wallets.checks.book_ticket = None;
-            // A failed read decides nothing (an older book may not have the table).
-            app.wallets.checks.book = r.error.is_none().then(|| r.data.clone());
+            // A failed read decides nothing: known differences stay until a read says otherwise
+            // (an older book may not have the table and never had any).
+            if r.error.is_none() {
+                app.wallets.checks.book = Some(r.data.clone());
+            }
         }
         "wallets.checks.card" => {
             // Only the card's latest read lands (Codex 4710752673).
@@ -1230,6 +1233,37 @@ mod tests {
         app.wallets.checks.card.generation = app.book_generation;
         poll(&mut app, &liquid);
         assert_eq!(app.wallets.checks.card.asset, "LBTC");
+    }
+
+    /// A read refused while a sync runs says nothing about the balances.
+    #[test]
+    fn a_failed_read_keeps_the_known_differences() {
+        let mut app = crate::app::tests::quiet_app();
+        let kind = "ui.wallets.checkpoints.list";
+        let tag = "wallets.checks.book";
+        let differs = report(json!([
+            {"wallet_id": "w1", "wallet": "Kraken", "status": "differs", "reason": ""},
+        ]));
+        let (id, ticket) = crate::app::tests::inject_ticket(&mut app, kind, tag);
+        app.wallets.checks.book_ticket = Some(ticket);
+        crate::app::tests::answer(&mut app, &id, kind, differs);
+        app.pump();
+        assert_eq!(book_diffs(&app).len(), 1);
+        let (id, ticket) = crate::app::tests::inject_ticket(&mut app, kind, tag);
+        app.wallets.checks.book_ticket = Some(ticket);
+        crate::app::tests::answer_error(
+            &mut app,
+            &id,
+            json!({"code": "project_operation_in_progress", "message": "busy"}),
+        );
+        app.pump();
+        assert!(app.wallets.checks.book_ticket.is_none());
+        assert_eq!(book_diffs(&app).len(), 1);
+        let (id, ticket) = crate::app::tests::inject_ticket(&mut app, kind, tag);
+        app.wallets.checks.book_ticket = Some(ticket);
+        crate::app::tests::answer(&mut app, &id, kind, report(json!([])));
+        app.pump();
+        assert!(book_diffs(&app).is_empty());
     }
 
     /// The Reports notice names wallets as the privacy mode allows: none under Hide all, and

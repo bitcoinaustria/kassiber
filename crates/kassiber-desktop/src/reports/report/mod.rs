@@ -17,7 +17,7 @@ pub(crate) mod blockers;
 pub(super) mod country;
 pub(crate) use country::disclosure;
 pub mod extra;
-mod files;
+pub(in crate::reports) mod files;
 pub mod model;
 pub(crate) mod print;
 mod view;
@@ -143,6 +143,9 @@ pub enum StatusTone {
 #[derive(Clone, Debug, Default)]
 pub struct Quarantine {
     pub count: usize,
+    /// How many of them need an answer; the others only wait on one of these.
+    pub causes: usize,
+    /// The causes come first.
     pub rows: Vec<Value>,
 }
 
@@ -177,6 +180,93 @@ fn recovery(error: &Value) -> Option<(&'static str, Recovery)> {
     }
 }
 
+impl Quarantine {
+    /// The transactions a refused export or preview names.
+    pub fn refused(error: &Value) -> Option<Quarantine> {
+        matches!(
+            error["code"].as_str(),
+            Some(
+                "transaction_export_quarantined"
+                    | "year_handoff_quarantined"
+                    | "report_quarantined"
+            )
+        )
+        .then(|| {
+            let details = &error["details"];
+            let rows = details["transactions"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            let number = |key: &str| details[key].as_u64().map(|n| n as usize);
+            let count = number("count").unwrap_or(rows.len());
+            Quarantine {
+                count,
+                causes: number("cause_count").unwrap_or(count).min(count),
+                rows,
+            }
+        })
+    }
+
+    /// The transactions that need an answer, as far as the refusal names them.
+    pub fn named(&self) -> &[Value] {
+        &self.rows[..self.causes.min(self.rows.len())]
+    }
+
+    pub fn title(&self) -> String {
+        let named = self.named();
+        let prices = named.len() == self.causes
+            && named
+                .iter()
+                .all(|row| row["reason"].as_str() == Some("missing_spot_price"));
+        crate::i18n::tc(
+            if prices && self.causes > 0 {
+                "transactions:dashboard.export.blocked.prices"
+            } else {
+                "transactions:dashboard.export.blocked.title"
+            },
+            self.causes,
+            &[],
+        )
+    }
+
+    pub fn body(&self) -> String {
+        match self.count - self.causes {
+            0 => t("transactions:dashboard.export.blocked.body"),
+            waiting => crate::i18n::tc(
+                "transactions:dashboard.export.blocked.waiting",
+                waiting,
+                &[],
+            ),
+        }
+    }
+}
+
+/// The draft offered beside a refused report: the same format and scope as what was refused,
+/// whatever was exported or previewed since.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Draft {
+    pub fmt: Fmt,
+    /// All years, not the annual form.
+    pub full: bool,
+    /// Today's holdings as the refused preview had them; the form's choice otherwise.
+    pub cover: Option<bool>,
+}
+
+impl Draft {
+    /// [`request`] builds a draft over this scope.
+    fn select(self, app: &mut App) {
+        app.reports.report.export_full_report = self.full;
+    }
+
+    fn apply(self, args: &mut Value) {
+        if let Some(cover) = self.cover
+            && args.get("include_snapshot").is_some()
+        {
+            args["include_snapshot"] = json!(cover);
+        }
+    }
+}
+
 /// `ReportExportStatus`: the last export's outcome, kept beside the files.
 #[derive(Clone, Debug)]
 pub struct Status {
@@ -191,7 +281,7 @@ pub struct Status {
     pub quarantine: Option<Quarantine>,
     /// When a report export is blocked by readiness/quarantine checks, the format that can be
     /// re-run as a watermarked draft (`draft: true`).
-    pub can_export_draft: Option<Fmt>,
+    pub can_export_draft: Option<Draft>,
     /// `toastopen`: Show in Finder for the managed file (beside the strip's Open), or Open +
     /// Show in Finder for a saved copy; empty for errors and unknown paths.
     pub actions: Vec<crate::toastopen::ToastAction>,
@@ -862,15 +952,16 @@ pub fn today_iso() -> String {
 
 /// `handleExport`: the daemon writes the file into the book's exports folder.
 pub fn export(app: &mut App, fmt: Fmt) {
-    export_with_draft(app, fmt, false);
+    export_with_draft(app, fmt, None);
 }
 
 /// Re-run a blocked report export explicitly as a watermarked draft (`draft: true`).
-pub fn export_draft(app: &mut App, fmt: Fmt) {
-    export_with_draft(app, fmt, true);
+pub fn export_draft(app: &mut App, draft: Draft) {
+    draft.select(app);
+    export_with_draft(app, draft.fmt, Some(draft));
 }
 
-fn export_with_draft(app: &mut App, fmt: Fmt, draft: bool) {
+fn export_with_draft(app: &mut App, fmt: Fmt, draft: Option<Draft>) {
     if waiting_for_journals(app)
         || app.reports.report.active.is_some()
         || !app.reports.report.valid_selection(fmt)
@@ -880,8 +971,11 @@ fn export_with_draft(app: &mut App, fmt: Fmt, draft: bool) {
     let Some(year) = effective_year(app) else {
         return;
     };
-    let (kind, args) = form_request(app, fmt, year, draft);
-    send_export(app, fmt, year, draft, kind, args);
+    let (kind, mut args) = form_request(app, fmt, year, draft.is_some());
+    if let Some(draft) = draft {
+        draft.apply(&mut args);
+    }
+    send_export(app, fmt, year, draft.is_some(), kind, args);
 }
 
 // Both the inline preview and the file dialog reach this point only on save.
@@ -1068,17 +1162,7 @@ fn on_export(app: &mut App, r: &Reply) {
     if let Some(message) = &r.error {
         let e = &r.error_detail;
         let code = e["code"].as_str().unwrap_or("");
-        let quarantine = matches!(
-            code,
-            "transaction_export_quarantined" | "year_handoff_quarantined"
-        )
-        .then(|| Quarantine {
-            count: e["details"]["count"].as_u64().unwrap_or(0) as usize,
-            rows: e["details"]["transactions"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default(),
-        });
+        let quarantine = Quarantine::refused(e);
         let title = t(if quarantine.is_some() {
             "chrome:notifications.feedback.reportExportBlocked"
         } else {
@@ -1102,11 +1186,16 @@ fn on_export(app: &mut App, r: &Reply) {
                 "report_freshness_blocked"
                     | "year_handoff_quarantined"
                     | "transaction_export_quarantined"
+                    | "report_quarantined"
                     | "custody_quantity_unresolved"
                     | "custody_component_incomplete"
             ) || lower.contains("fresh journals")
                 || lower.contains("quarantined")))
-        .then_some(fmt);
+        .then_some(Draft {
+            fmt,
+            full: app.reports.report.export_full_report,
+            cover: None,
+        });
         let ui = &mut app.reports.report;
         ui.active = None;
         ui.export_is_draft = false;
@@ -1626,13 +1715,18 @@ fn scene_blocked(a: &mut App) {
         path: None,
         open_path: None,
         actions: vec![],
-        can_export_draft: Some(Fmt::YearHandoff),
+        can_export_draft: Some(Draft {
+            fmt: Fmt::YearHandoff,
+            full: false,
+            cover: None,
+        }),
         recovery: None,
         quarantine: Some(Quarantine {
             count: 2,
+            causes: 2,
             rows: vec![
-                json!({"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9", "wallet": "Spending", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_price"}),
-                json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "unpaired_transfer"}),
+                json!({"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9", "wallet": "Spending", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_spot_price"}),
+                json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "ownership_transfer_source_missing"}),
             ],
         }),
     });
@@ -1813,13 +1907,18 @@ pub const SCENES: &[super::Scene] = &[
             path: None,
             open_path: None,
             actions: vec![],
-            can_export_draft: Some(Fmt::YearHandoff),
+            can_export_draft: Some(Draft {
+                fmt: Fmt::YearHandoff,
+                full: false,
+                cover: None,
+            }),
             recovery: None,
             quarantine: Some(Quarantine {
                 count: 2,
+                causes: 2,
                 rows: vec![
-                    json!({"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9", "wallet": "Spending", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_price"}),
-                    json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "unpaired_transfer"}),
+                    json!({"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9", "wallet": "Spending", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_spot_price"}),
+                    json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "ownership_transfer_source_missing"}),
                 ],
             }),
         });
@@ -2201,6 +2300,19 @@ mod transient_tests {
             assert_eq!(retry, kind);
             assert_eq!(draft["draft"], true);
             assert!(draft.get("year").is_none());
+            // Another refusal's draft keeps its own scope.
+            let mut app = crate::app::tests::quiet_app();
+            for full in [true, false] {
+                app.reports.report.export_full_report = !full;
+                Draft {
+                    fmt,
+                    full,
+                    cover: None,
+                }
+                .select(&mut app);
+                let (kind, _) = request(&app.reports.report, fmt, 2025, true, true);
+                assert_eq!(supports_totals(kind), full);
+            }
             ui.leave();
             assert!(!ui.full_report);
         }

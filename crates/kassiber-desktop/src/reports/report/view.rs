@@ -455,7 +455,7 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
     ));
     if let Some((amount, progressive, _)) = &r.tax {
         let value = amount
-            .map(|c| money(plus(c / 100.0, |plan| plan.tax)))
+            .map(|c| money(plus(c / 100.0, |plan| plan.tax.unwrap_or(0.0))))
             .unwrap_or_else(|| "—".into());
         let sub = t(if (progressive / 100.0).abs() >= 0.005 {
             "reports:metrics.taxSubWithout801"
@@ -480,7 +480,10 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
         )
         .keep_whole(rate.clone())
         .sensitive(amount.is_some());
-        let detail = if compact { rate } else { sub };
+        let mut detail = if compact { rate } else { sub };
+        if plan.as_ref().is_some_and(|plan| plan.tax.is_none()) {
+            detail = format!("{} · {detail}", t("reports:plan.without"));
+        }
         s = if provisional {
             s.line_with(
                 format!("{provisional_label} · {detail}"),
@@ -490,7 +493,7 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
         } else {
             s.line(detail)
         };
-        stats.push(planned(s, |plan| plan.tax, true));
+        stats.push(planned(s, |plan| plan.tax.unwrap_or(0.0), true));
     }
     row_of(
         app,

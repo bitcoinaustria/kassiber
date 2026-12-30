@@ -195,7 +195,7 @@ fn export_actions(app: &App, tk: &Tk, fmt: Fmt, title: &str, enabled: bool) -> E
     if let Some(button) = super::print::inline_action(app, tk, enabled && !saved) {
         return actions.child(button);
     }
-    let enabled = enabled && !super::print::single_names(app);
+    let enabled = enabled && !super::print::single_names(app) && !super::print::refused(app);
     let label = if saved {
         "reports:print.done"
     } else if fmt.pdf_preview().is_some() {
@@ -1329,7 +1329,13 @@ fn txid_el(tk: &Tk, id: &str, hidden: bool) -> El {
 const TXID_MAX_REM: f32 = 9.0;
 
 /// `QuarantineExportBlockNotice`.
-fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>, hidden: bool) -> El {
+pub(in crate::reports) fn quarantine_notice(
+    tk: &Tk,
+    q: &super::Quarantine,
+    draft: Option<super::Draft>,
+    hidden: bool,
+    dismiss: bool,
+) -> El {
     let amber = hexc(if tk.dark { "#fbbf24" } else { "#d97706" });
     let mut c = col()
         .w_full()
@@ -1351,18 +1357,14 @@ fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>, hid
                         .grow(1.0)
                         .min_w(0.0)
                         .child(
-                            text(tc(
-                                "transactions:dashboard.export.blocked.title",
-                                q.count,
-                                &[],
-                            ))
-                            .font(tk.tsm(500.0))
-                            .color(tk.fg)
-                            .wrap()
-                            .w_full(),
+                            text(q.title())
+                                .font(tk.tsm(500.0))
+                                .color(tk.fg)
+                                .wrap()
+                                .w_full(),
                         )
                         .child(
-                            text(t("transactions:dashboard.export.blocked.body"))
+                            text(q.body())
                                 .font(tk.txs(400.0).lh(tk.r(1.25)))
                                 .color(tk.muted_fg)
                                 .wrap()
@@ -1370,59 +1372,69 @@ fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>, hid
                                 .mt(tk.r(0.125)),
                         ),
                 )
-                .child(crate::shell::transient::dismiss(
-                    tk,
-                    "rep-quarantine-dismiss",
-                    tk.muted_fg,
-                    |a: &mut App| a.reports.report.status = None,
-                )),
+                .children(dismiss.then(|| {
+                    crate::shell::transient::dismiss(
+                        tk,
+                        "rep-quarantine-dismiss",
+                        tk.muted_fg,
+                        |a: &mut App| a.reports.report.status = None,
+                    )
+                })),
         );
     let mut list = col().w_full().gap(tk.r(0.25));
-    for tx in q.rows.iter().take(5) {
+    for tx in q.named().iter().take(5) {
         let id = tx["transaction_id"]
             .as_str()
             .filter(|s| !s.is_empty())
             .or_else(|| tx["transaction_ref"].as_str())
             .unwrap_or("");
+        let line = row()
+            .w_full()
+            .gap(tk.r(0.75))
+            .center_y()
+            .child(
+                text(medium_date(tx["occurred_at"].as_str().unwrap_or("")))
+                    .font(super::widgets::tnum(tk.txs(400.0)))
+                    .color(tk.muted_fg),
+            )
+            .child(
+                row()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(tk.r(0.5))
+                    .child(
+                        revealed(tx["wallet"].as_str().unwrap_or(""), Cut::Middle)
+                            .font(tk.txs(500.0))
+                            .color(tk.fg),
+                    )
+                    .child(txid_el(tk, id, hidden)),
+            );
+        // The cause has a line of its own: beside the wallet it would cut the name.
+        let cause = text(crate::review::model::reason_title(
+            tx["reason"].as_str().unwrap_or(""),
+        ))
+        .font(tk.txs(400.0))
+        .color(tk.muted_fg)
+        .wrap()
+        .w_full();
         list = list.child(
-            row()
+            col()
                 .w_full()
                 .px(tk.r(0.5))
                 .py(tk.r(0.375))
-                .gap(tk.r(0.75))
-                .center_y()
+                .gap(tk.r(0.125))
                 .radius(tk.r(0.375))
                 .fill(tk.background.alpha(0.6))
-                .child(
-                    text(medium_date(tx["occurred_at"].as_str().unwrap_or("")))
-                        .font(super::widgets::tnum(tk.txs(400.0)))
-                        .color(tk.muted_fg),
-                )
-                .child(
-                    row()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(tk.r(0.5))
-                        .child(
-                            revealed(tx["wallet"].as_str().unwrap_or(""), Cut::Middle)
-                                .font(tk.txs(500.0))
-                                .color(tk.fg),
-                        )
-                        .child(txid_el(tk, id, hidden)),
-                )
-                .child(
-                    text(tx["reason"].as_str().unwrap_or("").to_owned())
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
-                ),
+                .child(line)
+                .child(cause),
         );
     }
     c = c.child(list);
-    if q.count > 5 {
+    if q.causes > 5 {
         c = c.child(
             text(tc(
                 "transactions:dashboard.export.blocked.more",
-                q.count - 5,
+                q.causes - 5,
                 &[],
             ))
             .font(tk.txs(400.0))
@@ -1443,10 +1455,10 @@ fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>, hid
             .on_press(|a: &mut App| a.navigate("/review")),
         ),
     );
-    if let Some(fmt) = draft_fmt {
+    if let Some(draft) = draft {
         actions = actions.child(draft_actions(
             tk,
-            fmt,
+            draft,
             hidden,
             "rep-export-draft-quarantine",
         ));
@@ -1454,9 +1466,9 @@ fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>, hid
     c.child(actions)
 }
 
-fn draft_actions(tk: &Tk, fmt: Fmt, hidden: bool, key: &'static str) -> El {
+fn draft_actions(tk: &Tk, draft: super::Draft, hidden: bool, key: &'static str) -> El {
     let mut actions = row().center_y().gap(tk.r(0.25));
-    if !hidden && matches!(fmt, Fmt::Pdf | Fmt::WealthPdf | Fmt::SummaryPdf) {
+    if !hidden && matches!(draft.fmt, Fmt::Pdf | Fmt::WealthPdf | Fmt::SummaryPdf) {
         actions = actions.child(
             crate::ui::button::icon_button(
                 tk,
@@ -1469,7 +1481,7 @@ fn draft_actions(tk: &Tk, fmt: Fmt, hidden: bool, key: &'static str) -> El {
             )
             .on_press(move |a: &mut App, tx: &mut rune::Tx| {
                 tx.instant();
-                super::print::open(a, fmt, true);
+                super::print::open_draft(a, draft);
             }),
         );
     }
@@ -1484,7 +1496,7 @@ fn draft_actions(tk: &Tk, fmt: Fmt, hidden: bool, key: &'static str) -> El {
             true,
         )
         .help(t("reports:files.draftHint"))
-        .on_press(move |a: &mut App| super::export_draft(a, fmt)),
+        .on_press(move |a: &mut App| super::export_draft(a, draft)),
     )
 }
 
@@ -1569,9 +1581,9 @@ fn export_status(app: &App, tk: &Tk, s: &Status) -> El {
             ),
         );
     }
-    if let Some(fmt) = s.can_export_draft {
+    if let Some(draft) = s.can_export_draft {
         body = body.child(
-            draft_actions(tk, fmt, app.prefs.hide_sensitive(), "rep-export-draft").mt(tk.r(0.5)),
+            draft_actions(tk, draft, app.prefs.hide_sensitive(), "rep-export-draft").mt(tk.r(0.5)),
         );
     }
     // `toastopen`: Show in Finder (and Open for a saved copy) as quiet text actions under the
@@ -2225,6 +2237,7 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
                             q,
                             s.can_export_draft,
                             app.prefs.hide_sensitive(),
+                            true,
                         )),
                 ),
                 None if s.pdf.is_some() => reports,

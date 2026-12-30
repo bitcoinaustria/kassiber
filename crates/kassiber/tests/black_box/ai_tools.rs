@@ -118,6 +118,11 @@ pub fn writes(
         .any(|request| request["args"]["name"] == "ui_reports_export")
     {
         sandbox.set("KASSIBER_RUST_TEST_UNSTAMPED_REPORTS", "1");
+        // Python wrote a final report beside a quarantined transaction; the
+        // recorded files are those of the resolved book.
+        if fixture == "reports" {
+            sandbox.sql("DELETE FROM journal_quarantines");
+        }
     }
     setup(&sandbox);
     t.note(&format!("fixture {fixture}"));

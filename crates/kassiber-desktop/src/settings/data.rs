@@ -95,16 +95,18 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             .unwrap_or_else(|| t("settings:backup.failed"));
         if locked {
             reset(app);
-            app.toast(
-                crate::app::ToastTone::Error,
-                &text_,
-                r.error_detail["details"]["recovery_path"]
-                    .as_str()
-                    .map(|p| tr("settings:backup.recoverySaved", &[("path", p)])),
-                Some("backup"),
-            );
             super::close(app);
-            crate::shell::overlays::lock(app);
+            crate::shell::overlays::lock_after_restore(
+                app,
+                crate::shell::overlays::Restore {
+                    ok: false,
+                    text: text_,
+                    copy: r.error_detail["details"]["recovery_path"]
+                        .as_str()
+                        .map(str::to_owned),
+                    problem: None,
+                },
+            );
         } else {
             app.settings.backup.error = Some(text_);
         }
@@ -191,16 +193,16 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             } else {
                 app.settings.backup.preview = None;
                 reset(app);
-                if let Some(p) = r.data["pre_restore_backup"].as_str() {
-                    app.shell.note(
-                        &t("settings:data.backupHeading"),
-                        Some(tr("settings:backup.recoverySaved", &[("path", p)])),
-                        crate::app::ToastTone::Info,
-                        app.clock,
-                    );
-                }
                 super::close(app);
-                crate::shell::overlays::lock(app);
+                crate::shell::overlays::lock_after_restore(
+                    app,
+                    crate::shell::overlays::Restore {
+                        ok: true,
+                        text: t("chrome:lock.restored"),
+                        copy: r.data["pre_restore_backup"].as_str().map(str::to_owned),
+                        problem: None,
+                    },
+                );
             }
         }
         _ => {}
@@ -1157,5 +1159,60 @@ mod tests {
         app.pump();
         assert!(app.settings.backup.remove_ticket.is_none());
         assert!(app.settings.backup.inventory_ticket.is_some());
+    }
+
+    /// The lock a restore ends with clears toasts and the bell, so its outcome waits on the
+    /// lock screen, through a wrong passphrase, until the books open.
+    #[test]
+    fn a_restore_says_how_it_ended_on_the_lock_screen() {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let copy = "/data/recovery/2026-12-27";
+        let reply = |data: Value, detail: Value| Reply {
+            kind: "ui.backup.apply".into(),
+            error: (!detail.is_null()).then(|| "restore failed".into()),
+            data,
+            error_detail: detail,
+            elapsed: Default::default(),
+        };
+        for (r, ok, words) in [
+            (
+                reply(json!({"pre_restore_backup": copy}), Value::Null),
+                true,
+                "Backup restored",
+            ),
+            (
+                reply(
+                    Value::Null,
+                    json!({"code": "restore_rollback_failed", "details": {"locked": true, "recovery_path": copy}}),
+                ),
+                false,
+                "Keep the recovery copy",
+            ),
+        ] {
+            let mut app = quiet_app();
+            app.onboarding.identity = Some(Default::default());
+            on_reply(&mut app, "settings.backup_apply", &r);
+            assert!(app.locked);
+            let shown = app.lock.restore.clone().unwrap();
+            assert_eq!((shown.ok, shown.copy.as_deref()), (ok, Some(copy)));
+            assert!(shown.text.contains(words), "{}", shown.text);
+            assert!(!shown.text.contains(copy), "no path on the lock screen");
+            let refused = reply(Value::Null, json!({"code": "local_auth_denied"}));
+            app.deliver_as("app.unlock", "none", refused);
+            assert_eq!(app.lock.restore, Some(shown));
+            // Toasts do not show here, so a copy that is gone is said in place.
+            assert!(crate::shell::overlays::restore_problem(
+                &mut app,
+                "gone".into()
+            ));
+            let told = app.lock.restore.take().unwrap();
+            assert_eq!(told.problem.as_deref(), Some("gone"));
+        }
+        // A failure that left the books open stays in the form.
+        let mut app = quiet_app();
+        let stale = reply(Value::Null, json!({"code": "stale_backup_preview"}));
+        on_reply(&mut app, "settings.backup_apply", &stale);
+        assert!(!app.locked && app.lock.restore.is_none());
+        assert!(app.settings.backup.error.is_some());
     }
 }

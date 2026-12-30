@@ -410,7 +410,8 @@ pub(super) struct Added {
     pub proceeds: f64,
     pub basis: f64,
     pub gain: f64,
-    pub tax: f64,
+    /// None where Kassiber has no estimate.
+    pub tax: Option<f64>,
 }
 
 /// The planned sale in the figures of `year`, while its row is open and answered.
@@ -424,7 +425,7 @@ pub(super) fn added(app: &App, year: i32) -> Option<Added> {
         proceeds: number(&best["proceeds"]),
         basis: number(&best["basis"]),
         gain: number(&best["gain"]),
-        tax: best["tax_eur_cents"].as_i64().unwrap_or(0) as f64 / 100.0,
+        tax: best["tax_eur_cents"].as_i64().map(|c| c as f64 / 100.0),
     })
 }
 
@@ -898,8 +899,11 @@ mod tests {
         let sum = added(&a, 2026).unwrap();
         assert_eq!(
             (sum.proceeds, sum.basis, sum.gain, sum.tax),
-            (100.0, 60.0, 40.0, 10.0)
+            (100.0, 60.0, 40.0, Some(10.0))
         );
+        // Without an estimate the tax tile must not read as "no tax".
+        a.reports.plan.row.result["best"]["tax_eur_cents"] = Value::Null;
+        assert_eq!(added(&a, 2026).unwrap().tax, None);
         assert!(added(&a, 2025).is_none());
         a.prefs.privacy = crate::app::Privacy::HideAmounts;
         assert!(added(&a, 2026).is_none());

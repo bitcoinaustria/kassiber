@@ -577,12 +577,16 @@
         "done": "Labels exportiert"
       },
       "blocked": {
-        "title_one": "{{count}} Transaktion in Quarantäne blockiert diesen Export",
-        "title_other": "{{count}} Transaktionen in Quarantäne blockieren diesen Export",
-        "body": "Transaktionen in Quarantäne sind noch nicht gebucht. Kläre sie oder nimm sie aus, verarbeite das Journal erneut und exportiere dann.",
+        "title_one": "{{count}} Transaktion braucht zuerst eine Antwort",
+        "title_other": "{{count}} Transaktionen brauchen zuerst eine Antwort",
+        "prices_one": "Ein Preis fehlt",
+        "prices_other": "{{count}} Preise fehlen",
+        "body": "Ohne sie wären die Zahlen falsch.",
+        "waiting_one": "{{count}} weitere Transaktion wartet darauf.",
+        "waiting_other": "{{count}} weitere Transaktionen warten darauf.",
         "more_one": "und {{count}} weitere",
         "more_other": "und {{count}} weitere",
-        "review": "In Quarantäne prüfen"
+        "review": "„Prüfen“ öffnen"
       },
       "summary": {
         "transactions": "{{wallet}} · {{format}}",

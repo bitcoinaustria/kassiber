@@ -519,9 +519,12 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let done: Vec<Failure> = CHANNEL.with(|(_, r)| r.try_iter().collect());
     for (title, message) in done {
         RUNNING.with(|n| n.set(n.get().saturating_sub(1)));
-        if !title.is_empty() {
+        if title.is_empty() {
+            continue;
+        }
+        changed = true;
+        if !crate::shell::overlays::restore_problem(app, title.clone()) {
             app.toast(ToastTone::Error, &title, Some(message), Some("file-open"));
-            changed = true;
         }
     }
     if RUNNING.with(|n| n.get()) > 0 {

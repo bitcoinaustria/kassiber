@@ -1574,12 +1574,9 @@ fn raw_table(tk: &Tk, sheet: &Value) -> El {
 /// `QuarantineExportBlockNotice`, as Reports draws it: the count, why, the first five rows and
 /// the way to Quarantine.
 fn quarantine_notice(tk: &Tk, err: &Value) -> El {
-    let d = &err["details"];
-    let list = d["transactions"].as_array().cloned().unwrap_or_default();
-    let count = d["count"]
-        .as_u64()
-        .map(|n| n as usize)
-        .unwrap_or(list.len());
+    let Some(q) = crate::reports::report::Quarantine::refused(err) else {
+        return el();
+    };
     let amber = hexc(if tk.dark { "#fbbf24" } else { "#d97706" });
     let mut c = col()
         .key("txs-export-blocked")
@@ -1602,18 +1599,14 @@ fn quarantine_notice(tk: &Tk, err: &Value) -> El {
                         .grow(1.0)
                         .min_w(0.0)
                         .child(
-                            text(tc(
-                                "transactions:dashboard.export.blocked.title",
-                                count,
-                                &[],
-                            ))
-                            .font(tk.tsm(500.0))
-                            .color(tk.fg)
-                            .wrap()
-                            .w_full(),
+                            text(q.title())
+                                .font(tk.tsm(500.0))
+                                .color(tk.fg)
+                                .wrap()
+                                .w_full(),
                         )
                         .child(
-                            text(t("transactions:dashboard.export.blocked.body"))
+                            text(q.body())
                                 .font(tk.txs(400.0).lh(tk.r(1.25)))
                                 .color(tk.muted_fg)
                                 .wrap()
@@ -1623,7 +1616,7 @@ fn quarantine_notice(tk: &Tk, err: &Value) -> El {
                 ),
         );
     let mut rows = col().w_full().gap(tk.r(0.25));
-    for tx in list.iter().take(5) {
+    for tx in q.named().iter().take(5) {
         let id = tx["transaction_id"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -1669,19 +1662,21 @@ fn quarantine_notice(tk: &Tk, err: &Value) -> El {
                         ),
                 )
                 .child(
-                    text(tx["reason"].as_str().unwrap_or("").to_owned())
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .single_line(),
+                    text(crate::review::model::reason_title(
+                        tx["reason"].as_str().unwrap_or(""),
+                    ))
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+                    .single_line(),
                 ),
         );
     }
     c = c.child(rows);
-    if count > 5 {
+    if q.causes > 5 {
         c = c.child(
             text(tc(
                 "transactions:dashboard.export.blocked.more",
-                count - 5,
+                q.causes - 5,
                 &[],
             ))
             .font(tk.txs(400.0))

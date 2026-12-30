@@ -128,5 +128,9 @@ pub(super) fn build() -> String {
         "period",
         &gate.replace("(&text(&row, \"occurred_at\"))?", "position"),
     );
+    // The final reports of a year share the handoff's rule. The summary
+    // alone reaches on to the end of the year's last month.
+    let held = section(&export, "            (Some(year), None) => year.position", ",\n");
+    insert(&mut proof, "held", &held.replace("(&at)?", "position"));
     proof
 }
