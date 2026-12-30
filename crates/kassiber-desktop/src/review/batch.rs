@@ -33,12 +33,11 @@ fn total(rows: &[&Value], asset: &str, amount: &str) -> Option<String> {
 }
 
 pub(super) fn figure(n: i128, unit: &str) -> String {
-    let v = crate::custody::model::msat_asset(n, unit, false);
-    if crate::i18n::lang().is_german() {
-        v.replacen('.', ",", 1)
-    } else {
-        v
-    }
+    let figure = crate::custody::model::msat_asset(n, unit, false);
+    let Some((number, asset)) = figure.split_once(' ') else {
+        return figure;
+    };
+    format!("{} {asset}", crate::format::decimal_input(number))
 }
 
 fn wallet(rows: &[&Value], id: &str, name: &str) -> String {
@@ -228,6 +227,24 @@ pub(super) fn summary(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn transfer_figures_localize_only_the_number() {
+        use crate::i18n::{Lang, lang, set_lang};
+        let original = lang();
+        for (locale, half) in [
+            (Lang::DeCh, "0.5 BTC"),
+            (Lang::En, "0.5 BTC"),
+            (Lang::De, "0,5 BTC"),
+            (Lang::DeDe, "0,5 BTC"),
+        ] {
+            set_lang(locale);
+            assert_eq!(figure(50_000_000_000, "BTC"), half);
+            assert_eq!(figure(100_000_000_000, "USDC.e"), "1 USDC.e");
+        }
+        set_lang(original);
+    }
+
     #[test]
     fn totals_never_round_combine_assets_or_skip_a_leg() {
         let a = json!({"unit":"BTC","qty":"100000000001"});
