@@ -870,6 +870,24 @@ fn reviewed_elsewhere(app: &mut App, r: &Reply) {
         return;
     }
     let record = match r.kind.as_str() {
+        "ui.wallets.delete" => {
+            let wallet = &r.data["wallet"];
+            if wallet["deleted"] == true
+                && let Some(id) = wallet["id"].as_str().filter(|id| !id.is_empty())
+            {
+                // Deletion also removes unlisted rows. Retire the questions
+                // without recording a decision or changing the import totals.
+                let st = &mut app.wallets.imports.inbox;
+                st.earlier.retain(|e| e.wallet_id.as_deref() != Some(id));
+                for entry in st.results.values_mut().flatten() {
+                    if entry.wallet_id.as_deref() == Some(id) {
+                        entry.held_rows.clear();
+                        entry.held = 0;
+                    }
+                }
+            }
+            return;
+        }
         SETTLE => &r.data,
         "ui.transactions.history.revert" => &r.data["transaction"],
         _ => return,

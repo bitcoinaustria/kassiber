@@ -347,6 +347,69 @@ fn direct_table_keeps_earlier_review_actions_bounded_and_reachable() {
 }
 
 #[test]
+fn confirmed_wallet_deletion_retires_only_its_current_and_earlier_questions() {
+    const DELETE: &str = "ui.wallets.delete";
+    let mut a = two();
+    let mut first = done(&[1, 2], "u1");
+    for (entry, wallet, row) in [(0, "removed", "earlier"), (1, "kept", "other")] {
+        let item = &mut first["items"][entry];
+        item["wallet_id"] = json!(wallet);
+        item["label"] = json!("Same name");
+        item["held"] = json!(1);
+        item["held_rows"] = json!([{"transaction_id":row}]);
+    }
+    deliver(&mut a, APPLY, first);
+    drop_in(&mut a, &["/next.csv"]);
+    deliver(
+        &mut a,
+        KIND,
+        json!({"files":[ready(1, "bitstamp_csv")],"truncated":false}),
+    );
+    deliver(&mut a, PLAN, one_item());
+    let mut next = done(&[1], "u2");
+    next["items"][0]["wallet_id"] = json!("removed");
+    next["items"][0]["held"] = json!(2);
+    next["items"][0]["held_rows"] = json!([{"transaction_id":"current"}]);
+    deliver(&mut a, APPLY, next);
+    crate::wallets::on_leave(&mut a, "/imports");
+    a.route = Route("/connections/removed".into());
+    let request = |a: &mut App, id: &str| {
+        a.send(
+            DELETE,
+            json!({"wallet":id,"cascade":true}),
+            "wallets.detail.delete",
+        );
+    };
+    request(&mut a, "removed");
+    reject(&mut a, DELETE, "conflict");
+    request(&mut a, "removed");
+    answered(
+        &mut a,
+        DELETE,
+        json!({"wallet":{"id":"removed","deleted":false}}),
+    );
+    assert_eq!(held(&mut a), ["current", "earlier", "other"]);
+    assert!(list::review_overflow(&a));
+
+    request(&mut a, "removed");
+    answered(
+        &mut a,
+        DELETE,
+        json!({"wallet":{"id":"removed","deleted":true}}),
+    );
+    a.route = Route("/review".into());
+    assert_eq!(held(&mut a), ["other"]);
+    assert_eq!(st(&mut a).summary().held, 1);
+    assert!(!list::review_overflow(&a));
+    batch::settle(&mut a, "earlier", true);
+    batch::settle(&mut a, "current", false);
+    assert!(sent(&a, SETTLE).is_empty());
+    batch::settle(&mut a, "other", false);
+    answered(&mut a, SETTLE, json!({"updated":true}));
+    assert!(list::review_card(&a, &a.tk()).is_none());
+}
+
+#[test]
 fn decisions_in_other_views_retire_receipt_actions_only_after_confirmation() {
     let mut a = holding();
     a.route = Route("/transactions".into());

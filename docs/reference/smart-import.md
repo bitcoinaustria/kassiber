@@ -107,8 +107,9 @@ again. The receipt lists up to 50 questions per file.
 While files still need a decision, adding a file also rereads earlier
 paths. If an export has changed, unanswered questions from the previous
 import stay available. Smart Import keeps up to 50
-individual questions across replaced receipts. Undoing an import also
-removes its questions.
+individual questions across replaced receipts. Undoing an import removes
+its questions. When you delete a wallet in the desktop app, Smart Import
+and Review also remove pending questions for that wallet's transactions.
 If the import held back more rows, a separate link opens the transaction
 review queue. Review hides this link when a fresh check confirms that
 no transactions in the book still have review status. The original receipt
