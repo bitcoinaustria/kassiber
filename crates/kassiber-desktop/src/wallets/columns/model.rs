@@ -44,9 +44,9 @@ const CURRENCIES: usize = 6;
 
 fn takes(field: &str, unit: &str) -> bool {
     match field {
-        "amount" | "received" | "sent" => COIN.contains(&unit),
-        "total" | "price" => !COIN.contains(&unit),
-        "fee" => true,
+        "amount" => !crate::fiat::FIAT_CODES.contains(&unit),
+        "total" | "price" => crate::fiat::FIAT_CODES.contains(&unit),
+        "received" | "sent" | "fee" => true,
         _ => false,
     }
 }
@@ -257,7 +257,8 @@ pub(super) fn choices(plan: &Value, column: &Column) -> (Vec<Choice>, Vec<Choice
     // The units of what the column is: BTC and sats at once, the rest further down.
     let fits = |u: &&str| takes(&now.field, u) && Some(*u) != unit;
     let units = column.units.iter().map(String::as_str).filter(fits);
-    let (coins, fiat): (Vec<&str>, Vec<&str>) = units.partition(|u| COIN.contains(u));
+    let (coins, fiat): (Vec<&str>, Vec<&str>) =
+        units.partition(|u| !crate::fiat::FIAT_CODES.contains(u));
     let (beside, below): (Vec<&str>, Vec<&str>) =
         coins.into_iter().partition(|u| COMMON.contains(u));
     let below = below.into_iter().chain(fiat.into_iter().take(CURRENCIES));

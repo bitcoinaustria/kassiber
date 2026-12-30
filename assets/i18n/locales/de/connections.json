@@ -3423,8 +3423,8 @@
       "salary": "Gehalt",
       "lending_interest": "Kreditzinsen",
       "fork": "Fork",
-      "gift_received": "Geschenk erhalten",
-      "gift_sent": "Geschenk gegeben"
+      "gift_received": "Schenkung erhalten",
+      "gift_sent": "Schenkung gegeben"
     },
     "reason": {
       "label": "Bedeutung noch offen",
