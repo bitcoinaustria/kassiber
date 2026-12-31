@@ -89,7 +89,12 @@ impl Claims {
             // In a direct import the native reader owns its own IDs, including
             // split accounts, changed prices and incompatible asset scopes.
             let wallet = string(&fields, "wallet_id");
-            if native.is_some_and(|(reader, own)| own == wallet && reader.name() == format) {
+            // Exchanges with provider IDs reconcile a split account across
+            // wallets on write. Other readers only own the destination.
+            if native.is_some_and(|(reader, own)| {
+                reader.name() == format
+                    && (own == wallet || exchange_api::account(reader, None).is_some())
+            }) {
                 continue;
             }
             if let Some(terms) = Terms::of(&format, &fields) {
