@@ -183,6 +183,14 @@ pub fn dispatch(
                 .and_then(ProviderId::parse)
                 .ok_or_else(|| BrokerFailure::new("Unknown provider."))?;
             let snapshot = probe(adapters, provider)?;
+            if provider == ProviderId::Claude
+                && snapshot.state == ProviderState::AuthenticationRequired
+            {
+                return Err(BrokerFailure::classified(
+                    protocol::ErrorCode::ClaudeAuth,
+                    "Claude Code could not authenticate.",
+                ));
+            }
             if snapshot.state == ProviderState::Error {
                 return Err(BrokerFailure::new(snapshot.message));
             }

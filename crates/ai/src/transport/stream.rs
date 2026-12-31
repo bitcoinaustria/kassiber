@@ -22,7 +22,8 @@ fn no_answer() -> AppError {
         "AI provider ended the stream without an answer",
     )
     .with_details(dict([("reason", s("no_answer"))]))
-    .with_hint("Check the base URL and the provider's API format.")
+    .with_hint("Try again or check the model and API format.")
+    .retryable(true)
 }
 
 fn stream_incomplete() -> AppError {
@@ -83,8 +84,8 @@ pub(super) fn responses(
         match kind.as_str() {
             "response.output_text.delta" | "response.refusal.delta" if typed => {
                 if let Some(piece) = text(field(&event, "delta")) {
+                    emitted_content |= !piece.trim().is_empty();
                     set(&mut delta, "content", s(piece));
-                    emitted_content = true;
                 }
             }
             "response.reasoning_summary_text.delta"
@@ -123,12 +124,14 @@ pub(super) fn responses(
             finish = wire::response_finish_reason(completed);
             let streamed = !calls.snapshot().is_empty();
             let snapshot = calls.replace_output_items(&items);
-            if !snapshot.is_empty() || streamed {
+            let has_calls = !snapshot.is_empty();
+            if has_calls || streamed {
                 set(&mut delta, "tool_calls", Value::List(snapshot));
             }
             if !emitted_content {
                 let content = wire::response_text(completed);
-                if !content.is_empty() {
+                if !content.trim().is_empty() {
+                    emitted_content = true;
                     set(&mut delta, "content", s(content));
                 }
             }
@@ -138,13 +141,16 @@ pub(super) fn responses(
                 }
             }
             if kind == "response.completed"
-                && items.is_empty()
                 && !emitted_content
-                && !emitted_reasoning
-                && !streamed
-                && !kassiber_envelope::truthy(&delta)
+                && !has_calls
+                && !matches!(
+                    finish.as_deref(),
+                    Some("length" | "content_filter" | "incomplete")
+                )
             {
-                // "Completed" with nothing in it: no model replied.
+                if streamed {
+                    emit(withdraw_calls())?;
+                }
                 return Err(no_answer());
             }
             finished = true;
@@ -189,8 +195,8 @@ pub(super) fn chat_completions(
     let mut reasoning_field: Option<&'static str> = None;
     let mut finish: Option<String> = None;
     let mut usage = Value::Null;
-    let (mut streamed_calls, mut answered, mut received, mut ended, mut spoke_format) =
-        (false, false, false, false, false);
+    let (mut streamed_calls, mut received, mut ended, mut spoke_format) =
+        (false, false, false, false);
     while let Some(event) = events()? {
         let Event::Payload(event) = event else {
             ended = true;
@@ -223,14 +229,23 @@ pub(super) fn chat_completions(
             _ => dict::<&str>([]),
         };
         let mut delta = dict::<&str>([]);
-        let text_piece: String = ["content", "refusal"]
-            .iter()
-            .filter_map(|key| string(field(&piece, key)))
-            .collect();
+        let read_text = |part: &Value| {
+            wire::chat_text(field(part, "content")) + &wire::chat_text(field(part, "refusal"))
+        };
+        let mut text_piece = read_text(&piece);
+        // Some proxies send a complete message instead of deltas, or echo
+        // the entire answer at the end. Only take text, never extra calls.
+        if let message @ Value::Dict(_) = field(choice, "message") {
+            if content.trim().is_empty() && text_piece.trim().is_empty() {
+                let fallback = read_text(message);
+                if !fallback.is_empty() {
+                    text_piece = fallback;
+                }
+            }
+        }
         if !text_piece.is_empty() {
             set(&mut delta, "content", s(&text_piece));
             content.push_str(&text_piece);
-            answered = true;
         }
         for name in wire::CHAT_REASONING_FIELDS {
             if let Some(value) = text(field(&piece, name)) {
@@ -246,7 +261,6 @@ pub(super) fn chat_completions(
             if !snapshot.is_empty() {
                 set(&mut delta, "tool_calls", Value::List(snapshot));
                 streamed_calls = true;
-                answered = true;
             }
         }
         if let Some(reason) = text(field(choice, "finish_reason")) {
@@ -259,7 +273,6 @@ pub(super) fn chat_completions(
                 ));
             }
             finish = Some(reason);
-            answered = true;
         }
         if kassiber_envelope::truthy(&delta) {
             emit(ChatDelta::new(delta, None, event))?;
@@ -281,9 +294,6 @@ pub(super) fn chat_completions(
         }
         return Err(stream_incomplete());
     }
-    if !answered {
-        return Err(no_answer());
-    }
     if finish.is_none() && streamed_calls {
         emit(withdraw_calls())?;
         return Err(AppError::new(
@@ -300,6 +310,8 @@ pub(super) fn chat_completions(
     if finish_reason == "length" || finish_reason == "content_filter" {
         // The message was cut off, so its last call may be too.
         final_calls.clear();
+    } else if final_calls.is_empty() && content.trim().is_empty() {
+        return Err(no_answer());
     }
     let mut terminal = dict::<&str>([]);
     if !final_calls.is_empty() || streamed_calls {

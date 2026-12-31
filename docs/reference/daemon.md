@@ -875,11 +875,16 @@ the raw key. `ai.providers.move_api_key` accepts
 `{"name":"provider","store_id":"sqlcipher_inline|macos_keychain|windows_dpapi|linux_secret_service"}`
 and moves an existing provider key through the desktop-only native-store bridge.
 OS-backed refs that cannot be read return `secret_ref_unavailable` with
-`details.refs` and a Settings repair path.
+`details.refs` and a Settings repair path. Interactive bridge requests
+(`get`, `set`, `delete`) wait up to 60 seconds. Metadata requests wait up
+to 15 seconds. A missing key can recover on an existence check or an
+explicit use within the same book and provider namespace. Moving a key
+into the book requires a successful native deletion before commit.
 `ai.providers.create` and `ai.providers.update` reject caller-supplied
 `api_key`; desktop callers set or rotate keys through
 `ai.providers.set_api_key`. `ai.test_connection` accepts a typed key for that
-one test and never stores it; without one it reuses a saved provider's key only
+one test. That test leaves the saved key, detected format and model list
+unchanged. Without a typed key it reuses a saved provider's key only
 on that provider's own origin (scheme, host and port). `ai.providers.update`
 drops a stored key when `base_url` moves to another origin without a new key,
 and keeps it for a path change on the same origin.

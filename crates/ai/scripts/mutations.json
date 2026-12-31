@@ -1069,8 +1069,8 @@
   {
     "id": "S12-check-clear-on-address",
     "file": "crates/ai/src/providers/mod.rs",
-    "find": "        if base_changed || clear.contains(\"api_key\") || present(&updates.api_key) {",
-    "replace": "        if clear.contains(\"api_key\") || present(&updates.api_key) {",
+    "find": "        if base_changed\n            || merged_kind != row_kind",
+    "replace": "        if merged_kind != row_kind",
     "expect_failing": [
       "a_check_marks_a_built_in_provider_set_up_until_its_address_changes"
     ],

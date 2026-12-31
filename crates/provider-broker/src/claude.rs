@@ -26,7 +26,7 @@ use crate::prompt::{prompt_from_messages, prompt_images, system_instructions};
 use crate::protocol::{
     first_utf16_units, js_trim, provider_status, requested_fast_mode, safe_error_message,
     safe_session_cursor, sensitive_context, stateless_session, truthy, BrokerFailure, BrokerImage,
-    BrokerModel, ChatRequest, Event, ProviderId, ProviderState, ProviderStatus,
+    BrokerModel, ChatRequest, ErrorCode, Event, ProviderId, ProviderState, ProviderStatus,
 };
 use crate::{Adapter, EventSink, ToolBridge};
 
@@ -425,7 +425,7 @@ impl Claude {
                 run_provider(
                     ProviderId::Claude,
                     executable,
-                    &["auth", "status", "--json"],
+                    &["--setting-sources", "", "auth", "status", "--json"],
                     options,
                 )
             });
@@ -469,7 +469,7 @@ impl Claude {
             if logged_in {
                 "Ready using the existing Claude login."
             } else {
-                "Run `claude login` outside Kassiber."
+                "Sign in with `claude auth login` outside Kassiber. Chat ignores user settings by default."
             },
         )
         .with_executable(&shown)
@@ -612,6 +612,9 @@ impl Claude {
 /// What the stream reader keeps across lines.
 struct StreamState {
     allowed: Vec<String>,
+    saw_text: bool,
+    saw_tool: bool,
+    failure: Option<ErrorCode>,
     stateless: bool,
     fast_requested: bool,
     provider_session_id: Option<String>,
@@ -656,13 +659,89 @@ impl StreamState {
                 return Some(Err(failure));
             }
         }
+        // Claude can spend longer than the entire turn timeout retrying
+        // a rejected gateway key. Stop at its explicit auth retry notice.
+        // Ordinary network and service retries still belong to the CLI.
+        if kind == Some("system") && message["subtype"] == "api_retry" {
+            match message["error_status"].as_u64() {
+                Some(401) => {
+                    return Some(Err(BrokerFailure::classified(
+                        ErrorCode::ClaudeAuth,
+                        "Claude Code could not authenticate.",
+                    )))
+                }
+                Some(403) => {
+                    return Some(Err(BrokerFailure::classified(
+                        ErrorCode::ClaudeAccess,
+                        "Claude denied access. Check the account and plan.",
+                    )))
+                }
+                _ => {}
+            }
+        }
+        // Claude often puts the only useful category on the assistant
+        // record, then sends a generic result with is_error=true.
+        if kind == Some("assistant") {
+            self.failure = match message["error"].as_str() {
+                Some("authentication_failed") => Some(ErrorCode::ClaudeAuth),
+                Some("rate_limit") => Some(ErrorCode::ClaudeRateLimit),
+                Some("billing_error" | "permission_error") => Some(ErrorCode::ClaudeAccess),
+                Some("invalid_model" | "model_not_found") => Some(ErrorCode::ClaudeModel),
+                Some("server_error" | "overloaded_error") => Some(ErrorCode::ClaudeUnavailable),
+                _ => None,
+            };
+        }
         if kind != Some("result") {
             return None;
         }
-        if message.get("subtype").and_then(Value::as_str) != Some("success") {
-            return Some(Err(BrokerFailure::new(
-                "Claude did not complete the response.",
-            )));
+        if message.get("subtype").and_then(Value::as_str) != Some("success")
+            || message.get("is_error").is_some_and(|flag| flag != false)
+        {
+            // Even a "success" envelope can carry a CLI diagnostic in result.
+            // Never forward that text as an answer or include it in the error.
+            let code = match message["api_error_status"].as_u64() {
+                Some(401) => ErrorCode::ClaudeAuth,
+                Some(403 | 402) => ErrorCode::ClaudeAccess,
+                Some(404) => ErrorCode::ClaudeModel,
+                Some(413) => ErrorCode::ClaudeContext,
+                Some(429) => ErrorCode::ClaudeRateLimit,
+                Some(500..=599) => ErrorCode::ClaudeUnavailable,
+                _ => match message["terminal_reason"].as_str() {
+                    Some("blocking_limit") => ErrorCode::ClaudeRateLimit,
+                    Some("context_window_exceeded") => ErrorCode::ClaudeContext,
+                    _ => self.failure.unwrap_or(ErrorCode::ClaudeFailed),
+                },
+            };
+            let reason = match code {
+                ErrorCode::ClaudeAuth => "Claude Code could not authenticate.",
+                ErrorCode::ClaudeAccess => "Claude denied access. Check the account and plan.",
+                ErrorCode::ClaudeRateLimit => {
+                    "Claude reached a usage limit. Wait or switch models."
+                }
+                ErrorCode::ClaudeModel => "Claude could not find this model or endpoint.",
+                ErrorCode::ClaudeContext => "The request exceeds Claude’s context limit.",
+                ErrorCode::ClaudeUnavailable => "Claude is temporarily unavailable.",
+                _ => "Claude did not complete the response.",
+            };
+            return Some(Err(BrokerFailure::classified(code, reason)));
+        }
+        // A completed turn may contain only the final text. Normally result
+        // repeats the streamed answer. A tool-only turn can show local cards.
+        if !self.saw_text {
+            if let Some(text) = message
+                .get("result")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+            {
+                events.write(&Event::Delta {
+                    content: Some(text.to_owned()),
+                    reasoning: None,
+                });
+            } else if !self.saw_tool {
+                return Some(Err(BrokerFailure::new(
+                    "Claude returned no answer. Check the selected model and try again.",
+                )));
+            }
         }
         // Decided once the final state is known; a status hint, not a
         // failure. A CLI that never reports the state (one older than fast
@@ -688,7 +767,7 @@ impl StreamState {
 
     /// A raw Anthropic streaming event: text and thinking deltas stream
     /// out; a tool use outside Kassiber's advertised tools fails the turn.
-    fn stream_event(&self, event: &Value, events: &EventSink) -> Option<BrokerFailure> {
+    fn stream_event(&mut self, event: &Value, events: &EventSink) -> Option<BrokerFailure> {
         let event_type = event.get("type").and_then(Value::as_str);
         let delta = event.get("delta");
         let delta_type = delta
@@ -703,6 +782,7 @@ impl StreamState {
         };
         if event_type == Some("content_block_delta") && delta_type == Some("text_delta") {
             if let Some(text) = delta_text("text") {
+                self.saw_text |= !text.trim().is_empty();
                 events.write(&Event::Delta {
                     content: Some(text),
                     reasoning: None,
@@ -735,6 +815,7 @@ impl StreamState {
                     "Claude attempted to use a provider-native tool; Kassiber stopped it.",
                 ));
             }
+            self.saw_tool = true;
         }
         None
     }
@@ -751,6 +832,9 @@ fn read_stream(
     events: &EventSink,
 ) -> Result<bool, BrokerFailure> {
     let mut state = StreamState {
+        saw_text: false,
+        saw_tool: false,
+        failure: None,
         allowed: request
             .tools
             .iter()

@@ -9,6 +9,7 @@
 #                             --mcp-config and call it before answering
 fixture=${0%/*}
 . "$fixture/record.sh"
+if [ "$1" = --setting-sources ] && [ -z "$2" ]; then shift 2; fi
 case "$1" in
   --version)
     if [ -f "$fixture/version" ]; then cat "$fixture/version"; else echo '2.1.287 (Claude Code)'; fi

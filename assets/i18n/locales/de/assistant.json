@@ -190,6 +190,8 @@
     "scrollToLatestShort": "Zum Neuesten"
   },
   "message": {
+    "readingKey": "Anbieterschlüssel wird gelesen…",
+    "readingKeychain": "Warte auf den Schlüsselbund…",
     "imageReference": "Bildverweis",
     "openImage": "Bild öffnen: {{name}}",
     "imageOpenFailed": "Das Bild konnte nicht geöffnet werden.",

@@ -350,6 +350,8 @@ pub struct AiForm {
     pub test: TestRun,
     /// The provider being saved, while its follow-up writes (key, proxy models) run.
     pub saving: Option<String>,
+    /// A save reached the provider row but its follow-up model check failed.
+    pub retry_proxy_check: bool,
     /// Which opening of the form this is (`Settings::aiform_opens`).
     pub opening: u64,
 }
@@ -436,6 +438,7 @@ fn fill_from(f: &mut AiForm, p: &Value) {
     f.endpoint_reset = None;
     f.remote_ack = false;
     f.test = idle();
+    f.retry_proxy_check = false;
     f.initial = Some(p.clone());
 }
 
@@ -571,6 +574,7 @@ pub fn apply_preset(app: &mut App, slot: Slot, p: &'static Preset) {
     f.kind = p.kind.to_owned();
     f.auto_remote = None;
     f.model = te(p.default_model);
+    f.retry_proxy_check = false;
     f.initial = None;
     f.notes = te(&if p.custom {
         String::new()
@@ -902,8 +906,11 @@ pub fn submit(app: &mut App, slot: Slot) {
                     }
                 }
             }
-            proxy_models =
-                proxy && (!key.is_empty() || url != i["base_url"].as_str().unwrap_or("").trim());
+            proxy_models = proxy
+                && (f.retry_proxy_check
+                    || !key.is_empty()
+                    || i["kind"] != "cli_proxy"
+                    || url != i["base_url"].as_str().unwrap_or("").trim());
             n
         }
         None => {
@@ -1088,27 +1095,56 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 }
             }
         }
-        "settings.aiform_save" | "settings.aiform_key" => match &r.error {
-            Some(e) => {
-                if save_is_this_forms(app)
-                    && let Some(slot) = app.settings.aiform_save.as_ref().map(|r| r.slot)
-                {
-                    let f = form_mut(app, slot);
-                    f.error = Some(e.clone());
-                    f.saving = None;
+        "settings.aiform_save" | "settings.aiform_key" | "settings.aiform_proxy_models" => {
+            match &r.error {
+                Some(e) => {
+                    if save_is_this_forms(app)
+                        && let Some(slot) = app.settings.aiform_save.as_ref().map(|r| r.slot)
+                    {
+                        let f = form_mut(app, slot);
+                        f.error = Some(e.clone());
+                        f.saving = None;
+                        f.retry_proxy_check |= tag == "settings.aiform_proxy_models";
+                    }
+                    if tag == "settings.aiform_proxy_models"
+                        && let Some(run) = &app.settings.aiform_save
+                    {
+                        app.assistant.picker.listings.remove(&run.name);
+                    }
+                    app.settings.aiform_save = None;
+                    // A created provider whose key failed is listed as it is now.
+                    send(
+                        app,
+                        "ai.providers.list",
+                        Value::Null,
+                        "settings.ai_providers",
+                    );
                 }
-                app.settings.aiform_save = None;
-                // A created provider whose key failed is listed as it is now.
-                send(
-                    app,
-                    "ai.providers.list",
-                    Value::Null,
-                    "settings.ai_providers",
-                );
+                None => {
+                    if tag == "settings.aiform_proxy_models" {
+                        // Only the list fetched with the newly saved key belongs in the picker.
+                        if let Some(run) = app.settings.aiform_save.as_mut() {
+                            run.listing = None;
+                            let (name, url) = (run.name.clone(), run.base_url.clone());
+                            crate::assistant::checks::store_listing(app, &name, &url, &r.data);
+                        }
+                    } else if save_is_this_forms(app)
+                        && let Some(slot) = app.settings.aiform_save.as_ref().map(|run| run.slot)
+                        && r.data["name"].is_string()
+                    {
+                        // If the next step fails, Save must update the row we just created.
+                        let f = form_mut(app, slot);
+                        f.initial = Some(r.data.clone());
+                        if tag == "settings.aiform_key" {
+                            f.api_key = te("");
+                            f.key_origin = None;
+                            f.test = idle();
+                        }
+                    }
+                    finish_save(app)
+                }
             }
-            None => finish_save(app),
-        },
-        "settings.aiform_proxy_models" => finish_save(app),
+        }
         _ => {}
     }
 }
@@ -1300,6 +1336,38 @@ mod save_run_tests {
             !args.to_string().contains("maple-key"),
             "the key goes to the keychain write, never with the row"
         );
+    }
+
+    #[test]
+    fn a_failed_proxy_check_retries_the_saved_row_without_rewriting_the_key() {
+        let mut app = crate::app::tests::quiet_app();
+        open_add(&mut app);
+        let row = json!({"name":"proxy","kind":"cli_proxy","base_url":"https://example.test/v1","acknowledged_at":"today"});
+        let f = &mut app.settings.aiform;
+        fill_from(f, &row);
+        f.initial = None;
+        f.api_key = te("test-key");
+        f.remote_ack = true;
+        submit(&mut app, Slot::Settings);
+        let mut reply = Reply {
+            kind: "ai.providers.create".into(),
+            data: row,
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Default::default(),
+        };
+        on_reply(&mut app, "settings.aiform_save", &reply);
+        on_reply(&mut app, "settings.aiform_key", &reply);
+        reply.error = Some("offline".into());
+        on_reply(&mut app, "settings.aiform_proxy_models", &reply);
+        let f = &app.settings.aiform;
+        assert!(f.open && f.saving.is_none());
+        assert_eq!(f.error.as_deref(), Some("offline"));
+        assert!(f.api_key.text.is_empty());
+        submit(&mut app, Slot::Settings);
+        let run = app.settings.aiform_save.as_ref().unwrap();
+        assert!(run.proxy_models && run.key.is_none());
+        assert_eq!(app.sent.last().unwrap().0, "ai.providers.update");
     }
 
     /// A provider saved with a key, the form left and Add opened again before the create
