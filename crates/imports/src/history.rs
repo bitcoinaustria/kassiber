@@ -230,7 +230,10 @@ fn reverse(conn: &Connection, profile: &str, id: &str, mode: Mode<'_>) -> Result
     for name in &ids {
         let undo = read(&lock, profile, name, &mut digest)?;
         if !undos.is_empty() && !undo.quiet() {
-            return Err(changed());
+            return Err(changed().with_details(dict([
+                ("cause", s("changed_since")),
+                ("blocker", s("newer_import")),
+            ])));
         }
         undos.push(undo);
     }
@@ -321,12 +324,48 @@ pub(crate) fn reference(
         [profile,batch],|r|r.get(0)).optional().map_err(database_error)
 }
 
+/// Active batches already hold these details. Never retain another copy
+/// after Undo or return directory names, even for a book moved across OSes.
+fn sources(conn: &Connection, profile: &str, id: &str) -> rusqlite::Result<Value> {
+    let mut query = conn.prepare_cached(
+        "SELECT w.label, b.source_filename, b.first_row_at, b.last_row_at
+         FROM import_history_changes c
+         JOIN import_batches b ON b.id=c.batch_id AND b.profile_id=c.profile_id
+         LEFT JOIN wallets w ON w.id=b.wallet_id AND w.profile_id=b.profile_id
+         WHERE c.profile_id=? AND c.history_id=? AND c.batch_id IS NOT NULL
+         ORDER BY c.ordinal LIMIT 3",
+    )?;
+    let items = query
+        .query_map([profile, id], |row| {
+            let filename = row.get::<_, Option<String>>(1)?.unwrap_or_default();
+            let basename = filename.rsplit(['/', '\\']).next().unwrap_or_default();
+            Ok(dict([
+                (
+                    "label",
+                    row.get::<_, Option<String>>(0)?.map_or(Value::Null, s),
+                ),
+                ("filename", s(basename)),
+                (
+                    "first_row_at",
+                    row.get::<_, Option<String>>(2)?.map_or(Value::Null, s),
+                ),
+                (
+                    "last_row_at",
+                    row.get::<_, Option<String>>(3)?.map_or(Value::Null, s),
+                ),
+            ]))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(Value::List(items))
+}
+
 /// Keyset pagination stays stable when another process imports a new file.
 pub(crate) fn list(
     conn: &Connection,
     profile: &str,
     limit: i64,
     before: Option<&str>,
+    include_sources: bool,
 ) -> Result<Value, AppError> {
     if !present(conn)? {
         return Ok(Value::List(vec![]));
@@ -348,8 +387,9 @@ pub(crate) fn list(
         .query_map(params![profile, before, limit], |r| {
             let done: Option<String> = r.get(2)?;
             let available = r.get::<_, Option<bool>>(6)?.unwrap_or(false);
-            Ok(dict([
-                ("id", s(format!("whole:{}", r.get::<_, String>(0)?))),
+            let id: String = r.get(0)?;
+            let mut item = dict([
+                ("id", s(format!("whole:{id}"))),
                 ("imported_at", s(r.get::<_, String>(1)?)),
                 ("undone_at", done.map_or(Value::Null, s)),
                 ("runs", Value::from(r.get::<_, i64>(3)?)),
@@ -357,7 +397,11 @@ pub(crate) fn list(
                 ("modified", Value::from(r.get::<_, i64>(5)?)),
                 ("can_preview", Value::Bool(available)),
                 ("coverage_only", Value::Bool(r.get(7)?)),
-            ]))
+            ]);
+            if include_sources {
+                set(&mut item, "sources", sources(conn, profile, &id)?);
+            }
+            Ok(item)
         })
         .map_err(database_error)?
         .collect::<Result<_, _>>()

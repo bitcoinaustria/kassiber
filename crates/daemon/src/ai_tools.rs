@@ -386,7 +386,7 @@ impl AiBook for HostBook<'_> {
         use kassiber_ai::import_runs::ImportRuns;
         let book = self.daemon.book_mut().map_err(tool_error)?;
         match request {
-            ImportRuns::List(arguments) => crate::imports::list(book.as_mut(), arguments),
+            ImportRuns::List(arguments) => crate::imports::list(book.as_mut(), arguments, false),
             request => book.resolve_scope(None, None).and_then(|(_, profile_id)| {
                 use kassiber_imports::Operation;
                 book.import_runs(match request {
@@ -404,7 +404,16 @@ impl AiBook for HostBook<'_> {
                 })
             }),
         }
-        .map_err(tool_error)
+        .map_err(|mut error| {
+            // A local Undo dialog can link to an edited transaction. Keep
+            // that navigation target out of provider and MCP errors.
+            if error.code == "inbox_undo_unavailable" {
+                if let Some(Value::Dict(fields)) = &mut error.details {
+                    fields.retain(|(key, _)| *key != kassiber_pyjson::Key::from("transaction_id"));
+                }
+            }
+            tool_error(error)
+        })
     }
 
     fn dataset_preview(&mut self, arguments: &Value) -> Result<Value, ToolError> {

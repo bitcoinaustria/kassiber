@@ -1724,11 +1724,18 @@ A refusal is `inbox_undo_unavailable` with
 `details.cause`: `changed_since` when anything rests on the import, including a
 newer one still in the book, or `expired` when this process does not know the
 id (already undone, or the book was locked or reopened).
+For a changed book, `details.blocker` can identify a newer import
+(`newer_import`), a price edit (`price_edit`) or another transaction edit
+(`transaction_edit`). A local edit refusal can include the affected
+`transaction_id`. The AI and MCP projections omit that navigation target.
 None of these inbox operations is a chat or MCP tool.
 
 `ui.imports.list` accepts `history: true` without a wallet for the active
 book's whole imports, including reversals. The `history` array is newest
-first. Page with `limit` and the last ID as `before`. A run can also have
+first. Page with `limit` and the last ID as `before`. The desktop alone gets
+`sources`, up to three live batches with a wallet label, filename without
+directories and first and last row timestamps. Undo removes these details
+with the batches and leaves the daemon session open. A run can also have
 a `whole_import` reference. Supply that `whole:` ID as `batch` to
 `ui.imports.rollback` for the whole action. Preview with `dry_run: true`,
 then confirm with the active scope, `confirm: "DELETE"` and the returned

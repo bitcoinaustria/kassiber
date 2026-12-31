@@ -3008,7 +3008,12 @@ fn undo_is_refused_once_anything_rests_on_the_import() {
             .unwrap()
     }
     type Change = (&'static str, fn(&Desk, &mut Session));
-    let changes: [Change; 6] = [
+    let changes: [Change; 7] = [
+        ("a price", |desk, session| {
+            let args = json!({"transaction":rows(desk),"fiat_value":"90","pricing_source_kind":"manual_override"});
+            let done = session.ask("ui.transactions.metadata.update", &args);
+            assert_eq!(done["kind"], "ui.transactions.metadata.update", "{done}");
+        }),
         ("a note", |desk, session| {
             let args = json!({"transaction":rows(desk),"note":"mine"});
             let done = session.ask("ui.transactions.metadata.update", &args);
@@ -3051,6 +3056,30 @@ fn undo_is_refused_once_anything_rests_on_the_import() {
             refused["error"]["details"]["cause"], "changed_since",
             "{name} {refused}"
         );
+        if matches!(name, "a price" | "a note") {
+            let details = &refused["error"]["details"];
+            assert_eq!(details["transaction_id"], rows(&desk));
+            assert_eq!(
+                details["blocker"],
+                if name == "a price" {
+                    "price_edit"
+                } else {
+                    "transaction_edit"
+                }
+            );
+            assert!(!details.to_string().contains("mine"));
+            let tool = session.ask(
+                "test.ai_tool",
+                &json!({
+                    "name":"ui_imports_rollback_plan",
+                    "arguments":{"batch":format!("whole:{}",receipt["undo"].as_str().unwrap())},
+                    "call_id":"plan","state":{"consented_call_ids":["plan"]}
+                }),
+            );
+            let output = tool["data"]["output"].as_str().unwrap();
+            assert!(output.contains("inbox_undo_unavailable"), "{output}");
+            assert!(!output.contains("transaction_id") && !output.contains(&rows(&desk)));
+        }
         assert_eq!(desk.tables(), before, "{name}");
         session.daemon.exit_cleanly();
     }
@@ -3115,6 +3144,7 @@ fn a_session_undoes_its_imports_newest_first() {
         early["error"]["details"]["cause"], "changed_since",
         "{early}"
     );
+    assert_eq!(early["error"]["details"]["blocker"], "newer_import");
     let done = session.undo(&second["undo"]);
     assert_eq!(done["data"]["removed"], 2, "{done}");
     assert_restored(&desk, &after_first);
@@ -5971,6 +6001,18 @@ fn encrypted_repeat_and_undo_do_not_leave_orphan_originals() {
         &json!({"auth_response":{"passphrase_secret":"evidence-fixture"}}),
     );
     let list = session.ask("ui.imports.list", &json!({"history":true}));
+    let source = &list["data"]["history"][1]["sources"][0];
+    assert_eq!(source["filename"], "1", "{list}");
+    assert!(source["label"].is_string());
+    assert!(source["first_row_at"].is_string());
+    let tool = session.ask(
+        "test.ai_tool",
+        &json!({"name":"ui_imports_list","arguments":{"history":true},
+        "call_id":"read","state":{"consented_call_ids":["read"]}}),
+    );
+    let output = tool["data"]["output"].as_str().unwrap();
+    assert!(output.contains("whole:"), "{output}");
+    assert!(!output.contains("sources"), "{output}");
     let name = &list["data"]["history"][1]["id"];
     let preview = session.ask("ui.imports.rollback", &json!({"batch":name,"dry_run":true}));
     assert_eq!(preview["data"]["wallets_removed"], 1, "{preview}");
@@ -5990,6 +6032,13 @@ fn encrypted_repeat_and_undo_do_not_leave_orphan_originals() {
         }),
     );
     assert_eq!(undone["data"]["applied"], true, "{undone}");
+    let refreshed = session.ask("ui.imports.list", &json!({"history":true}));
+    let entries = refreshed["data"]["history"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries
+        .iter()
+        .all(|item| item["undone_at"].is_string() && item["sources"] == json!([])));
+    assert!(session.ask("ui.attachments.preview_original", &args)["error"].is_object());
     assert_eq!(count(), 0);
     assert_eq!(
         desk.connection()

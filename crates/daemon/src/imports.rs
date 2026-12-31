@@ -101,7 +101,11 @@ pub(super) fn optional_string(args: &Value, key: &str) -> Result<Option<String>,
 
 /// `_imports_list_payload(conn, args)`: the active book's import runs,
 /// newest first.
-pub(crate) fn list(book: &mut dyn Book, args: &Value) -> Result<Value, AppError> {
+pub(crate) fn list(
+    book: &mut dyn Book,
+    args: &Value,
+    include_sources: bool,
+) -> Result<Value, AppError> {
     let (_, profile_id) = book.resolve_scope(None, None)?;
     let wallet = optional_string(args, "wallet")?;
     let limit = get(args, "limit").cloned().unwrap_or(Value::Null);
@@ -113,6 +117,7 @@ pub(crate) fn list(book: &mut dyn Book, args: &Value) -> Result<Value, AppError>
             ));
         }
         let history = book.import_runs(Operation::History {
+            include_sources,
             profile_id,
             limit,
             before: optional_string(args, "before")?,
@@ -190,7 +195,7 @@ pub(super) fn handle(
         ));
     }
     let payload = if kind == "ui.imports.list" {
-        list(book.as_mut(), args)?
+        list(book.as_mut(), args, true)?
     } else {
         let (_, profile_id) = book.resolve_scope(None, None)?;
         let batch = optional_string(args, "batch")?.ok_or_else(|| {
@@ -231,7 +236,10 @@ pub(super) fn handle(
             payload
         }
     };
-    let shutdown = get(&payload, "applied") == Some(&Value::Bool(true));
+    // Whole-import Undo refreshes the open book just like inbox Undo.
+    // Only the legacy single-run rollback needs to close the daemon.
+    let shutdown = get(&payload, "applied") == Some(&Value::Bool(true))
+        && get(&payload, "whole_import") != Some(&Value::Bool(true));
     Ok((
         Some(with_request_id(success(kind, payload), request_id)),
         shutdown,

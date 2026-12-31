@@ -66,6 +66,8 @@ pub fn list_limit(value: Option<&Value>) -> Result<i64, AppError> {
 /// Operations expose only run identities and redacted projections to transports.
 pub enum Operation {
     History {
+        /// Only for the local desktop, never set from a tool argument.
+        include_sources: bool,
         before: Option<String>,
         profile_id: String,
         limit: Value,
@@ -99,11 +101,13 @@ pub fn execute(conn: &Connection, operation: Operation) -> Result<Value, AppErro
             profile_id,
             limit,
             before,
+            include_sources,
         } => undo::history::list(
             conn,
             &profile_id,
             list_limit(Some(&limit))?,
             before.as_deref(),
+            include_sources,
         ),
         Operation::Plan { profile_id, batch } if batch.starts_with("whole:") => {
             undo::history::rollback(conn, &profile_id, &batch[6..], None)

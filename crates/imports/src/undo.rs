@@ -255,6 +255,46 @@ impl Undo {
     }
 }
 
+/// Explain one concrete dependency only after the guarded comparison
+/// failed. Do not copy any edited value, note or audit diff into the error.
+fn changed_dependency(
+    conn: &Connection,
+    profile: &str,
+    rows: &BTreeSet<i64>,
+    imported_edits: &BTreeSet<i64>,
+) -> Result<AppError, AppError> {
+    let mut query = conn
+        .prepare(
+            "SELECT t.rowid, e.rowid, t.id, f.field
+         FROM transaction_edit_events e JOIN transactions t ON t.id=e.transaction_id
+         JOIN transaction_edit_fields f ON f.event_id=e.id
+         WHERE e.profile_id=?1 AND t.profile_id=?1 ORDER BY e.rowid DESC",
+        )
+        .map_err(database_error)?;
+    let mut events = query.query([profile]).map_err(database_error)?;
+    while let Some(event) = events.next().map_err(database_error)? {
+        if rows.contains(&event.get(0).map_err(database_error)?)
+            && !imported_edits.contains(&event.get(1).map_err(database_error)?)
+        {
+            let field: String = event.get(3).map_err(database_error)?;
+            let blocker = if field.starts_with("fiat_") || field.starts_with("pricing_") {
+                "price_edit"
+            } else {
+                "transaction_edit"
+            };
+            return Ok(refused("changed_since").with_details(dict([
+                ("cause", s("changed_since")),
+                ("blocker", s(blocker)),
+                (
+                    "transaction_id",
+                    s(event.get::<_, String>(2).map_err(database_error)?),
+                ),
+            ])));
+        }
+    }
+    Ok(refused("changed_since"))
+}
+
 /// Restores the book as it was before the first of `undos`, newest first. The
 /// caller runs the journals afterwards.
 fn apply(undos: &[Undo], conn: &Connection, profile: &str) -> Result<Value, AppError> {
@@ -300,7 +340,7 @@ fn apply(undos: &[Undo], conn: &Connection, profile: &str) -> Result<Value, AppE
         )?;
         unlink(&lock, profile, &rows, &wrote("custody_components"))?;
         if state(&lock, profile, &undo.changes)? != undo.settled {
-            return Err(refused("changed_since"));
+            return Err(changed_dependency(&lock, profile, &rows, &edits)?);
         }
         lock.execute_batch("PRAGMA defer_foreign_keys=ON")
             .map_err(database_error)?;

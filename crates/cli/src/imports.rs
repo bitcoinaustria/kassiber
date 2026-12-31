@@ -23,6 +23,7 @@ pub fn execute(
                     ));
                 }
                 let history = book.import_runs(Operation::History {
+                    include_sources: false,
                     profile_id,
                     limit,
                     before: namespace.text("before").map(str::to_owned),
