@@ -1087,7 +1087,13 @@ identity. A keep-decisions reset moves those bytes to
 Both plain and encrypted books add the optional `import_history` group
 on the first recorded file import. `import_history` keeps the ordered profile receipts.
 `import_history_changes` stores ordered typed previous values and links
-runs to receipts. These values inherit the book's encryption setting and
+runs to receipts. A wallet configuration change includes the wallet ID
+so it remains identifiable after a profile move renumbers the rows.
+Removing a wallet or its public keys deletes that wallet's
+saved configurations and clears the affected receipts' checksums in the
+same transaction. An empty checksum prevents preview and reversal. The
+receipt stays in sequence so a reversal cannot skip over it.
+These values inherit the book's encryption setting and
 remain in plain text in unencrypted books. The import and its history
 commit together. Older books
 get no invented before-images. Full wipe clears both tables for that

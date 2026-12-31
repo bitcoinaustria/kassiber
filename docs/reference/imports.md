@@ -1397,6 +1397,11 @@ only recorded coverage go with it. The [dependency checks](smart-import.md#undo)
 protect subsequent work. An older preview can become stale, so preview
 again before confirming.
 
+Removing a connection or one of its public keys clears the connection's
+saved configurations from Undo. Imports that needed those values remain
+in history with their dates and counts. You can no longer undo those
+imports or earlier ones as a whole.
+
 Undo records use the book's encryption setting. **An unencrypted book
 stores previous values in plain text**, including private information that
 an import replaced. Only encrypted books save the original file. See

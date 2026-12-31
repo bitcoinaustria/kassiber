@@ -103,6 +103,22 @@ pub fn record(
                     } else {
                         "delete"
                     };
+                    // Keep the wallet identity beside the old configuration. Moving
+                    // a profile can renumber rows, even though its keys must still
+                    // be removable from the copied history.
+                    if name == "wallets"
+                        && cols.iter().any(|(key, _)| key == "config_json")
+                        && !cols.iter().any(|(key, _)| key == "id")
+                    {
+                        let id: String = before
+                            .query_row(
+                                "SELECT id FROM wallets WHERE rowid=? AND profile_id=?",
+                                params![change.rowid, profile],
+                                |r| r.get(0),
+                            )
+                            .map_err(database_error)?;
+                        add(action, Some("id"), &Sql::Text(id))?;
+                    }
                     for (column, value) in cols {
                         add(action, Some(column), value)?;
                     }
@@ -134,7 +150,10 @@ fn read(
         settled: settled.try_into().map_err(|_| changed())?,
         changes: vec![],
     };
-    if undo.book != book(lock, profile)? || checksum(lock, &undo)?.as_slice() != expected {
+    if expected.len() != 32
+        || undo.book != book(lock, profile)?
+        || checksum(lock, &undo)?.as_slice() != expected
+    {
         return Err(changed());
     }
     digest.update(expected);
@@ -298,7 +317,7 @@ pub(crate) fn reference(
         return Ok(None);
     }
     conn.query_row("SELECT 'whole:'||h.id FROM import_history_changes c JOIN import_history h ON h.id=c.history_id AND h.profile_id=c.profile_id
-        WHERE c.profile_id=? AND c.batch_id=? AND h.quiet=0 AND h.undone_at IS NULL AND h.instance=(SELECT value FROM settings WHERE key='database_instance_id')",
+        WHERE c.profile_id=? AND c.batch_id=? AND h.quiet=0 AND h.undone_at IS NULL AND length(h.checksum)=32 AND h.instance=(SELECT value FROM settings WHERE key='database_instance_id')",
         [profile,batch],|r|r.get(0)).optional().map_err(database_error)
 }
 
@@ -318,7 +337,7 @@ pub(crate) fn list(
     let sql = "SELECT id,created_at,undone_at,runs,inserted,modified,
                     sequence=(SELECT max(sequence) FROM import_history
                                WHERE profile_id=?1 AND quiet=0 AND undone_at IS NULL)
-                    AND instance=(SELECT value FROM settings WHERE key='database_instance_id'),
+                    AND length(checksum)=32 AND instance=(SELECT value FROM settings WHERE key='database_instance_id'),
                     quiet
                FROM import_history WHERE profile_id=?1
                 AND (?2 IS NULL OR sequence<(SELECT sequence FROM import_history

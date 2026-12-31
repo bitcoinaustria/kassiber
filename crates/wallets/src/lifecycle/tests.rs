@@ -422,6 +422,72 @@ fn delete_guard_cascade_and_invalidation_are_profile_scoped() {
     );
 }
 #[test]
+fn deleting_a_wallet_retires_only_its_saved_configurations_atomically() {
+    let conn = fixture();
+    create(&conn, "Vault", json!({}));
+    create(&conn, "Other", json!({}));
+    kassiber_store::optional::ensure(&conn, kassiber_store::optional::IMPORT_HISTORY).unwrap();
+    conn.execute_batch(
+        "INSERT INTO import_history(profile_id,id,instance,created_at,quiet,runs,inserted,modified,settled,checksum)
+         SELECT profile_id,id,'book','today',0,1,1,0,zeroblob(32),zeroblob(32) FROM wallets;
+         INSERT INTO import_history_changes(profile_id,history_id,ordinal,table_name,original_rowid,action,column_name,prior)
+         SELECT profile_id,id,0,'wallets',rowid,'update','config_json',label FROM wallets;
+         INSERT INTO import_history_changes(profile_id,history_id,ordinal,table_name,original_rowid,action,column_name,prior)
+         SELECT profile_id,id,1,'wallets',rowid,'update','id',id FROM wallets;
+         UPDATE import_history_changes SET original_rowid=original_rowid+100;
+         CREATE TRIGGER refuse_delete BEFORE DELETE ON wallets BEGIN SELECT RAISE(ABORT,'denied'); END;"
+    ).unwrap();
+    let delete = || {
+        execute(
+            &conn,
+            Operation::Delete {
+                profile_id: "p".into(),
+                wallet: "Vault".into(),
+                cascade: true,
+            },
+        )
+    };
+    assert!(delete().is_err());
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM import_history_changes WHERE column_name='config_json'"
+        ),
+        2
+    );
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM import_history WHERE length(checksum)=32"
+        ),
+        2
+    );
+    conn.execute_batch("DROP TRIGGER refuse_delete").unwrap();
+    delete().unwrap();
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM import_history_changes WHERE column_name='config_json'"
+        ),
+        1
+    );
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM import_history_changes WHERE prior='Other'"
+        ),
+        1
+    );
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM import_history WHERE length(checksum)=0 AND undone_at IS NULL"
+        ),
+        1
+    );
+}
+
+#[test]
 fn conflicting_labels_clear_fields_accounts_and_failed_invalidation_roll_back() {
     let conn = fixture();
     let id = create(&conn, "Vault", json!({"altbestand":true}));
