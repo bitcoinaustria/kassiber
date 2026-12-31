@@ -96,6 +96,13 @@ the tab or right-click it and choose **Pin tab** to keep it open. Shift+F10
 opens the same menu on a focused tab. Choose **Close tab** to close either a
 preview or a pinned transaction. Pinning or closing a background tab keeps
 the current tab in front.
+
+Drag a transaction tab onto another transaction tab to reorder them.
+Right-click a tab to close the other transaction tabs or those to its
+right. Both commands keep tabs with pending edits or operations open.
+Ctrl+Tab and Ctrl+Shift+Tab move through the open panel tabs. When a
+tab has focus, Left and Right do the same.
+
 Closing a detail returns to the tab it was opened from. A tab's icon turns
 into its close mark on hover; a middle click or Delete closes it too, and
 only that tab. `+` in the tab bar adds a surface, and a panel whose last tab
@@ -248,7 +255,9 @@ At runtime the supervisor prefers `KASSIBER_BIN` when it is explicitly set,
 then the bundled sidecar from the app resources (one-dir candidate first), then,
 in `tooling` builds only, the checkout build above. A missing binary is a
 `daemon_binary_missing` error. The same `KASSIBER_BIN`
-override applies to installed-app CLI forwarding.
+override applies to installed-app CLI forwarding. In packaged builds the
+update check, downloader and local verifier always use the sidecar inside
+the running package. They fail if it is missing or resolves elsewhere.
 
 The title bar's network button opens **Connections**: a short list of the saved
 servers and the price source. Up to five are listed one by one. More show as one
@@ -276,7 +285,7 @@ connections** contacts the servers, and it does not contact the price source.
 The 40 pt title bar aligns the page title with the content beside the expanded
 sidebar. Navigation and history stay on the left. Refresh, notifications,
 privacy, network, lock and the optional side panel stay directly available.
-**More actions** offers the display currency and theme. On Overview it also
+**More actions** beside the page title offers the display currency and theme. On Overview it also
 offers layout editing and, for connected books outside the demo, adding a
 connection. Search stays at the top of the sidebar. Support and Extras scroll
 with the page links, keeping Settings and the book switcher at the bottom.
@@ -381,9 +390,11 @@ It is dimmed behind text and appears nowhere else, never behind book data. The
 lock shows the night side; a refused unlock dims it for a moment. When the books
 open, or setup finishes, the sun breaks over the limb behind the wordmark for
 0.6 s and the app fades in. A brief sweep lights the horizon on entry.
-Occasional meteors cross the edges of Welcome and the lock screen. Setup keeps
-the form clear while the horizon rises a little between steps. Reduced motion
-skips the sweep and meteors. Light mode uses muted orange. The light is drawn locally from no book data,
+Occasional meteors cross the edges of Welcome and the lock screen. During setup,
+the horizon rises slightly between steps in the space below the controls.
+Short windows and detailed server forms use that space for the form instead.
+Reduced motion skips the sweep and meteors. Light mode uses muted orange.
+The light is drawn locally from no book data,
 stays out of the accessibility tree, and redraws only while it moves. Under
 reduced motion the unlock is a short crossfade.
 
@@ -410,33 +421,74 @@ effects stop in hidden windows and show a static mark with reduced motion.
 The app icon keeps the K and Bitcoin-orange wedge on a pixel grid. Standalone
 light- and dark-background wordmarks live in `docs/assets/` for reuse.
 
-Setup has no card: the step sits open on the panel in one centred column, with
-Back and Continue in a frosted band along the panel's foot. In windows 1024 pt
-and wider a rail runs down the panel's left like the app's sidebar: the
-wordmark and the steps down a line, each completed one with what was chosen on
-one line under its name. Narrower windows put a
-small wordmark over the column, one thin segment per step, and "Step 3 of 5 ·
-AI" under it. The progress and the actions stay visible while the form scrolls. Completed steps can be revisited from
-either. A change from Review returns there as soon
-as the required answers are complete. The controls lock while creating books.
+First-run setup has four steps. Name the books and choose tax settings,
+choose how to check wallets, protect the books, then review the choices.
+The wordmark moves from Welcome to the upper left on wide screens. An
+orange underline tracks the current step. Select a completed step to revisit
+it, or hover for a summary. Connection options are grouped in rows with
+additional fields under the selected option. The four main steps
+share a title position and a fixed action row. Long forms scroll above
+the actions. Passphrase errors appear when you leave a field.
+Review shows the selected public Bitcoin host names and non-default ports.
+Changing an answer from Review returns there as soon as the required answers
+are complete. Reduced motion skips movement between steps.
 
-Sync recommends an existing node and waits for an explicit choice. Users can
-find local Core or choose Electrum / Fulcrum, Bitcoin Core RPC, Esplora or
-Liquid Esplora and enter the server address. Switching protocols clears the
-shared URL and any detected Core credential reference. **Back** from a
-connection form returns to the choices before a managed session starts.
-For manually entered Core RPC, Review explains the authentication step.
-**Add RPC credentials** on Overview opens a focused username and password
-form for the node just saved, even when the folder keeps another server as
-its default. **Show all connection settings** reveals
-the full editor without discarding input. Opening either view does not
-contact the server. **Connect & save** tests the credentials before saving.
-The reminder uses the cached credential flags and disappears once configured.
+First-run setup configures Bitcoin only. Connections recommends an existing
+node and waits for an explicit choice. Choose Electrum / Fulcrum, Bitcoin
+Core RPC or Esplora for your own server.
+The public server list names each operator and protocol. **Back** returns
+to the choices before a managed session starts. Switching protocols clears
+the previous endpoint and Core login.
+
+For Bitcoin Core RPC, setup suggests the local mainnet address and cookie
+path. A bare loopback host and port such as `127.0.0.1:8332` get an HTTP
+prefix. Paste a local data directory or the full path to `.cookie`. The
+desktop adds the network subdirectory when needed. This only edits the
+candidate path. Reading the file requires a connection action.
+Use **Browse** next to the path to select Core’s data folder or the cookie
+file without contacting the node. Choosing Core checks the default folders
+in the background. Choosing a data folder checks that folder instead.
+One matching configuration fills the form. Choose among multiple matches.
+With no match, the defaults stay editable. You can also enter
+an RPC username and password. Remote nodes and proxies require this option.
+**Test and continue** checks the manual login, mainnet and wallet RPC.
+Offline mode and a locked previous project defer testing until after setup.
+Review shows the protocol, endpoint and connection test snapshot, including
+limited block history, without credentials. Creating the books saves the chosen login. After a
+failed test you can retry or continue offline without saving that server.
+
+**Bitcoin Core · Internal** is the node Kassiber runs. **Bitcoin Core · External**
+is a separately managed node, even on the same computer. Custom names replace
+“Bitcoin Core” in these labels. The labels leave wallet assignments unchanged.
+
+After connecting Bitcoin Core, open **Connections** in the toolbar to see
+block verification directly under the node name. Its details show the block
+count, peers and indexes as available. Select the node to open **Settings →
+Bitcoin**, where its status appears next to the saved endpoint. For a node
+from an older installation, selecting it in **Connections** also enables
+status updates. Scanning a wallet has separate progress.
+While Core imports descriptors, Kassiber shows the scan stage until it has
+actual transaction counts. A [managed archive](backends.md#optional-transaction-index)
+can optionally add a transaction index for lookups outside your wallets.
+
+The same options are available under **Settings → Bitcoin** and when adding
+a Bitcoin Core source. **Connect & save** checks the connection before
+saving. A saved Core server's name, operator and wallet concurrency can
+be edited offline without retesting or changing its login. For older
+setups missing a login, **Add RPC credentials** on Overview
+opens the saved node’s login form. **Show all connection settings** reveals
+the full editor without discarding input. The reminder uses cached credential
+flags and disappears once configured. The desktop suggests unused server
+names from the local list. A conflict at setup completion returns to the
+server name field. Connection failures show a short diagnosis, with Electrum
+test details available on demand. A link to Privacy opens offline settings
+without enabling network access.
+
 For many wallets,
 a full-history Electrum, Fulcrum or Esplora server avoids repeated
 Core rescans. The other choices are [managed Bitcoin Core](backends.md#managed-bitcoin-core),
 the listed public servers and working offline. Finding local Core instances,
-testing Electrum and starting a node are separate actions. Managed Core
+testing a connection and starting a node are separate actions. Managed Core
 defaults to **Install Tor and Bitcoin Core**. The first Tor download is direct
 from the Tor Project. Core downloads over Tor and uses onion peers.
 If Tor stays at 5% for 30 seconds, setup shows a second connection attempt
@@ -454,35 +506,37 @@ at sign-in** enables future starts with installed Tor on Linux, macOS and Window
 Both default to off and sit behind **More options** until a start. The step
 opens without a card: **Disk space** (space-saving or full archive as a radio
 choice, then the folder) and **Privacy** (the Tor switch). Manage the running session and login item in **Settings →
-Bitcoin**. Setup and the first Overview
-show validation progress and a **Manage node** action. An empty book has
-**Import files** while waiting. After validation, **Add wallet** opens the
-watch-only source picker if there is no Bitcoin wallet, including after a
-file import. This button preselects managed Core for compatible Bitcoin
-wallets. It leaves the folder's default server unchanged.
-**Go to wallets** opens existing wallets. Starting a wallet
+Bitcoin**, where the managed node is one card showing its state. Its **⋯** menu
+holds sign-in start, stop and the backend editor. Once stopped, **Start** is on
+the card and the Tor, background and sign-in choices are under **More options**.
+Setup and **Connections** show validation progress. You can import files while
+waiting. After validation, add a wallet under **Wallets** and choose the managed
+node as its server. Setup leaves the folder's default server unchanged. Wallet
 sync remains a separate action.
 
-**Public servers** requires an explicit operator choice. Choosing **Offline**
+**Public servers** requires an explicit operator choice. Choosing **Stay offline**
 turns off update checks and enables the shared [offline mode](privacy-and-security.md#offline-mode)
 for all books and the CLI before creating the books. Other choices leave
-that switch alone. In a new folder, Offline skips provider setup and hides
-the assistant. It can be enabled again in Settings → Assistant.
+that switch alone. In a new folder, Offline hides the assistant. You can
+enable it again in Settings → Assistant.
 
-Folders with books keep their servers, providers and storage settings. The
-assistant step offers the desktop-wide **Use the assistant** switch for these
-folders. Offline skips that step and preserves the existing switch.
-For a new folder, **Set up later** leaves the desktop preference unchanged
-and **No AI** hides the assistant. The shared
-[assistant setup](ai.md#setting-up-the-assistant-in-the-desktop) makes no
-provider requests during onboarding. For an off-device provider, acknowledge
-that prompts may leave the device and choose whether to restrict agent access.
-Review shows the access level before you create the books. A selected provider becomes the default
-on completion and makes the assistant visible. Its key goes to the daemon's keychain store.
+Folders with books keep their servers, providers and storage settings.
+Their desktop assistant preference stays unchanged, including when you choose
+Offline. Setup neither configures nor contacts a model provider. When you
+first open the assistant without a model, you can [set it up there](ai.md#setting-up-the-assistant-in-the-desktop)
+or in Settings → Assistant.
 
 If the folder locks during the initial checks, setup retries missing server
 presets after you unlock it on the Security step.
-Security defaults to encryption. Moving existing CLI credentials from
+For new books, Security asks for a passphrase. Once you start typing,
+both entries must match and you must confirm you saved the passphrase.
+For testing only, leave both fields empty and select **Continue**.
+A warning asks you to acknowledge the risk before **Continue unencrypted**
+becomes available. Review marks the books as **Unencrypted** and requires
+an explicit **Create unencrypted books** action. Returning to Security
+resets that choice. Existing folders with books keep their encryption settings.
+
+Moving existing CLI credentials from
 `backends.env` is opt-in and shown only when the file defines credential
 fields. It leaves a plaintext recovery copy as described in
 [privacy and security](privacy-and-security.md). Review lists every choice in
@@ -494,13 +548,38 @@ the user selects an operator.
 The side nav remembers whether it was folded to its icon rail, and folds by
 itself while the window is narrower than 1100px (plus the docked right
 panel's width, so the page keeps that room beside it) without changing that choice;
-the profile stays on the rail either way. Chat starts at 480 pt and remembers
+the profile stays on the rail either way. Pause over the rail to see its
+labels without moving the page. In a narrow window the sidebar toggle
+also opens this overlay. Escape dismisses it. In a wide window drag the
+expanded sidebar's right edge to resize it. Double-click to reset. With
+the divider focused, Left and Right resize, Home and End go to the
+limits, and Enter resets. Kassiber remembers the width across launches.
+
+Chat starts at 480 pt and remembers
 its width independently of transaction details for the session. Drag the divider to
 resize it or double-click to reset the active panel. Back and forward also run from
 Cmd/Ctrl+[ and ] or Alt+Left/Right. History stays put while typing, with a
 dialog open, or while locked. Tooltips and menus
 write shortcuts in the platform's notation (`⌘⇧A` on macOS, `Ctrl+Shift+A`
 elsewhere).
+
+Right-click a navigation arrow to choose a recent page in that direction.
+Unavailable arrows are dimmed. For up to 100 visits, history remembers the
+page scroll position, transaction filters, period and table position. It
+can return to a transaction tab that is still open. Closing a tab keeps it
+closed. Locking or switching books clears this history. Settings remembers
+the last section across launches.
+
+Open **More → All commands** to search the available actions or **Keyboard
+shortcuts** to look up a key combination. Without a native menu bar, F10 or
+a tap on left Alt opens the command list directly. On the start and lock
+screens, the menu button at the top left opens it too. Cmd/Ctrl+K searches
+the book and commands. Cmd/Ctrl+F searches text on the current page and
+loaded, filtered transaction rows without changing filters. Press Enter or
+F3 to advance, add Shift to go back, or press Escape to return to the
+previous control. Page search skips input fields and overlays. Content
+drawn directly into a chart or document preview may be unavailable.
+Hiding sensitive data closes page search and clears the query.
 
 Dialogs, confirmations, the palette, and the sync progress card share the
 command palette's treatment: the same faint, unblurred backdrop
@@ -534,8 +613,8 @@ such as a settings section or a wallet’s name.
 
 Settings fills the window. **Back to app** returns to the previous page
 with its route, query and history intact. The section list and content
-scroll independently. Nested forms show a breadcrumb such as **Bitcoin ›
-Add backend**. Select the parent section to return to it. If you have
+scroll independently. Nested forms show a link back to the parent section
+above the title, for example **← Bitcoin** above **Add backend**. If you have
 unsaved edits, you can discard them or keep editing. In Book settings, explanations sit beside
 the controls. The compact editor in Books stacks the fields.
 On narrow panes, settings rows stack their controls below their labels.
@@ -558,7 +637,9 @@ detail. If the current editor saves successfully while the discard
 prompt is open, navigation continues to the requested destination.
 The Sync All Wallets and Process Journals menu items and shortcuts are disabled
 while Settings fills the window. The `kassiber://workflow/process-journals`
-link returns to the main window before starting work so progress is visible.
+link asks for confirmation for the open book, with **Cancel** focused.
+After confirmation, the usual draft checks apply. The app returns to the
+main window before starting work so progress is visible.
 During a Book settings preview or save, Settings keeps the latest navigation
 destination for that book. If sync or journal processing starts while the
 journal link is waiting, the link waits for that job to finish too. If the
@@ -663,14 +744,45 @@ Opening the menu, navigating and opening import forms never start a sync.
 
 The main window is sized before it opens. The first launch centres a frame on
 the primary display (82% by 88%, capped at 1440×960 and floored at the
-980×700 minimum). After that the last normal frame and whether the window was
+800×600 minimum). After that the last normal frame and whether the window was
 maximized are restored, refitted onto the display the frame is mostly on, or
 the first-launch frame when it lands on none; full screen is never restored
-and Wayland, which hides window positions, keeps no position
+and Wayland restores the size while the compositor chooses the position
 (`src/persist/window.rs`). The frame is kept in the desktop preferences file
 (`desktop-ui.json`, or `KASSIBER_DESKTOP_PREFS_FILE`): owner-only, written
 atomically, never inside a book, and on macOS kept in `~/.kassiber` until the
 default-root migration moves it (`src/persist/file.rs`).
+
+On macOS, reopening a hidden window brings it to the active Space. If
+camera access was denied, the scanner offers a link to the system camera
+settings. The desktop follows system contrast, transparency and text size
+where available. App zoom combines with the system text size. The
+combined size ranges from 80% to 150%, with the upper limit reduced
+to 120% in the smallest window. Moving between displays leaves the
+saved zoom and sidebar width unchanged.
+
+**Settings → Privacy** can cover the entire window when switching apps.
+On Windows you can also request capture exclusion. Both options start
+off. See [operating-system surfaces](privacy-and-security.md#operating-system-surfaces)
+for their limits. With desktop notifications enabled, the Windows taskbar
+shows a moving bar for active work, amber for a pending window confirmation
+and red for a background refresh or journal error. Locking clears the bar.
+
+Closing the window or quitting asks for confirmation when transaction
+edits, staged Settings changes or operations such as sync, import and
+export could be lost or interrupted. System logout proceeds without a
+prompt. If the local service exits, **Reconnect** requests its status and
+reloads local views. Check the result of any interrupted change before
+trying again. If an event handler fails and Rune enters recovery, choose
+**Restart Kassiber** to start a fresh process. Unsaved changes can be lost.
+
+For encrypted books, **Settings → Security → Lock when the screen locks
+or the computer sleeps** starts off. macOS also reports switching users.
+On Linux, this setting relies on systemd-logind reporting sleep and the
+desktop session reporting its lock state to logind. If either signal is
+unavailable, use Ctrl+L before stepping away. Waking or returning does
+not unlock the book. Cmd/Ctrl+L locks immediately, including from the
+command list or a confirmation.
 
 The lock screen uses the project name from the local catalog when
 available and a generic heading otherwise. Choose a neutral project name if
@@ -683,9 +795,8 @@ After unlock, the switcher gets workspace and profile names from the open
 database. Preferences remember the launch target without caching those names.
 See [local metadata](privacy-and-security.md#local-storage) for what remains visible.
 
-The native desktop shell carries a release notifier modeled on Sparrow Wallet:
-it tells you about a signed release, and you download, check and install it
-yourself. Kassiber never downloads or installs an update on its own.
+The desktop can check for signed releases. Downloading the package and
+opening the installer each take a separate click.
 
 - **Consent.** Setup shows **Check for updates** switched on; nothing is
   saved or contacted until setup finishes with it still on, and the Review
@@ -697,30 +808,69 @@ yourself. Kassiber never downloads or installs an update on its own.
   24 hours while open, the app runs the bundled CLI's check (`kassiber --format
   json update`), which owns the single GitHub code path: prerelease and dev
   builds read one listing page, stable builds GitHub's latest-stable endpoint.
-  Failures stay silent. A newer release shows the sidebar pill **Update
-  available · vX**, which opens the update dialog.
+  Failures stay silent. A newer release shows the sidebar pill
+  **Update · vX**, or a download icon when the sidebar is folded. Either
+  opens the update dialog.
 - **Check for Updates.** The macOS menu item and the sidebar version line
-  always check, each press a one-off `kassiber update --once`; the answer
+  run a one-off `kassiber update --once` unless a download is active or
+  awaiting a decision, in which case they reopen its progress window. The answer
   shows in a dialog, and consent decides only whether the result is kept for
   the sidebar pill.
   Offline mode stops it (the CLI gets the daemon's offline preference, so a
   demo session's offline mode counts), and `KASSIBER_DISABLE_UPDATE_CHECK`
   stops it before the CLI starts.
 - **Signed announcements.** The CLI reports an update only when the release
-  notes carry the release manifest signed by the release key built into
+  notes carry the release manifest signed by a release key built into
   Kassiber ([signed release notes](release-signing.md#signed-release-notes)).
   An unsigned or forged announcement shows as an unverified release, never as
   an update. The app also refuses any release URL outside the official
   repository.
-- **Update dialog.** The app icon, the version jump, "Signed by the Kassiber
-  team", the Download / Check / Install steps, **Check a download…** and
-  **Download** (the release page in the browser).
+- **What’s new?** Read an excerpt for the offered version in the update
+  dialog when the notes match the signed manifest. Older releases without
+  a notes digest and edited notes have no in-app excerpt. The text stays
+  in the language of the GitHub release. Long
+  lists scroll under the title, with compatibility changes first under
+  **Important**. The buttons stay in view. A signed migration warning says
+  that Kassiber saves a copy first, and that the copy is unencrypted when the
+  open project is, or shows the full signed instruction even beyond
+  the 48-entry excerpt. If the
+  signed notes cannot be authenticated the offer shows a local caution.
+  Linux waits for the package opener to succeed and allows another verified
+  attempt if it fails.
+  **Back to update** keeps your package selection. The GitHub link opens
+  the full notes in your browser and is also available when there is no excerpt.
+- **Upgrade restore points.** Installing the app leaves books alone. Before a
+  pending database migration Kassiber saves the whole project locally.
+  If saving fails, the migration stops. **Settings → Data & storage** lists
+  the last three points, the total space used and controls to preview,
+  confirm or delete a copy. Unencrypted books produce unencrypted copies,
+  which can include credentials. Encrypting the project later leaves those
+  copies readable. See [recovery without opening the project](privacy-and-security.md#upgrade-restore-points).
+- **Download & verify.** The dialog shows the version and suggests a desktop
+  package for this computer. When the package type is unclear, choose by
+  system or installation scope. You can change the selection, read the
+  release notes on GitHub, or check an existing file. Only **Download &
+  verify** refreshes the offer and starts a transfer. If the signed offer has
+  changed, check for updates again. The app checks the file against the
+  signed manifest and discards a mismatch.
+- **Progress.** The window shows bytes, speed and, when the size is known,
+  percentage and estimated time remaining. **Hide** keeps the transfer in
+  the sidebar. **Cancel** discards it. After a connection or storage error,
+  **Try again** makes the same request again. Other errors lead back to the
+  offer.
+- **Download verified.** Review the verification details, choose **Later**,
+  or explicitly open the installer. Kassiber checks the file and signer again,
+  then gives the system a verified temporary copy under its signed filename.
+  Windows and macOS close Kassiber after handoff. Linux keeps it open.
+  **Later** keeps the verified download in the sidebar. The × beside it
+  hides the reminder until the next launch and leaves the file on disk.
+  A portable AppImage offers **Show in folder** only.
 - **Verify download** (the update dialog, Settings → Privacy, the macOS app
   menu) runs `kassiber verify-download` on a picked or dropped file, with the
   built-in key and the signed manifest next to the file or from the last
-  check. For this platform's installer of a newer release, **Install…** asks
-  to close Kassiber, checks the file once more, hands it to the system and
-  quits. **Check it yourself** shows the OpenSSH and SHA-256 commands for
+  check. For this platform's installer of a newer release, **Install** asks
+  for confirmation and uses the same local recheck and handoff.
+  **Check it yourself** shows the OpenSSH and SHA-256 commands for
   macOS, Windows and Linux.
 
 See [Privacy & security](privacy-and-security.md#update-checks) for the
@@ -1367,6 +1517,12 @@ keys. Checking an export is local. Sync after saving is opt-in.
 
 A new Bitcoin or Liquid wallet starts on the server that most of the book's
 active wallets use, or on the default server. Choosing a server contacts none.
+
+If there is no compatible Liquid server, **Choose server** opens Settings →
+Liquid before asking for the wallet export. Pick BullBitcoin or Blockstream
+on Liquid mainnet, or add your own server. **Connect & save** tests the
+selected endpoint. After a successful save, the wallet form reopens. Saving
+the server and adding the wallet are separate actions.
 
 **More → Wallet icon** gives a wallet a picture and a color. It replaces the
 logo in the wallet list, in the sidebar and on the wallet's page. The choice
@@ -2177,8 +2333,7 @@ narrow `ai.providers.set_api_key` daemon kind and receives only redacted
 metadata back. A connection test sends a newly typed key for that one test
 only, else the daemon uses the stored key, and only on the stored base URL's
 origin (scheme, host and port).
-The assistant setup (one form for the Assistant page and panel, Settings and
-onboarding), its presets, posture and API format are described in
+The assistant setup (one form for the Assistant page, panel and Settings), its presets, posture and API format are described in
 [the AI reference](ai.md#setting-up-the-assistant-in-the-desktop). Settings can
 move an existing provider key between `sqlcipher_inline` and the native store
 with `ai.providers.move_api_key`. macOS production-signed builds may default to

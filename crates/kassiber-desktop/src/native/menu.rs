@@ -2,8 +2,7 @@
 //! src-tauri lib.rs): every item with its id, accelerator and enabled state, kept in step with
 //! the app as AppShell's `set_menu_state` effect keeps Tauri's.
 //!
-//! Rune draws native menus on macOS only (`AppHandle::set_menu` is `Unsupported` on Windows and
-//! Linux). Rune's own items stay: the app menu (About, Services, Hide…, Quit), the Edit menu
+//! Hosts without a native menu use the searchable command list. Rune's own items stay: the app menu (About, Services, Hide…, Quit), the Edit menu
 //! (Undo … Select All, as Tauri's) and the Window menu's Minimize/Close, which this menu joins.
 //! Items whose key the window also handles let the window see it first (`keys_first`), as a web
 //! page sees a key before WKWebView hands it to the menu; [`on_key`] fires every item by its
@@ -107,6 +106,12 @@ pub const CHECK_UPDATES: &str = "kassiber:check-updates";
 pub const VERIFY_DOWNLOAD: &str = "kassiber:verify-download";
 pub const VERIFY_REPORT: &str = "kassiber:verify-report";
 pub const OPEN_SETTINGS: &str = "kassiber:settings";
+pub const SHORTCUTS: &str = "kassiber:shortcuts";
+pub const SEARCH: &str = "kassiber:search";
+pub const FIND: &str = "kassiber:find";
+pub const SIDEBAR: &str = "kassiber:sidebar";
+pub const RESCAN: &str = "kassiber:full-rescan";
+pub const REFRESH: &str = "kassiber:refresh";
 pub const LOCK: &str = "kassiber:lock";
 pub const FULLSCREEN: &str = "kassiber:window:toggle-fullscreen";
 pub const CLOSE: &str = "kassiber:window:close";
@@ -168,6 +173,22 @@ pub static ENTRIES: &[Entry] = &[
     #[cfg(not(target_os = "macos"))]
     sep(FILE),
     // File
+    #[cfg(not(target_os = "macos"))]
+    item(
+        CHECK_UPDATES,
+        FILE,
+        Text::Key("chrome:nativeMenu.checkUpdates"),
+        None,
+        Always,
+    ),
+    #[cfg(not(target_os = "macos"))]
+    item(
+        VERIFY_DOWNLOAD,
+        FILE,
+        Text::Key("chrome:nativeMenu.verifyDownload"),
+        None,
+        Always,
+    ),
     item(
         VERIFY_REPORT,
         FILE,
@@ -360,7 +381,21 @@ pub static ENTRIES: &[Entry] = &[
         "kassiber:workflow:sync-all",
         WALLET,
         Text::Key("chrome:nativeMenu.syncAllWallets"),
+        None,
+        Gate::Wallet(Action::SyncAll),
+    ),
+    item(
+        REFRESH,
+        FLOWS,
+        Text::Key("search:action.sync-wallets.title"),
         Some("cmd+r"),
+        Gate::Wallet(Action::SyncAll),
+    ),
+    item(
+        RESCAN,
+        FLOWS,
+        Text::Key("chrome:shell.refreshMenu.fullRescan"),
+        Some("cmd+shift+r"),
         Gate::Wallet(Action::SyncAll),
     ),
     // Workflows
@@ -492,7 +527,35 @@ pub static ENTRIES: &[Entry] = &[
         None,
         Always,
     ),
+    item(
+        SEARCH,
+        VIEW,
+        Text::Key("search:global"),
+        Some("cmd+k"),
+        Maintenance,
+    ),
+    item(
+        FIND,
+        VIEW,
+        Text::Key("chrome:desktop.find"),
+        Some("cmd+f"),
+        Maintenance,
+    ),
+    item(
+        SIDEBAR,
+        VIEW,
+        Text::Key("chrome:desktop.sidebar"),
+        Some("cmd+b"),
+        Maintenance,
+    ),
     // Help
+    item(
+        SHORTCUTS,
+        HELP,
+        Text::Key("chrome:desktop.shortcuts"),
+        None,
+        Always,
+    ),
     item(
         HELP_DOCS,
         HELP,
@@ -629,12 +692,28 @@ pub fn intent_for_id(id: &str) -> Option<Intent> {
 
 /// `handle_app_menu_event`: an item was picked (or its accelerator pressed).
 pub fn fire(app: &mut App, tx: &mut Tx, id: &str) {
-    if let Some(entry) = ENTRIES.iter().find(|e| e.id == id)
-        && let Gate::Wallet(action) = entry.gate
-    {
-        if MenuState::of(app).enabled(entry.gate) {
-            wallet::run(app, tx, action);
+    let Some(entry) = ENTRIES.iter().find(|e| e.id == id) else {
+        return;
+    };
+    if (app.native.prompt.is_some() && id != LOCK) || !MenuState::of(app).enabled(entry.gate) {
+        return;
+    }
+    match id {
+        SHORTCUTS => return super::commands::open(app, true),
+        OPEN_SETTINGS => return crate::settings::open(app),
+        SEARCH => {
+            if !crate::wallets::private_dialog_open(app) {
+                app.shell.toggle(crate::shell::Popup::Search)
+            }
+            return;
         }
+        SIDEBAR => return crate::shell::toggle_nav(app, crate::shell::narrow_now(app)),
+        FIND => return crate::shell::find::open(app, tx),
+        RESCAN | REFRESH => return app.refresh_book_from_title_bar(id == RESCAN),
+        _ => {}
+    }
+    if let Gate::Wallet(action) = entry.gate {
+        wallet::run(app, tx, action);
         return;
     }
     if let Some(intent) = intent_for_id(id) {
@@ -644,11 +723,15 @@ pub fn fire(app: &mut App, tx: &mut Tx, id: &str) {
     match id {
         VERIFY_REPORT => crate::reports::verify_file(app, tx),
         FULLSCREEN => tx.toggle_full_screen(),
-        CLOSE => tx.close_window(),
+        CLOSE => {
+            if matches!(super::lifecycle::close(app, tx), rune::CloseResponse::Close) {
+                tx.close_window()
+            }
+        }
         MINIMIZE => tx.minimize(),
         ZOOM => tx.toggle_maximized(),
         FOCUS => super::bring_to_front(),
-        QUIT => tx.quit(),
+        QUIT => tx.request_quit(),
         // The user picked a help link: the browser opens the fixed GitHub page.
         HELP_DOCS => drop(tx.open_url(DOCS_URL)),
         HELP_ISSUES => drop(tx.open_url(ISSUES_URL)),
@@ -666,14 +749,8 @@ macro_rules! actions {
 }
 static ACTIONS: &[fn(&mut App, &mut Tx)] = actions!(
     0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36
-    37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75
+    37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89
 );
-
-/// Cmd/Ctrl+R is handled by the title bar before the menu accelerator.
-/// Its broader refresh must respect the same book, dialog and offline gates.
-pub(crate) fn sync_allowed(app: &App) -> bool {
-    MenuState::of(app).enabled(Gate::Wallet(Action::SyncAll))
-}
 
 /// The items for the current state.
 pub fn items(state: &MenuState) -> Vec<MenuItem<App>> {
@@ -715,7 +792,7 @@ fn accel_of(ev: &KeyEvent) -> Option<String> {
                 '_' => '-',
                 c => *c,
             };
-            Some(if m.shift {
+            Some(if m.shift && !matches!(c, '-' | '=') {
                 format!("cmd+shift+{c}")
             } else {
                 format!("cmd+{c}")
@@ -726,10 +803,24 @@ fn accel_of(ev: &KeyEvent) -> Option<String> {
     }
 }
 
+pub(crate) fn fire_accelerator(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(accel) = accel_of(ev) else {
+        return false;
+    };
+    let Some(entry) = ENTRIES.iter().find(|e| e.accel == Some(accel.as_str())) else {
+        return false;
+    };
+    fire(app, tx, entry.id);
+    true
+}
+
 /// A menu accelerator no handler before took (the end of the app's key chain): the item fires
 /// if it's enabled now, as its menu item would. On macOS this is also what runs for a
 /// `keys_first` item when the window didn't take its key, so it never runs twice.
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if !crate::settings::showing(app) {
+        return fire_accelerator(app, ev, tx);
+    }
     let Some(accel) = accel_of(ev) else {
         return false;
     };
@@ -782,7 +873,7 @@ mod tests {
                     || intent_for_id(e.id).is_some()
                     // `fire` handles these itself, because they need the window.
                     || [
-                        VERIFY_REPORT,
+                        SEARCH,FIND,SIDEBAR,SHORTCUTS,RESCAN,REFRESH,VERIFY_REPORT,
                         FULLSCREEN,
                         CLOSE,
                         MINIMIZE,

@@ -12,6 +12,86 @@ fn h(s: &str) -> Color {
     hex(s).expect("valid hex colour")
 }
 
+#[derive(Clone, Copy, Default)]
+struct Accessibility {
+    contrast: Option<rune::SystemContrast>,
+    increased: bool,
+    opaque: bool,
+    text_scale: Option<(f32, f32)>,
+}
+
+thread_local! {
+    static ACCESS:std::cell::Cell<Accessibility>=std::cell::Cell::new(Accessibility::default());
+}
+pub fn observe_accessibility(cx: &rune::Cx<crate::app::App>) {
+    ACCESS.set(Accessibility {
+        contrast: cx.system_contrast(),
+        increased: cx.system_increased_contrast(),
+        opaque: cx.system_reduced_transparency(),
+        text_scale: Some(system_scale(cx.system_text_scale(), cx.window_size())),
+    });
+}
+// The minimum window already fits 120%. Keep the user's own zoom independent
+// of display changes and allow more space for system text on larger screens.
+fn system_scale(text: f32, (w, h): (f32, f32)) -> (f32, f32) {
+    (text, (w / 800.).min(h / 600.).clamp(1.2, 1.5))
+}
+
+pub fn effective_scale(zoom: f32) -> f32 {
+    let a = ACCESS.get();
+    let (scale, limit) = a.text_scale.unwrap_or((1., 1.5));
+    (zoom * scale).clamp(0.8, limit)
+}
+
+pub fn opaque() -> bool {
+    let a = ACCESS.get();
+    a.opaque || a.contrast.is_some()
+}
+
+impl Tk {
+    pub fn accessible(mut self) -> Self {
+        let a = ACCESS.get();
+        if let Some(c) = a.contrast {
+            self.background = c.window;
+            self.chrome = c.window;
+            self.card = c.window;
+            self.popover = c.window;
+            self.fg = c.text;
+            self.muted_fg = c.text;
+            self.sidebar_fg = c.text;
+            self.sidebar_muted_fg = c.text;
+            self.border = c.text;
+            self.input = c.text;
+            self.sidebar_border = c.text;
+            self.primary = c.highlight;
+            self.primary_fg = c.highlight_text;
+            self.ring = c.highlight;
+            self.kb_accent_text = c.link;
+            for tone in [
+                &mut self.good,
+                &mut self.warn,
+                &mut self.alert,
+                &mut self.sky,
+            ] {
+                tone.text = c.text;
+                tone.bg = c.window;
+                tone.border = c.text;
+            }
+            self.muted = c.window;
+            self.accent = c.window.mix(c.text, 0.12);
+            self.row_hover = self.accent;
+            self.row_active = c.window.mix(c.text, 0.2);
+        } else if a.increased {
+            self.muted_fg = self.muted_fg.mix(self.fg, 0.55);
+            self.sidebar_muted_fg = self.sidebar_muted_fg.mix(self.sidebar_fg, 0.55);
+            self.input = self.input.mix(self.fg, 0.45);
+            self.border = self.border.mix(self.fg, 0.4);
+            self.sidebar_border = self.sidebar_border.mix(self.sidebar_fg, 0.4);
+        }
+        self
+    }
+}
+
 /// Tailwind v4 status colours used across the shell and the dashboard.
 #[derive(Clone, Copy, Debug)]
 pub struct Tone {
@@ -33,6 +113,7 @@ pub struct Tk {
     pub dark: bool,
     /// Root font size in points (16 × app scale).
     pub rem: f32,
+    pub sidebar_width: f32,
     // Surfaces.
     pub background: Color,
     pub chrome: Color,
@@ -84,6 +165,7 @@ impl Tk {
             Tk {
                 dark,
                 rem,
+                sidebar_width: 16. * rem,
                 background: oklch(0.145, 0.0, 0.0),
                 chrome: oklch(0.18, 0.0, 0.0),
                 card: oklch(0.205, 0.0, 0.0),
@@ -145,6 +227,7 @@ impl Tk {
             Tk {
                 dark,
                 rem,
+                sidebar_width: 16. * rem,
                 background: oklch(0.992, 0.0, 0.0),
                 chrome: oklch(0.985, 0.0, 0.0),
                 card: oklch(1.0, 0.0, 0.0),

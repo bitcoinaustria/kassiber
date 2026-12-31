@@ -7,9 +7,10 @@ Kassiber does not probe configured backends on launch or on a timer; a sync,
 connection test, refresh, or narrowly enabled background feature must be
 explicitly requested by the user.
 
-Installed desktop and interactive CLI builds make a minimal GitHub release
-check only after the app-wide permission is enabled; they do not download or
-install updates. Outbound traffic is limited to the requests listed below.
+Kassiber checks GitHub for releases on request or with the app-wide
+permission for automatic checks. Downloading a desktop package and
+opening it each require a separate click. Outbound traffic is limited to
+the requests listed below.
 
 Kassiber is pre-release (`0.1.x`) — treat this as a description of
 current behavior, not a long-term contract.
@@ -114,7 +115,7 @@ Choosing **Bitcoin Austria** enables two Bitcoin mainchain backends:
 - `fulcrum` → `electrum` → `ssl://index.bitcoin-austria.at:50002` —
   Bitcoin-Austria-operated Electrum/Fulcrum indexer.
 
-The card's **Bitcoin server** menu can replace that pair with one public
+The **Server** menu can replace that pair with one public
 server from the Settings presets: `electrum.blockstream.info:50002`,
 `electrum.emzy.de:50002`, or the `mempool.space` or `blockstream.info`
 Explorer API. Only the chosen server is then added for Bitcoin, and it sees
@@ -123,33 +124,34 @@ self-signed; Kassiber ships it and accepts that exact certificate, or a
 publicly trusted one should the operator switch (see
 [built-in defaults](backends.md#built-in-defaults)).
 
-Two Liquid presets are added only when the user also ticks **Also add Liquid
-servers** (`include_liquid_backends` on `ui.onboarding.complete`); otherwise
-setup records them as removed, the same as deleting a built-in backend:
+First-run desktop setup configures Bitcoin only. For a new public setup
+it passes `include_liquid_backends: false` to `ui.onboarding.complete`.
+The two unused Liquid presets are recorded as removed to keep them out
+of connection checks after a restart.
 
 - `liquid` → `electrum` → `ssl://les.bullbitcoin.com:995` — a
   third-party Liquid Electrum endpoint operated by BullBitcoin.
 - `liquid-blockstream` → `electrum` → `ssl://blockstream.info:995` —
   a third-party Liquid Electrum endpoint operated by Blockstream.
 
-A Liquid preset that `backends.env` or the process environment defines stays
-active either way, so setup lists it and does not offer it as opt-in. Leaving
-the presets out also never removes one a wallet uses, and a stored default
-that named one falls back to `fulcrum`.
+Liquid servers defined in `backends.env` or the process environment and
+servers used by a wallet are preserved. A stored default that named an
+omitted preset falls back to `fulcrum`.
 
-Leaving them out matters even without a Liquid wallet: **Check connections**
-probes every configured backend. A Liquid user can add either server later in
-Settings → Network → Liquid. CLI `kassiber init` on a fresh data root still
-seeds all four presets.
+**Check connections** probes every configured backend. When adding a Liquid
+wallet without a compatible server, **Choose server** opens Settings → Liquid.
+Opening the editor neither saves nor contacts a server. **Test connection**
+and **Connect & save** contact the selected endpoint. Adding a server does
+not sync a wallet. CLI `kassiber init` on a fresh data root still seeds all
+four presets.
 
-Setup selects no sync option for the user: the Sync step waits for a choice.
-Connecting an existing node is recommended.
-After the user chooses an operator, the Sync card shows the hosts from
+Connections recommends an existing node and waits for a choice.
+After the user chooses an operator, the form shows the Bitcoin hosts from
 the local presets before the user continues. Review names the choice and
 who can see the lookups. Setup itself does not contact them.
 
-**Use my own node or server**, **Run a new node on this computer** and
-**Offline** do not enable these presets or
+**My own node or server**, **Run Bitcoin Core locally** and
+**Stay offline** do not enable these presets or
 public explorer links. Offline books can still use manual imports and reports.
 Settings → Privacy → **Open explorer links on public websites** turns the
 public explorer fallback off for any setup (on by default where the setup
@@ -292,9 +294,18 @@ independently.
 
 Kassiber HTTP(S) clients normally send `User-Agent: kassiber/<version>`.
 The managed Core and Tor installers and private supervisor RPC omit that header.
-The setup, Overview and Settings progress displays read the daemon's cached
-node state and local installation information. Displaying these screens never
-starts Core, probes its RPC port, or falls back to public wallet servers.
+Managed node progress in setup, Connections and Bitcoin settings uses the
+daemon's cached state and local installation information. Displaying progress
+never starts a managed node or falls back to public wallet servers.
+
+Connecting an external Core node in the desktop, selecting it in Connections,
+or choosing it as default enables status reads for that route. Local preferences
+store hashes of the data root and server name, and of the URL, network and
+proxy, without credentials. A different route needs its own selection.
+Saving an untested endpoint during offline or locked setup, or editing
+only the server name, owner or wallet concurrency, grants no status access.
+Deleting the connection in the desktop removes the preference. A server
+listed in a restored book alone does not grant access.
 The [managed Core data folder](backends.md#managed-bitcoin-core) contains
 watch-only wallet data outside book encryption. Protect the selected drive.
 Kassiber keeps the verified executables or archives, Tor state, local RPC
@@ -328,7 +339,10 @@ Changing the connection invalidates any pending test result.
 | Trigger | Destination | Transport | What the other side learns |
 | --- | --- | --- | --- |
 | **Find Wasabi**, then a wallet name, when adding a Wasabi connection | the loopback RPC address in Wasabi's own `Config.json` | plain HTTP JSON-RPC with Wasabi's login: `getstatus` and `listwallets`, then `gethistory` and `listcoins` of the chosen wallet, and `getwalletinfo` only after a separate yes to its public keys | nothing leaves this computer. The local Wasabi sees the requests. The login is not saved; the public keys are stored in the encrypted book like any watch-only key |
-| **Find Bitcoin Core on this computer** during setup | loopback Core candidates from local configuration and cookie locations | authenticated Core RPC health probes | the local Core instance sees a status check. Selecting a result saves a reference to its authentication on completion |
+| Explicit legacy daemon action `ui.backends.detect_core` | loopback Core candidates from the selected or default data folders | authenticated Core RPC health probes | the local Core instance sees a status check. The desktop does not invoke this action |
+| **Test and continue**, **Test connection** or **Connect & save** for Bitcoin Core | the chosen Core RPC endpoint | authenticated RPC requests for chain, network, wallet RPC availability, filter and index status | the server learns the login and timing. Cookie authentication is restricted to direct loopback. The desktop saves the file path and keeps the file contents out of the form |
+| Connecting or selecting an external Core node as described above | the exact saved endpoint and proxy in the active book | authenticated chain, network and index status plus any required mainnet split check while Connections or Bitcoin settings is visible, about every 20 seconds, 60 seconds after errors | login, IP and timing. No wallet enumeration or filter reads. Closing both views pauses updates. Locking, changing books or endpoints, offline mode and `KASSIBER_NO_EGRESS` invalidate the current result |
+| **Enable** for the transaction index after a managed archive offers the option | the same supervised child and its existing peer network | private loopback index and RPC activity checks, restart with the same network settings, index verification and possible rollback | the existing peers may observe reconnection. No installer download or external server management. An eligible running archive checks local index state during its normal progress checks |
 | **Install Tor and Bitcoin Core** or **Install Tor and start Core** when the bundle is missing | `archive.torproject.org` | Direct DNS and HTTPS GET for the pinned Tor Expert Bundle | The Tor Project sees IP, time, OS, CPU architecture and bundle version. **Use my Tor** skips this request |
 | Start managed Core with automatic Tor setup or sign in with automatic startup enabled | Tor network and a private loopback SOCKS port | After 30 seconds waiting at 5%, Tor retries once with obfs4 bridges and Lyrebird from the verified bundle. Core waits for Tor and uses its SOCKS service. The ledger records Tor launches, not individual circuits | The entry relay or bridge sees the client's IP. Tor state including guard selection persists in the machine-local node folder. Tor logs are discarded after extracting progress. The client stops with the node |
 | **Use my Tor** on Start | local Tor service on `127.0.0.1:9050` | SOCKS5 greeting before installation or launch | Checks protocol support only. You must trust the local Tor service. Failure stops this attempt with no direct fallback |
@@ -336,7 +350,8 @@ Changing the connection invalidates any pending test result.
 | Approving installation and start, **Start Bitcoin Core** or enabled start at sign-in | Bitcoin peers selected by Core, plus private RPC on `127.0.0.1:38329` | Onion peers only through local Tor by default. Explicit direct mode allows DNS seeds and direct peers. Inbound listening stays disabled. Local cookie-authenticated status requests run about every five seconds | Peers see timing, protocol version and block requests, plus your IP in direct mode. The ledger records the launch and Kassiber requests. Core's own peer traffic is outside the ledger. Stop and offline mode end all sessions. Quitting the app ends foreground sessions |
 | Clicking **Check connections** in the desktop connection indicator or an explicit connection-test action during setup | each configured backend selected by that action | that backend's configured HTTP(S), Electrum, RPC, Lightning, or BTCPay transport | IP, request timing, and the minimum health/status request for that backend; no check runs merely because the backend is configured or displayed |
 | Every 5 minutes while the window is visible, once this session has already reached the open book's servers itself: a wallet sync or book refresh, a connection test, or **Check connections**. The first round runs one interval after that first contact | only the backends that book's wallets sync from, as the daemon resolves them (defaults included); never rate providers, exchanges, or other listed services | the same probe as **Check connections**, bound to that book with `expected_scope`, so a round stops once another book is open | the same as the row above, repeated on that interval, which also tells those servers when Kassiber is running. Being online alone starts nothing: launch, opening a book, and display reads never count as contact, and opening another book starts over. There is no separate switch; the panel's **Online** switch (offline mode) stops it. It also pauses while the system reports no network, the window is hidden, or maintenance is running. Results stay in memory for the session and are dropped when offline mode turns on |
-| Desktop launch after 10 seconds and every 24 hours while open when the setup / **Settings → Privacy → Allow GitHub update checks** permission is enabled (setup shows it switched on; nothing is saved or contacted until setup finishes with it on); macOS **Check for Updates…** and clicking the sidebar version line always run a one-off `kassiber update --once`, with or without that permission (it decides only whether the result is kept) | stable builds: `https://api.github.com/repos/bitcoinaustria/kassiber/releases/latest`; prerelease builds: `https://api.github.com/repos/bitcoinaustria/kassiber/releases?per_page=20` (GitHub, one page) | unauthenticated HTTPS GET; redirects refused | IP, User-Agent, request timing, and that a Kassiber release check occurred; no project, wallet, book, build hash, hostname, device, or installation identifier is sent |
+| Desktop launch after 10 seconds and every 24 hours while open when the setup / **Settings → Privacy → Allow GitHub update checks** permission is enabled (setup shows it switched on; nothing is saved or contacted until setup finishes with it on); macOS **Check for Updates…** and clicking the sidebar version line run a one-off `kassiber update --once` with or without that permission, or reopen a transfer if one is active | stable builds: `https://api.github.com/repos/bitcoinaustria/kassiber/releases/latest`; prerelease builds: `https://api.github.com/repos/bitcoinaustria/kassiber/releases?per_page=20` (GitHub, one page) | unauthenticated HTTPS GET; redirects refused | IP, User-Agent with the running version, request timing, and that a Kassiber release check occurred; no project, wallet, book, build hash, hostname, device, or installation identifier is sent |
+| Desktop **Download & verify** only after a click on a signed newer release | One refresh at the same GitHub API endpoint as the check above, then `https://github.com/bitcoinaustria/kassiber/releases/download/v<version>/<package>` and at most one redirect per request to `https://release-assets.githubusercontent.com/github-production-release-asset/…` | Unauthenticated direct HTTPS GETs. The metadata refresh refuses redirects. The package can continue once with a byte range | IP, User-Agent with the running version on refresh, timing, requested version, platform and package type, continuation offset, no book or wallet data |
 | Explicit `kassiber update` while the same permission is enabled, or `kassiber update --once` (the desktop's **Check for Updates…** and version line) without it | matching stable/prerelease GitHub endpoint above | foreground unauthenticated HTTPS GET; redirects refused | same release-check metadata as above. No other CLI command contacts GitHub: the update banner shown by ordinary commands only reads the local cache an explicit check or the desktop wrote, and nothing refreshes it in the background |
 | Explicit `kassiber backends trust-certificate <name>`, or **Fetch certificate** / **Trust this server** in the desktop certificate dialog (backend settings, beside a sync error caused by an untrusted or changed certificate, or in the Add backend form after its connection test failed on the certificate) | only that saved backend's server, through its configured proxy; for a backend being added, only the form's endpoint through the form's proxy (and **Trust this server** then re-runs the form's connection test with the pin) | a TLS handshake that stops after the server's certificate and handshake signature are checked; no application data, no backend credentials, no HTTP request to the backend. The configured proxy is still negotiated as for any connection (SOCKS5, or HTTP `CONNECT` for HTTP backends, including the proxy's own credentials). **Trust this server** repeats the handshake once and pins the certificate only if it matches the fingerprint the user confirmed | IP, request timing, the TLS server name (SNI), and that a client looked at the server's certificate. Never on launch, display reads, status, opening Settings, a connection test, or a sync; offline mode and `KASSIBER_NO_EGRESS` refuse it before any connection. Trusting a new backend's certificate saves no backend. Not an AI or MCP tool. See [self-signed certificates](backends.md#self-signed-certificates) |
 | `wallets sync` against the built-in `mempool` backend | `https://mempool.bitcoin-austria.at/api` (Bitcoin Austria) | Esplora over HTTPS | IP, User-Agent, scripthashes, query timing, descriptor scan shape |
@@ -366,7 +381,7 @@ Changing the connection invalidates any pending test result.
 | Explicit desktop **Import stores** in BTCPay setup | the selected BTCPay instance and the sync backends of new and linked wallets | the same reads as a manual wallet refresh, including other stores mapped to those wallets | Invoice, payment and payout reads use the selected key. Under **Advanced settings**, turning off **Refresh wallets after setup** saves routes and reads available records without refreshing booked wallets. Selecting stores alone sends nothing. |
 | Explicit BTCPay **Check key and stores** during setup, or CLI `btcpay inspect` / `btcpay setup` | the BTCPay server of that instance | Greenfield HTTP(S) GET through the instance's proxy setting | IP, request timing, the API key, and that Kassiber read the server version, the key's own permissions, the store list, each store's enabled payment methods, and the first receive addresses BTCPay previews for on-chain store wallets. On a Bark-capable server, setup also checks the Bark wallet endpoint for a Lightning store that omits Ark checkout if wallet-history permission is available or unknown. For a store with the Cashu plugin enabled, setup reads the plugin's settings (payment mode, trusted mints, fee limits) and keeps only the mode; a payment-ledger sync of such a store reads them again when the book tracks a Lightning wallet that may receive its converted ecash. Otherwise Kassiber never requests payment-method configuration (derivation schemes, Lightning connection strings); preview addresses stay in memory for local wallet recognition. BTCPay wallet and payment-ledger syncs also read that store's invoices, payment requests, and payouts; a sync of a store's on-chain wallet then reads the coins that wallet holds now (one request, owner-approved on 2026-12-24; [kept for display only](backends.md#coins-of-a-btcpay-wallet)). **Confirm and sync Bark** or an explicit CLI `convert_bark@ID` fetches those records and the chosen store's complete Bark wallet history. Reviewing the switch and CLI dry runs use setup inspection and local ledger data only. `btcpay key-url` and the desktop key link make no request; the user's browser opens BTCPay |
 | `ai models`, `chat`, or **Check** / **Check all** in Settings → Assistant against a configured remote/TEE provider after setup/settings acknowledgement | your configured provider URL or CLI provider | OpenAI-compatible HTTP(S) (the Responses API or Chat Completions, per the provider's API format) or the configured local CLI's own transport | prompt/tool context (with full agent access, workbook excerpts and matches, attached images and PDF text or page images of the chat), model request metadata, IP/provider account context according to that provider. A Settings check sends no prompt; it starts that one provider's CLI (version, sign-in state, models) or lists an HTTP provider's models. An `auto` provider whose server has no `/responses` gets the same turn once at `/chat/completions` of the same base URL. The model picker and Settings do not auto-poll providers or run a timer; opening Settings reads only the daemon's cached results. Remote model discovery and checks fail closed until acknowledgement on both the desktop and the CLI (`kassiber ai providers update <name> --acknowledge`) |
-| Clicking **Test connection** in the assistant setup (Settings → Assistant → Add or edit provider, or the Assistant page and panel while no model is chosen; `ai.test_connection`, for the values in the form; onboarding's copy never tests), or `kassiber ai providers test <name>` for a saved provider after acknowledgement | the base URL being tested, or the CLI provider | the provider's model listing, then, for an HTTP provider with a model to ask, one fixed request to `/responses` and, if the server does not speak that format, `/chat/completions`, each repeated once without the tool if the tool is refused | IP, the API key, request timing, the model listing request, and one fixed prompt, `Reply with OK`, with at most 16 output tokens, one trivial `connection_check` tool definition and no book data, which the provider bills as a tiny generation. A CLI provider gets only its status and model probe. Nothing is sent on its own: the click or command is the trigger, a switched-off saved provider is refused, and offline mode refuses every provider not marked local. A target off this device (anything but a provider marked local at a loopback URL, CLI agents included) is refused before any request until it is acknowledged: the form's checkbox, sent as `acknowledged: true`, or the saved remote or TEE provider's own acknowledgement. A Chat Completions endpoint that refuses `store: false` gets the fixed prompt once more without it, reported as `store_accepted: false`; no chat is sent that way unless the user chooses `omit_store_field` |
+| Clicking **Test connection** in the assistant setup (Settings → Assistant → Add or edit provider, or the Assistant page and panel while no model is chosen; `ai.test_connection`, for the values in the form), or `kassiber ai providers test <name>` for a saved provider after acknowledgement | the base URL being tested, or the CLI provider | the provider's model listing, then, for an HTTP provider with a model to ask, one fixed request to `/responses` and, if the server does not speak that format, `/chat/completions`, each repeated once without the tool if the tool is refused | IP, the API key, request timing, the model listing request, and one fixed prompt, `Reply with OK`, with at most 16 output tokens, one trivial `connection_check` tool definition and no book data, which the provider bills as a tiny generation. A CLI provider gets only its status and model probe. Nothing is sent on its own: the click or command is the trigger, a switched-off saved provider is refused, and offline mode refuses every provider not marked local. A target off this device (anything but a provider marked local at a loopback URL, CLI agents included) is refused before any request until it is acknowledged: the form's checkbox, sent as `acknowledged: true`, or the saved remote or TEE provider's own acknowledgement. A Chat Completions endpoint that refuses `store: false` gets the fixed prompt once more without it, reported as `store_accepted: false`; no chat is sent that way unless the user chooses `omit_store_field` |
 | A CLI proxy provider (`kind: "cli_proxy"`, [CLI proxy providers](ai-cli-proxy.md)): **Test & discover** in its provider form, **Refresh models** on its Settings row, saving a new CLI proxy or one whose address or key changed (one listing as part of that save), `kassiber ai models` or `kassiber ai providers test`, and chats with it, after acknowledgement | the proxy's base URL you entered (no default address; typically loopback or a tailnet host) | `GET /v1/models` with the proxy's optional client key as `Authorization: Bearer`, then, for a chat or a test with a model, `/v1/responses` (Codex models) or `/v1/chat/completions` (every other known family), always with `store: false` | IP, the client key, request timing, the model list request, and, for chats, the prompt and tool context; the proxy forwards prompts to the upstream services of the subscriptions signed in to it (Anthropic, OpenAI, Google, …) under those accounts. Never on launch, display reads, Settings, idle or provider edits that keep the address and key; the management API and its key are never used. A chat reads each model's format from the list saved by the last of these explicit actions and contacts nothing to find it |
 | A Claude chat turn the user sends with **Fast** on (the `opus` alias, Claude Code 2.1.205 or later), in the desktop or with `kassiber chat --fast` | `api.anthropic.com`, Claude Code's own fast-mode availability check, in addition to the CLI's normal inference destination; the check does not follow `ANTHROPIC_BASE_URL`, so it leaves even when inference goes through a gateway | HTTPS from the Claude CLI process, through the CLI's configured HTTP proxy, with the CLI's credential | IP, request timing, the Claude account or key, and that fast mode was requested. Kassiber passes `fastMode: true` only on such a turn; status checks and model listing pass no fast setting, and every other turn passes `fastMode: false`, so none of them turns fast mode on in the CLI |
 | Clicking an external documentation, explorer, release, or evidence link | the selected URL in the system browser | browser HTTP(S) | normal browser IP, cookies, referrer policy, and request metadata; Kassiber never preloads those pages |
@@ -527,9 +542,7 @@ CLI's single code path — the desktop invokes its bundled CLI sidecar rather
 than carrying a second HTTP client. Consent is replaced atomically, so a reader
 sees either the old value or the new one and never a partial file; disabling
 takes effect immediately for every scheduled check. Disabling blocks automatic
-checks and plain `kassiber update`; no other
-command contacts GitHub, because nothing refreshes the cache in the
-background. A one-off check (`kassiber update --once`, which the desktop's
+checks and plain `kassiber update`. A one-off check (`kassiber update --once`, which the desktop's
 **Check for Updates…** and version line run) is its own explicit trigger: it
 needs no standing consent and does not grant any, but offline mode and
 `KASSIBER_DISABLE_UPDATE_CHECK` still stop it before any request.
@@ -547,62 +560,112 @@ additional process-level override that suppresses automatic and explicit checks
 even when persisted consent is enabled.
 
 A newer release counts only when its release notes carry its manifest with a
-signature from the release key built into every Kassiber build
-(`SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M`, see
+signature from one of the [release signers](release-signing.md#release-signers)
+built into every Kassiber build (see
 [signed release notes](release-signing.md#signed-release-notes)), and the
 manifest's signed version matches the tag. Someone who controls the GitHub
-repository or the connection but not the key cannot announce a fake update:
+repository or the connection but not a release key cannot announce a fake update:
 an unsigned or forged announcement is reported as unverified, never as an
 update. They can still hold back news of a real one, as anyone who blocks the
-request can. The notifier never treats the response as permission to download
-or execute anything; it opens the release page only when the user presses the
-button.
+request can. The maintainers use the same limit on purpose: a release with
+[`[hold]` in its title](release-signing.md#holding-a-release-back) is not offered,
+unless `KASSIBER_UPDATE_INCLUDE_HELD=1` is set for testing. The title is not signed,
+so it can hide a release but never make one trusted. A check reads release metadata only. Opening a notification or
+choosing a package never requests installer bytes.
 
-The desktop's **Verify download…** (the update dialog, Settings → Privacy, and
+**What’s new?** uses plain text from the same metadata response. Opening it
+makes no request. The update cache omits this text. The CLI authenticates
+the complete notes against the SHA-256 in the signed manifest before
+extracting the excerpt. If the digest is missing or the text differs,
+the app hides the excerpt and can still offer the verified package.
+An authenticated critical heading shows the signed short instruction or
+a local explanation of upgrade restore points. A
+signed notes entry with missing or altered prose triggers a local caution.
+The update check never invokes Git or fetches a tag, source JSON or notes
+asset. Those are for independent verification and release operators.
+Text from the notes cannot create links, load images, select a package or
+change the verification result. A separate link opens the official release
+page in the browser on request.
+
+**Download & verify** authorizes one metadata refresh and one transfer of the
+selected desktop package, even when automatic checks are off. The bundled CLI
+requires the same signed manifest and signature as the displayed offer, a
+newer version and a package for this platform. If the cache or the latest
+authenticated offer differs, the transfer stops before requesting the package.
+This detects withdrawals visible on GitHub at download time. A compromised
+server could still replay a signed release newer than the running build.
+Offline mode, `KASSIBER_DISABLE_UPDATE_CHECK` and `KASSIBER_NO_EGRESS` block
+both requests.
+The request uses the official release path and allows one separately authorized
+HTTPS redirect to GitHub's release asset host. A broken connection can continue
+once with a byte range during that same transfer (30 minutes and 1 GiB maximum).
+Cancel stops it, and so does turning offline mode on. A new download always requires another click.
+
+Kassiber stages the file in a private `Kassiber-update-*` folder under
+`~/Downloads` or the home folder if Downloads is absent. Only after the
+SHA-256 matches does it keep the package with its manifest and signature.
+macOS quarantine and Windows Internet zone markings preserve system checks.
+The result waits for a separate click. Opening an installer requires another
+local verification of the same version, package, digest and signer. The app
+never launches a portable AppImage. Packaged builds use the verifier at the
+fixed path inside the running package for all three steps. They ignore
+`KASSIBER_BIN` and `APPDIR` for these checks and refuse a missing or symlinked
+verifier. This assumes the installed app and its bundled files are trusted.
+
+For both guided and manually selected downloads, the installer handed to the OS
+is a fresh copy under its signed filename in a private `Kassiber-install-*`
+folder in the system temporary directory. Kassiber applies the same platform
+download markings, hashes the copy and checks it again before launch.
+A refusal or cancellation discards the copy. A successful handoff leaves the
+copy for OS temporary-file cleanup because the installer may open after
+Kassiber quits. This uses up to 1 GiB of additional space. The OS opens a
+path, so this cannot protect against a compromised user account or OS.
+
+The desktop's **Verify download** (the update dialog, Settings → Privacy, and
 on macOS the app menu) runs `kassiber verify-download` on a file the user picks
 or drops; it makes no request. For this platform's installer as the signed
 manifest names it (`.dmg` on macOS, `.msi`/`.exe` on Windows, `.deb`/`.rpm` on
-Linux), **Install…** asks first, checks the file once more and hands it to the
+Linux), **Install** asks first, checks the file once more and hands it to the
 system's default handler only if the second check found the same signed
 installer of a newer release. On macOS and Windows Kassiber then quits so the
 installer can replace it; on Linux it stays open, since the package manager
 replaces it while it runs. Any other verified file offers only its folder.
 **Check it yourself** shows the OpenSSH and SHA-256 commands for macOS,
-Windows and Linux, with the release key and the expected answers, so a user
+Windows and Linux, with the release keys and the expected answers, so a user
 can check a download without trusting the app.
 
 The release workflow generates a Sparrow-style versioned SHA-256 manifest, and
 `kassiber verify-download` authenticates its detached OpenSSH signature before
 checking an artifact hash. Without `--public-key`/`--fingerprint` it uses the
-built-in release key; without `--manifest` it tries the signed manifests next
-to the download, then the one the last update check kept. Releases published before the SSH release key
-(`SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M`) carry no signature and
+built-in release keys; without `--manifest` it tries the signed manifests next
+to the download, then the one the last update check kept. Releases published before SSH release
+signing carry no signature and
 remain unauthenticated. A key given with `--public-key` needs its full SHA256
-fingerprint obtained independently; the built-in key is pinned in the build. It hashes the key and pins the fingerprint, checks the SSHSIG
+fingerprint obtained independently; the built-in keys are pinned in the build. It hashes the key and pins the fingerprint, checks the SSHSIG
 signature in process with the rules of `ssh-keygen -Y verify` (no external
 program, shell or network lookup), and only then hashes the selected
 artifact. See [release signing](release-signing.md).
 
 Release finalization and external Linux channel publication use the same
-code-reviewed public key and fingerprint from the enabled signing policy. The
-release private key never enters CI; it stays in the owner's password-manager
+code-reviewed list of signers from the enabled signing policy; one signature
+from any of them is enough. Release
+private keys never enter CI. The owner's stays in their password-manager
 vault and signs only through its SSH agent with per-use approval. The owner
 accepted on 2026-09-30 that this key is not offline, so a compromised vault
 account or unlocked workstation could forge a release signature. A separate
 protected OpenPGP archive key signs mutable APT/DNF metadata and RPMs. It
 cannot produce a release-manifest signature, and the channel workflow refuses
-an archive key that reuses the release key material.
+an archive key that reuses the key material of any release signer.
 
-On Linux, the update checker treats `.deb`/`.rpm` installs as manual and shows
-the GitHub release link with no `apt`/`dnf` command. Package contents cannot
+On Linux, the desktop can hand a verified `.deb` or `.rpm` to the system
+installer. The CLI shows the GitHub release link. Package contents cannot
 prove repository provenance, so no package-manager command is offered until a
 live signed origin and archive-key fingerprint are pinned and verified in
 code.
 
-The desktop and CLI share one permission-gated update transport. It connects
-directly to the fixed GitHub API, ignores environment/OS proxies, and refuses
-redirects. Per-backend `tor_proxy` settings do not route the global update
-checker. Opening the release
+The desktop and CLI use direct HTTPS for release requests. Checks use the
+fixed GitHub API and refuse redirects. Both checks and downloads ignore
+environment and OS proxies and per-backend `tor_proxy` settings. Opening the release
 link is explicit and hands control to the default browser, including that
 browser's normal GitHub cookies and privacy context.
 
@@ -1045,7 +1108,10 @@ review and send only the required report and specific supporting evidence.
   Clicking one only brings Kassiber to the front; nothing is guessed from
   window focus and no entry is opened. Delivery
   only reacts to work that was already authorized and adds no network request,
-  poll, or probe.
+  poll, or probe. On supported desktops the same opt-in allows a generic
+  busy indicator in the taskbar during sync, journal processing and selected
+  imports, exports and backups. It carries no progress count or book data
+  and clears when Kassiber locks.
 - Main-window geometry (size, position, maximized) is kept in the same
   preferences file. It holds no book, account, or path data.
 - `<state-root>/config/projects.json` — global project catalog. Contains only
@@ -1155,11 +1221,14 @@ review and send only the required report and specific supporting evidence.
 - **Find Wasabi** and choosing a wallet there read `Config.json` and `network`
   in Wasabi's data folder. The RPC login stays in memory for that request.
   Wallet files are not opened.
-- Explicit Core detection or backend creation with a `credential_ref` reads
-  current local `~/.bitcoin/bitcoin.conf` and checks candidate cookie paths.
-  The opaque reference excludes passwords; creation re-resolves its candidate
-  and binds the saved endpoint and authentication together. Creation itself
-  makes no connection. These reads do not run on launch or display.
+- Choosing Core during setup, adding a Core source, completing a missing
+  local login or selecting a Core data folder automatically reads local
+  `bitcoin.conf` settings and checks for cookie files in [Core data folders](backends.md).
+  This works offline and reads no cookie contents. No RPC, DNS or other
+  network request is made. The opaque Basic login reference
+  excludes passwords. Saving re-resolves the candidate and binds the saved
+  endpoint and authentication together without opening a connection.
+  These reads do not run on launch or display.
 - `<state-root>/projects/<project>/config/settings.json` — managed state
   manifest for the project path layout. Not secret by itself, but it reveals
   where the rest of that project lives.
@@ -1175,9 +1244,11 @@ review and send only the required report and specific supporting evidence.
   artifacts. These are plaintext user outputs and are outside SQLCipher.
   The exception is `exports/diagnostics/*.kassiber-replay`: replay bundles
   the user exported from the desktop, always passphrase-encrypted.
-- `<state-root>/projects/<project>/data/ai-checkpoints/` normally holds up to five
-  [encrypted restore points](#automatic-ai-restore-points). File names reveal
-  the creation time. File sizes and count are visible without unlocking.
+- Under `<state-root>/projects/<project>/data/`, `ai-checkpoints/` normally
+  holds up to five [AI restore points](#automatic-ai-restore-points) and
+  `upgrade-checkpoints/` up to three [upgrade restore points](#upgrade-restore-points).
+  Names, sizes, capture times, encryption mode and limited recovery metadata
+  are visible without unlocking. Protect the entire project folder.
 - A file pasted into the chat has no path of its own, so the daemon writes it
   to an owner-only file in a private `kassiber-chat-uploads-*` directory under
   the OS temporary directory. It is deleted when the daemon drops its staging
@@ -1226,6 +1297,81 @@ personal financial data:
   name, and no remittance text or bank reference, in every tool result that
   can carry bank evidence. Accepting or rejecting a match is consent-gated.
 
+### Upgrade restore points
+
+Kassiber saves a local copy before a pending database migration, including
+when you start from the CLI or installed through a package manager.
+Creating a project, changing only the app version, checking for updates,
+downloading and opening an installer do not create copies. An encrypted
+project waits for a successful unlock. If capture fails, migration stops.
+Check free space, permissions and other open instances before retrying.
+
+The copy includes **all books**, managed attachments, backend configuration
+and settings. It excludes exports, keychain entries, earlier points and
+external originals. Encrypted projects use SQLCipher and age with the
+database password from capture time. **Unencrypted projects produce
+unencrypted copies.** Anyone with file access can read their books,
+attachments and saved credentials. Encrypting the live database later does
+not encrypt earlier copies. Remove them after verifying your replacement
+backup. Deletion does not erase external backups or guarantee secure erasure.
+
+**Settings → Data & storage** shows each copy and the total size. Preview
+the replacement, then confirm it explicitly. An unencrypted copy cannot
+replace an encrypted project in the desktop. Delete individual points here
+to free space. The three newest migration copies rotate separately from the
+five AI copies. Older copies are retired only after the migration passes
+its checks. While it keeps failing, Kassiber keeps them together with the
+copies from the first and the latest attempt, at most five. The extra copies
+go with the next migration that passes. Until the migrated project has passed
+its integrity check, every open repeats the check and refuses the project if
+it fails. Local copies can retain deleted data and cannot protect against
+device loss.
+
+Capture estimates the temporary database, archive, configuration and new
+attachment bytes, allows for framing and keeps a 64 MiB free-space reserve.
+A point contains a `.kassiber` archive and a matching `.files` folder.
+Identical attachments can share a verified private file through hard links
+within or between points with compatible encryption. They never link to the
+live tree. Without link support Kassiber saves a fresh copy. Each encrypted
+file has a random key in the password-encrypted index. Removing one point
+leaves other links intact. A shared file is freed with its last link.
+The total counts shared files once, so it can be smaller than the sum of
+the individual sizes. These are file lengths, excluding filesystem overhead.
+Portable manual exports remain self-contained.
+
+**Recovery when a project cannot open**
+
+1. Quit Kassiber and preserve the original project. In the data root's
+   `upgrade-checkpoints/` directory, keep the archive and its matching
+   `.files` directory together under their original names.
+2. Use `.files/recovery.json` to identify a candidate. This small, readable
+   record gives the capture time, reason, encryption mode, all-books scope,
+   attachment count, configuration flags, capture version, schema fingerprint,
+   format and archive SHA-256. The recorded project version can be absent or
+   reflect initialization. It cannot establish the last version used. Treat
+   the record as advisory. Do not send project files or passwords to an agent.
+3. Use a trusted Kassiber build that supports the point format. Replace the
+   example paths below with the actual archive and a new empty project.
+
+```sh
+kassiber backup import /path/to/point.kassiber --install --target-data-root /path/to/recovered/data
+```
+
+For encrypted copies, enter the database password from capture time at the
+archive prompt and again when unlocking the recovered database. A plaintext
+point requires the explicit empty destination ending in `data` and no
+password. With `--backup-passphrase-fd` the archive is always read as
+encrypted. Import checks the archive against the metadata, the inner manifest,
+the attachment index and each restored file. Plaintext checksums detect
+corruption. They cannot authenticate a copy supplied by someone else.
+Only use your own trusted local copies. Earlier standalone encrypted points
+still import without a companion folder.
+
+Inspect the recovered books before resuming work. Opening them in the newer
+app may repeat the migration. If necessary, inspect the recovered database
+with the previous compatible version. Keep the damaged original until you
+verify the recovery.
+
 ### Automatic AI restore points
 
 On an encrypted project the first approved mutating tool in a chat turn, or
@@ -1233,12 +1379,13 @@ each approved MCP write, takes a local project snapshot before the action.
 This includes automatic approvals. A failed capture stops the write. A
 failed or no-op tool can still leave a point. Reads, rejected proposals,
 ordinary CLI commands and manual desktop edits do not trigger this mechanism.
-Unencrypted projects get no automatic copy.
+Unencrypted projects get no automatic AI copy.
 
-The writer reserves the database, makes a SQLCipher hot copy and streams
-it with managed attachments, `config/backends.env` and `config/settings.json`
-through in-process age encryption. Both layers use the database passphrase
-from capture time. No plaintext tar is created during capture. The archive
+The writer reserves the database and makes a SQLCipher hot copy. The age
+archive contains that copy, configuration and the attachment references.
+Points with attachments use the same encrypted companion storage described
+above. Both layers use the database passphrase from capture time.
+No plaintext tar is created during capture. The archive
 excludes exports, earlier points, external originals, OS keychain values
 and files a chat has only staged. Automatic capture does no network I/O.
 An unsupported file, a member over 4 GiB or insufficient space can block
@@ -1515,6 +1662,38 @@ startup fails closed when neither mechanism can prove logout lifetime; manual
 mode remains available on such unusual no-PAM systems.
 
 ## Operating-system surfaces
+
+When the window loses focus or becomes hidden, the desktop conceals
+revealed setup and unlock credentials and the security key recovery code.
+It closes descriptor views and cancels unpublished descriptor copies.
+Switching applications still lets you paste a completed copy. When the OS
+reports screen lock, sleep or a macOS user switch, the desktop also asks
+to clear clipboard contents it still holds. On Linux, sleep and lock
+notifications depend on systemd-logind and the session's lock reporting.
+These same events drive the optional lock-on-sleep setting. Clipboard
+history and copies kept by other applications are outside its control.
+
+**Hide the window contents in the background** is off by default. When
+enabled, the desktop replaces the window contents, including dialogs, with
+a neutral screen while the window is unfocused or hidden. The book stays
+in its current lock state. Idle and system locking still apply. Returning
+restores the view only as permitted by the current lock state. A system
+switcher or recorder may already have saved an earlier frame. Use
+Cmd/Ctrl+L when leaving the computer.
+
+On Windows, **Exclude Kassiber from screen capture** asks the system to
+exclude the main window from compatible capture tools. It starts off.
+The request uses Windows display affinity and can fail or be ignored.
+It does not cover other applications or native file dialogs. Check the
+shared view before displaying sensitive details. Both switches are stored
+locally in the desktop preferences.
+
+The optional system-lock setting is stored locally and applies to
+encrypted books. It relies on the operating system delivering session
+events. Use Cmd/Ctrl+L before leaving a machine where these events are
+unavailable. External journal links require confirmation for the current
+book. An interruption cancels a pending confirmation or a confirmed link
+still waiting for Settings to finish.
 
 The desktop's [wallet address browser](desktop.md) derives receive and
 change addresses locally from the last successful BDK sync, including

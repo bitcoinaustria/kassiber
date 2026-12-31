@@ -1,8 +1,7 @@
 use super::*;
-use base64::Engine;
 use kassiber_net::{Gate, HttpRequest};
 use serde_json::json;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -44,10 +43,20 @@ pub struct CoreClient {
     http: HttpClient,
     auth_cache: Mutex<CachedAuth>,
 }
+/// Core must explicitly report the end of IBD and matching, valid heights.
+/// The caller checks the expected network and Bitcoin chain identity separately.
+pub fn core_tip_ready(info: &Value) -> bool {
+    info["initialblockdownload"] == false
+        && info["blocks"].as_u64().is_some_and(|height| {
+            (height > 0 || info["chain"] == "regtest") && info["headers"].as_u64() == Some(height)
+        })
+}
+
 fn is_replay_safe(method: &str) -> bool {
     [
         "getblockchaininfo",
         "getnetworkinfo",
+        "getindexinfo",
         "listwallets",
         "getbestblockhash",
         "getblockfilter",
@@ -438,14 +447,7 @@ impl CoreClient {
     fn cached_auth(&self) -> Result<String> {
         let backend = &self.http.backend;
         if let Some(raw_path) = config::value(&backend.config, &["cookiefile", "cookie_file"]) {
-            let path = if let Some(tail) = raw_path.strip_prefix("~/") {
-                std::path::PathBuf::from(
-                    std::env::var_os("HOME").ok_or_else(|| app("Home directory unavailable"))?,
-                )
-                .join(tail)
-            } else {
-                raw_path.into()
-            };
+            let path = detection::cookie_path(raw_path)?;
             if detection::managed_cookie(&backend.config, &path)? {
                 // Check before even a cached credential can be used. A book
                 // stays readable when its node's removable drive is absent.
@@ -472,7 +474,7 @@ impl CoreClient {
                     }
                 }
             }
-            let header = auth(backend)?;
+            let header = read_cookie(&path)?;
             if let Some(stamp) = stamp {
                 *self.auth_cache.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some((Some((path, stamp)), header.clone()));
@@ -485,7 +487,7 @@ impl CoreClient {
                     return Ok(header.clone());
                 }
             }
-            let header = auth(backend)?;
+            let header = basic_auth(backend)?;
             *self.auth_cache.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some((None, header.clone()));
             Ok(header)
@@ -559,42 +561,57 @@ fn private_key_text(text: &str) -> bool {
             base58 && (extended || wif)
         })
 }
-fn auth(backend: &Backend) -> Result<String> {
-    let token = if let Some(path) = config::value(&backend.config, &["cookiefile", "cookie_file"]) {
-        let path = if let Some(tail) = path.strip_prefix("~/") {
-            std::path::PathBuf::from(
-                std::env::var_os("HOME").ok_or_else(|| app("Home directory unavailable"))?,
+
+/// Read a configured cookie using the same path rules as the RPC client.
+pub fn bitcoin_core_cookie_auth(raw: &str) -> Result<String> {
+    read_cookie(&detection::cookie_path(raw)?)
+}
+
+/// Read only Core's first line. Basic auth encodes the whole user:password
+/// pair, including any further colons in the password.
+fn read_cookie(path: &std::path::Path) -> Result<String> {
+    let mut line = String::new();
+    std::fs::File::open(path)
+        .and_then(|f| BufReader::new(f.take(65537)).read_line(&mut line))
+        .map_err(|_| {
+            AppError::new(
+                "bitcoinrpc_cookie",
+                "Could not read Bitcoin Core cookie file",
             )
-            .join(tail)
-        } else {
-            path.into()
-        };
-        let mut token = String::new();
-        std::fs::File::open(path)
-            .and_then(|f| f.take(65537).read_to_string(&mut token))
-            .map_err(|_| app("Could not read Bitcoin Core cookie file"))?;
-        if token.len() > 65536 {
-            return Err(app("Bitcoin Core cookie file is too large"));
-        }
-        token.trim().to_owned()
-    } else {
-        let user = config::value(&backend.config, &["username", "rpcuser", "rpc_user"])
-            .filter(|s| !s.is_empty());
-        let password = config::value(
-            &backend.config,
-            &["password", "rpcpassword", "rpc_password"],
-        );
-        let (Some(user), Some(password)) = (user, password) else {
-            return Err(app(format!(
-                "Bitcoin Core backend '{}' requires USERNAME/PASSWORD or COOKIEFILE configuration",
-                backend.name
-            )));
-        };
-        format!("{user}:{password}")
+        })?;
+    if line.len() > 65536 {
+        return Err(AppError::new(
+            "bitcoinrpc_cookie",
+            "Bitcoin Core cookie file is too large",
+        ));
+    }
+    let token = line.trim();
+    if !matches!(token.split_once(':'), Some((user, password)) if !user.is_empty() && !password.is_empty())
+    {
+        return Err(AppError::new(
+            "bitcoinrpc_cookie",
+            "Invalid Bitcoin Core cookie file",
+        ));
+    }
+    Ok(format!("Basic {}", encode_base64(token.as_bytes())))
+}
+
+fn basic_auth(backend: &Backend) -> Result<String> {
+    let user = config::value(&backend.config, &["username", "rpcuser", "rpc_user"])
+        .filter(|s| !s.is_empty());
+    let password = config::value(
+        &backend.config,
+        &["password", "rpcpassword", "rpc_password"],
+    );
+    let (Some(user), Some(password)) = (user, password) else {
+        return Err(app(format!(
+            "Bitcoin Core backend '{}' needs an RPC login. For a local node, select the .cookie file in the Bitcoin Core data folder. Otherwise enter the RPC username and password.",
+            backend.name
+        )));
     };
     Ok(format!(
         "Basic {}",
-        base64::engine::general_purpose::STANDARD.encode(token)
+        encode_base64(format!("{user}:{password}").as_bytes())
     ))
 }
 fn segment(raw: &str) -> String {

@@ -517,7 +517,7 @@ fn version_line(app: &App, tk: &Tk) -> El {
 fn main_links(app: &App, tk: &Tk, folded: bool, width: f32) -> (El, El) {
     let pad = tk.r(0.5);
     // The Main group.
-    let mut nav = col().w_full().gap(tk.r(0.25));
+    let mut nav = col().key("sh-main-links").w_full().gap(tk.r(0.25));
     if folded {
         nav = nav.items_center();
     }
@@ -690,7 +690,7 @@ fn main_links(app: &App, tk: &Tk, folded: bool, width: f32) -> (El, El) {
 }
 
 pub(crate) fn width(tk: &Tk, folded: bool) -> f32 {
-    tk.r(if folded { 3. } else { 16. })
+    if folded { tk.r(3.) } else { tk.sidebar_width }
 }
 
 pub(crate) fn search_shortcut(tk: &Tk) -> El {
@@ -708,7 +708,193 @@ pub(crate) fn search_shortcut(tk: &Tk) -> El {
         )
 }
 
-pub fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
+pub const DEFAULT_WIDTH: u16 = 256;
+pub const WIDTHS: std::ops::RangeInclusive<u16> = 224..=360;
+
+#[derive(Default)]
+pub struct Interaction {
+    hover: bool,
+    deadline: Option<f64>,
+    resizing: Option<u16>,
+}
+
+pub fn dismiss(a: &mut App) {
+    a.shell.sidebar = Interaction::default();
+    a.shell.nav_peek = false;
+}
+
+pub fn poll(a: &mut App, tx: &mut rune::Tx) -> bool {
+    let narrow = super::narrow_now(a);
+    if !narrow {
+        a.shell.nav_peek = false;
+    }
+    if a.locked || crate::settings::showing(a) || !super::folded_for(a, narrow) {
+        let was = a.shell.sidebar.hover;
+        a.shell.sidebar.hover = false;
+        a.shell.sidebar.deadline = None;
+        return was;
+    }
+    let Some(at) = a.shell.sidebar.deadline else {
+        return false;
+    };
+    if a.clock < at {
+        tx.wake_after(std::time::Duration::from_secs_f64(at - a.clock));
+        return false;
+    }
+    // An open menu can be anchored to the temporary sidebar. Keep the
+    // pending leave until that menu closes, without waking on a timer.
+    if a.shell.sidebar.hover && a.shell.popup.is_some() {
+        return false;
+    }
+    a.shell.sidebar.deadline = None;
+    if !a.shell.sidebar.hover
+        && (a.shell.popup.is_some()
+            || a.native.commands.is_some()
+            || a.native.prompt.is_some()
+            || a.shell.nav_peek)
+    {
+        return false;
+    }
+    a.shell.sidebar.hover = !a.shell.sidebar.hover;
+    true
+}
+
+pub fn escape(a: &mut App) -> bool {
+    if (a.shell.nav_peek || a.shell.sidebar.hover) && a.shell.popup.is_none() {
+        dismiss(a);
+        return true;
+    }
+    false
+}
+
+#[test]
+fn hover_waits_for_dwell_and_keeps_the_anchor_until_the_popup_closes() {
+    let mut a = crate::app::tests::quiet_app();
+    let mut tx = rune::Tx::default();
+    a.locked = false;
+    a.prefs.nav_collapsed = true;
+    a.shell.sidebar.deadline = Some(0.4);
+    a.clock = 0.3;
+    assert!(!poll(&mut a, &mut tx) && rail_visible(&a));
+    a.clock = 0.41;
+    assert!(poll(&mut a, &mut tx) && !rail_visible(&a));
+    a.shell.sidebar.deadline = Some(0.56);
+    a.shell.popup = Some(Popup::Books);
+    a.clock = 0.6;
+    assert!(!poll(&mut a, &mut tx) && !rail_visible(&a));
+    a.shell.close_popups();
+    assert!(poll(&mut a, &mut tx) && rail_visible(&a));
+    assert!(a.prefs.nav_collapsed);
+}
+
+fn peeking(a: &App, narrow: bool) -> bool {
+    a.shell.sidebar.hover || (narrow && a.shell.nav_peek)
+}
+
+/// A popup anchored to a rail button must close when the expanded list replaces it.
+pub fn rail_visible(a: &App) -> bool {
+    let narrow = super::narrow_now(a);
+    super::folded_for(a, narrow) && !peeking(a, narrow)
+}
+
+pub fn layout(
+    app: &App,
+    cx: &rune::Cx<App>,
+    tk: &Tk,
+    folded: bool,
+    narrow: bool,
+    layer: &mut Vec<El>,
+) -> El {
+    let peek = folded && peeking(app, narrow);
+    let mut nav = view(app, cx, tk, folded && !peek, layer);
+    if folded {
+        nav = nav.on_hover_change(|a: &mut App, inside, tx: &mut rune::Tx| {
+            let state = &mut a.shell.sidebar;
+            state.deadline = if inside != state.hover && !a.shell.nav_peek {
+                let delay = if inside { 0.4 } else { 0.15 };
+                tx.wake_after(std::time::Duration::from_secs_f64(delay));
+                Some(tx.clock() + delay)
+            } else {
+                None
+            };
+        });
+    }
+    if !peek {
+        return nav;
+    }
+    // Reserve only the icon strip. Keep the existing navigation subtree and
+    // anchors above the page, below all menus and dialogs.
+    let mut slot = el().w(width(tk, true)).h_full().paint_order(30);
+    if app.shell.nav_peek {
+        slot = slot.child(
+            el().absolute(0., 0.)
+                .w(cx.window_size().0)
+                .h_full()
+                .role("none")
+                .on_press(dismiss),
+        );
+    }
+    slot.child(
+        nav.absolute(0., 0.)
+            .border_sides([0., 1., 0., 0.], tk.border)
+            .box_shadow(rune::Shadow {
+                blur: tk.r(1.),
+                y: 2.,
+                color: Color::BLACK.alpha(0.13),
+                ..Default::default()
+            }),
+    )
+}
+
+fn resize_rail(tk: &Tk, width: f32) -> El {
+    let scale = tk.rem / 16.;
+    el().key("sh-rail")
+        .w(tk.r(0.5))
+        .h_full()
+        .absolute(width - tk.r(0.25), 0.)
+        .paint_order(20)
+        .role("separator")
+        .focusable(true)
+        .label(t("chrome:shell.resizeSidebar"))
+        .help(t("chrome:shell.resizeSidebar"))
+        .cursor(rune::Cursor::ResizeColumn)
+        .hover(tk.row_hover)
+        .focus_ring(1., 0., tk.ring)
+        .on_drag(move |a: &mut App, d: &mut rune::Drag, tx: &mut rune::Tx| {
+            if d.phase == rune::Phase::Down {
+                a.shell.sidebar.resizing = Some(a.prefs.sidebar_width);
+            }
+            if let Some(start) = a.shell.sidebar.resizing {
+                tx.instant();
+                a.prefs.sidebar_width = ((f32::from(start) + d.dx / scale).round() as u16)
+                    .clamp(*WIDTHS.start(), *WIDTHS.end());
+            }
+            if d.phase == rune::Phase::Up {
+                a.shell.sidebar.resizing = None;
+            }
+        })
+        .on_double_press(|a: &mut App, tx: &mut rune::Tx| {
+            tx.instant();
+            a.prefs.sidebar_width = DEFAULT_WIDTH;
+        })
+        .on_key(|a: &mut App, e: &rune::KeyEvent, tx: &mut rune::Tx| {
+            use rune::Key;
+            let w = a.prefs.sidebar_width;
+            let next = match e.key {
+                Key::Left => w - 8,
+                Key::Right => w + 8,
+                Key::Home => *WIDTHS.start(),
+                Key::End => *WIDTHS.end(),
+                Key::Enter => DEFAULT_WIDTH,
+                _ => return false,
+            };
+            tx.instant();
+            a.prefs.sidebar_width = next.clamp(*WIDTHS.start(), *WIDTHS.end());
+            true
+        })
+}
+
+fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
     let width = width(tk, folded);
     let pad = tk.r(0.5);
 
@@ -793,8 +979,8 @@ pub fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Ve
         .padding(pad)
         .gap(tk.r(0.25))
         .children(settings);
-    // SidebarUpdatePill (`group-data-[collapsible=icon]:hidden`).
-    if let Some(pill) = crate::native::update::pill(app, tk).filter(|_| !folded) {
+    // Keep an update or a download reachable even with only the icon rail visible.
+    if let Some(pill) = crate::native::update::pill(app, tk, folded) {
         footer = footer.child(pill);
     }
     footer = footer.child(nav_user(app, tk, folded, layer));
@@ -804,23 +990,26 @@ pub fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Ve
         footer = footer.child(version_line(app, tk));
     }
 
-    // SidebarRail (`after:hidden`): an invisible 1 rem strip centred on the sidebar's right
-    // edge that toggles the nav, never a Tab stop, resize cursors per state.
-    let rail = el()
-        .key("sh-rail")
-        .w(tk.r(1.0))
-        .h_full()
-        .absolute(width - tk.r(0.5), 0.0)
-        .paint_order(20)
-        .role("button")
-        .label(crate::i18n::t("chrome:shell.toggleSidebar"))
-        .help(crate::i18n::t("chrome:shell.toggleSidebar"))
-        .focusable(false)
-        .cursor(rune::Cursor::ResizeColumn)
-        .on_press(|s: &mut App| {
-            let narrow = super::narrow_now(s);
-            super::toggle_nav(s, narrow);
-        });
+    // The persistent sidebar has a focusable divider. A temporary overlay or
+    // folded rail keeps the click target without changing the saved width.
+    let rail = if !folded && !super::nav_folded(app, cx) {
+        resize_rail(tk, width)
+    } else {
+        el().key("sh-rail")
+            .w(tk.r(1.0))
+            .h_full()
+            .absolute(width - tk.r(0.5), 0.0)
+            .paint_order(20)
+            .role("button")
+            .label(crate::i18n::t("chrome:shell.toggleSidebar"))
+            .help(crate::i18n::t("chrome:shell.toggleSidebar"))
+            .focusable(false)
+            .cursor(rune::Cursor::ResizeColumn)
+            .on_press(|s: &mut App| {
+                let narrow = super::narrow_now(s);
+                super::toggle_nav(s, narrow);
+            })
+    };
 
     col()
         .key("sh-sidebar")

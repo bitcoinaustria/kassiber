@@ -30,13 +30,11 @@ fn content_width(app: &App, cx: &Cx<App>, tk: &Tk) -> f32 {
                 .map_or(app.shell.window_w, |[w, _]| w);
             let win = if win > 0. { win } else { 1440. };
             let nav = if crate::shell::nav_folded(app, cx) {
-                3.
+                tk.r(3.)
             } else {
-                16.
+                tk.sidebar_width
             };
-            win - tk.r(nav)
-                - crate::assistant::docked_width(app)
-                - crate::txdetail::docked_width(app)
+            win - nav - crate::assistant::docked_width(app) - crate::txdetail::docked_width(app)
         });
     (width - 2. * tk.page_pad()).max(0.)
 }

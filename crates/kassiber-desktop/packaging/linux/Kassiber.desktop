@@ -7,4 +7,4 @@ Icon=kassiber-ui
 Terminal=false
 Categories=Office;Finance;
 MimeType=x-scheme-handler/kassiber;
-StartupWMClass=kassiber-ui
+StartupWMClass=Kassiber

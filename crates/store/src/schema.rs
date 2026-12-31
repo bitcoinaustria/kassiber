@@ -1,4 +1,4 @@
-use crate::{map_sqlite_error, Error, Result};
+use crate::{map_sqlite_error, Error, ErrorKind, Result};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -119,6 +119,10 @@ pub fn verify(conn: &Connection) -> Result<()> {
     {
         return Err(Error::migration("migration_audits"));
     }
+    verify_data(conn)
+}
+/// Rows the ordered pass converts without changing a name or an audit.
+fn verify_data(conn: &Connection) -> Result<()> {
     for chunk in include_str!("semantic-probes.sql")
         .split("-- probe: ")
         .skip(1)
@@ -134,6 +138,22 @@ pub fn verify(conn: &Connection) -> Result<()> {
     verify_json_backfills(conn)?;
     verify_asset_backfills(conn)?;
     verify_gap_relations(conn)
+}
+/// Whether a book with the current layout still holds such rows.
+pub(crate) fn data_pending(conn: &Connection) -> Result<bool> {
+    match verify_data(conn) {
+        Ok(()) => Ok(false),
+        Err(error)
+            if [
+                ErrorKind::RequiresPythonMigration,
+                ErrorKind::UnsupportedSchemaLayout,
+            ]
+            .contains(&error.kind) =>
+        {
+            Ok(true)
+        }
+        Err(error) => Err(error),
+    }
 }
 fn python_whitespace(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)

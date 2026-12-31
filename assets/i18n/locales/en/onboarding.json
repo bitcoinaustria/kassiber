@@ -450,17 +450,12 @@
     "searchScope": "Searches set names and books in the open set."
   },
   "frame": {
-    "setup": "Setup",
     "setupConnects": "Nothing goes online during setup unless you test or start a node.",
     "return": "Return to review",
-    "later": "Set up later",
     "name": "Give your books a name.",
     "days": "Enter a whole number of days.",
-    "choose": "Choose a connection or work offline.",
     "endpoint": "Enter a valid server address.",
     "start": "Start Core or choose another connection.",
-    "optional": "You can set up the assistant later. No AI hides it.",
-    "provider": "Complete the provider details and review access.",
     "recovery": "Confirm you saved your passphrase.",
     "serverName": "Enter a display name for this server.",
     "address": "Enter your server URL to continue.",
@@ -473,35 +468,28 @@
     "summary": {
       "offline": "Offline",
       "publicBackends": "Public servers",
-      "aiOff": "Off",
-      "aiLocal": "Local · {{name}}",
-      "aiRemote": "Remote · {{name}}",
       "encrypted": "Encrypted",
       "plaintext": "Not encrypted",
-      "aiLater": "Later",
       "keptBackends": "Current servers",
-      "keptAssistant": "Current setup",
-      "localNode": "Bitcoin Core"
+      "localNode": "Bitcoin Core · Internal"
     }
   },
   "steps": {
     "essentials": "Your books",
-    "sync": "Sync",
-    "ai": "AI",
+    "sync": "Connections",
     "security": "Security",
     "review": "Review"
   },
   "start": {
     "language": "Language",
-    "headline": "Your Bitcoin books, kept on your machine.",
+    "headline": "Your Bitcoin books, stored locally.",
     "createNew": {
-      "title": "Create new books"
+      "title": "Create books"
     },
     "openExisting": {
       "titleOpening": "Opening books…",
-      "title": "Open existing books",
+      "title": "Open books",
       "desktopOnly": "desktop app only",
-      "tooltipAvailable": "Open existing local Kassiber books",
       "tooltipUnavailable": "Opening existing books is available in the desktop app"
     },
     "regtest": {
@@ -558,10 +546,10 @@
     "wallets_other": "{{count}} wallets"
   },
   "node": {
-    "title": "Run a new node on this computer",
-    "description": "Installs Bitcoin Core here. The first sync can take days; you can keep working.",
-    "core": "Bitcoin Core  ·  Mainnet",
-    "coreVersion": "Bitcoin Core {{version}}  ·  Mainnet",
+    "title": "Run Bitcoin Core locally",
+    "description": "Installs Bitcoin Core here. The first sync can take days.",
+    "core": "Bitcoin Core · Internal · Mainnet",
+    "coreVersion": "Bitcoin Core · Internal · {{version}} · Mainnet",
     "installHelp": "Kassiber downloads Bitcoin Core from bitcoincore.org and checks it before starting it. The first sync takes days; you can keep working meanwhile.",
     "free": "{{gb}} GB free on this drive",
     "lowArchive": "A full archive needs at least 1 TB. Choose a larger drive or the space-saving option.",
@@ -577,16 +565,11 @@
     "download": "Download, verify and start",
     "start": "Start Bitcoin Core",
     "stop": "Stop",
+    "stopCore": "Stop Bitcoin Core",
     "attach": "Add to this book",
     "back": "Other connections",
-    "find": "Find Bitcoin Core on this computer",
-    "finding": "Checking local nodes…",
-    "use": "Connect to {{url}}",
+    "use": "Use {{url}}",
     "detected": "Kassiber will use the detected Core credentials for this address.",
-    "empty": "No mainnet node answered. Check that Core is running with RPC enabled.",
-    "pickData": "Choose Core’s data folder…",
-    "pickDataTitle": "Choose the folder that holds “blocks” and “chainstate”",
-    "detectFailed": "Could not check local nodes. Check offline mode and Core’s RPC settings.",
     "ready": "Ready to install",
     "downloading": "Downloading Bitcoin Core · {{percent}}%",
     "verifying": "Verifying the Bitcoin Core executable…",
@@ -609,27 +592,24 @@
     "resume": "Start Core to sync wallets. Your books stay available.",
     "idle": "Bitcoin Core is stopped",
     "controls": "Manage node",
-    "pruned": "Bitcoin Core · Pruned",
-    "archive": "Bitcoin Core · Full archive",
+    "pruned": "Bitcoin Core · Internal · Space-saving",
+    "archive": "Bitcoin Core · Internal · Full archive",
     "peers": "Connects directly to the Bitcoin network",
     "stopChange": "Stop to change connection",
     "refresh": "Retry status",
     "finishPending": "You can finish now and retry in Settings → Bitcoin.",
     "reviewScope": "Sync your wallets once Core has caught up.",
-    "keptDefault": "This folder keeps its default server. Use Add wallet on the node to select Core.",
+    "keptDefault": "This folder keeps its default server. Choose “Bitcoin Core · Internal” as the server when you add a wallet.",
     "unknown": "Core status unavailable. The node may still be running.",
     "checkStatus": "Retry the status check or stop Core from the node controls.",
-    "import": "Import files",
     "override": "Review pruning requirements",
     "checkLater": "You can finish now and check Core in Settings → Bitcoin.",
     "diskRisk": "Starting now could fill this drive and interrupt validation. Free space first or choose another node.",
-    "addWallet": "Add wallet",
     "addHint": "Add a watch-only wallet to start checking its history.",
-    "wallets": "Go to wallets",
     "firstWallet": "Getting started",
     "rpcAction": "Add RPC credentials",
     "rpcNext": "Finish connecting Bitcoin Core",
-    "rpcDetail": "Add your RPC username and password before syncing wallets.",
+    "rpcDetail": "For a local node, choose the cookie file or enter your RPC username and password.",
     "finishImport": "Finish setup to import files while Core validates the chain.",
     "rpcOptions": "Show all connection settings",
     "archiveRequirements": "Review archive requirements",
@@ -678,11 +658,15 @@
     "loginError": "Couldn’t change the sign-in item. Check your system’s login settings.",
     "afterQuit": "Core keeps running after you quit. Stop it in Settings → Bitcoin.",
     "untilQuit": "Core stops when you quit Kassiber.",
+    "keepsRunning": "Core keeps running after you quit Kassiber.",
+    "notAttached": "This book does not use the node yet",
+    "viaDirect": "Direct, without Tor",
+    "viaTor": "Over Tor",
     "inBackground": "Running in the background",
     "risk": "This drive could fill up. Start anyway?",
     "local": "Bitcoin Core on this computer",
     "shortArchive": "Full archive",
-    "shortPruned": "Pruned",
+    "shortPruned": "Space-saving",
     "reconnect": "Reconnect the original drive first.",
     "missing": "Core is missing. Install it again to resume syncing.",
     "modeHeading": "Disk space",
@@ -694,22 +678,21 @@
   "connections": {
     "default": {
       "title": "Public servers",
-      "tradeoff": "Quickest start. The server operator can see which addresses you check.",
-      "liquidLabel": "Also add Liquid servers",
-      "liquidDescription": "Only needed for Liquid (L-BTC) wallets.",
+      "tradeoff": "Syncing or opening a transaction can reveal addresses to the operator.",
       "serverLabel": "Server",
       "choose": "Choose a public server",
-      "pairOption": "Bitcoin Austria (Electrum + Esplora)"
+      "pairOption": "Bitcoin Austria · Electrum + Esplora"
     },
     "custom": {
-      "title": "Use my own node or server",
-      "description": "Bitcoin Core or your own Electrum server. Only that server sees your addresses.",
+      "title": "My own node or server",
+      "description": "Only your own server sees which addresses you check.",
       "tradeoff": "Only that server sees your addresses."
     },
     "skip": {
-      "title": "Offline",
-      "description": "Turns on offline mode for all books and the CLI. Hides the assistant and turns off update checks. Imports and reports still work.",
-      "descriptionExisting": "Turns on offline mode for all books and the CLI and turns off update checks. Keeps your servers and assistant settings."
+      "title": "Stay offline",
+      "description": "All books and the CLI stay offline. No assistant or update checks.",
+      "descriptionExisting": "Turns on offline mode for all books and the CLI and turns off update checks. Keeps your servers and assistant settings.",
+      "offlineHint": "You can still import files and run reports."
     },
     "protocolLabel": "Server protocol",
     "displayName": "Display name",
@@ -732,7 +715,7 @@
     "testAfterSetup": "Your other file stays locked. You can test this connection in Settings after setup.",
     "testConnection": "Test connection",
     "testing": "Testing",
-    "testHint": "Optional. Contacts this server now.",
+    "testHint": "Contacts this server now.",
     "testLogLabel": "Electrum test connection log",
     "endpointRequired": "Endpoint is required.",
     "testFailed": "Electrum test failed.",
@@ -747,35 +730,30 @@
     "rpcHint": "Leave credentials out of the URL. Use HTTP only on localhost or through a trusted tunnel.",
     "noCredentials": "Remove the username and password from the address.",
     "caHint": "Enter a CA certificate path or use the system trust store.",
-    "manual": "For Core on another computer, select Bitcoin Core RPC and enter its address.",
     "advanced": "TLS and proxy settings",
     "proxyOptions": "Proxy settings",
-    "rpcCredentials": "After setup, select “Add RPC credentials” on Overview before your first sync.",
+    "testContinue": "Test and continue",
+    "rpcRequired": "Enter your RPC username and password.",
+    "cookieRequired": "Enter the full path to the data folder or .cookie file.",
+    "rpcFailed": "Connection failed. Check that Bitcoin Core is running at this RPC address.",
+    "cookieFailed": "The cookie file is missing, invalid or unreadable. Is Bitcoin Core running with this data folder?",
+    "rpcVerified": "Bitcoin Core connection verified.",
+    "rpcOffline": "While offline, you can save the connection and test it later in Settings.",
     "rpcExample": "e.g. http://127.0.0.1:8332"
   },
-  "ai": {
-    "disabled": {
-      "title": "No AI",
-      "description": "Hides the Assistant and chat."
-    },
-    "offlineNote": "You can turn the assistant back on in Settings.",
-    "existingFolder": "Show the assistant and chat for all books in this app. Manage the existing providers in Settings → Assistant."
-  },
   "essentials": {
-    "title": "Set up your books",
+    "title": "Name your books",
     "fileName": "Book set name",
     "fileDescription": "This set gets its own database. Its name is visible on the lock screen and in the local folder.",
     "fileTaken": "This book set already exists.",
     "fileInvalid": "Include at least one letter from A to Z or a digit in the set name.",
     "booksName": "Group name",
     "booksNamePlaceholder": "My Books",
-    "booksNameDescription": "You can add more books to this group later.",
-    "taxHeading": "Taxes",
-    "taxJurisdiction": "Country",
+    "booksNameDescription": "A group can hold several books, each with its own tax settings.",
+    "taxJurisdiction": "Tax country",
     "jurisdictionAustria": "Austria",
     "jurisdictionGeneric": "Other / generic",
     "fiatCurrency": "Currency",
-    "fiatSample": "Shown as {{sample}}",
     "accountingMethod": "Accounting method",
     "lotSelection": "Lot selection",
     "longTermDays": "Long-term holding days",
@@ -785,21 +763,24 @@
     "booksNameDefault": "My Books",
     "booksNamePlaceholderExisting": "e.g. Company, Family",
     "booksNameRequired": "Name these books.",
-    "firstBook": "First book"
+    "firstBook": "First book",
+    "groupHelp": "What is a group?"
   },
   "security": {
     "title": "Protect your books",
+    "lead": "Choose a passphrase to encrypt your books on this computer.",
     "encrypt": {
-      "title": "Encrypted",
-      "description": "Locked with a passphrase."
+      "description": "At least {{min}} characters. Try several unrelated words."
     },
     "plaintext": {
-      "title": "Unencrypted",
-      "description": "Anyone with access to this computer can read it. For testing only."
+      "title": "Continue without encryption?",
+      "description": "Anyone with access to the database file can read your balances, addresses and labels without a passphrase.",
+      "continue": "Continue unencrypted",
+      "protect": "Set a passphrase"
     },
     "passphrase": "Passphrase",
     "newPassphrase": "New passphrase for this book set",
-    "passphrasePlaceholder": "At least 12 characters",
+    "passphrasePlaceholder": "Enter a passphrase",
     "confirmPassphrase": "Confirm passphrase",
     "confirmPassphrasePlaceholder": "Repeat passphrase",
     "hint": {
@@ -809,47 +790,42 @@
       "mismatch": "Passphrases do not match."
     },
     "strength": {
-      "weak": "Easy to guess. Several unrelated words make a stronger passphrase.",
-      "fair": "Could be stronger. Add a few characters or another word."
+      "weak": "Easy to guess. Try several unrelated words.",
+      "fair": "Add another word for a stronger passphrase."
     },
-    "recoveryAck": "I have stored this passphrase somewhere safe, such as a password manager.",
-    "recoveryAckDescription": "Kassiber cannot reset it. Without it, these books cannot be opened.",
+    "recoveryAck": "I’ve saved my passphrase somewhere safe.",
+    "recoveryAckDescription": "If you lose it, Kassiber can’t recover your books.",
     "touchId": "Unlock with Touch ID",
     "touchIdDescription": "Your Mac keeps the passphrase and unlocks the books with Touch ID.",
     "existingCredentials": "Saved server passwords",
     "migrateCredentials": "Move saved server passwords into the encrypted books",
     "migrateCredentialsDescription": "Kassiber keeps an unencrypted backup of the old password file.",
-    "plaintextAck": "I understand this is not for real wallet data.",
-    "plaintextAckDescription": "Anyone with access to this computer can read balances, addresses and labels.",
+    "plaintextAck": "I understand the risk and will only use test data.",
+    "plaintextAckDescription": "Never use real wallet data without encryption.",
     "existing": {
       "encrypted": "The books in this data folder are already encrypted. The new books are stored with them, under the same passphrase.",
       "plaintext": "This data folder already holds unencrypted books. The new books are stored with them, unencrypted.",
       "locked": "The books in this data folder are encrypted. Enter their passphrase to add the new books."
-    }
+    },
+    "keepSafe": "Keep your passphrase safe"
   },
   "sync": {
-    "title": "How Kassiber checks your wallets",
+    "title": "Choose a connection",
     "updateChecksHeading": "App updates",
     "updateChecks": "Check for updates",
-    "updateChecksDescription": "Asks GitHub at launch and once a day. GitHub sees your IP address.",
+    "updateChecksDescription": "GitHub sees your IP address at launch and once a day.",
     "existingFolder": "This folder already has books. Their servers stay as they are; a server you add here is added for all of them."
   },
-  "aiStep": {
-    "title": "Set up the assistant",
-    "restrictHint": "Limits tools and redacts results. Otherwise the provider may also receive amounts, addresses and attachment contents.",
-    "remoteWarning": "Even a local app can send messages and book data to external services. Keep credentials, wallet exports and private descriptors out of chat."
-  },
   "review": {
-    "title": "Review setup",
+    "title": "Review your choices",
     "change": "Change",
     "changeArea": "Change {{area}}",
     "creatingBooks": "Creating books…",
-    "createLocalBooks": "Create local books",
+    "createLocalBooks": "Create books",
     "area": {
       "books": "Books",
       "tax": "Taxes",
       "sync": "Sync",
-      "ai": "AI",
       "updates": "Updates",
       "storage": "Security",
       "secrets": "Passwords",
@@ -865,23 +841,12 @@
     },
     "sync": {
       "valueManual": "Offline",
-      "valueDefault": "Public servers · {{server}}",
       "customFallbackName": "Your server",
       "noteDefaultLoading": "Loading the server list…",
       "noteCustomProxy": "Routed through your proxy.",
       "valueKept": "Current servers, unchanged",
       "noteAdded": "Added to the current servers.",
-      "noteDefault": "The server operator can see which addresses you check.",
-      "noteLiquid": "Liquid servers are added too."
-    },
-    "ai": {
-      "valueEnabled": "On",
-      "valueDisabled": "Off",
-      "value": "{{kind}}: {{name}}",
-      "noteRemote": "With full access, the provider can receive amounts, addresses and notes from tool results during a chat.",
-      "noteRestricted": "With restricted access, the provider receives your messages and redacted tool results.",
-      "valueLater": "Later",
-      "valueKept": "Current setup, unchanged"
+      "noteDefault": "The server operator can see which addresses you check."
     },
     "updates": {
       "valueEnabled": "On",
@@ -890,11 +855,11 @@
     },
     "storage": {
       "valueEncrypted": "Encrypted",
-      "valuePlaintext": "Not encrypted",
+      "valuePlaintext": "Unencrypted",
       "noteEncrypted": "Touch ID {{touchId}}",
       "touchIdEnabled": "on",
       "touchIdNotEnabled": "off",
-      "notePlaintext": "Anyone with access to this computer can read it.",
+      "notePlaintext": "For testing only. Anyone with the file can read your data.",
       "noteExisting": "Same as the books already in this folder."
     },
     "secrets": {
@@ -904,7 +869,8 @@
     },
     "others": {
       "value": "Live prices, exchange imports, BTCPay, Lightning"
-    }
+    },
+    "createPlaintext": "Create unencrypted books"
   },
   "network": {
     "label": "{{reach}} · {{when}}",
@@ -915,6 +881,7 @@
     },
     "when": {
       "sync": "when you sync or open a transaction",
+      "core": "when you sync, open a transaction or view node status",
       "assistant": "when you use the assistant",
       "updates": "at launch, then daily"
     },

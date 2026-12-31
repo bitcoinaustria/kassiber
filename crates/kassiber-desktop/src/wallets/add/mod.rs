@@ -64,13 +64,14 @@ pub struct Form {
     pub suggested_backend: String,
     pub birthday: TextEdit,
     pub core_url: TextEdit,
+    pub core_suggested: bool,
     /// "cookiefile" | "basic".
     pub core_auth: &'static str,
     pub core_cookiefile: TextEdit,
     pub core_user: TextEdit,
     pub core_pass: TextEdit,
     pub core_credential_ref: String,
-    /// The data folder `core_credential_ref` was found in, when the user picked one.
+    /// The picked Core data folder for cookie defaults and local configuration.
     pub core_folder: String,
     pub core_network: String,
     /// "wallet_source" | "existing_wallet".
@@ -121,22 +122,6 @@ pub struct Form {
     pub sync_after: bool,
 }
 
-pub const CORE_DEFAULT_RPC_URLS: [(&str, &str); 5] = [
-    ("main", "http://127.0.0.1:8332"),
-    ("test", "http://127.0.0.1:18332"),
-    ("testnet4", "http://127.0.0.1:48332"),
-    ("signet", "http://127.0.0.1:38332"),
-    ("regtest", "http://127.0.0.1:18443"),
-];
-
-pub fn core_default_url(network: &str) -> &'static str {
-    CORE_DEFAULT_RPC_URLS
-        .iter()
-        .find(|(n, _)| *n == network)
-        .map(|(_, u)| *u)
-        .unwrap_or(CORE_DEFAULT_RPC_URLS[0].1)
-}
-
 /// This computer's IANA zone, the usual source of a Bisq export (the web's
 /// `Intl.DateTimeFormat().resolvedOptions().timeZone`): `TZ` when it names a zone, else the zone
 /// `/etc/localtime` links to; empty when neither says (the owner types it).
@@ -169,6 +154,43 @@ fn zone_name(z: &str) -> String {
 }
 
 impl Form {
+    fn apply_core_binding(&mut self, binding: &Value) {
+        if let Some(network) = binding["domains"]
+            .as_array()
+            .and_then(|domains| domains.iter().find(|d| d["chain"] == "bitcoin"))
+            .and_then(|d| d["network"].as_str())
+        {
+            self.set_core_network(network);
+        }
+    }
+
+    fn core_cookie_default(&self, network: &str) -> String {
+        if self.core_folder.is_empty() {
+            crate::core_rpc::default_cookie(network)
+        } else {
+            crate::core_rpc::cookie_in(std::path::Path::new(&self.core_folder), network)
+                .to_string_lossy()
+                .into_owned()
+        }
+    }
+
+    fn set_core_network(&mut self, network: &str) {
+        if self.core_suggested {
+            self.core_auth = "cookiefile";
+        }
+        if self.core_suggested
+            || self.core_url.text.trim() == crate::core_rpc::default_url(&self.core_network)
+        {
+            self.core_url = TextEdit::new(crate::core_rpc::default_url(network));
+        }
+        if self.core_suggested
+            || self.core_cookiefile.text.trim() == self.core_cookie_default(&self.core_network)
+        {
+            self.core_cookiefile = TextEdit::new(self.core_cookie_default(network));
+        }
+        self.core_network = network.to_owned();
+    }
+
     /// `formDefaultsFor(source)`.
     pub fn defaults(src: &Source) -> Form {
         let m = meta(src.id);
@@ -182,6 +204,7 @@ impl Form {
             src.title()
         };
         let te = |s: &str| TextEdit::new(s);
+        let network = m.network.unwrap_or("main");
         Form {
             label: te(&label),
             report_provider: te(""),
@@ -190,14 +213,19 @@ impl Form {
             no_backend_selected: false,
             suggested_backend: String::new(),
             birthday: te(""),
-            core_url: te(CORE_DEFAULT_RPC_URLS[0].1),
+            core_url: te(&crate::core_rpc::default_url(network)),
+            core_suggested: false,
             core_auth: "cookiefile",
-            core_cookiefile: te(""),
+            core_cookiefile: if src.id == "bitcoin-core" {
+                te(&crate::core_rpc::default_cookie(network))
+            } else {
+                te("")
+            },
             core_user: te(""),
             core_pass: te(""),
             core_credential_ref: String::new(),
             core_folder: String::new(),
-            core_network: m.network.unwrap_or("main").to_owned(),
+            core_network: network.to_owned(),
             btcpay_csv_mode: "wallet_source",
             bull_mode: "wallet_sources",
             bull_networks: vec!["bitcoin", "liquid", "lightning"],
@@ -295,8 +323,6 @@ pub struct PendingSave {
 
 #[derive(Default)]
 pub struct State {
-    // Only the Add wallet action on the managed node sets this preference.
-    preferred_core: Option<&'static str>,
     pub btcpay: btcpay::State,
     pub coinos: coinos::State,
     pub exchange: exchange::State,
@@ -338,8 +364,8 @@ pub struct State {
     /// Key material removed from the address list: (private, public).
     pub purged: Option<(usize, usize)>,
     pub wasabi_connect: wasabi_connect::State,
+    pub core_binding: Option<crate::app::Ticket>,
     pub core_detection: Option<Vec<Value>>,
-    pub core_detect_pending: bool,
     pub core_detect_req: Option<(u64, Option<submit::Sent>)>,
     pub core_test: Option<CoreTest>,
     pub core_test_pending: bool,
@@ -348,7 +374,7 @@ pub struct State {
     /// Bumped whenever the coverage inputs change, so a stale probe reply is dropped.
     pub coverage_gen: u64,
     pub coverage_req: Option<(u64, Option<submit::Sent>)>,
-    /// Bumped on open/reset so stale Core detect/test replies are dropped.
+    /// Bumped on open/reset and Core edits to drop stale picker and probe replies.
     pub form_gen: u64,
     pub copied_address: Option<String>,
     pub template_pending: bool,
@@ -387,6 +413,7 @@ pub struct SyncProgress {
     pub wallet: String,
     pub job_id: Option<String>,
     pub phase: Option<String>,
+    pub core_step: Option<&'static str>,
     pub processed: u64,
     pub total: u64,
     pub percent: f64,
@@ -572,38 +599,6 @@ pub fn submitting(app: &App) -> bool {
 /// Opens the dialog; `initial_source` opens straight on that source's setup step
 /// (`initialSourceId`, with the `xpub` → `descriptor` alias).
 pub fn open(app: &mut App, initial_source: Option<&str>) {
-    open_dialog(app, initial_source, None);
-}
-
-/// Smart Import found a public wallet export: the setup's own review of that
-/// file, read again by the daemon. The path stays with the preview.
-pub(super) fn open_inbox_export(app: &mut App, selection: Value) {
-    if app.locked || app.prefs.hide_sensitive() || app.ov.add_open || submitting(app) {
-        return;
-    }
-    open(app, Some("descriptor"));
-    public::from_inbox(app, selection);
-}
-
-/// Whether [`open_addresses`] can take this address.
-pub(crate) fn takes_address(address: &str) -> bool {
-    !libs::address_list::parse(address).valid.is_empty()
-}
-
-/// A watch-only wallet of addresses the caller found on the chain, one a line.
-pub(crate) fn open_addresses(app: &mut App, addresses: &str) {
-    if app.locked || app.ov.add_open || submitting(app) {
-        return;
-    }
-    open(app, Some("address-list"));
-    stm(app).form.address_list = TextEdit::new(addresses);
-}
-
-pub(crate) fn open_for_core(app: &mut App, name: &'static str) {
-    open_dialog(app, None, Some(name));
-}
-
-fn open_dialog(app: &mut App, initial_source: Option<&str>, preferred_core: Option<&'static str>) {
     // A running submit keeps its dialog, as `close` does: its answers still need the job (an
     // assistant request can open the dialog at any time).
     if submitting(app) {
@@ -621,7 +616,6 @@ fn open_dialog(app: &mut App, initial_source: Option<&str>, preferred_core: Opti
     let coverage_gen = app.wallets.add.coverage_gen + 1;
     let deferred = app.wallets.add.deferred;
     app.wallets.add = State {
-        preferred_core,
         btcpay,
         exchange,
         ledger,
@@ -651,6 +645,30 @@ fn open_dialog(app: &mut App, initial_source: Option<&str>, preferred_core: Opti
     load_reads(app);
 }
 
+/// Smart Import found a public wallet export: the setup's own review of that
+/// file, read again by the daemon. The path stays with the preview.
+pub(super) fn open_inbox_export(app: &mut App, selection: Value) {
+    if app.locked || app.prefs.hide_sensitive() || app.ov.add_open || submitting(app) {
+        return;
+    }
+    open(app, Some("descriptor"));
+    public::from_inbox(app, selection);
+}
+
+/// Whether [`open_addresses`] can take this address.
+pub(crate) fn takes_address(address: &str) -> bool {
+    !libs::address_list::parse(address).valid.is_empty()
+}
+
+/// A watch-only wallet of addresses the caller found on the chain, one a line.
+pub(crate) fn open_addresses(app: &mut App, addresses: &str) {
+    if app.locked || app.ov.add_open || submitting(app) {
+        return;
+    }
+    open(app, Some("address-list"));
+    stm(app).form.address_list = TextEdit::new(addresses);
+}
+
 /// The dialog's local reads on open. Local only.
 fn load_reads(app: &mut App) {
     app.send("ui.backends.options", Value::Null, "wallets.add.backends");
@@ -665,8 +683,24 @@ fn load_reads(app: &mut App) {
 /// The web's `useEffect([selected])`: a fresh form and cleared results for `src`.
 pub fn reset_form(app: &mut App, src: &'static Source) {
     submit::dismiss_asset_preview(app);
+    let mut form = Form::defaults(src);
+    let mut core_binding = None;
+    if src.id == "bitcoin-core" {
+        let base = submit::backend_name_from_label(&form.label.text);
+        let free = crate::core_rpc::available_name(app, &base);
+        if let Some(suffix) = free.strip_prefix(&format!("{base}-")) {
+            form.label = TextEdit::new(format!("{} {suffix}", form.label.text));
+        }
+        if let Some(binding) = app.read("ui.networks.binding") {
+            form.apply_core_binding(binding);
+        } else {
+            core_binding =
+                Some(app.send_ticket("ui.networks.binding", json!({}), "wallets.add.core_binding"));
+        }
+    }
     let s = stm(app);
-    s.form = Form::defaults(src);
+    s.core_binding = core_binding;
+    s.form = form;
     s.import = Default::default();
     s.form_for = src.id;
     s.errors.clear();
@@ -685,7 +719,6 @@ pub fn reset_form(app: &mut App, src: &'static Source) {
     s.preview_req = None;
     s.wasabi_connect = Default::default();
     s.core_detection = None;
-    s.core_detect_pending = false;
     s.core_detect_req = None;
     s.core_test = None;
     s.core_test_pending = false;
@@ -711,6 +744,9 @@ pub fn reset_form(app: &mut App, src: &'static Source) {
         coinos::clear(app);
     }
     submit::apply_default_backend(app);
+    if src.id == "bitcoin-core" && st(app).core_binding.is_none() {
+        submit::detect_core(app);
+    }
 }
 
 /// A source, format or target changed: the last result and an unanswered refusal belong to the
@@ -883,15 +919,29 @@ fn clear_api_setup(app: &mut App) {
     }
 }
 
+/// A live Liquid descriptor needs a server. Ask before collecting any wallet material.
+fn needs_liquid_server(app: &App) -> bool {
+    st(app).step == Step::Setup
+        && selected(app).id == "liquid-descriptor"
+        && !submitting(app)
+        && submit::missing_backend(app)
+}
+
+fn add_liquid_server(app: &mut App) {
+    if !app.ov.add_open || !needs_liquid_server(app) || app.locked || app.shell.settings_open {
+        return;
+    }
+    app.navigate("/settings/liquid#addBackend");
+    if crate::settings::showing(app) && app.settings.backend.open {
+        close(app);
+        app.settings.backend.return_to_liquid_wallet = true;
+    }
+}
+
 pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     // vertically centred, `sm:h-[740px] sm:max-w-[960px] lg:max-w-[1040px]`,
     // never past `--kb-dialog-max-h` (the window less the top and 1 rem).
-    let win_w = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
-    let win_h = crate::shell::window_h(app);
+    let (win_w, win_h) = cx.window_size();
     let top = crate::shell::dialog_top_centered(tk, win_h, "add-connection-dialog");
     let importing = st(app).step == Step::Setup && selected(app).id == "descriptor";
     let reviewing = importing && public::review(app).is_some();
@@ -899,7 +949,16 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         && st(app).hardware
         && !app.prefs.hide_sensitive()
         && !app.locked;
-    let max_w: f32 = if importing {
+    let needs_server = needs_liquid_server(app);
+    // On return from Settings, the cached list can still lack the saved server.
+    let loading_servers = needs_server
+        && app
+            .pending
+            .values()
+            .any(|(tag, _, _)| *tag == "wallets.add.backends");
+    let max_w: f32 = if needs_server {
+        tk.r(30.)
+    } else if importing {
         tk.r(45.)
     } else if win_w >= 1024.0 {
         1040.0
@@ -940,7 +999,9 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     let busy = submitting(app);
 
     // Header: `px-5 pt-5 pb-4 pr-12`, title `text-lg leading-none font-semibold`, `gap-2`.
-    let title = if hardware {
+    let title = if needs_server {
+        t("connections:add.liquidServer.title")
+    } else if hardware {
         t("connections:walletImport.hardware")
     } else if importing {
         t(if reviewing {
@@ -962,7 +1023,11 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     } else {
         title
     };
-    let desc = if hardware {
+    let desc = if loading_servers {
+        t("connections:add.backendSettings.loading")
+    } else if needs_server {
+        t("connections:add.liquidServer.description")
+    } else if hardware {
         t("connections:walletImport.hardwareHint")
     } else if importing {
         t(if reviewing {
@@ -995,7 +1060,9 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .child(text(desc).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
     // Open select lists mount above the dialog (after it), or its modal would cover them.
     let mut popups = Vec::new();
-    let body_inner = if setup_step {
+    let body_inner = if needs_server {
+        el()
+    } else if setup_step {
         setup::body(app, cx, tk, &mut popups)
     } else {
         picker::body(app, cx, tk)
@@ -1045,7 +1112,20 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         true,
     )
     .on_press(close);
-    let primary = if hardware || usb::busy(app) {
+    let primary = if loading_servers {
+        el()
+    } else if needs_server {
+        button(
+            tk,
+            "add-liquid-server",
+            Variant::Default,
+            Size::Sm,
+            None,
+            &t("connections:add.liquidServer.action"),
+            true,
+        )
+        .on_press(add_liquid_server)
+    } else if hardware || usb::busy(app) {
         el()
     } else if importing && !reviewing {
         let ready = public::ready(app);
@@ -1075,6 +1155,8 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
             && can_continue(app, src)
             && m.kind() != SetupKind::Planned
             && (!btcpay_setup || btcpay::can_submit(app))
+            && (src.id != "bitcoin-core"
+                || (!crate::shell::offline(app) && !submit::core_waiting(app)))
             && !submit::missing_backend(app)
             && !wasabi_connect::waiting(app)
             && !(m.source_format == Some("generic_ledger") && ledger_preview::blocks_submit(app))
@@ -1161,7 +1243,6 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .role("dialog")
         .label(title)
         .w(width)
-        .h(height)
         .radius(tk.r(1.0))
         .frost(tk.background.alpha(0.8), if tk.dark { 16.0 } else { 12.0 })
         .transition(crate::shell::dialog_enter())
@@ -1170,10 +1251,13 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .box_shadow(shadow)
         .clip_rounded(tk.r(1.0))
         .modal(true, close)
-        .child(header)
-        .child(body)
-        .child(footer)
-        .child(close_btn);
+        .child(header);
+    let panel = if needs_server {
+        panel
+    } else {
+        panel.h(height).child(body)
+    };
+    let panel = panel.child(footer).child(close_btn);
     // `.kb-glass-backdrop`: black at 22 % in dark, the foreground at 6 % in light.
     // A press outside closes it, as it closes every other dialog.
     layer.push(
@@ -1661,6 +1745,10 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_continue(a, "wasabi");
         stm(a).form.wasabi_mode = "rpc";
     }),
+    ("wallets-add-core-progress", |a| {
+        scene_continue(a, "bitcoin-core");
+        stm(a).core_test = Some(CoreTest::Ok(crate::core_status::sample(false)));
+    }),
     ("wallets-add-bitcoin-core", |a| {
         scene_continue(a, "bitcoin-core")
     }),
@@ -1753,27 +1841,85 @@ mod tests {
     }
 
     #[test]
-    fn node_add_wallet_does_not_inherit_the_folders_public_default() {
+    fn liquid_wallet_only_uses_compatible_liquid_servers() {
         let mut a = crate::app::tests::quiet_app();
         let kind = "ui.backends.options";
-        a.reads.insert(kind.into(), Reply {
-            kind: kind.into(),
-            data: json!({"backends":[{"name":"public","chain":"bitcoin","kind":"electrum","is_default":true}]}),
-            error: None, error_detail: Value::Null, elapsed: std::time::Duration::ZERO,
-        });
-        open_for_core(&mut a, "kassiber-core");
-        select_source_for_setup(&mut a, "descriptor");
-        assert!(st(&a).form.backend.is_empty());
-        a.reads.get_mut(kind).unwrap().data["backends"]
-            .as_array_mut()
+        a.reads.insert(
+            kind.into(),
+            crate::scene_reply(
+                json!({"backends":[
+                    {"name":"bitcoin","chain":"bitcoin","kind":"electrum","is_default":true},
+                    {"name":"test","chain":"liquid","kind":"electrum","network":"liquidtestnet"},
+                    {"name":"core","chain":"liquid","kind":"bitcoinrpc"}
+                ]}),
+                None,
+            ),
+        );
+        open(&mut a, Some("liquid-descriptor"));
+        assert!(needs_liquid_server(&a));
+        let candidates = a.read(kind).unwrap()["backends"]
+            .as_array()
             .unwrap()
-            .push(json!({"name":"kassiber-core","chain":"bitcoin","kind":"bitcoinrpc"}));
-        submit::apply_default_backend(&mut a);
-        assert_eq!(st(&a).form.backend, "kassiber-core");
-        select_source_for_setup(&mut a, "descriptor");
-        assert_eq!(st(&a).form.backend, "kassiber-core");
-        open(&mut a, Some("descriptor"));
-        assert_eq!(st(&a).form.backend, "public");
+            .clone();
+        for protocol in ["electrum", "liquid-esplora", "esplora"] {
+            let mut rows = candidates.clone();
+            rows.push(
+                json!({"name":"existing","chain":"liquid","kind":protocol,"network":"liquidv1"}),
+            );
+            a.reads.get_mut(kind).unwrap().data["backends"] = Value::Array(rows);
+            open(&mut a, Some("liquid-descriptor"));
+            assert!(!needs_liquid_server(&a));
+            assert_eq!(st(&a).form.backend, "existing");
+            assert_eq!(submit::descriptor_options(&a).len(), 1);
+            open(&mut a, Some("descriptor"));
+            assert_eq!(st(&a).form.backend, "bitcoin");
+            assert_eq!(submit::descriptor_options(&a).len(), 1);
+        }
+    }
+
+    #[cfg(feature = "tooling")]
+    #[test]
+    fn liquid_wallet_asks_for_a_server_before_accepting_wallet_material() {
+        let mut rt = headless_descriptor_runtime();
+        rt.state.onboarding.identity = Some(Default::default());
+        rt.state.locked = false;
+        rt.state.sent.clear();
+        open(&mut rt.state, Some("liquid-descriptor"));
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.find("connection-wallet-material").is_none());
+        let pending: Vec<_> = rt
+            .state
+            .pending
+            .iter()
+            .filter(|(_, (tag, _, _))| *tag == "wallets.add.backends")
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in pending {
+            crate::app::tests::answer(
+                &mut rt.state,
+                &id,
+                "ui.backends.options",
+                json!({"backends":[]}),
+            );
+        }
+        rt.state.pump();
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        let [x, y, w, h] = el_rect(&rt, "add-liquid-server");
+        click_point(&mut rt, x + w / 2., y + h / 2.);
+        let a = &rt.state;
+        assert!(crate::settings::showing(a) && !a.ov.add_open);
+        assert!(a.settings.backend.return_to_liquid_wallet);
+        assert_eq!(a.settings.backend.type_id, "liquid");
+        assert!(a.sent.iter().all(|(k, _)| !k.starts_with("ui.backends.")
+            || matches!(
+                k.as_str(),
+                "ui.backends.options" | "ui.backends.settings.list"
+            )));
+        assert!(a.sent.iter().all(|(k, _)| k != "ui.wallets.create"));
     }
 
     #[test]
@@ -2337,6 +2483,7 @@ mod tests {
                 processed: 10,
                 total: 40,
                 percent: 25.0,
+                core_step: None,
             });
             check(&mut rt_sync, "sync-progress");
             let stop = el_rect(&rt_sync, "add-cancel-scan");

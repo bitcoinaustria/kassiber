@@ -321,7 +321,11 @@ pub fn tile(
     let shell = frame::shell(tk, frame_key(id, pv), name.clone(), w, h);
     let caption = frame::caption(tk, icon(id), &name).key(caption_key(id, pv));
     let Some(s) = s else {
-        return shell.child(caption).child(frame::skeleton(tk, slot.h));
+        // Keep loading bars separate from the live content as each tile fills in.
+        let key = slot.key(format!("ov-loading-{}", id.id()));
+        return shell
+            .child(caption)
+            .child(frame::skeleton(tk, slot.h).key(key));
     };
     if id == WidgetId::Chart {
         if pv {

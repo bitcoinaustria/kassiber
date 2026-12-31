@@ -135,14 +135,15 @@ class ReleaseWorkflowPerformanceAndSafetyTest(unittest.TestCase):
         build_desktop = _job_block(workflow, "build-desktop")
         publish = _job_block(workflow, "publish")
 
-        # Every build and proof-test checkout must pin manual branch dispatches
-        # to immutable github.sha so parallel jobs never mix commits when a
-        # branch advances mid-run.
-        expected_build_ref = (
-            "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha"
-            " || github.event_name == 'workflow_dispatch' && inputs.tag_name"
-            " || github.sha }}"
-        )
+        source = _job_block(workflow, "source")
+        self.assertIn("github.event.pull_request.head.sha || github.sha", source)
+        self.assertIn("ref: refs/heads/main", source)
+        self.assertIn("manifest source", source)
+        self.assertIn('--tag-object "$object"', source)
+        expected_build_ref = "${{ needs.source.outputs.commit }}"
+        self.assertIn(expected_build_ref, publish)
+        self.assertIn("--write-dir release", publish)
+        self.assertIn("git/ref/tags/$TAG", publish)
         for job_id, job_text in (
             ("proof-programs", proof_programs),
             ("proof-exports", proof_exports),
@@ -175,7 +176,7 @@ class ReleaseWorkflowPerformanceAndSafetyTest(unittest.TestCase):
         # against the same guests, first directly and then via the packaged helper.
         self.assertNotIn("cargo test", proof_programs)
         self.assertIn("name: kassiber-proof-programs", proof_programs)
-        self.assertIn("needs: proof-programs", proof_exports)
+        self.assertIn("needs: [source, proof-programs]", proof_exports)
         self.assertIn("name: Run, prove and change them", proof_exports)
         self.assertIn("name: Export, open again and change them", proof_exports)
         self.assertIn(
@@ -194,17 +195,15 @@ class ReleaseWorkflowPerformanceAndSafetyTest(unittest.TestCase):
         )
 
         # build-proof compiles kassiber-proof per OS once guest ELFs are ready.
-        self.assertIn("needs: proof-programs", build_proof)
+        self.assertIn("needs: [source, proof-programs]", build_proof)
         self.assertIn(
             "name: kassiber-proof-binary-${{ matrix.triple }}-attempt-${{ github.run_attempt }}",
             build_proof,
         )
 
-        # build-cli and build-desktop start at t=0 (no needs:) so kassiber and Rune
-        # compile while proof-programs and build-proof run.
-        needs_re = re.compile(r"^    needs:", re.MULTILINE)
-        self.assertIsNone(needs_re.search(build_cli))
-        self.assertIsNone(needs_re.search(build_desktop))
+        # Both builds start in parallel as soon as the revision is pinned.
+        for job in (proof_programs, build_cli, build_desktop):
+            self.assertEqual(re.findall(r"^    needs: (.+)$", job, re.MULTILINE), ["source"])
 
         # build-cli builds kassiber first, then waits for its matching build-proof
         # job (aware of proof-programs as prereq-job), verifies the binary, smokes,

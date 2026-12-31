@@ -431,15 +431,19 @@ fn tile(app: &App, tk: &Tk, s: Stat, style: TextStyle, inner_w: f32, room_for_sp
             text: t,
             ink,
             sensitive: sens,
-        } => motion::figure(
-            tk,
-            &s.key,
-            t,
-            style,
-            ink.unwrap_or(tk.fg),
-            hide && sens,
-            inner_w,
-        ),
+        } => {
+            // Rune can flatten a button's text children. Expose its figure on
+            // the control itself, with the same masking as the painted text.
+            let masked = hide && sens;
+            if s.action.is_some() {
+                c = c.a11y_value(if masked {
+                    crate::ui::masked_name(&t)
+                } else {
+                    t.clone()
+                });
+            }
+            motion::figure(tk, &s.key, t, style, ink.unwrap_or(tk.fg), masked, inner_w)
+        }
         Figure::Custom { build, .. } => build(tk, style, inner_w),
     };
     let mut body = col()

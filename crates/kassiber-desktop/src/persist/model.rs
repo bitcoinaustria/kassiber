@@ -30,6 +30,7 @@ pub struct LockPolicy {
     pub idle_minutes: u32,
     pub require_on_launch: bool,
     pub lock_on_close: bool,
+    pub lock_on_sleep: bool,
 }
 
 impl Default for LockPolicy {
@@ -39,6 +40,7 @@ impl Default for LockPolicy {
             idle_minutes: 5,
             require_on_launch: false,
             lock_on_close: false,
+            lock_on_sleep: false,
         }
     }
 }
@@ -87,11 +89,17 @@ pub struct UiPrefs {
     pub ai_features: bool,
     pub developer_tools: bool,
     pub alpha_visible: bool,
+    pub settings_section: Option<usize>,
     pub nav_collapsed: bool,
+    pub sidebar_width: u16,
+    pub hide_in_background: bool,
+    pub exclude_capture: bool,
     pub wallet_key_exposure: bool,
     /// Rune only (`walletLiveUpdates`): wallet id → the consent its live updates were switched on
     /// for. Both are opaque.
     pub live_updates: BTreeMap<String, String>,
+    /// Machine-local selections. Only hashes of the book/backend and route.
+    pub core_connections: BTreeMap<String, String>,
     /// `assistantModelSelection`: (provider row name, model id).
     pub model_selection: Option<(String, String)>,
     /// Rune only (`assistantModelSelection.kind` / `.baseUrl`): the kind and endpoint of the
@@ -176,9 +184,14 @@ impl Default for UiPrefs {
             ai_features: true,
             developer_tools: false,
             alpha_visible: true,
+            settings_section: None,
             nav_collapsed: false,
+            sidebar_width: crate::shell::sidebar::DEFAULT_WIDTH,
+            hide_in_background: false,
+            exclude_capture: false,
             wallet_key_exposure: false,
             live_updates: BTreeMap::new(),
+            core_connections: BTreeMap::new(),
             model_selection: None,
             model_selection_row: None,
             model_favorites: vec![],
@@ -287,6 +300,7 @@ impl UiPrefs {
                 .map_or(5, |m| m as u32),
             require_on_launch: lb("requirePassphraseOnLaunch", false),
             lock_on_close: lb("lockOnWindowClose", false),
+            lock_on_sleep: lb("lockOnSleep", false),
         };
         // `restoredPrivacy`: the mode (or the legacy boolean), raised to "hide amounts" at launch
         // when the user asked amounts to start hidden.
@@ -383,8 +397,31 @@ impl UiPrefs {
             ai_features: bool_or("aiFeaturesEnabled", d.ai_features),
             developer_tools: bool_or("developerToolsEnabled", d.developer_tools),
             alpha_visible: bool_or("preAlphaBannerVisible", d.alpha_visible),
+            settings_section: ui["settingsSection"]
+                .as_str()
+                .and_then(crate::settings::section_for_slug),
             nav_collapsed: ui["navCollapsed"].as_bool() == Some(true),
+            sidebar_width: ui["sidebarWidth"]
+                .as_u64()
+                .and_then(|n| u16::try_from(n).ok())
+                .filter(|v| crate::shell::sidebar::WIDTHS.contains(v))
+                .unwrap_or(d.sidebar_width),
+            hide_in_background: bool_or("hideInBackground", false),
+            exclude_capture: bool_or("excludeCaptureWindows", false),
             wallet_key_exposure: ui["walletKeyExposure"].as_bool() == Some(true),
+            core_connections: ui["coreConnections"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(id, v)| Some((id, v.as_str()?)))
+                .filter(|(k, v)| {
+                    [k.as_str(), v]
+                        .iter()
+                        .all(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                })
+                .take(MAX_PROFILES)
+                .map(|(k, v)| (k.clone(), v.into()))
+                .collect(),
             live_updates: ui["walletLiveUpdates"]
                 .as_object()
                 .into_iter()
@@ -546,14 +583,27 @@ impl UiPrefs {
                 "idleMinutes": l.idle_minutes,
                 "requirePassphraseOnLaunch": l.require_on_launch,
                 "lockOnWindowClose": l.lock_on_close,
+                "lockOnSleep": l.lock_on_sleep,
             }),
         );
         ui.insert("aiFeaturesEnabled".into(), self.ai_features.into());
         ui.insert("developerToolsEnabled".into(), self.developer_tools.into());
         ui.insert("preAlphaBannerVisible".into(), self.alpha_visible.into());
+        if let Some(section) = self
+            .settings_section
+            .and_then(|i| crate::settings::SECTIONS.get(i))
+        {
+            ui.insert("settingsSection".into(), section.slug.into());
+        } else {
+            ui.remove("settingsSection");
+        }
         ui.insert("navCollapsed".into(), self.nav_collapsed.into());
+        ui.insert("sidebarWidth".into(), self.sidebar_width.into());
+        ui.insert("hideInBackground".into(), self.hide_in_background.into());
+        ui.insert("excludeCaptureWindows".into(), self.exclude_capture.into());
         ui.insert("walletKeyExposure".into(), self.wallet_key_exposure.into());
         ui.insert("walletLiveUpdates".into(), json!(self.live_updates));
+        ui.insert("coreConnections".into(), json!(self.core_connections));
         ui.insert(
             "assistantModelSelection".into(),
             self.model_selection.as_ref().map_or(Value::Null, |(p, m)| {
@@ -883,13 +933,19 @@ mod tests {
                 idle_minutes: 15,
                 require_on_launch: true,
                 lock_on_close: true,
+                lock_on_sleep: true,
             },
             ai_features: false,
             developer_tools: true,
             alpha_visible: false,
+            settings_section: Some(crate::settings::SECURITY),
             nav_collapsed: true,
+            sidebar_width: 310,
+            hide_in_background: true,
+            exclude_capture: true,
             wallet_key_exposure: true,
             live_updates: [("wallet-1".to_owned(), "a1".repeat(32))].into(),
+            core_connections: [("aa".repeat(32), "bc".repeat(32))].into(),
             model_selection: Some(("ollama".into(), "qwen3.6:35b".into())),
             model_selection_row: Some(("local".into(), "http://localhost:11434/v1".into())),
             model_favorites: vec![("claude".into(), "default".into())],

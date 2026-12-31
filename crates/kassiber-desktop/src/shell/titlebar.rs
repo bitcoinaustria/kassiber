@@ -277,9 +277,7 @@ fn refresh_split(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         row().key("sh-refresh-caret").w(tk.r(1.25)).h(h).center(),
         button::Variant::Ghost,
     )
-    .corners([0.0, h / 2.0, h / 2.0, 0.0])
-    .border_sides([0.0, 0.0, 0.0, 1.0], tk.border.alpha(tk.border.a * 0.6))
-    .border_layout();
+    .corners([0.0, h / 2.0, h / 2.0, 0.0]);
     if open {
         caret = caret.fill(button::soft_fill(tk));
     }
@@ -435,7 +433,7 @@ fn refresh_status(app: &App, tk: &Tk) -> El {
 }
 
 /// Appearance and the current page’s optional actions share one keyboard menu.
-fn more(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+fn more(app: &App, tk: &Tk, native: bool, layer: &mut Vec<El>) -> El {
     let open = app.shell.popup == Some(Popup::More);
     let label = t("chrome:notifications.moreActionsShort");
     if open {
@@ -498,12 +496,23 @@ fn more(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             );
             menu.item(item, id, name, true, checked);
         }
+        menu.add(menu_sep(tk));
+        for (id, key, shortcuts) in [
+            ("sh-commands", "chrome:desktop.commands", false),
+            ("sh-keys", "chrome:desktop.shortcuts", true),
+        ] {
+            let name = t(key);
+            let hint = (!shortcuts && !native && !cfg!(target_os = "macos")).then_some("F10");
+            let item = menu_row(tk, id, None, &name, hint)
+                .on_press(move |a: &mut App| crate::native::commands::open(a, shortcuts));
+            menu.item(item, id, name, true, false);
+        }
         menu.mount(
             tk,
             layer,
             col().w(tk.r(16.)).label(label.clone()),
             |list| super::glass(tk, col().min_h(0.).padding(super::menu_pad(tk)).child(list)),
-            Placement::BottomEnd,
+            Placement::BottomStart,
             4.,
         );
     }
@@ -535,7 +544,7 @@ fn privacy_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         "sh-privacy",
         glyph,
         &label,
-        app.prefs.privacy != Privacy::Normal,
+        open || app.prefs.privacy != Privacy::Normal,
     );
     // `DropdownMenu modal={false}` (PrivacyModeButton.tsx): the page stays live.
     let b = crate::ui::popup::trigger_nonmodal(
@@ -600,12 +609,12 @@ fn privacy_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         let menu = col()
             .w(tk.r(18.0))
             .label(t("chrome:sensitive.menuTitle"))
-            // The label's shortcut is literally `⌘⇧H` in the web, on every platform.
+            // Match the native menu accelerator.
             .child(super::popover_header(
                 tk,
                 &t("chrome:sensitive.menuTitle"),
                 None,
-                Some(super::menu_shortcut(tk, "⌘⇧H")),
+                Some(super::menu_shortcut(tk, &shortcut("H", true))),
             ))
             .child(
                 col()
@@ -646,19 +655,82 @@ pub(crate) fn page_heading(tk: &Tk, key: &'static str, name: String) -> El {
         .help_when_truncated(name)
 }
 
-/// Transparent drag region over the sky. Match the native traffic lights
-/// and keep controls below the Windows caption buttons.
-pub(crate) const ENTRY_INSET: f32 = 40.;
-pub(crate) fn entry(app: &App, tk: &Tk, chrome: rune::ChromeInsets, layer: &mut Vec<El>) -> El {
+const MIN_HEIGHT: f32 = 40.;
+const LIGHT_SIZE: f32 = 14.;
+
+fn native_bar(height: f32) -> rune::Titlebar {
+    rune::Titlebar::new(height).traffic_lights(LIGHT_SIZE, (height - LIGHT_SIZE) / 2.)
+}
+
+pub(crate) fn initial_bar() -> rune::Titlebar {
+    native_bar(MIN_HEIGHT)
+}
+
+thread_local! {
+    // Refreshed before each window's view, including overlays built before the shell.
+    static BAR: std::cell::Cell<(f32, bool)> = const { std::cell::Cell::new((MIN_HEIGHT, cfg!(target_os = "macos"))) };
+}
+
+pub(crate) fn configure(cx: &mut rune::Cx<App>, tk: &Tk) {
+    // Rune reports changed insets on the following frame. Never feed an old
+    // native height back into the request, or zooming out would leave a tall bar.
+    let requested = tk.r(2.5).max(MIN_HEIGHT);
+    cx.set_titlebar(native_bar(requested));
+    let chrome = cx.chrome_insets();
+    let controls = cfg!(target_os = "macos") || chrome.leading > 0. || chrome.trailing > 0.;
+    BAR.set((requested.max(chrome.height), controls));
+}
+
+pub(crate) fn height() -> f32 {
+    BAR.get().0
+}
+
+/// A separate system frame already keeps its buttons clear of the content.
+pub(crate) fn overlay_inset() -> f32 {
+    let (height, controls) = BAR.get();
+    if controls { height } else { 0. }
+}
+
+fn application_menu(app: &App, tk: &Tk, native: bool) -> Option<El> {
+    if native || cfg!(target_os = "macos") {
+        return None;
+    }
+    static MENU: Icon = Icon {
+        name: "kassiber-application-menu",
+        view: 24.,
+        body: r##"<path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"##,
+    };
+    Some(
+        bar_button(
+            tk,
+            "sh-app-menu",
+            &MENU,
+            &t("chrome:desktop.commands"),
+            app.native.commands.is_some(),
+        )
+        .on_press(|a: &mut App| crate::native::commands::open(a, false)),
+    )
+}
+
+pub(crate) fn entry(
+    app: &App,
+    tk: &Tk,
+    chrome: rune::ChromeInsets,
+    native: bool,
+    layer: &mut Vec<El>,
+) -> El {
     let mut bar = row()
         .key("titlebar")
         .w_full()
-        .h(ENTRY_INSET)
+        .h(height())
         .center_y()
         .justify_end()
         // The chip ends where the Windows caption buttons start.
         .pr(tk.r(0.75) + chrome.trailing)
-        .window_drag();
+        .pl(tk.r(0.5).max(chrome.leading))
+        .window_drag()
+        .children(application_menu(app, tk, native))
+        .child(el().grow(1.));
     if app.prefs.alpha_visible {
         bar = bar.child(alpha_chip(app, tk, layer));
     }
@@ -672,12 +744,13 @@ pub fn view(
     app: &App,
     tk: &Tk,
     chrome: rune::ChromeInsets,
+    native: bool,
     folded: bool,
     narrow: bool,
     layer: &mut Vec<El>,
 ) -> El {
     if app.locked {
-        return entry(app, tk, chrome, layer);
+        return entry(app, tk, chrome, native, layer);
     }
     // macOS keeps the traffic lights' 80 pt free, except in full screen, where the lights are gone
     // and the bar's controls move to the edge (as T3 Code does).
@@ -687,8 +760,9 @@ pub fn view(
         tk.r(0.5)
     };
     let leading_pad = leading_pad.max(chrome.leading);
+    // Keep navigation fixed at the left. Only the title follows the sidebar edge.
     let leading_w = if folded {
-        leading_pad + tk.r(6.75)
+        leading_pad + tk.r(7.)
     } else {
         super::sidebar::width(tk, folded) + 1. + tk.page_pad()
     };
@@ -713,18 +787,8 @@ pub fn view(
             .label(t("chrome:shell.toggleSidebar"))
             .on_press(move |s: &mut App| super::toggle_nav(s, narrow)),
         )
-        // Like `window.history.back()`, the buttons never dim; the name is plain, the title
-        // carries the shortcut.
-        .child(
-            bar_button(tk, "sh-back", &I::ARROW_LEFT, &back_label(false), false)
-                .label(t("chrome:shell.back"))
-                .on_press(|s: &mut App| s.go_back()),
-        )
-        .child(
-            bar_button(tk, "sh-forward", &I::ARROW_RIGHT, &back_label(true), false)
-                .label(t("chrome:shell.forward"))
-                .on_press(|s: &mut App| s.go_forward()),
-        );
+        .child(history(app, tk, false, layer))
+        .child(history(app, tk, true, layer));
 
     // The title yields to the status controls and the native caption buttons.
     let heading = row()
@@ -734,7 +798,8 @@ pub fn view(
         .center_y()
         .gap(tk.r(0.5))
         .child(page_heading(tk, "sh-page-title", current_page_title(app)))
-        .children(crate::demo::tag(app, tk));
+        .children(crate::demo::tag(app, tk))
+        .child(more(app, tk, native, layer));
     let mut right = row()
         .key("sh-right")
         .shrink()
@@ -745,7 +810,6 @@ pub fn view(
         .child(freshness(app, tk, narrow))
         .child(refresh_split(app, tk, layer))
         .child(notifications::button(app, tk, layer))
-        .child(more(app, tk, layer))
         .child(privacy_menu(app, tk, layer))
         .child(network::button(app, tk, layer))
         .child(
@@ -789,14 +853,59 @@ pub fn view(
     row()
         .key("titlebar")
         .w_full()
-        .h(40.0)
+        .h(height())
         .center_y()
         .fill(tk.chrome)
         .window_drag()
         .child(leading)
         .child(heading)
         .child(right)
-        .child(el().size(0.0, 0.0))
+}
+
+fn history(app: &App, tk: &Tk, forward: bool, layer: &mut Vec<El>) -> El {
+    let (id, icon, label, stack) = if forward {
+        (
+            "sh-forward",
+            &I::ARROW_RIGHT,
+            "chrome:shell.forward",
+            &app.forward,
+        )
+    } else {
+        ("sh-back", &I::ARROW_LEFT, "chrome:shell.back", &app.back)
+    };
+    let open = app.shell.popup == Some(Popup::History(forward));
+    let b = bar_button(tk, id, icon, &back_label(forward), open).label(t(label));
+    if stack.is_empty() {
+        return b.disabled(true).focusable(false).opacity(0.35);
+    }
+    let go = move |a: &mut App| if forward { a.go_forward() } else { a.go_back() };
+    if open {
+        let mut menu = Popup_::menu(id, |a: &mut App| a.shell.close_popups());
+        for (i, route) in stack.iter().rev().take(10).enumerate() {
+            let name = super::page_title(route.path()).to_owned();
+            let key = format!("history-{i}");
+            let entry =
+                menu_row(tk, key.clone(), None, &name, None).on_press(move |a: &mut App| {
+                    a.shell.close_popups();
+                    for _ in 0..=i {
+                        go(a);
+                    }
+                });
+            menu.item(entry, key, name, true, false);
+        }
+        menu.mount(
+            tk,
+            layer,
+            col().w(tk.r(15.)).label(t(label)),
+            |list| super::glass(tk, col().min_h(0.).padding(super::menu_pad(tk)).child(list)),
+            Placement::BottomStart,
+            4.,
+        );
+    }
+    b.on_press(go)
+        .on_secondary_press(move |a: &mut App, _, _: &mut rune::Tx| {
+            a.shell.toggle(Popup::History(forward))
+        })
 }
 
 /// Whether the main window is in full screen (no traffic lights to leave room for). Read from the

@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 
 use crate::i18n::{Lang, t, tr};
 use crate::reports::books::model as reg;
-use crate::settings::aiform::{self as af, AiForm};
 
 // ---- constants.ts -------------------------------------------------------------------------------
 
@@ -48,22 +47,19 @@ pub enum BackendKind {
     Esplora,
     Electrum,
     BitcoinRpc,
-    LiquidEsplora,
 }
 
 impl BackendKind {
-    pub const ALL: [BackendKind; 4] = [
+    pub const ALL: [BackendKind; 3] = [
         BackendKind::Electrum,
         BackendKind::BitcoinRpc,
         BackendKind::Esplora,
-        BackendKind::LiquidEsplora,
     ];
     pub fn id(self) -> &'static str {
         match self {
             BackendKind::Esplora => "esplora",
             BackendKind::Electrum => "electrum",
             BackendKind::BitcoinRpc => "bitcoinrpc",
-            BackendKind::LiquidEsplora => "liquid-esplora",
         }
     }
     pub fn from_id(id: &str) -> Option<BackendKind> {
@@ -81,40 +77,8 @@ pub fn kind_label(kind: &str) -> &str {
         "esplora" => "Esplora",
         "electrum" => "Electrum / Fulcrum",
         "bitcoinrpc" => "Bitcoin Core RPC",
-        "liquid-esplora" => "Liquid Esplora",
         other => other,
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AiMode {
-    Local,
-    Remote,
-    Disabled,
-}
-
-impl AiMode {
-    pub fn id(self) -> &'static str {
-        match self {
-            AiMode::Local => "local",
-            AiMode::Remote => "remote",
-            AiMode::Disabled => "disabled",
-        }
-    }
-}
-
-/// The provider onboarding saves (`ai.providers.create`, or update of the seeded row).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AiChoice {
-    pub name: String,
-    pub display_name: String,
-    pub base_url: String,
-    pub kind: String,
-    pub acknowledged: bool,
-    /// Kept in RAM until setup finishes, then handed to the daemon's keychain store.
-    pub api_key: Option<String>,
-    /// The wire format a preset fixes (Maple: `chat_completions`); `None` keeps `auto`.
-    pub api_format: Option<&'static str>,
 }
 
 /// What the data folder setup writes into already holds (its `status`, read when setup starts).
@@ -185,12 +149,12 @@ pub struct Form {
     pub plaintext_ack: bool,
     pub migrate_credentials: bool,
     pub update_checks: bool,
+    pub rpc: super::rpc::Login,
     pub core_ref: Option<(String, String)>,
     /// The data folder `core_ref` was found in, when the user picked one.
     pub core_folder: Option<String>,
     /// A recommendation never selects a server.
     pub backend_mode: Option<BackendMode>,
-    pub include_liquid: bool,
     /// An explicit selection of AUSTRIA_PAIR or a setup preset id.
     pub public_server: Option<&'static str>,
     pub backend_kind: BackendKind,
@@ -204,18 +168,11 @@ pub struct Form {
     pub use_proxy: bool,
     pub proxy_host: TextEdit,
     pub proxy_port: TextEdit,
-    /// The assistant step: the shared setup's draft (`crate::assistant::setup`), saved when
-    /// setup finishes, and its fourth choice, No AI.
-    pub ai: AiForm,
-    pub ai_off: bool,
-    /// An explicit change to the desktop switch while keeping existing providers.
-    pub existing_ai_features: Option<bool>,
     /// The data folder's state; not a field the user edits.
     pub folder: Folder,
     /// The books set names the folder already holds (labels are unique, compared exactly).
     pub taken: Vec<String>,
-    /// Whether the folder held books before this Setup created its own: a read after that
-    /// finds them, and must not turn this folder into one whose assistant is kept.
+    /// Existing books keep the desktop assistant preference even when choosing Offline.
     pub books_before: Option<bool>,
 }
 
@@ -245,9 +202,9 @@ impl Default for Form {
             // or contacted until the user finishes setup with it still on.
             update_checks: true,
             backend_mode: None,
+            rpc: Default::default(),
             core_ref: None,
             core_folder: None,
-            include_liquid: false,
             public_server: None,
             backend_kind: BackendKind::Electrum,
             backend_name: TextEdit::new("home-node"),
@@ -260,13 +217,6 @@ impl Default for Form {
             use_proxy: false,
             proxy_host: TextEdit::new(""),
             proxy_port: TextEdit::new(""),
-            ai: AiForm {
-                kind: "local".into(),
-                api_format: "auto",
-                ..AiForm::default()
-            },
-            ai_off: false,
-            existing_ai_features: None,
             folder: Folder::Unknown,
             taken: Vec::new(),
             books_before: None,
@@ -406,10 +356,6 @@ pub fn parse_url(raw: &str) -> Option<Url> {
     })
 }
 
-fn has_http_url(raw: &str) -> bool {
-    parse_url(raw).is_some_and(|u| u.scheme == "http" || u.scheme == "https")
-}
-
 fn has_inline_credential(raw: &str) -> bool {
     let candidate = if raw.contains("://") {
         raw.to_owned()
@@ -483,30 +429,6 @@ pub fn endpoint_hint(kind: BackendKind, raw: &str) -> Option<&'static str> {
             matches!(u.scheme.as_str(), "http" | "https") && u.port != "0" && valid_host(&u.host)
         });
     (!valid).then_some("onboarding:connections.httpHint")
-}
-
-/// `isNativeAiProviderLocator`.
-pub fn is_native_locator(raw: &str) -> bool {
-    matches!(
-        raw.trim().to_lowercase().as_str(),
-        "claude-cli://default"
-            | "codex-cli://default"
-            | "opencode-cli://default"
-            | "copilot-cli://default"
-    )
-}
-
-/// `aiBaseUrlHint`.
-pub fn ai_url_hint(raw: &str) -> Option<&'static str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Some("Base URL is required.");
-    }
-    if has_inline_credential(trimmed) {
-        return Some("onboarding:connections.noCredentials");
-    }
-    (!(has_http_url(trimmed) || is_native_locator(trimmed)))
-        .then_some("Use an http:// or https:// URL, or a supported native CLI locator.")
 }
 
 /// `isLoopbackAiHttpUrl`: the host as written (no shorthand IPv4), localhost, 127/8, ::1 or
@@ -606,7 +528,7 @@ impl Reach {
     }
 }
 
-/// `endpointHost`: the host and a non-default port of any scheme, or the input.
+/// Show only the host and non-default port. Never fall back to a raw URL.
 pub fn endpoint_host(url: &str) -> String {
     let trimmed = url.trim();
     match parse_url(trimmed) {
@@ -617,7 +539,7 @@ pub fn endpoint_host(url: &str) -> String {
                 format!("{}:{}", u.host, u.port)
             }
         }
-        _ => trimmed.to_owned(),
+        _ => String::new(),
     }
 }
 
@@ -643,16 +565,6 @@ pub fn endpoint_reach(url: &str) -> Reach {
     } else {
         Reach::Internet
     }
-}
-
-/// `NetworkSummary`.
-#[derive(Clone, Debug)]
-pub struct Network {
-    pub reach: Reach,
-    pub label: String,
-    /// (host, label)
-    pub hosts: Vec<(String, Option<String>)>,
-    pub pending: Option<String>,
 }
 
 // ---- constants.ts validation ------------------------------------------------------------------
@@ -768,7 +680,11 @@ impl Form {
                 self.use_ssl,
             )
         } else {
-            self.backend_url.text.trim().to_owned()
+            if self.backend_kind == BackendKind::BitcoinRpc {
+                crate::core_rpc::endpoint(&self.backend_url.text)
+            } else {
+                self.backend_url.text.trim().to_owned()
+            }
         }
     }
 
@@ -781,7 +697,7 @@ impl Form {
                 self.use_ssl,
             )
         } else {
-            self.backend_url.text.clone()
+            self.custom_endpoint()
         }
     }
 
@@ -861,6 +777,7 @@ impl Form {
                 !self.backend_name.text.trim().is_empty()
                     && self.proxy_complete()
                     && self.ca_complete()
+                    && (!self.manual_core() || self.rpc.complete(self))
                     && endpoint_hint(self.backend_kind, &self.effective_backend_url()).is_none()
             }
         }
@@ -871,94 +788,12 @@ impl Form {
         self.books_before.unwrap_or_else(|| self.folder.has_books())
     }
 
-    pub fn ai_complete(&self) -> bool {
-        if self.backend_mode == Some(BackendMode::Skip) || self.ai_off || self.keeps_assistant() {
-            return true;
-        }
-        let f = &self.ai;
-        match f.route {
-            // Nothing chosen: the assistant is set up later, from its own page.
-            None => true,
-            // A subscription app; Maple (a preset with a key) is checked as one below.
-            Some("app") if f.agent.is_some() || f.preset.is_none() => {
-                f.agent.is_none() || f.remote_ack
-            }
-            Some(route) => {
-                let Some(p) = f.preset.and_then(af::preset) else {
-                    return true;
-                };
-                if !af::offered_in(p.id, Some(route)) {
-                    return true;
-                }
-                if ai_url_hint(&f.base_url.text).is_some()
-                    || is_native_locator(&f.base_url.text)
-                    || f.name.text.trim().is_empty()
-                    || (af::key_required(f) && f.api_key.text.trim().is_empty())
-                {
-                    return false;
-                }
-                af::effective_kind(f) == "local" || f.remote_ack
-            }
-        }
-    }
-
-    /// The provider the assistant step will save when setup finishes, if one was chosen.
-    /// None on a folder that already holds books: its AI providers and default are the
-    /// folder's, kept as they are.
-    pub fn ai_choice(&self) -> Option<AiChoice> {
-        if self.ai_off || self.backend_mode == Some(BackendMode::Skip) || self.keeps_assistant() {
-            return None;
-        }
-        let f = &self.ai;
-        match f.route? {
-            "app" if f.agent.is_some() || f.preset.is_none() => {
-                let name = f.agent?;
-                let (_, label, url) = crate::assistant::setup::AGENTS
-                    .iter()
-                    .find(|(n, _, _)| *n == name)?;
-                Some(AiChoice {
-                    name: name.to_owned(),
-                    display_name: (*label).to_owned(),
-                    base_url: (*url).to_owned(),
-                    kind: "remote".into(),
-                    acknowledged: f.remote_ack,
-                    api_key: None,
-                    api_format: None,
-                })
-            }
-            route => {
-                let p = f.preset.and_then(af::preset)?;
-                if !af::offered_in(p.id, Some(route)) {
-                    return None;
-                }
-                let display = f.name.text.trim().to_owned();
-                let kind = af::effective_kind(f).to_owned();
-                Some(AiChoice {
-                    name: display.to_lowercase(),
-                    display_name: display,
-                    base_url: f.base_url.text.trim().to_owned(),
-                    acknowledged: kind != "local" && f.remote_ack,
-                    kind,
-                    api_key: Some(f.api_key.text.trim().to_owned()).filter(|k| !k.is_empty()),
-                    api_format: Some(f.api_format).filter(|fmt| *fmt != "auto"),
-                })
-            }
-        }
-    }
-
-    /// `ai_setup_mode`: off, a server on this device (or nothing chosen yet), or off-device.
-    pub fn ai_mode(&self) -> AiMode {
-        if self.ai_off {
-            return AiMode::Disabled;
-        }
-        match self.ai_choice() {
-            Some(c) if c.kind != "local" => AiMode::Remote,
-            _ => AiMode::Local,
-        }
-    }
-
     pub fn essentials_complete(&self) -> bool {
         self.identity_complete() && self.accounting_complete()
+    }
+
+    pub fn passphrases_empty(&self) -> bool {
+        self.passphrase.text.is_empty() && self.confirm.text.is_empty()
     }
 
     pub fn security_complete(&self) -> bool {
@@ -968,7 +803,7 @@ impl Form {
             _ => {}
         }
         match self.db_mode {
-            DbMode::Plaintext => self.plaintext_ack,
+            DbMode::Plaintext => self.plaintext_ack && self.passphrases_empty(),
             DbMode::Sqlcipher => {
                 self.recovery_ack
                     && passphrase_issue(&self.passphrase.text, &self.confirm.text).is_none()
@@ -977,10 +812,7 @@ impl Form {
     }
 
     pub fn review_complete(&self) -> bool {
-        self.essentials_complete()
-            && self.connections_complete()
-            && self.ai_complete()
-            && self.security_complete()
+        self.essentials_complete() && self.connections_complete() && self.security_complete()
     }
 
     /// The step at `index`'s gate (`DEFAULT_STEPS[i].isComplete`).
@@ -988,9 +820,9 @@ impl Form {
         match index {
             0 => self.essentials_complete(),
             1 => self.connections_complete(),
-            2 => self.ai_complete(),
-            3 => self.security_complete(),
-            _ => self.review_complete(),
+            super::SECURITY_STEP => self.security_complete(),
+            super::REVIEW_STEP => self.review_complete(),
+            _ => false,
         }
     }
 
@@ -1011,8 +843,7 @@ impl Form {
             .and_then(crate::settings::backend::setup_server)
     }
 
-    /// The servers built-in setup adds, as rows: the daemon's built-in ones, or the chosen
-    /// server with the Liquid ones; Liquid opt-ins only when ticked.
+    /// The Bitcoin servers shown for the selected public option.
     pub fn built_in_rows(&self, defaults: &[super::BackendRow]) -> Vec<super::BackendRow> {
         let chosen = self.chosen_server();
         let mut rows: Vec<super::BackendRow> = chosen
@@ -1020,8 +851,6 @@ impl Form {
                 name: p.id.into(),
                 kind: p.protocol.into(),
                 url: p.url.into(),
-                chain: "bitcoin".into(),
-                liquid_opt_in: false,
             })
             .into_iter()
             .collect();
@@ -1036,7 +865,6 @@ impl Form {
                         !["mempool", "fulcrum"].contains(&b.name.as_str()) && b.name != p.id
                     })
                 })
-                .filter(|b| self.include_liquid || !b.liquid_opt_in)
                 .cloned(),
         );
         rows
@@ -1064,7 +892,8 @@ impl Form {
             "backend_setup_mode": mode.id(),
         });
         if mode == BackendMode::Default {
-            args["include_liquid_backends"] = json!(self.include_liquid);
+            // A Liquid wallet chooses its own server later.
+            args["include_liquid_backends"] = json!(false);
             if let Some(p) = self.chosen_server() {
                 args["backend"] = json!({
                     "name": p.id,
@@ -1076,13 +905,12 @@ impl Form {
             }
         }
         if mode == BackendMode::Custom {
-            let liquid = self.backend_kind == BackendKind::LiquidEsplora;
             let mut b = json!({
                 "name": or(self.backend_name.text.trim(), "custom"),
                 "kind": self.backend_kind.id(),
                 "url": self.custom_endpoint(),
-                "chain": if liquid { "liquid" } else { "bitcoin" },
-                "network": if liquid { "liquidv1" } else { "main" },
+                "chain": "bitcoin",
+                "network": "main",
             });
             if self.backend_kind == BackendKind::Electrum
                 && self.use_ssl
@@ -1098,6 +926,11 @@ impl Form {
                 if let Some(folder) = &self.core_folder {
                     b["core_folder"] = json!(folder);
                 }
+            } else if self.manual_core()
+                && self.rpc.complete(self)
+                && let (Value::Object(backend), Value::Object(login)) = (&mut b, self.rpc.config())
+            {
+                backend.extend(login);
             }
             args["backend"] = b;
         }
@@ -1122,7 +955,6 @@ pub fn gains_for(country: &str) -> Vec<String> {
 // ---- Step summaries (`stepSummary`) -------------------------------------------------------------
 
 pub fn step_summary(step: usize, f: &Form) -> Option<String> {
-    let offline = f.backend_mode == Some(BackendMode::Skip);
     match step {
         0 => Some(
             [
@@ -1141,32 +973,15 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
             BackendMode::Custom if super::node::selected(f) => {
                 Some(t("onboarding:stepper.summary.localNode"))
             }
+            BackendMode::Custom if f.external_core() => {
+                Some(crate::core_rpc::label(&f.backend_name.text, false))
+            }
             BackendMode::Custom => Some(match f.backend_name.text.trim() {
                 "" => t("onboarding:review.sync.customFallbackName"),
                 n => n.to_owned(),
             }),
         },
-        2 if f.keeps_assistant() => Some(t(match f.existing_ai_features {
-            Some(true) => "onboarding:review.ai.valueEnabled",
-            Some(false) => "onboarding:stepper.summary.aiOff",
-            None => "onboarding:stepper.summary.keptAssistant",
-        })),
-        2 => Some(if offline || f.ai_off {
-            t("onboarding:stepper.summary.aiOff")
-        } else {
-            match f.ai_choice() {
-                None => t("onboarding:stepper.summary.aiLater"),
-                Some(c) => tr(
-                    if c.kind == "local" {
-                        "onboarding:stepper.summary.aiLocal"
-                    } else {
-                        "onboarding:stepper.summary.aiRemote"
-                    },
-                    &[("name", &c.display_name)],
-                ),
-            }
-        }),
-        3 => Some(t(if f.folder.encrypted(f.db_mode) {
+        super::SECURITY_STEP => Some(t(if f.folder.encrypted(f.db_mode) {
             "onboarding:stepper.summary.encrypted"
         } else {
             "onboarding:stepper.summary.plaintext"
@@ -1193,7 +1008,6 @@ pub struct Identity {
     pub gains_algorithm: Option<String>,
     pub database_mode: Option<String>,
     pub backend_setup_mode: Option<String>,
-    pub ai_setup_mode: Option<String>,
     /// `importedProject`: `db#<hash>` of its data root.
     pub imported: Option<String>,
 }
@@ -1304,39 +1118,6 @@ mod tests {
         assert!(f.identity_complete());
     }
 
-    /// Maple picked under "Through your subscription" (the Maple preset on the app way): the
-    /// step waits for its key and the off-device acknowledgement, then saves an acknowledged
-    /// `tee` provider with its key and fixed API format.
-    #[test]
-    fn maple_from_the_subscription_way_is_saved_as_its_preset() {
-        let mut f = form();
-        f.ai.route = Some("app");
-        f.ai.preset = Some("maple");
-        f.ai.agent = None;
-        f.ai.name = TextEdit::new("Maple");
-        f.ai.base_url = TextEdit::new("http://127.0.0.1:8080/v1");
-        f.ai.kind = "tee".into();
-        f.ai.api_format = "chat_completions";
-        assert!(!f.ai_complete(), "the key is required");
-        f.ai.api_key = TextEdit::new("maple-key");
-        assert!(
-            !f.ai_complete(),
-            "the off-device acknowledgement is required"
-        );
-        f.ai.remote_ack = true;
-        assert!(f.ai_complete());
-        let c = f.ai_choice().expect("Maple is saved");
-        assert_eq!(c.name, "maple");
-        assert_eq!(c.kind, "tee");
-        assert!(c.acknowledged);
-        assert_eq!(c.api_key.as_deref(), Some("maple-key"));
-        assert_eq!(c.api_format, Some("chat_completions"));
-        // A subscription app chosen instead is still the app.
-        f.ai.agent = Some("claude");
-        f.ai.preset = None;
-        assert_eq!(f.ai_choice().map(|c| c.name), Some("claude".into()));
-    }
-
     #[test]
     fn url_checks_follow_the_web() {
         assert_eq!(
@@ -1379,7 +1160,6 @@ mod tests {
         assert!(!is_loopback_http("http://0127.0.0.1/"));
         assert!(!is_loopback_http("http://example.com"));
         assert!(!is_loopback_http("ftp://localhost"));
-        assert_eq!(ai_url_hint("claude-cli://default"), None);
         assert_eq!(endpoint_reach("ssl://127.0.0.1:50002"), Reach::Device);
         assert_eq!(
             endpoint_reach("index.bitcoin-austria.at:50002"),
@@ -1518,24 +1298,26 @@ mod tests {
         assert!(d.get("backend").is_none());
     }
 
-    /// A public server picked in built-in setup goes with the built-in mode, in place of the
-    /// Bitcoin pair; the Liquid opt-in still applies to the rows shown.
+    #[test]
+    fn first_run_custom_protocols_only_create_bitcoin_servers() {
+        assert!(BackendKind::from_id("liquid-esplora").is_none());
+        let mut f = form();
+        for kind in BackendKind::ALL {
+            f.backend_kind = kind;
+            let args = f.complete_args(BackendMode::Custom, 0, "FIFO");
+            assert_eq!(args["backend"]["chain"], "bitcoin");
+            assert_eq!(args["backend"]["network"], "main");
+        }
+    }
+
     #[test]
     fn a_chosen_public_server_replaces_the_built_in_pair() {
-        let row = |name: &str, chain: &str, liquid_opt_in: bool| super::super::BackendRow {
+        let row = |name: &str| super::super::BackendRow {
             name: name.into(),
             kind: "electrum".into(),
             url: format!("ssl://{name}.example:50002"),
-            chain: chain.into(),
-            liquid_opt_in,
         };
-        let defaults = [
-            row("mempool", "bitcoin", false),
-            row("fulcrum", "bitcoin", false),
-            row("home", "bitcoin", false),
-            row("esplora-mempool-space", "bitcoin", false),
-            row("liquid", "liquid", true),
-        ];
+        let defaults = ["mempool", "fulcrum", "home", "esplora-mempool-space"].map(row);
         let names = |f: &Form| -> Vec<String> {
             f.built_in_rows(&defaults)
                 .into_iter()
@@ -1552,13 +1334,12 @@ mod tests {
             ["mempool", "fulcrum", "home", "esplora-mempool-space"]
         );
         f.public_server = Some("esplora-mempool-space");
-        f.include_liquid = true;
         // A configured backend of the dotenv stays, as completion keeps it; one
         // named like the chosen preset gives way to the saved preset row.
-        assert_eq!(names(&f), ["esplora-mempool-space", "home", "liquid"]);
+        assert_eq!(names(&f), ["esplora-mempool-space", "home"]);
         let a = f.complete_args(BackendMode::Default, 0, "FIFO");
         assert_eq!(a["backend_setup_mode"], "default");
-        assert_eq!(a["include_liquid_backends"], true);
+        assert_eq!(a["include_liquid_backends"], false);
         assert_eq!(
             a["backend"],
             json!({"name": "esplora-mempool-space", "kind": "esplora",

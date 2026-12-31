@@ -488,10 +488,10 @@ Completions work through the detected or chosen format.
 ### Setting up the assistant in the desktop
 
 One setup, **Set up the assistant**, chooses how Kassiber reaches a model. It
-is drawn the same in three places, sized to its host: the Assistant page and
-side panel while no model is chosen (in place of the composer, which only
-appears once a model is chosen), Settings → Assistant → **Add provider**
-(with Cancel and Add or Save in the page footer), and onboarding's AI step.
+appears on the Assistant page and in the side panel while no model is
+chosen, in place of the composer. Settings → Assistant → **Add provider**
+uses the same form with Cancel and Add or Save in the page footer.
+First-run book setup leaves provider configuration to these screens.
 Drawing it contacts nothing.
 
 It offers three ways, each a card with its posture badge (Local or Remote),
@@ -546,11 +546,8 @@ once it lists models they appear as choices, and on the Assistant page
 **Use** *model* saves the provider, makes it the default and the chat's model.
 In Settings the footer saves without a test. Editing a saved provider opens
 its fields in one column (name, address, key, privacy, model and test).
-Onboarding never tests or checks a provider. The restriction is optional
-and does not replace the off-device acknowledgement. Review shows the
-chosen access level before setup saves it, including for a subscription
-already listed in a new book. Select the open subscription or API card's
-heading again to return to all choices. The desktop test
+Restricting access is optional. Off-device providers still require
+acknowledgement. The desktop test
 `assistant::setup::tests::showing_and_choosing_contacts_no_provider` draws the
 setup in every host, opens each way and chooses a preset, and fails on any
 request that would reach a provider.
@@ -1705,6 +1702,15 @@ providers may reuse a call id across turns), and nothing is undone into another
 book than the conversation's. A hint that names a plan tool (component, custody gap and
 import rollback inverses), carries its own `expected_scope`, or names a kind
 outside the allowlist gets no button; the assistant can still take it back.
+
+An explicit agent `status` read on an open project can include
+`upgrade_restore_points`. This advisory list gives times, encryption,
+capture and recorded versions, reason, scope and presence flags for
+attachments and configuration. It excludes paths, IDs, hashes, names,
+contents and credentials. It grants no ability to open, restore or delete
+copies. Guide the owner through [recovery](privacy-and-security.md#upgrade-restore-points).
+If the live database is unavailable, the owner can still inspect the
+local recovery metadata offline.
 
 On encrypted projects, **Review restore point** opens the pre-write snapshot
 for this turn. A saved answer keeps the local point ID and an ordered list

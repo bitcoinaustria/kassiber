@@ -73,7 +73,7 @@ jobs:
   tax-engine:
     name: Rust crates
     if: github.event_name == 'push' || contains(fromJSON('["ci","ci-full"]'), github.event.label.name)
-    runs-on: ${{ github.event_name == 'pull_request' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     # With every backend crate the workspace's test binaries alone run about
     # 18 minutes on the build machine (4 test threads), before this job's
     # builds and clippy.
@@ -135,6 +135,11 @@ jobs:
 
       - name: Run tests
         run: cargo test --workspace --features kassiber-journals/test-harness --locked
+
+      - name: Rehearse release verification with disposable keys
+        run: |
+          cargo build --locked -p kassiber-release --no-default-features --bin kassiber-release
+          bash scripts/rehearse-release.sh
 
       # The network tape (crates/net/src/tape.rs) is test-observer code; a
       # product build of the binary must not contain it.
@@ -201,7 +206,7 @@ jobs:
   chain-observers:
     name: Chain observers (Linux Docker)
     if: github.event_name == 'push' || github.event.label.name == 'ci-full'
-    runs-on: ${{ github.event_name == 'pull_request' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -270,7 +275,7 @@ jobs:
   proof:
     name: Kassiber Proof
     if: github.event_name == 'push' || contains(fromJSON('["ci","ci-full"]'), github.event.label.name)
-    runs-on: ${{ github.event_name == 'pull_request' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -364,6 +369,31 @@ jobs:
       - name: Format, lint (with and without agent tooling) and unit tests
         shell: bash
         run: crates/kassiber-desktop/packaging/ci/rune-checks.sh --skip-scenes
+
+      - name: Build the native window check
+        if: runner.os != 'Linux'
+        working-directory: crates/kassiber-desktop
+        run: cargo build --locked --release
+
+      - name: Check native window controls at 120% zoom
+        if: runner.os != 'Linux'
+        timeout-minutes: 2
+        working-directory: crates/kassiber-desktop
+        shell: pwsh
+        env:
+          RUNE_CPU_FIRST: only
+          KASSIBER_CHECK_NATIVE_CHROME: "1"
+          KASSIBER_DISABLE_UPDATE_CHECK: "1"
+        run: |
+          $scratch = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'native-window')
+          $env:HOME = $scratch.FullName
+          $env:KASSIBER_DESKTOP_PREFS_FILE = Join-Path $scratch 'prefs.json'
+          $env:KASSIBER_OFFLINE_PREFERENCE_FILE = Join-Path $scratch 'offline.json'
+          $output = & ./target/release/kassiber-desktop --data-root (Join-Path $scratch 'book') --app-scale 1.2 2>&1
+          $output
+          if ($LASTEXITCODE -ne 0 -or !($output -match 'native window verified:')) {
+            throw 'Welcome did not clear the native window controls'
+          }
 
   required:
     name: required

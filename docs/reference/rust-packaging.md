@@ -5,7 +5,7 @@ with the Rust `kassiber` binary in every release artifact; Python itself was
 removed under [plan 22](../plan/22-python-removal.md). This reference is
 the inventory of those artifacts, what changed for each, how the Linux set was
 verified, and what still needs a native macOS or Windows run. The release flow
-itself (drafts, manifest signing, notarization, channels) is unchanged and
+includes signed tags, drafts, notarization, manifest signing and channels. It
 lives in [prerelease binaries](prerelease-binaries.md),
 [release signing](release-signing.md), [macOS release](macos-release.md) and
 [Linux packaging](linux-packaging.md).
@@ -101,6 +101,7 @@ which [plan 23](../plan/23-rust-provider-broker.md) removed.
 | `kassiber-macos-arm64.app.zip`, `.dmg` | one-dir sidecar `binaries/kassiber-cli/kassiber-cli-aarch64-apple-darwin` + `_internal/` | same path, single Rust Mach-O, no `_internal/`, `BUILD_INFO.json` beside it | 80,701,241 / 103,805,146 | needs native run |
 | `kassiber-cli-windows-x64.zip` | one-file `kassiber.exe` + `BUILD_INFO.json` | `kassiber.exe` + `BUILD_INFO.json` | 76,666,370 | needs native run |
 | `kassiber-windows-x64.msi`, `.exe` | `binaries/kassiber-cli-x86_64-pc-windows-msvc.exe` + `bin/kassiber.exe` (PATH copy) | same, Rust | 82,616,320 / 79,044,700 | needs native run |
+| `kassiber-<version>-source.json`, `-tag.txt`, `-notes.md` | approved revision, signed Git tag and changelog | signed manifest entries | — | release only |
 | `kassiber-<version>-manifest.txt` (+ `.sig`) | SHA-256 of every asset; OpenSSH signature | unchanged | — | generated locally, unsigned |
 
 The desktop rows describe the Tauri bundles of that comparison. Releases now
@@ -291,21 +292,12 @@ Run on 2026-11-07, commit `dc9b62a48`, glibc floor overridden to the host's
 
 ## Signing
 
-The local artifacts and the manifest are unsigned. Release signing is
-unchanged: after the tagged workflow stages the draft and the macOS app is
-signed and notarized, the release operator signs the manifest through the
-Bitwarden SSH agent:
-
-```bash
-export SSH_AUTH_SOCK="$HOME/.bitwarden-ssh-agent.sock"
-ssh-add -l -E sha256   # must list SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M
-target/release/kassiber-release manifest sign \
-  --manifest kassiber-<version>-manifest.txt \
-  --public-key ~/.ssh/kassiber-release.pub
-```
-
-That writes `kassiber-<version>-manifest.txt.sig`; `finalize-signed-release.yml`
-verifies it before publishing ([release signing](release-signing.md)).
+Local test builds remain unsigned. For Alpha.9 and later follow the
+[two release approvals](release-signing.md#creating-a-signed-release).
+The release matrix pins the reviewed commit and tree. The final v1 manifest
+covers the packages, proof archive, changelog, source JSON and archived Git
+tag. This establishes source attribution. The scoped rebuild checks above
+are a separate test.
 
 ## macOS arm64 (needs a native run)
 
