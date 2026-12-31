@@ -539,8 +539,14 @@ pub fn segmented(tk: &Tk, mut items: Vec<El>) -> El {
         .map(|i| rune::memo::layout_size(i.key.as_deref()?).map(|[w, _]| w))
         .collect();
     let on = items.iter().position(|i| i.vis.fill.a > 0.0);
-    let (Some(on), Some(widths)) = (on, widths) else {
+    let Some(on) = on else {
         return track.children(items);
+    };
+    let Some(widths) = widths else {
+        // Rune runs the view again after this first layout. Install the
+        // moving piece before the first press, even in a quiet scroll area.
+        // Once measured, the track needs no listener while scrolling.
+        return track.on_layout_any(|_, _| {}).children(items);
     };
     let track_key = items[0].key.as_deref().unwrap_or_default().to_owned();
     items[on].vis.fill = Color::TRANSPARENT;
@@ -734,7 +740,7 @@ pub fn check_box(tk: &Tk, on: bool) -> El {
         .size(tk.r(1.0), tk.r(1.0))
         .center()
         .radius(tk.r(0.25))
-        .border(1.0, if on { tk.primary } else { tk.input })
+        .border(1.0, if on { tk.primary } else { tk.fg.alpha(0.32) })
         .fill(if on {
             tk.primary
         } else if tk.dark {
@@ -766,52 +772,51 @@ pub fn checkbox(tk: &Tk, key: impl Into<String>, on: bool, enabled: bool, label:
         .disabled(!enabled);
     if enabled {
         motion::give(b)
+            .focus_ring(2., 2., tk.ring)
+            .cursor(rune::Cursor::Pointer)
     } else {
         b.opacity(0.5)
     }
 }
 
-/// shadcn `Switch` (ui/switch.tsx): `h-[1.15rem] w-8 rounded-full border border-transparent`,
-/// checked `bg-primary`, unchecked `bg-foreground/20` (dark `bg-input/80`); the `size-4` thumb is
-/// `bg-card` (dark: `bg-foreground` off, `bg-primary-foreground` on), moved `100% - 2px` when on.
-/// It has no visible label: `label` names it for assistive technology only.
+/// The thumb keeps an even two-point inset at every scale. The opposite
+/// track and thumb tones distinguish on and off in light and dark themes.
 pub fn switch(tk: &Tk, key: &str, checked: bool, label: &str) -> El {
+    let width = tk.r(2.125);
+    let height = tk.r(1.25);
+    let inset = tk.r(0.125);
+    let thumb = height - 2. * inset;
     let track = if checked {
         tk.primary
-    } else if tk.dark {
-        tk.input.alpha(tk.input.a * 0.8)
     } else {
-        tk.fg.alpha(0.2)
+        tk.fg.alpha(if tk.dark { 0.20 } else { 0.24 })
     };
-    let thumb_fill = match (tk.dark, checked) {
-        (false, _) => tk.card,
-        (true, false) => tk.fg,
-        (true, true) => tk.primary_fg,
-    };
-    let thumb = tk.r(1.0);
-    let mut knob = el()
+    let knob = el()
         .size(thumb, thumb)
-        .radius(thumb / 2.0)
-        .fill(thumb_fill)
-        .offset(if checked { thumb - 2.0 } else { 0.0 }, 0.0)
-        .offset_motion(motion::LAND);
-    if !tk.dark {
-        knob = knob.box_shadow(Shadow {
-            y: 1.0,
-            blur: 3.0,
-            color: Color::BLACK.alpha(0.1),
+        .radius(thumb / 2.)
+        .fill(if checked { tk.primary_fg } else { Color::WHITE })
+        .offset(
+            if checked {
+                width - thumb - inset
+            } else {
+                inset
+            },
+            0.,
+        )
+        .offset_motion(motion::LAND)
+        .box_shadow(Shadow {
+            y: 1.,
+            blur: 2.,
+            color: Color::BLACK.alpha(0.15),
             ..Shadow::default()
         });
-    }
     row()
         .key(key.to_owned())
-        .h(tk.r(1.15))
-        .w(tk.r(2.0))
+        .size(width, height)
         .center_y()
-        .radius(tk.r(0.575))
+        .radius(height / 2.)
         .fill(track)
-        .border(1.0, Color::TRANSPARENT)
-        .border_layout()
+        .focus_ring(2., 2., tk.ring)
         .role("switch")
         .checked(checked)
         .label(label.to_owned())

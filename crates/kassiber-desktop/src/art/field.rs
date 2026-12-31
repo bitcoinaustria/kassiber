@@ -50,16 +50,13 @@ impl Ink {
     }
 }
 
-/// A keep-out area (points, from the field's top-left). An ellipse dims the light to 12 %
-/// inside it so the dither is sparse behind text. A `column` clears it entirely: `x ± rx` wide,
-/// from the top down to `y`, feathered over `ry` at its sides and foot (setup's step column).
+/// Ellipse in window points that dims the dither behind text on Welcome and Lock.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hole {
     pub x: f32,
     pub y: f32,
     pub rx: f32,
     pub ry: f32,
-    pub column: bool,
 }
 
 /// What the field shows.
@@ -78,6 +75,8 @@ pub struct Light {
     /// A few faint stars in the upper part.
     pub stars: bool,
     pub hole: Option<Hole>,
+    /// Setup confines the glow to the free space below the controls, in points.
+    pub lower_band: Option<f32>,
     pub ink: Ink,
 }
 
@@ -92,6 +91,7 @@ impl Light {
             gain: 1.0,
             stars: true,
             hole: None,
+            lower_band: None,
             ink,
         }
     }
@@ -104,7 +104,6 @@ impl Light {
             y: 0.0,
             rx: 0.0,
             ry: 0.0,
-            column: false,
         });
         [
             q(self.lift),
@@ -117,7 +116,7 @@ impl Light {
             h.y.round() as i32,
             h.rx.round() as i32,
             h.ry.round() as i32,
-            i32::from(h.column),
+            self.lower_band.map_or(-1, |h| h.round() as i32),
         ]
     }
 }
@@ -254,6 +253,14 @@ impl Base {
         for j in 0..rows {
             let uy = (j as f32 + 0.5) / rows as f32;
             let row = (rows - 1 - j) * cols;
+            let mut gain = l.gain;
+            if let Some(band) = l.lower_band {
+                let height = (j as f32 + 0.5) * CELL;
+                if height >= band {
+                    break;
+                }
+                gain *= 1. - smoothstep(0., band, height);
+            }
             for i in 0..cols {
                 let ux = (i as f32 + 0.5) / cols as f32;
                 let px = (ux - 0.5) * asp;
@@ -293,27 +300,10 @@ impl Base {
                     }
                     v += bloom * l.bloom;
                 }
-                out[row + i] = v * l.gain;
+                out[row + i] = v * gain;
             }
         }
-        if let Some(h) = l.hole.filter(|h| h.column) {
-            let feather = h.ry.max(1.0);
-            for r in 0..rows {
-                let y = (r as f32 + 0.5) * CELL;
-                let qy = (y - h.y).max(0.0) / feather;
-                if qy >= 1.0 {
-                    continue;
-                }
-                for i in 0..cols {
-                    let x = (i as f32 + 0.5) * CELL;
-                    let qx = ((x - h.x).abs() - h.rx).max(0.0) / feather;
-                    let len = (qx * qx + qy * qy).sqrt();
-                    if len < 1.0 {
-                        out[r * cols + i] *= smoothstep(0.0, 1.0, len);
-                    }
-                }
-            }
-        } else if let Some(h) = l.hole {
+        if let Some(h) = l.hole {
             let (rx, ry) = (h.rx.max(1.0), h.ry.max(1.0));
             for r in 0..rows {
                 let y = (r as f32 + 0.5) * CELL;

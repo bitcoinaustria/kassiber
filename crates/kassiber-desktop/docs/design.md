@@ -32,7 +32,9 @@ nothing here imports another system's colours or components.
 - Cards side by side have the same height, and their headers the same height
   (`card_head`, `card_header`).
 - No card inside a card. Use a rule or space.
-- Dialogs have a 1 rem corner, inner boxes 0.5, fields 0.375.
+- Dialogs have a 1 rem corner. Inner boxes and shared form fields use 0.5 rem.
+  Use `txdetail::widgets::frame` for custom select triggers in forms to match
+  text inputs in both themes.
 
 ## Type
 
@@ -69,6 +71,9 @@ The moves live in `src/ui/motion.rs`. Use one of those before writing another.
 - Give the renderer a target and keep no per-frame state: an idle window draws no frames, and
   Reduce Motion works by itself.
 - Keys are unique per window: derive a moving part's key from its owner's.
+- In setup, let the underline and selection highlight carry the change. Use
+  `Transition::none()` and `mount_whole()` when replacing forms so old fields
+  disappear immediately. Use `motion::disclose` for options opened within a step.
 
 ## Before calling a screen done
 

@@ -411,6 +411,14 @@ pub(super) fn execute(
                 let name = text(b, "name");
                 let kind = text(b, "kind");
                 if op == "ui.backends.options" {
+                    // Resolve aliases after merging stored rows and overrides. A chain
+                    // change can leave the previous network spelling on a saved row.
+                    if text(b, "chain") == "liquid" && truthy(value(b, "network")) {
+                        if let Ok(network) = normalize_network(Some("liquid"), &text(b, "network"))
+                        {
+                            replace(b, "network", s(network));
+                        }
+                    }
                     let allowed = [
                         "name",
                         "display_name",

@@ -1392,8 +1392,6 @@
     "chooseModel": "Choose a model",
     "useModel": "Use {{model}}",
     "useModelEmpty": "Choose a model first",
-    "testLater": "Nothing is contacted now. Once setup is done, test the connection and choose a model in the assistant.",
-    "checkLater": "Nothing is contacted now. Kassiber checks the app the first time you use the assistant.",
     "savedUpdates": "{{name}} is already one of your providers; saving updates it."
   }
 }

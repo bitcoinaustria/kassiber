@@ -1180,6 +1180,11 @@
       "createConnection": "Create connection",
       "setupBtcpayAccount": "Set up BTCPay account"
     },
+    "liquidServer": {
+      "title": "Choose a server for Liquid",
+      "description": "Choose a public Liquid server or add your own in Settings. Once you save it, you’ll return here to add your wallet.",
+      "action": "Choose server"
+    },
     "field": {
       "connectionLabel": "Connection label",
       "backend": "Backend",

@@ -1392,8 +1392,6 @@
     "chooseModel": "Modell wählen",
     "useModel": "{{model}} verwenden",
     "useModelEmpty": "Zuerst ein Modell wählen",
-    "testLater": "Jetzt wird nichts kontaktiert. Nach dem Setup testest du die Verbindung und wählst ein Modell im Assistenten.",
-    "checkLater": "Jetzt wird nichts kontaktiert. Kassiber prüft die App, wenn du den Assistenten zum ersten Mal verwendest.",
     "savedUpdates": "{{name}} ist schon einer deiner Provider; Speichern aktualisiert ihn."
   }
 }

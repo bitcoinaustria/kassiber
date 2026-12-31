@@ -98,19 +98,19 @@ use rune_kit::{FieldMetrics, Kit, TextAreaMetrics};
 const FOCUS: f32 = 1.5;
 
 fn radius(tk: &Tk) -> f32 {
-    tk.r(0.5625)
+    tk.r(0.5)
 }
 fn surface(tk: &Tk) -> Color {
-    tk.fg.alpha(if tk.dark { 0.064 } else { 0.036 })
+    tk.fg.alpha(if tk.dark { 0.065 } else { 0.035 })
 }
 fn hover(tk: &Tk) -> Color {
     tk.fg.alpha(if tk.dark { 0.036 } else { 0.025 })
 }
 fn stroke(tk: &Tk) -> Color {
-    tk.fg.alpha(if tk.dark { 0.135 } else { 0.16 })
+    tk.fg.alpha(if tk.dark { 0.085 } else { 0.115 })
 }
 fn focus(tk: &Tk) -> Color {
-    tk.fg.alpha(if tk.dark { 0.64 } else { 0.58 })
+    tk.fg.alpha(if tk.dark { 0.52 } else { 0.56 })
 }
 
 /// Native inputs use the kit's built-in focus, validation and disabled states.

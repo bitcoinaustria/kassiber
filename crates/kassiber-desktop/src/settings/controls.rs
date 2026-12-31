@@ -9,7 +9,7 @@ use crate::app::App;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, field, form_kit};
+use crate::txdetail::widgets::{Size, Variant, field, form_kit, frame};
 use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed};
 
@@ -324,19 +324,11 @@ pub fn select(
         .find(|o| o.value == current)
         .map(|o| o.label.clone());
     let open = app.settings.select.as_deref() == Some(key);
-    let (fill, hover) = if tk.dark {
-        (
-            tk.input.alpha(tk.input.a * 0.3),
-            tk.input.alpha(tk.input.a * 0.5),
-        )
-    } else {
-        (Color::TRANSPARENT, tk.accent)
-    };
     let value_text = shown
         .clone()
         .unwrap_or_else(|| placeholder.unwrap_or("").to_owned());
     let k = key.to_owned();
-    let mut trigger = row()
+    let mut trigger = frame(tk, row())
         .key(key.to_owned())
         .min_w(tk.r(12.0))
         .max_w(tk.r(SELECT_MAX_REM))
@@ -345,10 +337,7 @@ pub fn select(
         .gap(tk.r(0.5))
         .center_y()
         .justify_between()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
         .border_layout()
-        .fill(fill)
         .role("combobox")
         .label(label.to_owned())
         .a11y_value(value_text.clone())
@@ -360,10 +349,10 @@ pub fn select(
                 .font(tk.tsm(400.0))
                 .color(if shown.is_some() { tk.fg } else { tk.muted_fg }),
         )
-        .child(ic(&I::CHEVRON_DOWN, tk.r(1.0), tk.muted_fg.alpha(0.5)));
+        .child(ic(&I::CHEVRON_DOWN, tk.r(0.875), tk.muted_fg));
     if enabled {
         trigger = crate::ui::popup::trigger(
-            trigger.hover(hover),
+            trigger,
             crate::ui::popup::Kind::Listbox,
             open,
             move |a: &mut App| {
@@ -717,11 +706,15 @@ pub fn dialog(
     close: fn(&mut App),
     pad: bool,
 ) {
-    let win_w = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
+    // The root's measured width is available before the first window callback.
+    let win_w = rune::memo::layout_size("sh-root")
+        .map(|[w, _]| w)
+        .filter(|w| *w > 0.)
+        .unwrap_or(if app.shell.window_w > 0. {
+            app.shell.window_w
+        } else {
+            1440.
+        });
     // Never wider than the window less 1 rem each side.
     let width = width.min(win_w - tk.r(2.0));
     let wash = crate::shell::dialog_wash(tk);

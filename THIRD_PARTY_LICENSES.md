@@ -245,7 +245,7 @@ It also holds the notices of `minicbor`, `async-hwi`, `serialport` and of the HI
 
 | Package | Version policy | Role | License |
 | --- | --- | --- | --- |
-| `rune` / `rune-kit` / `rune-notify` | git `974a6c1` (exact) | Windowing, layout, text, GPU rendering, accessibility, widgets, file dialogs and OS notifications | MIT |
+| `rune` / `rune-kit` / `rune-notify` | git `e63ebe8` (exact) | Windowing, layout, text, GPU rendering, accessibility, widgets, file dialogs and OS notifications | MIT |
 | `bytemuck` | `1.25` | Vertex and uniform uploads for the transaction graph on Rune's compositor device | Zlib OR Apache-2.0 OR MIT |
 | `serde` / `serde_json` | `1` | The daemon's JSONL protocol and the app's preference files | MIT OR Apache-2.0 |
 | `base64` | `0.22` | The shared extension SDK encodes package and form bytes for the daemon | MIT OR Apache-2.0 |
@@ -554,6 +554,7 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `rune-wayland` | 0.0.1 | MIT | git (Rune) |
 | `rune-webp` | 0.1.0 | MIT | git (Rune) |
 | `rune-wgsl` | 0.0.1 | MIT | git (Rune) |
+| `rune-wgsl-gpu` | 0.0.1 | MIT | git (Rune) |
 | `rune-win-com` | 0.0.1 | MIT | git (Rune) |
 | `rune-win32` | 0.1.0 | MIT | git (Rune) |
 | `rune-window` | 0.0.1 | MIT | git (Rune) |

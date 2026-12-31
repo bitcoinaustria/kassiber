@@ -1180,6 +1180,11 @@
       "createConnection": "Verbindung erstellen",
       "setupBtcpayAccount": "BTCPay-Konto einrichten"
     },
+    "liquidServer": {
+      "title": "Server für Liquid wählen",
+      "description": "Wähle in den Einstellungen einen öffentlichen Liquid-Server oder füge deinen eigenen hinzu. Nach dem Speichern kannst du hier deine Wallet hinzufügen.",
+      "action": "Server wählen"
+    },
     "field": {
       "connectionLabel": "Verbindungslabel",
       "backend": "Backend",
