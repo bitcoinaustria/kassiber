@@ -64,6 +64,7 @@ fn daemon(root: &Path, kind: &str) -> Value {
 
 const HEADER: &str = "Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Fee,Fee Currency,Exchange,Trade-Group,Comment,Date,Tx-ID\n";
 
+/// Two different exchange accounts so the second export adds a new account.
 /// A priced 1 ETH buy in wallet A, which journals book, and an unpriced
 /// 2 ETH deposit in wallet B, which they hold for a price: the overview
 /// counts all 3 ETH in both wallets, and the basis covers only the 1 ETH.
@@ -98,7 +99,7 @@ fn the_overview_counts_unpriced_holdings_beside_booked_ones() {
         ),
         (
             "B",
-            "Deposit,2,ETH,,,,,Kraken,,,2024-02-10 10:00:00,dep-1\n",
+            "Deposit,2,ETH,,,,,Bitstamp,,,2024-02-10 10:00:00,dep-1\n",
         ),
     ] {
         in_book(&[

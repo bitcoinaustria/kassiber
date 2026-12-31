@@ -2614,6 +2614,7 @@ fn run(
     let mut coinos = None;
     // The records Smart Import already normalized, in step with the rows.
     let mut normalized = None;
+    let mut full_reading = None;
     let (rows, tally) = if let Some(bundle) = &bundle {
         (wasabi::rows(&bundle.records)?, None)
     } else if request.format == Format::Ledger && reviewed.is_none() {
@@ -2669,6 +2670,7 @@ fn run(
         let (rows, tally, ids) = match reviewed {
             Some(file) => {
                 let load = file.load(target)?;
+                full_reading = load.coverage;
                 normalized = load.records;
                 (load.rows, load.tally, load.voided)
             }
@@ -2683,6 +2685,7 @@ fn run(
                     scope: assets::Scope::Bitcoin,
                     wallet: "",
                 })?;
+                full_reading = load.coverage;
                 normalized = load.records;
                 (load.rows, None)
             }
@@ -2851,11 +2854,13 @@ fn run(
     }
     // The Smart Import plan has already resolved its rows. A direct
     // transaction export needs the same check in the final wallet.
+    // Order evidence must reach exchange::reconcile even when the book
+    // already counts the payment. It is stored excluded, with its own link.
     let direct = if reviewed.is_none()
+        && !request.format.evidence()
         && mode != Some("relevant")
         && (exchange_api::file_exchange(request.format)
             || request.format.migration()
-            || request.format.evidence()
             || matches!(
                 request.format,
                 Format::BinanceHistory
@@ -2903,13 +2908,14 @@ fn run(
             parsed_file,
             direct
                 .as_ref()
-                .map(|(facts, coverage)| (coverage, facts.skipped + facts.unclear)),
+                .map(|(facts, coverage)| (coverage, facts.skipped + facts.unclear))
+                .or_else(|| full_reading.as_ref().map(|coverage| (coverage, 0))),
             &mut selected,
         )
         .and_then(|mut result| {
             if let Some((facts, _)) = direct {
                 if let (true, Some(Py::Str(batch))) = (
-                    facts.review,
+                    facts.review || request.format.migration(),
                     kassiber_envelope::get(&result, "import_batch_id"),
                 ) {
                     let workspace: String = conn
@@ -4050,7 +4056,7 @@ fn apply_records(
     api_source: Option<&str>,
     parsed: Option<ParsedFile<'_>>,
     // Coverage includes rows reconciled before insertion.
-    direct: Option<(&RunCoverage, usize)>,
+    coverage: Option<(&RunCoverage, usize)>,
     // Out: the transaction each record is now (`Inserted::selected`).
     selected: &mut Vec<Option<Selected>>,
 ) -> Result<Py, AppError> {
@@ -4144,7 +4150,7 @@ fn apply_records(
         Some(&screen),
         exchange_api::account(request.format, api_source),
     )?;
-    let skipped = skipped + direct.map_or(0, |(_, skipped)| skipped as i64);
+    let skipped = skipped + coverage.map_or(0, |(_, skipped)| skipped as i64);
     *selected = chosen;
     if !inserted_ids.is_empty() {
         kassiber_store::semantics::mark_unclassified_movements(conn, profile)
@@ -4288,7 +4294,7 @@ fn apply_records(
             Some(ParsedFile::Screened(file)) => file.snapshot(),
             None => FileSnapshot::default(),
         };
-        let run = match direct {
+        let run = match coverage {
             Some((original, _)) => RunCoverage {
                 first_row_at: original.first_row_at.clone(),
                 last_row_at: original.last_row_at.clone(),
@@ -4297,6 +4303,13 @@ fn apply_records(
                 file_size: snapshot.size,
             },
             None => RunCoverage::of(records, snapshot),
+        };
+        // Smart Import reports repeats separately in its plan. The saved
+        // batch still accounts for every row in the original reading.
+        let skipped = if matches!(parsed, Some(ParsedFile::Screened(_))) {
+            skipped + (run.rows_read - records.len() as i64)
+        } else {
+            skipped
         };
         conn.execute("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,column_map_json,imported_at,rows_inserted,rows_updated,rows_skipped,first_row_at,last_row_at,rows_read,file_sha256,file_size) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![batch,workspace,profile,wallet.id,format,std::path::Path::new(&request.file).file_name().unwrap_or_default().to_string_lossy(),column_map_json,ids.time(conn)?,inserted_ids.len() as i64,if request.format.evidence() || request.format.active() { updated_count } else { 0 },skipped,run.first_row_at,run.last_row_at,run.rows_read,run.file_sha256,run.file_size]).map_err(database_error)?;
         if let Some(input) = parsed {
@@ -4373,8 +4386,15 @@ pub struct RunCoverage {
 
 impl RunCoverage {
     fn of(records: &[Record], snapshot: FileSnapshot) -> Self {
+        Self::read(records.iter(), snapshot)
+    }
+
+    fn read<'a>(
+        records: impl ExactSizeIterator<Item = &'a Record>,
+        snapshot: FileSnapshot,
+    ) -> Self {
+        let rows_read = records.len() as i64;
         let mut dated: Vec<String> = records
-            .iter()
             .map(|r| string(&r.fields, "occurred_at"))
             .filter(|at| !at.trim().is_empty() && at != "1970-01-01T00:00:00Z")
             .collect();
@@ -4382,7 +4402,7 @@ impl RunCoverage {
         Self {
             first_row_at: dated.first().cloned(),
             last_row_at: dated.last().cloned(),
-            rows_read: records.len() as i64,
+            rows_read,
             file_sha256: snapshot.sha256,
             file_size: snapshot.size,
         }
