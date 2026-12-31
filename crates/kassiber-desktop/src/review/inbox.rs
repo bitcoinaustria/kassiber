@@ -1128,7 +1128,9 @@ fn checking_uses_the_clear_state_space_until_there_is_work_or_an_error() {
     let area = rt.presented("review-checking").unwrap().0;
     let (x, y) = rt.find("rv-checking-spinner").unwrap();
     assert!((x - size.0 / 2.).abs() < 1.);
-    assert!((y - size.1 / 2.).abs() < 48.);
+    // The title bar and header leave different amounts of space on each
+    // platform. The spinner and label are centered in the remaining area.
+    assert!((y - (area[1] + area[3] / 2.)).abs() < 48., "{area:?} {y}");
     assert!(rt.find("rv-sections").is_none());
     assert!(rt.find("rv-report").is_none());
     assert!(rt.find("rv-checks").is_some());

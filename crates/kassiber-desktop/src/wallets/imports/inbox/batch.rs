@@ -422,6 +422,7 @@ impl State {
     /// A whole import undone from connection details has the same effects
     /// on the live receipt as Undo here. Never start the next Undo from it.
     pub(in crate::wallets) fn reversed(&mut self, id: &str) {
+        self.expire();
         self.earlier
             .retain(|entry| entry.undo.as_deref() != Some(id));
         if let Some(at) = self.runs.iter().position(|run| run.undo == id) {

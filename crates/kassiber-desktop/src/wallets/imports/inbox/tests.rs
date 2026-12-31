@@ -926,6 +926,23 @@ fn history_undo_stops_the_matching_drop_without_sending_another_request() {
 }
 
 #[test]
+fn history_undo_retires_questions_across_drops_and_expires_the_current_plan() {
+    let mut a = holding();
+    st(&mut a).clear_files();
+    st(&mut a).clear_files();
+    assert_eq!(held(&mut a).len(), 3);
+    super::super::reversed(&mut a, "u1");
+    assert!(held(&mut a).is_empty());
+
+    let mut a = planning();
+    let question = json!({"index":1,"need":"wallet","wallets":["w1","w2"]});
+    deliver(&mut a, PLAN, plan(vec![], vec![question]));
+    assert!(st(&mut a).plan.as_ref().unwrap().current());
+    super::super::reversed(&mut a, "other");
+    assert!(!st(&mut a).plan.as_ref().unwrap().current());
+}
+
+#[test]
 fn undone_files_are_told_from_those_that_never_were_in() {
     let mut a = imported();
     batch::undo(&mut a);

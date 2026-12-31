@@ -342,7 +342,13 @@ impl State {
         self.rows().iter().any(|i| !self.done(i))
     }
 
-    fn keep_questions(&mut self, entry: batch::Entry, undo: Option<String>) {
+    fn keep_questions(&mut self, key: &str, entry: batch::Entry) {
+        let undo = self
+            .runs
+            .iter()
+            .rev()
+            .find(|run| run.files.iter().any(|file| file == key))
+            .map(|run| run.undo.clone());
         // Keep one receipt's worth of individual actions across drops. Further
         // transactions remain available in the book's live review queue.
         let take = entry
@@ -361,11 +367,10 @@ impl State {
 
     /// Replace the file list without losing pending reviews or their replies.
     fn clear_files(&mut self) {
-        for earlier in &mut self.earlier {
-            earlier.undo = None;
-        }
-        for entry in std::mem::take(&mut self.results).into_values().flatten() {
-            self.keep_questions(entry, None);
+        for (key, entry) in std::mem::take(&mut self.results) {
+            if let Some(entry) = entry {
+                self.keep_questions(&key, entry);
+            }
         }
         *self = Self {
             earlier: std::mem::take(&mut self.earlier),
@@ -1035,13 +1040,7 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
         if present.contains(&key) {
             st.results.insert(key, Some(entry));
         } else {
-            let undo = st
-                .runs
-                .iter()
-                .rev()
-                .find(|run| run.files.contains(&key))
-                .map(|run| run.undo.clone());
-            st.keep_questions(entry, undo);
+            st.keep_questions(&key, entry);
         }
     }
     st.paths = if st.rows().is_empty() {
