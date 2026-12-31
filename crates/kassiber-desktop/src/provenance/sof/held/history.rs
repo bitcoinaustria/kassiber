@@ -132,6 +132,13 @@ impl History {
         true
     }
 
+    pub(super) fn disclosure(&self) -> Disclosure {
+        Disclosure::History {
+            dated: self.keys().any(|(_, _, key)| key.entered()),
+            partial: self.wallets.iter().any(Wallet::partial),
+        }
+    }
+
     pub(super) fn sign(&self, args: &mut Value) {
         args["wallet_history"] = true.into();
         let signed: Vec<_> = self
@@ -160,9 +167,6 @@ impl History {
         }
         if app.prefs.hide_sensitive() {
             return out.child(note(label("hidden")));
-        }
-        if self.wallets.iter().any(Wallet::partial) {
-            out = out.child(note(label("partialDisclosure")));
         }
         let count = self.wallets.iter().map(Wallet::entered).sum::<usize>();
         let title = if count == 0 {
@@ -294,6 +298,13 @@ mod tests {
         assert_eq!(args(&held), plain);
         held.mode = Mode::History;
         assert!(!held.waits("deposit"));
+        assert_eq!(
+            held.disclosure("deposit"),
+            Some(Disclosure::History {
+                dated: false,
+                partial: false
+            })
+        );
         assert_eq!(args(&held), json!({"proof":true,"wallet_history":true}));
         let history = held.history.as_mut().unwrap();
         assert_eq!(history.wallets[0].label, "first");
@@ -304,10 +315,20 @@ mod tests {
         let signed = json!({"proof":true,"wallet_history":true,"signed_on":"2026-12-29",
             "signatures":["first#1=Abc=","last#3=Def="]});
         assert_eq!(args(&held), signed);
+        assert_eq!(
+            held.disclosure("deposit"),
+            Some(Disclosure::History {
+                dated: true,
+                partial: true
+            })
+        );
+        assert_eq!(held.disclosure("other"), Some(Disclosure::Path));
         held.mode = Mode::Path;
         assert_eq!(args(&held), plain);
+        assert_eq!(held.disclosure("deposit"), Some(Disclosure::Path));
         held.mode = Mode::History;
         held.outdated();
+        assert_eq!(held.disclosure("deposit"), None);
         assert!(held.waits("deposit"));
         assert_eq!(args(&held), plain);
         held.stale = false;

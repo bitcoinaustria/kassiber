@@ -30,6 +30,15 @@ enum Mode {
     Changed,
 }
 
+/// Only public categories belong in the preview, even while the signing
+/// worksheet is collapsed or sensitive values are hidden.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Disclosure {
+    Path,
+    History { dated: bool, partial: bool },
+    Cutoff,
+}
+
 #[derive(Default)]
 pub(super) struct Held {
     /// The deposit the answer is about, and the request for it.
@@ -50,6 +59,21 @@ fn signature(app: &mut App, n: usize) -> &mut TextEdit {
 }
 
 impl Held {
+    pub(super) fn disclosure(&self, deposit: &str) -> Option<Disclosure> {
+        if self.deposit != deposit {
+            return Some(Disclosure::Path);
+        }
+        if self.mode != Mode::Path && (self.ticket.is_some() || self.failed || self.stale) {
+            return None;
+        }
+        match self.mode {
+            Mode::History => Some(self.history.as_ref()?.disclosure()),
+            Mode::Held => Some(Disclosure::Cutoff),
+            Mode::Changed => None,
+            Mode::Path => Some(Disclosure::Path),
+        }
+    }
+
     fn update(&mut self, data: &Value) {
         self.failed = false;
         if self.signers.as_ref() == Some(data) {
@@ -98,23 +122,16 @@ impl Held {
 
     /// Don't send stale signatures or silently fall back to a plain path.
     pub(super) fn waits(&self, deposit: &str) -> bool {
-        if self.deposit != deposit || self.mode == Mode::Path {
-            return false;
-        }
-        if self.ticket.is_some() || self.failed || self.stale {
-            return true;
-        }
-        match self.mode {
-            Mode::History => self.history.is_none(),
-            Mode::Held => {
+        match self.disclosure(deposit) {
+            None => true,
+            Some(Disclosure::Cutoff) => {
                 let wallets = self.wallets();
                 wallets.is_empty()
                     || self.signatures[..wallets.len()]
                         .iter()
                         .any(|text| text.text.trim().is_empty())
             }
-            Mode::Changed => true,
-            Mode::Path => false,
+            Some(Disclosure::Path | Disclosure::History { .. }) => false,
         }
     }
 

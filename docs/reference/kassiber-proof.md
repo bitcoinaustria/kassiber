@@ -253,7 +253,13 @@ export-pdf`, `export-xlsx`, `export-csv`, `export-austrian-e1kv-pdf` or
 `export-source-funds-pdf`. An ordinary export makes no proof.
 
 For a source-of-funds PDF, **Payment path only** is the default when you
-enable the proof. To add [wallet history](#wallet-history-with-optional-signatures),
+enable the proof. Review the disclosure beside the switch and the PDF details
+below it. The proof names the full deposit output even if the report explains
+only part of it. Selecting more transaction IDs for the PDF can reveal links
+the proof omits. The preview stays local. Save can ask your wallet server for
+transactions and blocks, which lets the server link those requests.
+
+To add [wallet history](#wallet-history-with-optional-signatures),
 choose **Wallet matches** under **Wallet evidence**. You can save immediately.
 Turning off the proof or finishing the export clears that choice and any
 pasted signatures. Each new proof starts with the payment path alone.

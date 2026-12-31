@@ -1228,8 +1228,9 @@ projections stay Python. Progress and remaining work for this slice:
   for legacy, SegWit and sorted multisig wallets without requiring signatures.
   Leave the [strict cutoff](docs/reference/kassiber-proof.md#coins-held-since-before-a-day)
   as a separate choice for eligible single-key wallets.
+- [x] Preview what the deposit PDF and optional proof each reveal before Save.
 - [ ] Check which details users can leave out of a deposit report and still
-  answer their question. Preview what the PDF and proof each reveal before Save.
+  answer their question.
 - [ ] Assess Taproot and BIP 322 support for optional wallet evidence.
 - [ ] Prove the forms of other countries, and an E 1kv workbook or CSV export.
 - [ ] Add a Stop button to a running proof. Locking or quitting stops it.

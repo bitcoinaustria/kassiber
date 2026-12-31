@@ -469,7 +469,23 @@ pub(super) fn proof_choice(app: &App, tk: &Tk, c: &super::Case, layer: &mut Vec<
     }
     let choice = crate::verify_qr::choice(tk, "sof-proof", c.proof, super::held::toggle_proof)?;
     let held = super::held::option(app, tk, c, layer);
-    Some(col().gap(tk.r(0.75)).child(choice).children(held))
+    let controls = col().gap(tk.r(0.75)).child(choice).children(held);
+    if !c.proof || !super::current(app) {
+        return Some(controls);
+    }
+    let Some(scope) = c.held.disclosure(&super::selected_tx_id(app)) else {
+        return Some(controls);
+    };
+    let preview = super::disclose::proof_preview(tk, c.edition, super::report(app)?, scope);
+    Some(
+        row()
+            .w_full()
+            .flex_wrap()
+            .items_start()
+            .gap(tk.section_gap())
+            .child(controls.w(tk.r(26.)).grow(1.).shrink().min_w(0.))
+            .child(preview.w(tk.r(26.)).grow(1.).shrink().min_w(0.)),
+    )
 }
 
 pub(super) fn save_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
@@ -520,6 +536,7 @@ pub(super) fn save_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .w_full()
                     .items_end()
                     .gap(tk.r(0.5))
+                    .children(proof_choice(app, tk, c, layer))
                     .child(
                         row()
                             .w_full()
@@ -527,7 +544,6 @@ pub(super) fn save_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                             .flex_wrap()
                             .center_y()
                             .justify_end()
-                            .children(proof_choice(app, tk, c, layer))
                             .child(crate::reports::report::print::sof_action(app, tk))
                             .child(save),
                     )
