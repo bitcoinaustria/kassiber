@@ -492,12 +492,100 @@ fn imported(desk: &Desk) -> i64 {
 /// One import session, masked as the Python test masked it: the import
 /// ends the daemon session.
 fn import(desk: &mut Desk, args: &str) {
-    let before = imported(desk);
+    let before = desk.tables();
+    let count = imported(desk);
     desk.line_mask = Some(support::mask_import_line);
     desk.table_mask = Some(support::mask_import_row);
     desk.ends_session = true;
     desk.session("ui.wallets.import_file", &[Some(args)], true);
-    assert!(imported(desk) > before, "the import added rows");
+    let added = imported(desk) - count;
+    assert!(added > 0, "the import added rows");
+
+    // The frozen Python sessions predate whole-import Undo. Check its two
+    // tables separately, then exercise the receipt on a reopened connection.
+    let request = kassiber_pytext::loads(args).unwrap();
+    let file = path(&request, &["source_file"]).is_some();
+    let expected = if file {
+        &[
+            "import_batch_transactions",
+            "import_batch_transactions",
+            "import_batches",
+            "transactions",
+            "transactions",
+        ][..]
+    } else {
+        &[
+            "tags",
+            "tags",
+            "tags",
+            "transaction_tags",
+            "transactions",
+            "wallets.config_json",
+            "wallets.id",
+        ][..]
+    };
+    desk.golden.expect_insertions("import_history", 1);
+    desk.golden
+        .expect_insertions("import_history_changes", expected.len());
+    let conn = desk.connection();
+    let changes: Vec<String> = conn
+        .prepare(
+            "SELECT table_name || coalesce('.' || column_name, '') FROM import_history_changes
+         ORDER BY 1",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(changes, expected);
+    let batch: String = conn
+        .query_row(
+            "SELECT 'whole:' || id FROM import_history WHERE profile_id='p' AND quiet=0
+             AND undone_at IS NULL AND runs=? AND inserted=? AND modified=0
+             AND instance=(SELECT value FROM settings WHERE key='database_instance_id')",
+            [i64::from(file), added],
+            |r| r.get(0),
+        )
+        .unwrap();
+    use kassiber_imports::{execute, Operation};
+    let plan = execute(
+        &conn,
+        Operation::Plan {
+            profile_id: "p".into(),
+            batch: batch.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        path(&plan, &["transactions_to_delete"]),
+        Some(&Value::from(added))
+    );
+    execute(
+        &conn,
+        Operation::Rollback {
+            profile_id: "p".into(),
+            batch,
+            plan_digest: path(&plan, &["plan_digest"])
+                .and_then(text)
+                .unwrap()
+                .to_owned(),
+        },
+    )
+    .unwrap();
+    drop(conn);
+    let restored = desk.tables();
+    assert!(restored["import_history_changes"].is_empty());
+    for name in [
+        "wallets",
+        "transactions",
+        "tags",
+        "transaction_tags",
+        "import_batches",
+        "import_batch_transactions",
+    ] {
+        assert_eq!(restored[name], before[name], "{name}");
+    }
 }
 
 fn file_arg(files: &std::path::Path, name: &str) -> String {
