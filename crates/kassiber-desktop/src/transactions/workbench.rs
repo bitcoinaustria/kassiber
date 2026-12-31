@@ -272,9 +272,9 @@ fn tiles(app: &App, tk: &Tk, d: &super::Dash) -> Vec<Stat> {
     let (tr_n, tr_b, tr_e) = stat(s, "transfers");
     let (_, sw_b, sw_e) = stat(s, "swaps");
     let (net_e, net_b) = (ic_e - og_e, ic_b - og_b);
-    let review = s["review"].as_f64().unwrap_or(0.0) as usize;
-    let pending = s["pending"].as_f64().unwrap_or(0.0) as usize;
-    let failed = s["failed"].as_f64().unwrap_or(0.0) as usize;
+    // This link opens the book-wide Review page. A CSV row without a
+    // confirmation time is pending, but may need no action at all.
+    let queue = app.badges.as_ref().map_or(0, |b| b.total() as usize);
     let unpaired = d.swap_candidate_total;
     let paired = s["markedSwapCount"].as_f64().unwrap_or(0.0) as usize;
     let sw_meta = match unpaired {
@@ -290,7 +290,6 @@ fn tiles(app: &App, tk: &Tk, d: &super::Dash) -> Vec<Stat> {
         Some(_) => tc("transactions:workbench.meta.paired", paired, &[]),
     };
     let sw_alert = unpaired.is_none_or(|u| u > 0.0);
-    let queue = review + pending + failed;
     let money = |e: f64, b: f64| display_money(app, e, b, &c);
     let good = oklch(0.56, 0.16, 150.0);
     let amber = tk.warn.solid;
@@ -422,24 +421,11 @@ fn tiles(app: &App, tk: &Tk, d: &super::Dash) -> Vec<Stat> {
             )
             .ink(amber)
             .glyph_ink(amber)
-            .line(tr(
-                "transactions:workbench.meta.reviewAndPending",
-                &[
-                    ("review", &format::count(review)),
-                    ("pending", &format::count(pending)),
-                ],
-            ))
+            .line(t("transactions:workbench.meta.wholeBook"))
             .fade(fade)
             .link(
                 t("transactions:workbench.aria.showReviewQueue"),
-                |a: &mut App| {
-                    a.txs.filters.chart = None;
-                    a.txs.filters.breakdown = None;
-                    a.txs.filters.reset_table();
-                    a.txs.filters.quick = Some(Quick::ReviewQueue);
-                    changed(a);
-                    a.navigate("/review");
-                },
+                |a: &mut App| a.navigate("/review"),
             ),
         );
     }
@@ -565,11 +551,21 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
         _ => ("titleMonth", "subtitleMonth"),
     };
     let title = t(&format!("transactions:workbench.chart.{title_key}"));
-    let subtitle = tc(
-        &format!("transactions:workbench.chart.{unit}"),
+    let mut subtitle = tc(
+        "transactions:workbench.chart.activities",
         count_total as usize,
-        &[("buckets", &format::count(n_active))],
+        &[],
     );
+    subtitle.push_str(" · ");
+    subtitle.push_str(&tc(
+        &format!("transactions:workbench.chart.{unit}"),
+        n_active,
+        &[],
+    ));
+    if d.summary["markedSwapCount"].as_f64().unwrap_or_default() > 0. {
+        subtitle.push_str(" · ");
+        subtitle.push_str(&t("transactions:workbench.chart.swapOnce"));
+    }
     let max_abs = active
         .iter()
         .flat_map(|b| b.values.iter().map(|(_, v)| v.abs()))
@@ -895,12 +891,7 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
                         .min_w(0.0)
                         .shrink()
                         .child(text(title).font(tk.tbase(500.0)).color(tk.fg).truncate())
-                        .child(
-                            text(subtitle)
-                                .font(tk.txs(400.0))
-                                .color(tk.muted_fg)
-                                .truncate(),
-                        ),
+                        .child(text(subtitle).font(tk.txs(400.0)).color(tk.muted_fg).wrap()),
                 )
                 .child(
                     col()

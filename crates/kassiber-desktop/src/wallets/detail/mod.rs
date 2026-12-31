@@ -255,6 +255,7 @@ pub struct RevealForm {
 
 /// The rollback dialog of `ImportRunsPanel`.
 pub struct Rollback {
+    pub blocking_transaction: Option<String>,
     pub batch: Value,
     pub plan: Option<Value>,
     pub plan_pending: bool,
@@ -1789,6 +1790,7 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-detail-import-undo", |app| {
         originals::scene(app);
         app.wallets.detail.rollback = Some(Rollback {
+            blocking_transaction: None,
             batch: serde_json::json!({"id":"whole:example"}),
             plan: Some(
                 serde_json::json!({"whole_import":true,"runs":2,"transactions_to_delete":12,"wallets_removed":1,"restored":3,"import_originals_removed":2,"plan_digest":"example"}),
@@ -1808,6 +1810,7 @@ pub const SCENES: &[crate::app::Scene] = &[
             "KrakenLedgerExport_FullYearStatement_Account0042_NotaryVaultVienna_2025.csv".into();
         batch["import_review"] = json!({"reason":"csv_bom", "rows":1});
         a.wallets.detail.rollback = Some(Rollback {
+            blocking_transaction: None,
             batch,
             plan: Some(json!({"custody_legs_detached": 2, "reimport_ranges_cleared": 1})),
             plan_pending: false,

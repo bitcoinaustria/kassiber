@@ -1370,7 +1370,9 @@ ledger import each get the same protection. An API sync, a chain scan and
 a bank statement have different lifecycles. This history starts with new
 imports. It cannot reconstruct previous values for older runs.
 
-In **Imports → Import history**, select **Undo entire import** to see
+**Imports → Import history** shows the import time, counts and up to three
+current source labels, filenames and date ranges. **No transaction changes**
+means the import recorded only coverage or evidence. Select **Preview Undo** to see
 how many transactions and connections would be removed, which transaction
 values would be restored and how many saved originals would disappear.
 When Smart Import or a desktop file import automatically joins two
@@ -1404,7 +1406,10 @@ The second rechecks them and applies all of them together. A more recent
 import that changed the book must be undone first. Later repeats that
 only recorded coverage go with it. The [dependency checks](smart-import.md#undo)
 protect subsequent work. An older preview can become stale, so preview
-again before confirming.
+again before confirming. If a later price or other edit to an imported
+transaction prevents Undo, **Open transaction** shows one affected transaction.
+Review its history before deciding what to keep. The preview never discards
+an edit. A successful whole-import Undo keeps the book unlocked.
 
 Removing a connection or one of its public keys clears the connection's
 saved configurations from Undo. Imports that needed those values remain

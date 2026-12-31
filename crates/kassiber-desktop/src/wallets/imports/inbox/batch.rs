@@ -229,6 +229,11 @@ pub(super) enum Notice {
     Lost,
     /// The book changed since: nothing more was undone. The wallets with the import runs.
     Changed(BTreeSet<String>),
+    Edited {
+        transaction: String,
+        price: bool,
+    },
+    NewerImport,
     /// The import can no longer be undone here.
     Gone(BTreeSet<String>),
     UndoRetry,
@@ -260,6 +265,9 @@ impl Notice {
             Self::PlanChanged => "connections:inbox.planChanged",
             Self::Conflict => "connections:inbox.checkEarlier",
             Self::Lost => "connections:inbox.lost",
+            Self::Edited { price: true, .. } => "connections:detail.imports.priceEdit",
+            Self::Edited { .. } => "connections:detail.imports.transactionEdit",
+            Self::NewerImport => "connections:detail.imports.newerImport",
             Self::Changed(_) => "connections:inbox.undoChanged",
             Self::Gone(_) => "connections:inbox.undoGone",
             Self::UndoRetry => "connections:inbox.undoRetry",
@@ -748,7 +756,17 @@ fn undone(app: &mut App, r: &Reply) {
         // Refused as a whole: these files are in the book as before.
         st.undoing = false;
         if r.error_detail["details"]["cause"] == "changed_since" {
-            st.notice = Some(Notice::Changed(st.wallets_of(&run.files)));
+            let details = &r.error_detail["details"];
+            st.notice = Some(if let Some(id) = details["transaction_id"].as_str() {
+                Notice::Edited {
+                    transaction: id.to_owned(),
+                    price: details["blocker"] == "price_edit",
+                }
+            } else if details["blocker"] == "newer_import" {
+                Notice::NewerImport
+            } else {
+                Notice::Changed(st.wallets_of(&run.files))
+            });
             st.runs.push(run);
         } else if r.error_detail["code"] == "inbox_undo_unavailable"
             && r.error_detail["details"]["cause"] == "expired"

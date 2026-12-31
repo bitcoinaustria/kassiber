@@ -1,7 +1,7 @@
 //! A book-wide view. The inbox and connection details share the same
 //! server-generated preview and explicit confirmation.
 use crate::app::{App, Reply, Ticket};
-use crate::i18n::{t, tr};
+use crate::i18n::{t, tc, tr};
 use crate::theme::Tk;
 use crate::ui::{
     self,
@@ -80,6 +80,23 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
     }
 }
 
+fn source_line(source: &Value) -> String {
+    let mut parts = Vec::new();
+    for key in ["label", "filename"] {
+        if let Some(name) = source[key].as_str().filter(|s| !s.is_empty()) {
+            parts.push(name.replace(['\r', '\n'], " "));
+        }
+    }
+    let day = |key: &str| source[key].as_str().and_then(|date| date.get(..10));
+    if let Some(first) = day("first_row_at") {
+        parts.push(match day("last_row_at") {
+            Some(last) if first != last => format!("{first} – {last}"),
+            _ => first.to_owned(),
+        });
+    }
+    parts.join(" · ")
+}
+
 pub(super) fn view(app: &App, tk: &Tk) -> Option<El> {
     if detail::switching_book(app)
         || app.prefs.hide_sensitive()
@@ -148,7 +165,11 @@ pub(super) fn view(app: &App, tk: &Tk) -> Option<El> {
     if state.entries.is_empty() {
         return Some(body.child(hint("connections:detail.imports.historyEmpty")));
     }
-    let mut list = col().w_full().gap(tk.r(0.75)).padding(tk.card_pad());
+    let mut list = col()
+        .w_full()
+        .gap(tk.r(0.75))
+        .padding(tk.card_pad())
+        .child(hint("connections:detail.imports.undoOrder"));
     for (i, item) in state.entries.iter().enumerate() {
         let date = detail::date_label(item["imported_at"].as_str().unwrap_or_default());
         let summary = tr(
@@ -159,18 +180,37 @@ pub(super) fn view(app: &App, tk: &Tk) -> Option<El> {
                 ("updated", &item["modified"].to_string()),
             ],
         );
+        let mut description = col()
+            .min_w(0.)
+            .shrink()
+            .gap(tk.r(0.25))
+            .child(text(date).font(tk.tsm(500.)).color(tk.fg))
+            .child(text(summary).font(tk.txs(400.)).color(tk.muted_fg).wrap());
+        if let Some(sources) = item["sources"].as_array().filter(|s| !s.is_empty()) {
+            for source in sources {
+                let label = source_line(source);
+                if !label.is_empty() {
+                    description =
+                        description.child(text(label).font(tk.txs(400.)).color(tk.fg).wrap());
+                }
+            }
+            let more =
+                (item["runs"].as_u64().unwrap_or_default() as usize).saturating_sub(sources.len());
+            if more > 0 {
+                description = description.child(
+                    text(tc("connections:detail.imports.moreFiles", more, &[]))
+                        .font(tk.txs(400.))
+                        .color(tk.muted_fg),
+                );
+            }
+        }
         let mut line = row()
             .w_full()
             .flex_wrap()
             .center_y()
             .justify_between()
             .gap(tk.r(0.5))
-            .child(
-                col()
-                    .shrink()
-                    .child(text(date).font(tk.tsm(500.)).color(tk.fg))
-                    .child(text(summary).font(tk.txs(400.)).color(tk.muted_fg).wrap()),
-            );
+            .child(description);
         if let Some(at) = item["undone_at"].as_str() {
             line = line.child(
                 text(tr(
@@ -189,7 +229,7 @@ pub(super) fn view(app: &App, tk: &Tk) -> Option<El> {
                     Variant::Outline,
                     Size::Xs,
                     None,
-                    &t("connections:detail.imports.whole"),
+                    &t("connections:detail.imports.previewWhole"),
                     true,
                 )
                 .on_press(move |app: &mut App| {
@@ -228,7 +268,7 @@ pub(super) fn scene(app: &mut App) {
     app.wallets.imports.history = History {
         scope: Some(app.expected_scope()),
         entries: vec![
-            json!({"id":"whole:a","imported_at":"2026-03-02T13:45:00Z","inserted":54,"modified":3,"runs":2,"can_preview":true}),
+            json!({"id":"whole:a","imported_at":"2026-03-02T13:45:00Z","inserted":54,"modified":3,"runs":2,"can_preview":true,"sources":[{"label":"Kraken","filename":"Kraken.csv","first_row_at":"2025-01-02","last_row_at":"2025-03-31"},{"label":"Bitpanda","filename":"Bitpanda.csv","first_row_at":"2025-02-01","last_row_at":"2025-02-01"}]}),
             json!({"id":"whole:b","imported_at":"2026-03-01T10:00:00Z","inserted":12,"modified":0,"runs":1,"undone_at":"2026-03-01T11:00:00Z"}),
         ],
         ..Default::default()
@@ -242,6 +282,18 @@ mod tests {
         Route,
         tests::{answer, drop_answers, quiet_app},
     };
+
+    #[test]
+    fn history_shows_each_source_and_collapses_a_single_day() {
+        let mut item = json!({"label":"Kraken","filename":"ledger.csv",
+            "first_row_at":"2025-01-02T09:00:00Z","last_row_at":"2025-01-02T19:00:00Z"});
+        assert_eq!(source_line(&item), "Kraken · ledger.csv · 2025-01-02");
+        item["last_row_at"] = json!("2025-03-31T12:00:00Z");
+        assert_eq!(
+            source_line(&item),
+            "Kraken · ledger.csv · 2025-01-02 – 2025-03-31"
+        );
+    }
 
     fn deliver(app: &mut App, kind: &str, data: Value) {
         let id = app

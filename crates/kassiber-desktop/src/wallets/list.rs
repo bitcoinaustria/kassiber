@@ -1189,10 +1189,22 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, conns: &[Conn], total: f64, width: 
         .iter()
         .filter(|c| coverage::needs_action(c.coverage.as_ref()))
         .count();
+    let older_files = conns
+        .iter()
+        .filter(|c| {
+            c.coverage.as_ref().is_some_and(|v| {
+                coverage::needs_action(Some(v))
+                    && coverage::mode(v) == "file"
+                    && coverage::state(v) == "behind"
+            })
+        })
+        .count();
     let up_detail = if syncing > 0 {
         tc("connections:coverage.metric.refreshingNow", syncing, &[])
     } else if needs_action == 0 {
         t("connections:coverage.metric.allCurrent")
+    } else if needs_action == older_files {
+        tc("connections:coverage.metric.olderFiles", older_files, &[])
     } else {
         tc("connections:coverage.metric.needsAction", needs_action, &[])
     };

@@ -1229,6 +1229,20 @@ pub(in crate::wallets) fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     );
     if enabled {
         ok = ok.on_press(actions::confirm_rollback);
+    } else if let Some(id) = r.blocking_transaction.clone() {
+        ok = button(
+            tk,
+            "wd-rollback-inspect",
+            Variant::Outline,
+            Size::Sm,
+            None,
+            &t("connections:detail.imports.inspectEdit"),
+            true,
+        )
+        .on_press(move |a: &mut App| {
+            close_rollback(a);
+            crate::txdetail::open(a, &id, "details");
+        });
     }
     items.push(ui::dialog_footer(
         tk,

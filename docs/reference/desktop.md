@@ -2610,7 +2610,9 @@ is, how far its history reaches, and the one action that brings it current.
 - **File** sources are snapshots: an exchange CSV, a generic ledger, Wasabi or
   Phoenix exports, OCR drafts. A file covers the span of the rows it held
   (every row read, including rows already in the book), never the time it was
-  imported. The user downloads a newer export to move it forward.
+  imported. The user downloads a newer export to move it forward. When
+  only file snapshots are behind, the coverage tile says how many exports
+  end before today. An older end date does not mean the import failed.
 - **Hybrid** sources are exchanges with both: the API keeps recent activity
   current and a CSV covers older history the API cannot return. The exchange
   module may declare how far back its API reaches (`api_history_limit`;

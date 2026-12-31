@@ -397,7 +397,10 @@ prices from the rates cache and rebuilding journals do not block Undo.
 
 All books keep [whole-import history](imports.md#whole-import-history)
 across locks and restarts. Quick Undo expires when the session ends.
-Open **Imports → Import history** to preview and confirm a reversal later.
+Open **Imports → Import history → Preview Undo** to check a reversal later.
+You can inspect a blocking transaction before deciding what to do. After
+a successful reversal the book stays open and any remaining files get a
+new plan.
 In an unencrypted book, previous values are stored in plain text.
 Only encrypted books can save the original file.
 Each file still has its own

@@ -822,10 +822,23 @@ pub fn submit_reveal(app: &mut App) {
 
 // ---- Imports rollback -----------------------------------------------------------------------
 
+fn unavailable(rb: &mut Rollback, r: &Reply) {
+    rb.plan = None;
+    let details = &r.error_detail["details"];
+    rb.blocking_transaction = s(details, "transaction_id").map(str::to_owned);
+    rb.error = Some(t(match s(details, "blocker") {
+        Some("price_edit") => "connections:detail.imports.priceEdit",
+        Some("transaction_edit") => "connections:detail.imports.transactionEdit",
+        Some("newer_import") => "connections:detail.imports.newerImport",
+        _ => "connections:detail.imports.unavailable",
+    }));
+}
+
 /// `openRollback`: the dry-run plan says what the rollback deletes.
 pub fn open_rollback(app: &mut App, batch: Value) {
     let id = s(&batch, "id").unwrap_or("").to_owned();
     app.wallets.detail.rollback = Some(Rollback {
+        blocking_transaction: None,
         batch,
         plan: None,
         plan_pending: true,
@@ -1214,7 +1227,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 rb.plan_pending = false;
                 match &r.error {
                     Some(_) if r.error_detail["code"] == "inbox_undo_unavailable" => {
-                        rb.error = Some(t("connections:detail.imports.unavailable"));
+                        unavailable(rb, r);
                     }
                     Some(e) => rb.error = Some(e.clone()),
                     None => rb.plan = Some(r.data.clone()),
@@ -1228,7 +1241,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 {
                     rb.pending = false;
                     rb.error = Some(e.clone());
-                    if r.error_detail["code"] == "rollback_plan_stale" {
+                    if r.error_detail["code"] == "inbox_undo_unavailable" {
+                        unavailable(rb, r);
+                    } else if r.error_detail["code"] == "rollback_plan_stale" {
                         // Only refresh the preview. Never resend a deletion.
                         rb.plan = None;
                         let batch = rb.batch.clone();
@@ -1448,12 +1463,35 @@ mod tests {
             assert!(app.wallets.detail.wallet.is_empty());
         }
     }
+    #[test]
+    fn protected_edits_replace_undo_with_a_transaction_link() {
+        let mut app = crate::app::tests::quiet_app();
+        for tag in ["wallets.detail.rollback_plan", "wallets.detail.rollback"] {
+            open_rollback(&mut app, json!({"id":"whole:a"}));
+            if tag == "wallets.detail.rollback" {
+                let rb = app.wallets.detail.rollback.as_mut().unwrap();
+                rb.plan_pending = false;
+                rb.plan = Some(json!({"plan_digest":"initial"}));
+                rb.pending = true;
+            }
+            let mut denied = crate::scene_reply(Value::Null, Some("protected"));
+            denied.error_detail = json!({"code":"inbox_undo_unavailable",
+                "details":{"blocker":"price_edit","transaction_id":"affected"}});
+            on_reply(&mut app, tag, &denied);
+            let rb = app.wallets.detail.rollback.as_ref().unwrap();
+            assert!(rb.plan.is_none() && !rb.plan_pending && !rb.pending);
+            assert_eq!(rb.blocking_transaction.as_deref(), Some("affected"));
+            assert_eq!(rb.error, Some(t("connections:detail.imports.priceEdit")));
+        }
+    }
+
     /// A rollback plan for import A that arrives after the dialog moved to import B is not shown
     /// as B's plan (confirm would delete B on A's numbers); B's own plan is.
     #[test]
     fn a_rollback_plan_installs_only_for_its_batch() {
         let mut app = crate::app::tests::quiet_app();
         app.wallets.detail.rollback = Some(super::super::Rollback {
+            blocking_transaction: None,
             batch: serde_json::json!({"id": "b", "source_name": "b.csv"}),
             plan: None,
             plan_pending: true,

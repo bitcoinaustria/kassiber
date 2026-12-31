@@ -1790,7 +1790,24 @@ fn problems(app: &App, tk: &Tk) -> Vec<El> {
             .role("link")
             .on_press(move |a: &mut App| a.navigate(&to))
         });
-        out.push(alert(tk, "notice", tk.warn.text, words, runs));
+        let action = if let Notice::Edited { transaction, .. } = notice {
+            let id = transaction.clone();
+            Some(
+                button(
+                    tk,
+                    "inbox-inspect-edit",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
+                    &t("connections:detail.imports.inspectEdit"),
+                    true,
+                )
+                .on_press(move |a: &mut App| crate::txdetail::open(a, &id, "details")),
+            )
+        } else {
+            runs
+        };
+        out.push(alert(tk, "notice", tk.warn.text, words, action));
     }
     if let Some(failed) = &st.failed {
         let retry = (!failed.paths.is_empty() && !st.working()).then(|| {

@@ -664,7 +664,7 @@
       "unpairedAndPaired": "{{unpaired}} unverknüpft · {{paired}} verknüpft",
       "unpaired": "{{count}} unverknüpft",
       "paired": "{{count}} verknüpft",
-      "reviewAndPending": "{{review}} Prüfung · {{pending}} ausstehend"
+      "wholeBook": "Gesamtes Buch · alle Zeiträume"
     },
     "aria": {
       "showIncoming": "Eingehende Transaktionen anzeigen",
@@ -673,21 +673,24 @@
       "showTransfers": "Übertragungen anzeigen",
       "openPairingCandidates": "Verknüpfungsvorschläge öffnen",
       "showPairedSwaps": "Verknüpfte Swap-Transaktionen anzeigen",
-      "showReviewQueue": "Transaktionen der Prüfliste anzeigen"
+      "showReviewQueue": "Prüfliste des gesamten Buchs öffnen"
     },
     "chart": {
       "titleDay": "Bewegungen pro aktivem Tag",
       "titleMonth": "Bewegungen pro aktivem Monat",
       "titleQuarter": "Bewegungen pro aktivem Quartal",
-      "subtitleDay_one": "{{count}} Tx über {{buckets}} aktiven Tag",
-      "subtitleDay_other": "{{count}} Tx über {{buckets}} aktive Tage",
-      "subtitleMonth_one": "{{count}} Tx über {{buckets}} aktiven Monat",
-      "subtitleMonth_other": "{{count}} Tx über {{buckets}} aktive Monate",
-      "subtitleQuarter_one": "{{count}} Tx über {{buckets}} aktives Quartal",
-      "subtitleQuarter_other": "{{count}} Tx über {{buckets}} aktive Quartale",
+      "activities_one": "{{count}} Vorgang",
+      "activities_other": "{{count}} Vorgänge",
+      "swapOnce": "Beide Seiten eines Swaps zählen zusammen",
+      "subtitleDay_one": "{{count}} aktiver Tag",
+      "subtitleDay_other": "{{count}} aktive Tage",
+      "subtitleMonth_one": "{{count}} aktiver Monat",
+      "subtitleMonth_other": "{{count}} aktive Monate",
+      "subtitleQuarter_one": "{{count}} aktives Quartal",
+      "subtitleQuarter_other": "{{count}} aktive Quartale",
       "titleYear": "Bewegungen pro aktivem Jahr",
-      "subtitleYear_one": "{{count}} Tx über {{buckets}} aktives Jahr",
-      "subtitleYear_other": "{{count}} Tx über {{buckets}} aktive Jahre"
+      "subtitleYear_one": "{{count}} aktives Jahr",
+      "subtitleYear_other": "{{count}} aktive Jahre"
     },
     "tooltip": {
       "txCount": "{{count}} Tx",

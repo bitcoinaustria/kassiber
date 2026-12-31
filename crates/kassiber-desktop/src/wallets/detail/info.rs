@@ -470,7 +470,7 @@ fn imports(app: &App, tk: &Tk) -> Option<El> {
                 Variant::Outline,
                 Size::Xs,
                 None,
-                &t("connections:detail.imports.whole"),
+                &t("connections:detail.imports.previewWhole"),
                 true,
             )
             .on_press(move |a: &mut App| super::actions::open_rollback(a, receipt.clone()))
