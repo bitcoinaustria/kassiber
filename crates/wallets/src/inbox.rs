@@ -303,6 +303,7 @@ fn matched(
 
 /// The rows of a reading that one import stores, without the plan's repeats.
 pub(super) struct Load {
+    pub(super) coverage: Option<super::RunCoverage>,
     pub(super) rows: Vec<csv::Row>,
     pub(super) tally: Option<assets::Tally>,
     pub(super) voided: Vec<kassiber_pyjson::PyStr>,
@@ -525,6 +526,7 @@ impl SelectedFile {
         if self.format == Format::BullWallet {
             let reading = self.read(Some(target))?;
             return Ok(Load {
+                coverage: None,
                 rows: reading.rows,
                 tally: reading.tally,
                 voided: reading.voided,
@@ -547,6 +549,12 @@ impl SelectedFile {
         let rows = (0..).zip(&reading.rows).filter(|(at, _)| kept(at));
         let records = reading.records.iter().filter(|row| kept(&row.at));
         Ok(Load {
+            coverage: (!self.repeats.is_empty()).then(|| {
+                super::RunCoverage::read(
+                    reading.records.iter().map(|r| &r.record),
+                    super::FileSnapshot::default(),
+                )
+            }),
             rows: rows.map(|(_, row)| row.clone()).collect(),
             records: Some(records.map(|row| row.record.clone()).collect()),
             tally: reading.tally.clone(),

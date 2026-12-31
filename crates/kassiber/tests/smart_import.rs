@@ -3482,6 +3482,43 @@ fn direct_file(desk: &Desk, command: &str, wallet: &str, csv: &str) -> Value {
 }
 
 #[test]
+fn direct_strike_purchase_in_two_wallets_counts_once() {
+    let desk = fresh_book();
+    for id in ["first", "second"] {
+        add_wallet(&desk, id, id, "strike");
+        direct_file(&desk, "import-strike", id, STRIKE);
+        assert_eq!(counted(&desk), (1, 100_000_000));
+    }
+}
+
+#[test]
+fn direct_tax_tool_duplicates_reach_the_queue() {
+    let desk = fresh_book();
+    add_wallet(&desk, "ct", "Source", "cointracking");
+    let row = "Trade,0.01,BTC,200,EUR,,,Cash,,,2023-02-01T10:00:00Z,";
+    let receipt = direct_file(
+        &desk,
+        "import-cointracking",
+        "ct",
+        &cointracking(&[row, row]),
+    );
+    assert_eq!(waiting(&desk).len(), 1, "{receipt}");
+    assert_eq!(receipt["held_for_review"], 1);
+    assert_eq!(counted(&desk), (1, 1_000_000_000));
+}
+
+#[test]
+fn ambiguous_swap_leaves_its_third_asset_fee_out() {
+    let desk = fresh_book();
+    let header = "Type,Buy Quantity,Buy Asset,Sell Quantity,Sell Asset,Fee Quantity,Fee Asset,Wallet,Timestamp";
+    let deposit = format!("{header}\nDeposit,1,ETH,,,,,Account A,2024-01-03 11:00:00 +0000\n");
+    let swap =
+        format!("{header}\nTrade,1,ETH,2000,USDC,0.01,BNB,Account A,2024-01-03 12:00:00 +0000\n");
+    let receipt = one_by_one(&desk, &[&deposit, &swap]);
+    assert_eq!(counted(&desk), (1, 100_000_000_000), "{receipt}");
+}
+
+#[test]
 fn direct_and_smart_exchange_imports_hold_the_same_purchase_and_fill_the_same_gap() {
     for (purchase, pending) in [
         (SHARED.to_owned(), 0),
@@ -3509,25 +3546,31 @@ fn direct_and_smart_exchange_imports_hold_the_same_purchase_and_fill_the_same_ga
 }
 
 #[test]
-fn direct_file_preserves_coverage_when_the_tax_tool_included_a_withdrawal_fee() {
-    let desk = fresh_book();
-    add_wallet(&desk, "stamp", "Bitstamp", "bitstamp");
-    desk.change("UPDATE wallets SET config_json=json_set(config_json,'$.asset_scope','crypto') WHERE id='stamp'");
-    let tool =
-        cointracking(&["Withdrawal,,,0.0201,BTC,0.0001,BTC,Bitstamp,,,2024-01-02T10:00:00Z,"]);
-    one_by_one(&desk, &[&tool]);
-    let header = BITSTAMP.lines().next().unwrap();
-    let own = format!("{header}\n42,Main Account,Withdrawal,,2024-01-02T10:00:00Z,0.02,BTC,,,,,0.0001,BTC,\n43,Main Account,Deposit,,2024-01-12T10:00:00Z,1.25,ETH,,,,,,,\n");
-    let report = direct_file(&desk, "import-bitstamp", "stamp", &own);
-    assert_eq!(report["already_in_book"], 1, "{report}");
-    assert!(waiting(&desk).is_empty());
-    assert_eq!(holding(&desk, "BTC"), -2_010_000_000);
-    assert_eq!(holding(&desk, "ETH"), 125_000_000_000);
-    let coverage: (i64,i64,i64,String,String) = desk.connection().query_row(
+fn files_preserve_coverage_when_the_tax_tool_included_a_withdrawal_fee() {
+    for smart in [false, true] {
+        let desk = fresh_book();
+        add_wallet(&desk, "stamp", "Bitstamp", "bitstamp");
+        desk.change("UPDATE wallets SET config_json=json_set(config_json,'$.asset_scope','crypto') WHERE id='stamp'");
+        let tool =
+            cointracking(&["Withdrawal,,,0.0201,BTC,0.0001,BTC,Bitstamp,,,2024-01-02T10:00:00Z,"]);
+        one_by_one(&desk, &[&tool]);
+        let header = BITSTAMP.lines().next().unwrap();
+        let own = format!("{header}\n42,Main Account,Withdrawal,,2024-01-02T10:00:00Z,0.02,BTC,,,,,0.0001,BTC,\n43,Main Account,Deposit,,2024-01-12T10:00:00Z,1.25,ETH,,,,,,,\n");
+        if smart {
+            one_by_one(&desk, &[&own]);
+        } else {
+            let report = direct_file(&desk, "import-bitstamp", "stamp", &own);
+            assert_eq!(report["already_in_book"], 1, "{report}");
+        }
+        assert!(waiting(&desk).is_empty());
+        assert_eq!(holding(&desk, "BTC"), -2_010_000_000);
+        assert_eq!(holding(&desk, "ETH"), 125_000_000_000);
+        let coverage: (i64,i64,i64,String,String) = desk.connection().query_row(
        "SELECT rows_read,rows_inserted,rows_skipped,first_row_at,last_row_at FROM import_batches WHERE wallet_id='stamp'", [],
        |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).unwrap();
-    assert_eq!((coverage.0, coverage.1, coverage.2), (2, 1, 1));
-    assert!(coverage.3.starts_with("2024-01-02") && coverage.4.starts_with("2024-01-12"));
+        assert_eq!((coverage.0, coverage.1, coverage.2), (2, 1, 1));
+        assert!(coverage.3.starts_with("2024-01-02") && coverage.4.starts_with("2024-01-12"));
+    }
 }
 
 #[test]

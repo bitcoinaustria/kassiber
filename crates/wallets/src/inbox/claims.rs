@@ -47,7 +47,7 @@ impl Claims {
     pub(super) fn load(
         conn: &Connection,
         profile: &str,
-        native: Option<Format>,
+        native: Option<(Format, &str)>,
     ) -> Result<Self, AppError> {
         let mut claims = Self::default();
         claims.read_counted(conn, profile, None, native)?;
@@ -61,7 +61,7 @@ impl Claims {
         conn: &Connection,
         profile: &str,
         added: Option<(&str, usize)>,
-        native: Option<Format>,
+        native: Option<(Format, &str)>,
     ) -> Result<(), AppError> {
         let (filter, key) = match added {
             None => ("t.profile_id=?", profile),
@@ -88,8 +88,10 @@ impl Claims {
             }
             // In a direct import the native reader owns its own IDs, including
             // split accounts, changed prices and incompatible asset scopes.
-            if native.is_some_and(|reader| reader.name()==format) {continue;}
             let wallet = string(&fields, "wallet_id");
+            if native.is_some_and(|(reader, own)| own == wallet && reader.name() == format) {
+                continue;
+            }
             if let Some(terms) = Terms::of(&format, &fields) {
                 // Trial IDs are private to the plan. Apply finds new rows by their fields.
                 let row = Twin::read(&fields, added.is_some());

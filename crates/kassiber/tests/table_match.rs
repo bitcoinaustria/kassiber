@@ -51,6 +51,23 @@ fn book() -> Desk {
     desk.change("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) SELECT 'treasury',workspace_id,id,'treasury','Treasury','asset','BTC','fixed' FROM profiles LIMIT 1");
     desk
 }
+#[test]
+fn bearer_tokens_cannot_be_kept_as_mapping_labels() {
+    let token = format!("cashuB{}", "x".repeat(75));
+    for encrypted in [false, true] {
+        let mut desk = book();
+        if encrypted {
+            desk.encrypt("mapping-fixture");
+        }
+        for (key, answer) in [("kinds", "Deposit"), ("statuses", "final")] {
+            let args = json!({"filename":"otc.csv","source_bytes_base64":base64(FILE.as_bytes()),"plan":{(key):{(token.clone()):answer}}});
+            let reply = ask(&desk, MATCH, &args);
+            assert_eq!(reply["kind"], "error", "{reply}");
+            assert!(!reply.to_string().contains(&token));
+        }
+    }
+}
+
 fn match_file(desk: &Desk, plan: Option<&Value>) -> Value {
     let bytes = base64(FILE.as_bytes());
     let args = json!({"filename": "otc.csv", "source_bytes_base64": bytes, "plan": plan});
