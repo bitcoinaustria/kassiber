@@ -353,10 +353,14 @@ tables, repaired files and exports imported with altcoins are one-time
 imports. Existing wallets keep their sync settings.
 
 Kassiber rechecks the files and book at confirmation. It writes the selected
-wallets, transactions and import runs in one transaction. A stale plan, failed
-import or changed effect rolls back the entire selection. The local journal
-step runs once after commit. If journal processing fails, the imports remain
-saved. Check journal status before reporting.
+wallets, transactions and import runs in one transaction. When local journal
+processing is enabled, the same write includes automatic joins of
+[entries for the same wallet](chain-observers.md#one-wallet-that-arrived-twice).
+The receipt shows which wallet kept the import. Undo also reverses those
+joins. A stale plan, failed import or changed effect rolls back the entire
+selection. The local journal step runs once after commit. If journal
+processing fails, the imports remain saved. Check journal status before
+reporting.
 
 ### Undo
 

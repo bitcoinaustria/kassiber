@@ -10,6 +10,7 @@ mod tests;
 pub(crate) mod keys;
 mod merge;
 mod same;
+pub(crate) use merge::join_imported_wallets;
 pub use merge::{join_new_wallets, price_sql};
 pub use same::{
     counted, duplicate_wallets, edit_of, wallets_with_copies, Carry, Counted, CARRY_REASON,

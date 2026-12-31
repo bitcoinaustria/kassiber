@@ -266,6 +266,17 @@ struct JournalStep {
     summary: Value,
 }
 
+/// A join performed inside the import must respect the same source class
+/// and pause switch as the local journal job that follows it.
+pub(crate) fn import_journals_enabled(conn: &Connection, profile: &str) -> Result<bool> {
+    let mut sources = SystemSources::default();
+    let queue = Queue::new(conn, &mut sources);
+    let policy = queue.policy(profile)?;
+    let state = queue.state(profile, &format!("journals:{profile}"))?;
+    Ok(truthy(field(field(&policy, "source_classes"), "journals"))
+        && !state.is_some_and(|s| truthy(field(&s, "paused"))))
+}
+
 /// `run_local_journal_refresh` without its execution slot: queue and run
 /// only the journal source of one book, honoring the policy's journals
 /// source class.

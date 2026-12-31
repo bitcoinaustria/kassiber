@@ -1373,6 +1373,12 @@ imports. It cannot reconstruct previous values for older runs.
 In **Imports → Import history**, select **Undo entire import** to see
 how many transactions and connections would be removed, which transaction
 values would be restored and how many saved originals would disappear.
+When Smart Import or a desktop file import automatically joins two
+[entries for the same wallet](chain-observers.md#one-wallet-that-arrived-twice),
+the receipt names the surviving wallet. Undo reverses the join along
+with the import. A standalone CLI wallet file import leaves joins to
+separate journal processing.
+
 If a duplicate supplies a price or classification to an existing
 transaction, Undo restores the previous values. If a longer import
 becomes the counted history and inherits those details, Undo removes

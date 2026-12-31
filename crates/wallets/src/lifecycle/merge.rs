@@ -11,6 +11,14 @@ use super::same::{
     groups, members, moved, same, Member, Same, CARRY_REASON, COPY_REASON, KIND_REASON,
 };
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+struct Joined {
+    from: String,
+    into: String,
+    label: String,
+    previous_label: String,
+}
 
 /// Tables that hold what a source brought for a wallet or its transactions.
 /// A reference from any other table, also one added later, is the owner's or a
@@ -58,9 +66,43 @@ const SETTINGS: [&str; 19] = [
 /// Dissolves wallets that just arrived into the one they belong to, before the
 /// journals first book them. Whatever is not certain or not untouched stays.
 pub fn join_new_wallets(conn: &Connection, profile: &str) -> Result<Vec<Value>, AppError> {
+    Ok(join_groups(conn, profile, |_| true)?
+        .into_iter()
+        .map(|step| json!({"wallet_id":step.into,"wallet":step.label,"joined":step.previous_label}))
+        .collect())
+}
+
+/// Before an automatic journal refresh, include only the destination groups
+/// in the import's write trace. Resolve chained joins to the final wallet.
+pub(crate) fn join_imported_wallets(
+    conn: &Connection,
+    profile: &str,
+    destinations: &BTreeSet<&str>,
+) -> Result<BTreeMap<String, String>, AppError> {
+    let mut kept = BTreeMap::<String, String>::new();
+    if !destinations.is_empty()
+        && crate::freshness::planning::import_journals_enabled(conn, profile)?
+    {
+        let steps = join_groups(conn, profile, |id| destinations.contains(id))?;
+        for step in steps.into_iter().rev() {
+            let id = kept.get(&step.into).cloned().unwrap_or(step.into);
+            kept.insert(step.from, id);
+        }
+    }
+    Ok(kept)
+}
+
+fn join_groups(
+    conn: &Connection,
+    profile: &str,
+    included: impl Fn(&str) -> bool,
+) -> Result<Vec<Joined>, AppError> {
     let mut joined = vec![];
     let all = members(conn, profile)?;
     for group in groups(&all) {
+        if !group.iter().any(|&n| included(&all[n].wallet.id)) {
+            continue;
+        }
         let ids = group.iter().map(|n| all[*n].wallet.id.clone()).collect();
         joined.extend(join(conn, profile, ids, false)?);
     }
@@ -75,7 +117,7 @@ fn join(
     profile: &str,
     mut ids: Vec<String>,
     booked: bool,
-) -> Result<Vec<Value>, AppError> {
+) -> Result<Vec<Joined>, AppError> {
     let mut joined = vec![];
     'again: loop {
         let all = members(conn, profile)?;
@@ -95,10 +137,12 @@ fn join(
                 if !dissolve(conn, profile, from, into)? {
                     continue;
                 }
-                joined.push(
-                    json!({"wallet_id": into.wallet.id, "wallet": into.wallet.label,
-                    "joined": from.wallet.label}),
-                );
+                joined.push(Joined {
+                    from: from.wallet.id.clone(),
+                    into: into.wallet.id.clone(),
+                    label: into.wallet.label.clone(),
+                    previous_label: from.wallet.label.clone(),
+                });
                 ids.retain(|id| *id != from.wallet.id);
                 continue 'again;
             }
@@ -161,9 +205,8 @@ pub(super) fn merge(
         (false, false) => {
             let mut third = None;
             for step in joined.iter().rev() {
-                let id = step["wallet_id"].as_str().unwrap_or_default();
-                if third.is_none() && left(id)? {
-                    third = Some(id.to_owned());
+                if third.is_none() && left(&step.into)? {
+                    third = Some(step.into.clone());
                 }
             }
             third.ok_or_else(|| AppError::new("internal_error", "The merged wallet is gone"))?

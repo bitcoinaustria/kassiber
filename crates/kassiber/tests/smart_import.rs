@@ -5694,6 +5694,106 @@ fn journal_facts_carried_onto_a_longer_import_do_not_block_undo() {
 }
 
 #[test]
+fn journal_wallet_join_is_reversed_with_the_import() {
+    check_import_join(true);
+}
+
+#[test]
+fn journal_wallet_join_respects_disabled_journals() {
+    check_import_join(false);
+}
+
+fn check_import_join(enabled: bool) {
+    let desk = fresh_book();
+    if !enabled {
+        desk.change(
+            r#"INSERT INTO settings(key,value) VALUES('freshness.policy.profile.p',
+            '{"source_classes":{"journals":false}}')"#,
+        );
+    }
+    add_wallet(&desk, "original", "Original", "custom");
+    let txid = "a".repeat(64);
+    // The exported inventory proves this is the same wallet.
+    desk.change(&format!("INSERT INTO wallet_utxos(id,workspace_id,profile_id,wallet_id,chain,network,asset,amount,txid,vout,outpoint,confirmation_status,confirmations,first_seen_at,last_seen_at)
+        VALUES('coin','w','p','original','bitcoin','main','BTC',200000000,'{txid}',0,'{txid}:0','confirmed',3,'2025','2025')"));
+    let before = stored(&desk);
+    let history = json!({
+        "gethistory":[{"tx":txid,"datetime":"2024-05-01T10:00:00Z","height":1,"amount":200000,"label":"Deposit"}],
+        "listcoins":[{"txid":txid,"index":0,"amount":200000,"address":"1BoatSLRHtKNngkdXEeobR76b53LETtpyT","confirmed":true,"confirmations":3}]
+    });
+    let mut session = Session::new(&desk);
+    let receipt = drop_in(&desk, &mut session, "history.json", &history.to_string());
+    assert_eq!(counted(&desk), (1, 200_000_000), "{receipt}");
+    let item = &receipt["items"][0];
+    if enabled {
+        assert_eq!(desk.tables()["wallets"].len(), 1, "{receipt}");
+        assert_eq!(item["wallet_id"], "original", "{receipt}");
+        assert_eq!(item["new_wallet"], false);
+    } else {
+        assert_eq!(desk.tables()["wallets"].len(), 2, "{receipt}");
+        assert_eq!(item["new_wallet"], true);
+    }
+    let done = session.undo(&receipt["undo"]);
+    assert_eq!(done["data"]["removed"], 1, "{done} {receipt}");
+    assert_restored(&desk, &before);
+    session.daemon.exit_cleanly();
+}
+
+#[test]
+fn journal_wallet_join_restores_an_existing_destination_after_reopen() {
+    let desk = fresh_book();
+    add_wallet(&desk, "original", "Original", "custom");
+    add_wallet(&desk, "second", "Second", "custom");
+    let incoming = "a".repeat(64);
+    let outgoing = "b".repeat(64);
+    received(
+        &desk,
+        &incoming,
+        "original",
+        "2024-05-01T10:00:00Z",
+        200_000_000,
+    );
+    moved(
+        &desk,
+        &outgoing,
+        "original",
+        "outbound",
+        "2024-05-02T10:00:00Z",
+        100_000_000,
+    );
+    let before = stored(&desk);
+    let path = desk.base_path().join("longer.csv");
+    fs::write(&path, format!("date,txid,direction,asset,amount,fee\n2024-05-01T10:00:00Z,{incoming},inbound,BTC,0.002,0\n2024-05-02T10:00:00Z,{outgoing},outbound,BTC,0.001,0\n2024-05-03T10:00:00Z,{},inbound,BTC,0.0005,0\n", "c".repeat(64))).unwrap();
+    let result = write_once(
+        &desk,
+        "ui.wallets.import_file",
+        &json!({"source_format":"csv","source_file":path,"wallet":"second","amount_includes_fee":false}),
+    );
+    assert_eq!(desk.tables()["wallets"].len(), 1, "{result}");
+    assert_eq!(counted(&desk), (3, 350_000_000), "{result}");
+    assert_eq!(result["data"]["merged_into"]["wallet_id"], "original");
+    let list = import_cli(&desk, &["imports", "list", "--history"]);
+    let batch = list["data"]["history"][0]["id"].as_str().unwrap();
+    let plan = import_cli(&desk, &["imports", "rollback", "--batch", batch]);
+    assert_eq!(plan["data"]["transactions_to_delete"], 1, "{plan} {result}");
+    let digest = plan["data"]["plan_digest"].as_str().unwrap();
+    let done = import_cli(
+        &desk,
+        &[
+            "imports",
+            "rollback",
+            "--batch",
+            batch,
+            "--confirm",
+            "--plan-digest",
+            digest,
+        ],
+    );
+    assert_eq!(done["data"]["removed"], 1, "{done}");
+    assert_restored(&desk, &before);
+}
+
+#[test]
 fn journal_copy_exclusion_of_an_imported_row_does_not_block_undo() {
     let desk = fresh_book();
     add_wallet(&desk, "older", "Older", "custom");

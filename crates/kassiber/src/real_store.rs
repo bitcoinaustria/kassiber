@@ -4172,19 +4172,28 @@ impl Book for RealBook {
         &mut self,
         import: kassiber_wallets::file_import::DesktopImport,
     ) -> Result<Value, AppError> {
-        use kassiber_wallets::file_import::DesktopImport;
+        use kassiber_wallets::file_import::{execute_desktop_file, DesktopImport};
         let profile_id = self.context()?.profile_id;
         let payload = match import {
             DesktopImport::File {
                 request,
                 column_map,
-            } => self.import_ledger_file(request, column_map)?,
+            } => self.file_with_history(&profile_id, |conn, _| {
+                execute_desktop_file(
+                    conn,
+                    request,
+                    column_map.as_ref(),
+                    None,
+                    import_identity().as_ref(),
+                )
+            })?,
             DesktopImport::WasabiPayload { request, payload } => {
                 self.file_with_history(&profile_id, |conn, _| {
-                    kassiber_wallets::file_import::execute_wasabi_payload(
+                    execute_desktop_file(
                         conn,
                         request,
-                        payload,
+                        None,
+                        Some(payload),
                         import_identity().as_ref(),
                     )
                 })?
@@ -4203,10 +4212,11 @@ impl Book for RealBook {
                     })?;
                 let bundle = held.bundle.clone();
                 let imported = self.file_with_history(&profile_id, |conn, _| {
-                    kassiber_wallets::file_import::execute_wasabi_payload(
+                    execute_desktop_file(
                         conn,
                         request,
-                        bundle,
+                        None,
+                        Some(bundle),
                         import_identity().as_ref(),
                     )
                 })?;
