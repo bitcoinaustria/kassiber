@@ -1649,7 +1649,8 @@ session and registration revision. The following actions use the same kind.
   Both require fresh passphrase and device verification. On Linux and macOS
   use `auth_response.pin_secret`. On Windows use
   `auth_response.windows_security=true` to request the OS prompt. Reject
-  mixed methods. PINs never go through Kassiber on Windows.
+  mixed methods, including a recovery code sent alongside device credentials.
+  PINs never go through Kassiber on Windows.
 - `begin` takes `change` (`enable`, `add`, `replace`, `remove`, `rotate`,
   `recover` or `disable`), a slot for replacement or removal, and a fresh
   `auth_response.passphrase_secret`. Protected sets also require the
@@ -1675,9 +1676,25 @@ change, a rejected password-only
 attempt returns `security_key_pending` so the user can try either factor
 or retry the passphrase. Interrupted protected-to-protected rotation returns
 `security_key_rotating` and accepts `auth_response.previous_registration=true`
-for an explicit attempt with the previous device registration. Backup and checkpoint previews accept a top-level
-`recovery_secret` with the backup-time database passphrase. All of these
-secret fields require redaction. See [FIDO2 recovery](privacy-and-security.md#fido2-security-keys).
+for an explicit attempt with the previous device registration. Unlocked
+status also reports `security_key_rotating=true` while both registrations
+are staged, so the choice survives another lock.
+
+During a hardware prompt, the daemon watches for lock, shutdown and end of
+input. It abandons the device response and ends the session before replying.
+The native prompt may remain visible until the OS or device returns.
+Agent-only lock, revocation retries and expiry also interrupt a pending
+device request while leaving the desktop session open. If a key commit was
+in flight, the desktop requests `protection=true` on `daemon.lock` to refresh
+the active set’s public factor hints after the commit finishes.
+
+Backup and checkpoint previews accept a top-level `recovery_secret` with
+the backup-time database passphrase. Preview reports `current_protection`
+and `incoming_protection` as `plaintext`, `passphrase` or `security_key`.
+When either side uses a security key, `requires_protection_confirmation`
+is true. Apply then requires `confirm_protection=true` in addition to the
+preview token and `RESTORE`. All secret fields require redaction.
+See [FIDO2 recovery](privacy-and-security.md#fido2-security-keys).
 
 `ui.projects.rename` updates the open set’s public catalog name. It takes
 `project_id`, `expected_name` and `name`. The open database root must match

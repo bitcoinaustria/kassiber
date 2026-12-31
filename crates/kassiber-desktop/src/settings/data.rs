@@ -28,6 +28,7 @@ pub struct Backup {
     pub second: TextEdit,
     pub recovery: TextEdit,
     pub confirm: TextEdit,
+    confirm_protection: bool,
     pub preview: Option<Value>,
     pub error: Option<String>,
     pub message: Option<String>,
@@ -80,6 +81,7 @@ fn reset(app: &mut App) {
     b.second = TextEdit::new("");
     b.recovery = TextEdit::new("");
     b.confirm = TextEdit::new("");
+    b.confirm_protection = false;
     b.mode = None;
     b.error = None;
 }
@@ -175,6 +177,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             }
         }
         "settings.backup_preview" => {
+            app.settings.backup.confirm = TextEdit::new("");
+            app.settings.backup.confirm_protection = false;
+            app.settings.backup.preview = None;
             app.settings.backup.recovery = TextEdit::new("");
             app.settings.backup.pass = TextEdit::new("");
             app.settings.backup.second = TextEdit::new("");
@@ -189,6 +194,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 if code == "stale_backup_preview" {
                     app.settings.backup.preview = None;
                     app.settings.backup.confirm = TextEdit::new("");
+                    app.settings.backup.confirm_protection = false;
                 }
                 failure(app);
             } else {
@@ -206,7 +212,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 crate::shell::overlays::lock(app);
                 // The verified restore can replace a plaintext book with an encrypted one.
                 app.encrypted = r.data["database_encrypted"] == true;
-                app.lock.security_key = app.encrypted && r.data["security_key"] == true;
+                app.lock.set_protection(&r.data);
+                app.lock.security_key &= app.encrypted;
                 app.lock.sets = Default::default();
             }
         }
@@ -785,6 +792,43 @@ fn backup(app: &App, tk: &Tk) -> El {
                     super::controls::amber_soft(tk),
                 ));
             }
+            let needs_confirmation = p["requires_protection_confirmation"] == true;
+            if needs_confirmation {
+                let keyed = p["incoming_protection"] == "security_key";
+                let title = t(if keyed {
+                    "settings:backup.restoreKeys"
+                } else {
+                    "settings:backup.removeKeys"
+                });
+                let warning = t(if keyed {
+                    "settings:backup.restoreKeysWarning"
+                } else {
+                    "settings:backup.removeKeysWarning"
+                });
+                let ack = crate::ui::checkbox(
+                    tk,
+                    "set-backup-protection",
+                    b.confirm_protection,
+                    !busy,
+                    title.clone(),
+                )
+                .press_if(!busy, |a| {
+                    let b = &mut a.settings.backup;
+                    b.confirm_protection = !b.confirm_protection;
+                });
+                g = g.row(srow(
+                    app,
+                    tk,
+                    title,
+                    Some(
+                        text(warning)
+                            .font(tk.tsm(400.0))
+                            .color(super::controls::amber_soft(tk))
+                            .wrap(),
+                    ),
+                    vec![ack],
+                ));
+            }
             g = g.row(srow(
                 app,
                 tk,
@@ -806,7 +850,9 @@ fn backup(app: &App, tk: &Tk) -> El {
                     .w(tk.r(12.0)),
                 ],
             ));
-            let ok = !busy && b.confirm.text == "RESTORE";
+            let ok = !busy
+                && b.confirm.text == "RESTORE"
+                && (!needs_confirmation || b.confirm_protection);
             g = g.row(
                 row()
                     .w_full()
@@ -849,7 +895,7 @@ fn backup(app: &App, tk: &Tk) -> El {
                                 .unwrap_or("")
                                 .to_owned();
                             let args =
-                                json!({"token": tok, "confirm": a.settings.backup.confirm.text});
+                                json!({"token": tok, "confirm": a.settings.backup.confirm.text, "confirm_protection":a.settings.backup.confirm_protection});
                             send(a, "ui.backup.apply", args, "settings.backup_apply");
                         }),
                     ),
@@ -1099,6 +1145,23 @@ pub const ADVANCED: &str = "set-adv-data";
 mod tests {
     use super::*;
     use crate::app::tests::quiet_app;
+
+    #[test]
+    fn a_new_restore_preview_requires_fresh_confirmation() {
+        let mut app = quiet_app();
+        app.settings.backup.confirm = TextEdit::new("RESTORE");
+        app.settings.backup.confirm_protection = true;
+        let reply = Reply {
+            kind: "ui.backup.preview".into(),
+            data: json!({"token":"new","requires_protection_confirmation":true}),
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Default::default(),
+        };
+        on_reply(&mut app, "settings.backup_preview", &reply);
+        assert!(app.settings.backup.confirm.text.is_empty());
+        assert!(!app.settings.backup.confirm_protection);
+    }
 
     #[test]
     fn restored_encryption_replaces_the_old_books_lock_state() {

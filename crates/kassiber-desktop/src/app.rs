@@ -1319,7 +1319,7 @@ impl App {
                     self.onboarding.import_key = env["data"]["security_key"] == true;
                 }
                 if self.locked && self.lock.pending_project.is_none() {
-                    self.lock.security_key = env["data"]["security_key"] == true;
+                    self.lock.set_protection(&env["data"]);
                 }
                 self.daemon_error = None;
                 // A respawn after a crash: what failed with the old process reads again (the
@@ -1492,7 +1492,7 @@ impl App {
                         && self.lock.pending_project.is_none()
                         && envelope["error"].is_null()
                     {
-                        self.lock.security_key = envelope["data"]["status"]["security_key"] == true;
+                        self.lock.set_protection(&envelope["data"]["status"]);
                     }
                     self.daemon.note_project_root(PathBuf::from(root));
                     self.launch = self.daemon.launch.clone();
@@ -1515,6 +1515,18 @@ impl App {
                 }
                 // Asked in this session (a challenge's lock below starts the next one).
                 let current = meta.session == self.session;
+                if current
+                    && tag == "app.lock"
+                    && rec_kind == "daemon.lock"
+                    && self.locked
+                    && self.lock.pending_project.is_none()
+                    && envelope["data"]["security_key"].is_boolean()
+                {
+                    self.lock.set_protection(&envelope["data"]);
+                    if !self.lock.key_interrupted && !self.lock.rotating {
+                        self.lock.error = None;
+                    }
+                }
                 // A sleep/lock while a factor was being checked retires the unlock.
                 if !current && tag == "app.unlock" {
                     self.tickets.remove(&request_id);
@@ -1763,7 +1775,7 @@ impl App {
             self.daemon_auth_required = true;
             self.encrypted = true;
             self.lock_session(false);
-            self.lock.security_key = env["data"]["security_key"] == true;
+            self.lock.set_protection(&env["data"]);
             self.lock.pending_project = Some(env["data"]["project"].clone());
             // This challenge follows an explicit request to open a set.
             self.secrets.auto_prompt_pending = true;
@@ -1805,9 +1817,13 @@ impl App {
         self.session += 1;
         self.locked = true;
         *self.lock = Default::default();
-        self.lock.security_key = self
-            .read("status")
-            .is_some_and(|s| s["security_key"] == true);
+        if let Some(status) = self.reads.get("status") {
+            self.lock.set_protection(&status.data);
+        }
+        let committing = crate::settings::committing_change(self);
+        if let Some(change) = committing {
+            self.lock.interrupted_change(change);
+        }
         self.lock.sets = crate::shell::overlays::sets::catalog(self);
         if let Some(id) = self.onboarding.identity.as_mut() {
             let alias = id.project_alias.take();
@@ -1821,7 +1837,12 @@ impl App {
         // A pending "Donate sats" confirmation must not survive the lock and act after it.
         self.shell.donate_confirm = false;
         if send_lock {
-            self.send("daemon.lock", Value::Null, "app.lock");
+            let args = if committing.is_some() {
+                json!({"protection":true})
+            } else {
+                Value::Null
+            };
+            self.send("daemon.lock", args, "app.lock");
         }
         self.worker.stop();
     }
@@ -1832,12 +1853,19 @@ impl App {
         if self.lock.submitting || self.lock.retry_seconds > 0 {
             return;
         }
-        let passphrase = self.lock.passphrase.text.clone();
-        if self.passphrase_required() && passphrase.is_empty() {
-            // An empty field cannot open the books; asking the daemon would read as a refusal.
-            self.lock.error = Some(t("chrome:lock.passphraseEmpty"));
-            self.lock.passphrase.focused = true;
+        if self.lock.factor_options {
             return;
+        }
+        if self.lock.factor_pass.is_none() {
+            if self.passphrase_required() && self.lock.passphrase.text.is_empty() {
+                self.lock.error = Some(t("chrome:lock.passphraseEmpty"));
+                self.lock.passphrase.focused = true;
+                return;
+            }
+            if self.lock.security_key || self.lock.recovery {
+                self.lock.begin_factor();
+                return;
+            }
         }
         if (self.lock.recovery || (self.lock.security_key && !cfg!(windows)))
             && self.lock.factor.text.is_empty()
@@ -1854,6 +1882,11 @@ impl App {
         self.lock.submitting = true;
         self.lock.attempt += 1;
         self.session += 1;
+        let passphrase = self
+            .lock
+            .factor_pass
+            .as_deref()
+            .unwrap_or(&self.lock.passphrase.text);
         let mut auth = json!({"passphrase_secret": passphrase});
         if self.lock.security_key || self.lock.recovery {
             add_key_factor(&mut auth, self.lock.recovery, &self.lock.factor.text);
@@ -1887,8 +1920,12 @@ impl App {
                 self.lock.previous = false;
                 self.lock.key_interrupted = r.error_detail["code"] == "security_key_pending";
                 self.lock.recovery = false;
-                self.lock.clear_factor();
-                self.lock.error = None;
+                if !self.lock.passphrase.text.is_empty() {
+                    self.lock.begin_factor();
+                } else {
+                    self.lock.reset_credentials();
+                    self.lock.error = None;
+                }
                 return;
             }
             if r.error_detail["code"] == "auth_required" {
@@ -1906,8 +1943,7 @@ impl App {
                     self.lock.security_key || self.lock.recovery,
                 ));
             }
-            self.lock.passphrase = rune::TextEdit::new("");
-            self.lock.passphrase.focused = true;
+            self.lock.reset_credentials();
             return;
         }
         let project = self.lock.pending_project.take();
@@ -3363,6 +3399,45 @@ pub(crate) mod tests {
         app.prefs.privacy = Privacy::HideAmounts;
         let withheld = crate::i18n::t("chrome:notifications.withheld");
         assert_eq!(shown(&app), [Some(withheld), Some("Fixed".into())]);
+    }
+
+    #[test]
+    fn re_lock_preserves_rotation_for_this_book_only() {
+        let mut app = quiet_app();
+        app.locked = true;
+        app.onboarding.identity = Some(Default::default());
+        let mut id = inject(&mut app, "daemon.unlock", "app.unlock");
+        for rotating in [true, false] {
+            answer(
+                &mut app,
+                &id,
+                "daemon.unlock",
+                json!({"status":{
+                    "database_encrypted": true, "security_key": true, "security_key_rotating": rotating
+                }}),
+            );
+            app.pump();
+            assert!(!app.locked);
+            app.lock_session(false);
+            assert!(app.lock.security_key);
+            assert_eq!(app.lock.rotating, rotating);
+            assert!(!app.lock.previous);
+            app.lock.previous = true;
+            app.lock.passphrase = rune::TextEdit::new("synthetic passphrase");
+            app.submit_unlock();
+            app.lock.factor = rune::TextEdit::new("1234");
+            app.submit_unlock();
+            let auth = &app.sent.last().unwrap().1["auth_response"];
+            assert_eq!(auth.get("previous_registration").is_some(), rotating);
+            drop_answers(&mut app);
+            id = app
+                .pending
+                .iter()
+                .find(|(_, (tag, _, _))| *tag == "app.unlock")
+                .unwrap()
+                .0
+                .clone();
+        }
     }
 
     #[test]

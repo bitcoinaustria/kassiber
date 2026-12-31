@@ -427,6 +427,40 @@ pub static SCENES: &[crate::app::Scene] = &[
         locked(a);
         a.lock.security_key = true;
     }),
+    ("art-lock-rotation", |a| {
+        locked(a);
+        a.lock.interrupted_change("rotate");
+    }),
+    ("art-lock-rotation-again", |a| {
+        locked(a);
+        a.lock.set_protection(
+            &serde_json::json!({"security_key":true, "security_key_rotating":true}),
+        );
+    }),
+    ("art-lock-factor", |a| {
+        locked(a);
+        a.lock.security_key = true;
+        a.lock.begin_factor();
+    }),
+    ("art-lock-rotation-factor", |a| {
+        locked(a);
+        a.lock.security_key = true;
+        a.lock.rotating = true;
+        a.lock.begin_factor();
+    }),
+    ("art-lock-rotation-options", |a| {
+        locked(a);
+        a.lock.security_key = true;
+        a.lock.rotating = true;
+        a.lock.begin_factor();
+        a.lock.factor_options = true;
+    }),
+    ("art-lock-code", |a| {
+        locked(a);
+        a.lock.security_key = true;
+        a.lock.recovery = true;
+        a.lock.begin_factor();
+    }),
     ("art-lock-attempt", |a| {
         locked(a);
         a.lock.attempt = 1;

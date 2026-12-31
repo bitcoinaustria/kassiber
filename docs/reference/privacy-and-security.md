@@ -1533,7 +1533,10 @@ Losing the passphrase, or losing all registered keys and the code, means loss of
 Restore a protected backup or checkpoint with its original passphrase and
 recovery code. The archive password, when required, is separate. Older copies
 (including migration files and checkpoints) retain exactly their earlier
-protection.
+protection. Restoring an older copy can reinstate retired keys and codes
+or remove the key requirement entirely. When the current set or the restored
+copy uses a key, the desktop requires separate confirmation of the restored
+unlock requirements. Check the registrations after unlocking the restored set.
 
 For independent SQLCipher 4 recovery the complete password is the exact
 recovery code (`KSK1-` and 64 lowercase hex characters), one ASCII colon, then
@@ -1548,6 +1551,8 @@ authorized after unlocking still grants scoped access until it ends.
 An unlocked daemon retains the combined database credential in memory just
 as it retains an ordinary password. Sensitive actions in that session can
 recheck the passphrase against the existing factor. Locking ends that access.
+A pending device prompt does not delay session revocation. A native prompt
+may take time to close. Kassiber discards its result after cancellation.
 The protection does not cover an unlocked session, a compromised operating
 system, plaintext sidecars or files exported separately.
 
@@ -1567,7 +1572,8 @@ A change stages the registration in `fido2_transition` and publishes it as
 `fido2_v1` after SQLCipher verification and sync. A rotation derives fresh
 key material with a new random salt. Until publication, the previous
 registration is also available under `previous_v1`. After interruption,
-keep both codes. If the passphrase attempt fails, select a registration
+keep both codes and the passphrase. When disabling protection, keep both
+passphrases and the original code. If the passphrase attempt fails, select a registration
 or use the corresponding recovery code. At the CLI prompt enter `key`
 for the new registration or recovery and `previous` for the older
 registration during rotation. During initial setup or disabling, Enter

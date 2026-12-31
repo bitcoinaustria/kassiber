@@ -15,6 +15,7 @@ pub mod effects;
 mod extensions;
 pub(crate) use extensions::WRITE_TAG as EXTENSION_WRITE;
 mod fido;
+pub(crate) use fido::committing_change;
 pub mod market;
 pub mod model;
 pub mod network;
@@ -2234,6 +2235,20 @@ pub const SCENES: &[crate::app::Scene] = &[
             "database_encrypted": true,
             "restore_bytes":15859712, "upgrade_bytes": 15859712, "checkpoint_bytes": 0,
             "checkpoints": [{"id":"1798239600000-00000000000000000000000000000001-upgrade","size_bytes":15859712,"upgrade":true}]
+        }));
+    }),
+    ("settings-data-restore-protection", |a| {
+        open_scene(a, DATA);
+        a.settings.backup.mode = Some("restore");
+        a.settings.backup.preview = Some(json!({
+            "target_data_root": "Demo / Personal",
+            "target": {"book_count":1,"books":["Personal"]},
+            "incoming": {"book_count":1,"books":["Personal"]},
+            "attachments_files":3,
+            "replaces":["kassiber.sqlite3","attachments","config/settings.json"],
+            "requires_protection_confirmation":true,
+            "current_protection":"security_key",
+            "incoming_protection":"passphrase"
         }));
     }),
     ("settings-data-backup-done", |a| {

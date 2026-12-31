@@ -382,6 +382,9 @@ mod tests {
             a.lock.recovery = recovery;
             a.lock.passphrase = TextEdit::new("synthetic passphrase");
             let before = a.sent.len();
+            a.submit_unlock();
+            assert!(a.lock.factor_pass.is_some() && a.lock.passphrase.text.is_empty());
+            assert!(!a.lock.submitting);
             if recovery || !cfg!(windows) {
                 a.submit_unlock();
             }
@@ -399,6 +402,42 @@ mod tests {
                 !recovery && !cfg!(windows)
             );
             assert_eq!(auth["windows_security"] == true, !recovery && cfg!(windows));
+        }
+    }
+
+    #[test]
+    fn changing_method_discards_the_factor_and_back_or_sleep_drops_the_passphrase() {
+        let mut a = locked();
+        a.lock.security_key = true;
+        a.lock.rotating = true;
+        let before = a.sent.len();
+        for sleep in [false, true] {
+            a.lock.passphrase = TextEdit::new("synthetic passphrase");
+            a.lock.revealed = true;
+            super::super::unlock(&mut a);
+            assert!(a.lock.factor_pass.is_some() && !a.lock.revealed);
+            a.lock.factor = TextEdit::new("1234");
+            a.lock.choose_factor(true, false);
+            assert!(a.lock.recovery && a.lock.factor.text.is_empty());
+            a.lock.factor = TextEdit::new("synthetic recovery");
+            a.lock.choose_factor(false, true);
+            assert!(a.lock.previous && !a.lock.recovery && a.lock.factor.text.is_empty());
+            a.lock.factor_options = true;
+            a.submit_unlock();
+            a.lock.back();
+            assert!(a.lock.factor_pass.is_some() && a.lock.previous);
+            if sleep {
+                crate::native::lifecycle::power(
+                    &mut a,
+                    rune::PowerEvent::WillSleep,
+                    &mut rune::Tx::default(),
+                );
+            } else {
+                a.lock.back();
+            }
+            assert!(a.lock.factor_pass.is_none() && a.lock.passphrase.text.is_empty());
+            assert!(!a.lock.recovery && !a.lock.previous && !a.lock.factor_options);
+            assert_eq!(a.sent.len(), before);
         }
     }
 

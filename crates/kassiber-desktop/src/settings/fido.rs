@@ -137,6 +137,11 @@ impl Form {
     }
 }
 
+pub(crate) fn committing_change(app: &App) -> Option<&'static str> {
+    let f = &app.settings.dialog.fido;
+    (matches!(f.stage, Stage::Review) && f.ticket.is_some()).then_some(f.change)
+}
+
 fn send(app: &mut App, mut args: Value) {
     args["expected_scope"] = app.settings.dialog.fido.scope.clone();
     let ticket = app.send_ticket(KIND, args, "settings.fido");
@@ -275,15 +280,21 @@ pub(super) fn on_reply(app: &mut App, r: &Reply) {
     let f = &mut app.settings.dialog.fido;
     f.ticket = None;
     if r.error.is_some() {
-        if matches!(f.stage, Stage::Review) {
+        let error = r.error_detail["code"].as_str();
+        if matches!(f.stage, Stage::Review)
+            && !matches!(
+                error,
+                Some("security_key_expired" | "security_key_changed" | "stale_context")
+            )
+        {
             // A post-rekey I/O error can mean either generation is live.
             // Never leave an unlocked-looking UI over a closed daemon.
+            let change = f.change;
             app.lock_session(true);
-            app.lock.security_key = false;
-            app.lock.error = Some(t("settings:fido.interrupted"));
+            app.lock.interrupted_change(change);
+            app.lock.rotating = r.error_detail["details"]["security_key_rotating"] == true;
             return;
         }
-        let error = r.error_detail["code"].as_str();
         f.error = Some(t(match error {
             Some("security_key_name") => "settings:fido.badName",
             Some("security_key_changed" | "stale_context") => "settings:fido.changed",
@@ -311,7 +322,7 @@ pub(super) fn on_reply(app: &mut App, r: &Reply) {
         subpage::close_page(app);
         super::close(app);
         app.lock_session(true);
-        app.lock.security_key = enabled;
+        app.lock.set_protection(&json!({"security_key":enabled}));
         app.lock.sets = Default::default();
         return;
     }
@@ -1034,6 +1045,72 @@ mod tests {
         subpage::close_page(&mut a);
         assert_eq!(a.sent.last().unwrap().1["action"], "cancel");
     }
+    #[test]
+    fn sleep_during_commit_reconciles_only_the_current_lock() {
+        for (change, keyed, rotating) in [
+            ("disable", false, false),
+            ("rotate", true, true),
+            ("enable", true, false),
+        ] {
+            let mut app = quiet_app();
+            app.locked = false;
+            app.encrypted = true;
+            scene(&mut app, change, Stage::Review, true);
+            let (id, ticket) = inject_ticket(&mut app, KIND, "settings.fido");
+            app.settings.dialog.fido.ticket = Some(ticket);
+            app.lock_session(true);
+            assert_eq!(app.sent.last().unwrap().1["protection"], true);
+            let lock = app
+                .pending
+                .iter()
+                .find(|(_, (tag, _, _))| *tag == "app.lock")
+                .unwrap()
+                .0
+                .clone();
+            crate::app::tests::drop_answers(&mut app);
+            answer(&mut app, &id, KIND, json!({"security_key":!keyed}));
+            answer(
+                &mut app,
+                &lock,
+                "daemon.lock",
+                json!({"locked":true, "security_key":keyed, "security_key_rotating":rotating}),
+            );
+            app.pump();
+            assert!(app.locked);
+            assert_eq!(app.lock.security_key, keyed);
+            assert_eq!(app.lock.rotating, rotating);
+            assert!(!app.lock.key_interrupted);
+            assert!(app.read(KIND).is_none());
+        }
+    }
+
+    #[test]
+    fn commit_failure_identifies_the_credentials_to_keep() {
+        for (change, message) in [
+            ("replace", "settings:fido.interruptedRotation"),
+            ("remove", "settings:fido.interruptedRotation"),
+            ("rotate", "settings:fido.interruptedRotation"),
+            ("recover", "settings:fido.interruptedRotation"),
+            ("add", "settings:fido.interruptedAdd"),
+            ("disable", "settings:fido.interruptedDisable"),
+            ("enable", "settings:fido.interruptedEnable"),
+        ] {
+            let mut app = quiet_app();
+            app.locked = false;
+            scene(&mut app, change, Stage::Review, true);
+            let (id, ticket) = inject_ticket(&mut app, KIND, "settings.fido");
+            app.settings.dialog.fido.ticket = Some(ticket);
+            refuse(&mut app, &id, "storage_failure");
+            app.pump();
+            assert!(app.locked);
+            assert_eq!(app.lock.error, Some(t(message)));
+            assert_eq!(
+                app.lock.key_interrupted,
+                matches!(change, "enable" | "disable")
+            );
+        }
+    }
+
     #[test]
     fn discarded_reply_cannot_reopen_or_lock_another_form() {
         let mut a = quiet_app();

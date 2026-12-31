@@ -62,6 +62,9 @@ pub fn power(a: &mut App, event: PowerEvent, tx: &mut Tx) {
         return;
     }
     conceal(a);
+    if a.locked && !a.lock.submitting && !a.lock.touch_submitting {
+        a.lock.reset_credentials();
+    }
     a.secrets.auto_prompt_pending = false;
     subpage::cancel_journal(a);
     a.native.prompt = None;

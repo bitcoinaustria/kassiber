@@ -381,11 +381,22 @@ rename or replace it. With two keys it also offers **Remove**.
 Use **Replace** for a lost or retiring key, even with both slots full.
 Verify the key you are keeping. If you have lost every key, use your
 passphrase, recovery code and a new device. Save the new code and review
-which keys will remain active. Only **Turn off security keys** switches
-the set to passphrase-only access.
+which keys will remain active. **Turn off security keys** switches the set
+to passphrase-only access. Restoring a backup from before you enrolled
+a key also returns the set to passphrase-only access. Check the unlock
+requirements in the restore preview before confirming.
+
+If a key change is interrupted, keep both recovery codes and your
+passphrase. **Other options → Use previous registration** lets you try the earlier
+registration, including after locking the books again. If you were turning
+off security keys, keep both passphrases and the existing recovery code.
 
 The lock screen, Open folder and setup in a locked
 explicit data folder ask for the passphrase and key verification.
+On the lock screen, **Continue** moves from the passphrase to the security
+key. This step stays local. **Unlock** submits both factors together.
+**Back** clears the passphrase. You can switch to a recovery code on the
+second step, under **Other options** if a key change was interrupted.
 On Linux and macOS, enter the key PIN in Kassiber. On Windows, choose
 **Security key** in Windows Security and verify there. The system can
 prompt more than once during enrollment. Windows needs WebAuthn API 6 or

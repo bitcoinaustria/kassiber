@@ -20,6 +20,10 @@ pub(crate) mod sets;
 pub struct LockUi {
     pub sets: sets::Catalog,
     pub passphrase: TextEdit,
+    // The local first step proves nothing. Only the combined submit can
+    // unlock. Going back, sleeping or switching books drops this draft.
+    pub factor_pass: Option<zeroize::Zeroizing<String>>,
+    pub factor_options: bool,
     pub security_key: bool,
     pub key_interrupted: bool,
     pub rotating: bool,
@@ -54,6 +58,8 @@ impl Default for LockUi {
         LockUi {
             sets: Default::default(),
             passphrase,
+            factor_pass: None,
+            factor_options: false,
             security_key: false,
             key_interrupted: false,
             rotating: false,
@@ -76,6 +82,74 @@ impl Default for LockUi {
 }
 
 impl LockUi {
+    pub fn set_protection(&mut self, status: &Value) {
+        if self.factor_pass.is_some() {
+            // A late protection refresh must never reinterpret the draft as
+            // a passphrase-only attempt or as a different device choice.
+            self.reset_credentials();
+        }
+        self.security_key = status["security_key"] == true;
+        self.rotating = self.security_key && status["security_key_rotating"] == true;
+        self.previous = false;
+        self.key_interrupted = status["security_key_pending"] == true;
+    }
+
+    pub fn interrupted_change(&mut self, change: &str) {
+        self.security_key = !matches!(change, "enable" | "disable");
+        self.key_interrupted = !self.security_key;
+        self.rotating = false;
+        self.previous = false;
+        self.error = Some(t(match change {
+            "enable" => "settings:fido.interruptedEnable",
+            "disable" => "settings:fido.interruptedDisable",
+            "add" => "settings:fido.interruptedAdd",
+            _ => "settings:fido.interruptedRotation",
+        }));
+    }
+
+    pub fn begin_factor(&mut self) {
+        self.factor_pass = Some(zeroize::Zeroizing::new(std::mem::take(
+            &mut self.passphrase.text,
+        )));
+        self.passphrase = TextEdit::new("");
+        self.revealed = false;
+        self.choose_factor(self.recovery, self.previous);
+    }
+
+    fn choose_factor(&mut self, recovery: bool, previous: bool) {
+        self.clear_factor();
+        self.recovery = recovery;
+        self.previous = self.rotating && previous && !recovery;
+        self.factor_options = false;
+        self.factor.focused = recovery || !cfg!(windows);
+        self.error = None;
+    }
+
+    pub fn reset_credentials(&mut self) {
+        use zeroize::Zeroize;
+        self.clear_factor();
+        self.factor_pass = None;
+        self.factor_options = false;
+        self.passphrase.text.zeroize();
+        self.passphrase = TextEdit::new("");
+        self.passphrase.focused = true;
+        self.revealed = false;
+        self.previous = false;
+        self.recovery = false;
+        if self.key_interrupted {
+            self.security_key = false;
+        }
+    }
+
+    fn back(&mut self) {
+        if self.factor_options {
+            self.choose_factor(self.recovery, self.previous);
+        } else {
+            self.reset_credentials();
+            self.error = None;
+        }
+    }
+
     pub fn clear_factor(&mut self) {
         use zeroize::Zeroize;
         self.factor.text.zeroize();
@@ -123,6 +197,10 @@ pub fn on_lock_key(app: &mut App, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> boo
     // The title bar's alpha popover closes with Escape here too.
     if ev.key == rune::Key::Escape && app.shell.popup.is_some() {
         app.shell.popup = None;
+        return true;
+    }
+    if ev.key == rune::Key::Escape && app.lock.factor_pass.is_some() && !app.lock.submitting {
+        app.lock.back();
         return true;
     }
     let rune::Key::Text(s) = &ev.key else {
@@ -187,35 +265,63 @@ fn ink2(tk: &Tk) -> Color {
 /// The ways out sit in the card's tray, the version at the panel's foot; the alpha chip is in
 /// the title bar.
 pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
-    /// The card's width (a sign-in card's), and its form's: the controls are full width in it.
-    const CARD_W: f32 = 400.0;
-    const FORM_W: f32 = 320.0;
+    // Scale the form with larger accessibility text so a long translated
+    // action still fits beside Back on compact desktop windows.
+    let card_w = tk.r(25.).clamp(400., 480.);
+    let form_w = card_w - 80.;
     let required = app.passphrase_required();
     let l = &app.lock;
     let busy = l.submitting || l.touch_submitting;
     let touch = required && touch_first(app);
+    let second = l.factor_pass.is_some();
+    let compact = (l.security_key || l.recovery || l.key_interrupted) && panel_h < tk.r(46.);
+    let field_gap = tk.r(if compact { 0.375 } else { 0.75 });
 
     let mut form = col()
         .key("sh-lock-form")
-        .w(FORM_W)
+        .w(form_w)
         .items_center()
-        .gap(tk.r(0.75));
+        .gap(field_gap);
     // The way in, the reserved line and the other way in (with Touch ID leading, its way out
     // comes before the line), then the Touch ID notes.
     let blocked = busy || l.retry_seconds > 0;
     form = form.child(if touch {
         touch_button(tk, l.touch_submitting, blocked)
+    } else if required && l.factor_options {
+        let mut choices = col().w_full().gap(field_gap);
+        for (recovery, previous, label) in [
+            (false, false, "settings:fido.proposed"),
+            (false, true, "settings:fido.previous"),
+            (true, false, "settings:fido.useRecovery"),
+        ] {
+            if recovery == l.recovery && previous == l.previous {
+                continue;
+            }
+            choices = choices.child(
+                button::button(
+                    tk,
+                    format!("sh-lock-method-{recovery}-{previous}"),
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
+                    &t(label),
+                    !busy,
+                )
+                .w_full()
+                .on_press(move |a: &mut App| a.lock.choose_factor(recovery, previous)),
+            );
+        }
+        choices
     } else if required {
-        let mut fields = col()
-            .w_full()
-            .gap(tk.r(0.75))
-            .child(passphrase_field(app, tk, busy));
-        if cfg!(windows) && l.security_key && !l.recovery {
+        let mut fields = col().w_full().gap(field_gap);
+        if !second {
+            fields = fields.child(passphrase_field(app, tk, busy));
+        } else if cfg!(windows) && !l.recovery {
             fields = fields.child(crate::settings::controls::muted(
                 tk,
                 t("settings:fido.windowsPrompt"),
             ));
-        } else if l.security_key || l.recovery {
+        } else {
             let label = t(if l.recovery {
                 "settings:fido.recovery"
             } else {
@@ -237,9 +343,16 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
                 .key("sh-lock-factor");
             fields = fields.child(field(tk, input).w_full());
         }
-        fields =
-            fields.child(unlock_button(tk, l, &t("chrome:lock.unlock"), blocked).on_press(unlock));
-        if l.security_key || l.recovery || l.key_interrupted || l.error.is_some() {
+        let action = if !second && (l.security_key || l.recovery) {
+            "common:actions.continue"
+        } else {
+            "chrome:lock.unlock"
+        };
+        fields = fields.child(unlock_button(tk, l, &t(action), blocked).on_press(unlock));
+        // A missing registration or an interrupted enable/disable can still
+        // require a deliberate choice on the passphrase step.
+        if !second && (l.key_interrupted || (!l.security_key && (l.recovery || l.error.is_some())))
+        {
             let (label, key, recovery) =
                 crate::app::next_factor(l.security_key, l.recovery, l.key_interrupted);
             fields = fields.child(
@@ -260,36 +373,14 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
                 }),
             );
         }
-        if l.rotating && l.security_key && !l.recovery {
-            fields = fields.child(
-                button::button(
-                    tk,
-                    "sh-lock-previous",
-                    Variant::Link,
-                    Size::Sm,
-                    None,
-                    &t(if l.previous {
-                        "settings:fido.proposed"
-                    } else {
-                        "settings:fido.previous"
-                    }),
-                    !busy,
-                )
-                .on_press(|a: &mut App| {
-                    a.lock.previous = !a.lock.previous;
-                    a.lock.clear_factor();
-                    a.lock.error = None;
-                }),
-            );
-        }
         fields
     } else {
         unlock_button(tk, l, &t("chrome:lock.openBooks"), blocked)
             .autofocus()
             .on_press(unlock)
     });
-    if !touch {
-        form = form.child(status_line(app, tk, FORM_W, touch));
+    if !touch && (!second || l.error.is_some() || l.retry_seconds > 0) {
+        form = form.child(status_line(app, tk, form_w, touch));
     }
     if touch {
         form = form.child(
@@ -309,7 +400,7 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
             }),
         );
         // Under the way out of Touch ID: nothing appears between the button and that link.
-        form = form.child(status_line(app, tk, FORM_W, touch));
+        form = form.child(status_line(app, tk, form_w, touch));
     } else {
         if crate::secrets::can_use(app) {
             // Switched to the passphrase: the way back to Touch ID.
@@ -350,7 +441,27 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
         .child(word);
     // Keep private workspace and profile names off the lock screen.
     let name = book_name(app);
-    let heading = name.clone().unwrap_or_else(|| t("chrome:lock.title"));
+    let heading = if second {
+        t(if l.factor_options {
+            "settings:fido.otherOptions"
+        } else if l.recovery {
+            "settings:fido.codeTitle"
+        } else if l.previous {
+            "settings:fido.previousTitle"
+        } else if l.rotating {
+            "settings:fido.newTitle"
+        } else {
+            "settings:fido.title"
+        })
+    } else {
+        name.unwrap_or_else(|| {
+            t(if l.security_key || l.recovery {
+                "settings:fido.unlockTitle"
+            } else {
+                "chrome:lock.title"
+            })
+        })
+    };
     let title = text(heading)
         .font(
             TextStyle::new(tk.r(1.5), 600.0)
@@ -361,39 +472,19 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
         .role("heading")
         .level(1)
         .wrap_anywhere()
-        .max_w(FORM_W)
+        .max_w(form_w)
         .align(rune::Align::Center);
-    let title = sets::selector(app, tk, layer, title);
+    let title = if second {
+        title
+    } else {
+        sets::selector(app, tk, layer, title)
+    };
     let identity = col()
         .key("sh-lock-identity")
         .w_full()
         .items_center()
         .child(title);
     // The card's tray: the ways out, in a quieter band attached under the form.
-    let other_label = "chrome:lock.openOtherBooks";
-    let other_label = if l.sets.available() {
-        "chrome:importRoot.backToSetup"
-    } else {
-        other_label
-    };
-    let other = button::button(
-        tk,
-        "sh-lock-other",
-        Variant::Link,
-        Size::Sm,
-        Some(&I::ARROW_LEFT),
-        &t(other_label),
-        !l.submitting,
-    )
-    .on_press(open_other_books);
-    let other = if l.submitting {
-        other.opacity(0.5)
-    } else {
-        other
-    };
-    // The demo book opens from here too (a separate local copy; Leave demo comes back to this
-    // lock screen's books).
-    let demo = crate::demo::chooser(app, tk, layer, l.submitting, true);
     let tray = row()
         .key("sh-lock-tray")
         .w_full()
@@ -405,13 +496,84 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
         .py(tk.r(0.5))
         .fill(tk.fg.alpha(if tk.dark { 0.03 } else { 0.025 }))
         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border.alpha(tk.border.a * 0.7))
-        .border_layout()
-        .child(other)
-        .child(demo);
+        .border_layout();
+    let tray = if second {
+        let mut tray = tray.child(
+            button::button(
+                tk,
+                "sh-lock-back",
+                Variant::Link,
+                Size::Sm,
+                Some(&I::ARROW_LEFT),
+                &t("common:actions.back"),
+                !busy,
+            )
+            .on_press(|a: &mut App| a.lock.back()),
+        );
+        if !l.factor_options {
+            let label = if l.rotating {
+                "settings:fido.otherOptions"
+            } else if l.recovery {
+                "settings:fido.useKey"
+            } else {
+                "settings:fido.switchCode"
+            };
+            if l.security_key {
+                tray = tray.child(
+                    button::button(
+                        tk,
+                        "sh-lock-options",
+                        Variant::Link,
+                        Size::Sm,
+                        None,
+                        &t(label),
+                        !busy,
+                    )
+                    .on_press(|a: &mut App| {
+                        let l = &mut a.lock;
+                        if l.rotating {
+                            l.clear_factor();
+                            l.factor_options = true;
+                            l.error = None;
+                        } else {
+                            l.choose_factor(!l.recovery, false);
+                        }
+                    }),
+                );
+            }
+        }
+        tray
+    } else {
+        let other_label = "chrome:lock.openOtherBooks";
+        let other_label = if l.sets.available() {
+            "chrome:importRoot.backToSetup"
+        } else {
+            other_label
+        };
+        let other = button::button(
+            tk,
+            "sh-lock-other",
+            Variant::Link,
+            Size::Sm,
+            Some(&I::ARROW_LEFT),
+            &t(other_label),
+            !l.submitting,
+        )
+        .on_press(open_other_books);
+        let other = if l.submitting {
+            other.opacity(0.5)
+        } else {
+            other
+        };
+        // The demo book opens from here too (a separate local copy; Leave demo comes back to this
+        // lock screen's books).
+        let demo = crate::demo::chooser(app, tk, layer, l.submitting, true);
+        tray.child(other).child(demo)
+    };
 
     let card = crate::art::glass(
         tk,
-        col().key("sh-lock-card").w(CARD_W).radius(tk.r(1.0)),
+        col().key("sh-lock-card").w(card_w).radius(tk.r(1.0)),
         "#101010",
         0.74,
     )
@@ -420,10 +582,10 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
         col()
             .w_full()
             .items_center()
-            .px((CARD_W - FORM_W) / 2.0)
-            .pt(tk.r(2.0))
+            .px((card_w - form_w) / 2.0)
+            .pt(tk.r(if compact { 1. } else { 2. }))
             .pb(tk.r(0.75))
-            .gap(tk.r(1.75))
+            .gap(tk.r(if compact { 0.75 } else { 1.75 }))
             .child(identity)
             .child(form),
     )
@@ -432,7 +594,11 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
     // Centre the pair together and keep the sky quiet behind both elements.
     let content = col()
         .items_center()
-        .gap(tk.r(1.75).clamp(24., 32.))
+        .gap(if compact {
+            tk.r(0.75)
+        } else {
+            tk.r(1.75).clamp(24., 32.)
+        })
         .on_layout(|s: &mut App, r: [f32; 4]| s.dawn.content = Some(r))
         .child(word)
         .child(card);
@@ -442,9 +608,9 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
         .h(panel_h)
         .px(tk.r(1.5))
         .items_center()
-        .child(el().grow(1.).min_h(tk.r(1.5)))
+        .child(el().grow(1.).min_h(tk.r(if compact { 0.5 } else { 1.5 })))
         .child(content)
-        .child(el().grow(1.).min_h(tk.r(1.5)));
+        .child(el().grow(1.).min_h(tk.r(if compact { 0.5 } else { 1.5 })));
     if let Some(v) = version_label(app) {
         page = page.child(
             text(v)
@@ -623,6 +789,13 @@ fn status_line(app: &App, tk: &Tk, width: f32, touch: bool) -> El {
             &I::CIRCLE_ALERT,
             tk.warn.solid,
             t("chrome:lock.capsLock"),
+        ),
+        None if l.rotating => (
+            "sh-lock-rotation",
+            "status",
+            &I::CIRCLE_ALERT,
+            tk.warn.solid,
+            t("settings:fido.interruptedRotation"),
         ),
         None => return line.key("sh-lock-line"),
     };
