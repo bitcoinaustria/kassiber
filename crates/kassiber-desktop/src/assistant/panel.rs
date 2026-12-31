@@ -82,6 +82,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
     };
     let mut panel = col()
         .key("asst-panel")
+        .on_key_preview(cycle_key)
         .role("complementary")
         .label(aside_label)
         .h_full()
@@ -216,21 +217,73 @@ fn icon_xs(tk: &Tk, key: &str, glyph: &'static rune::Icon, label: String) -> El 
 }
 
 /// Arrow keys on a tab: the neighbouring tab of the panel comes forward (with wrap).
-fn step_tab(a: &mut App, ev: &KeyEvent) -> bool {
+pub(crate) fn step_tab(a: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let step: isize = match ev.key {
         Key::Right => 1,
         Key::Left => -1,
         _ => return false,
     };
-    let tabs = super::tabs(a);
-    if tabs.is_empty() {
+    cycle(a, step, tx)
+}
+
+pub(crate) fn cycle_key(a: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    ev.key == Key::Tab
+        && ev.mods.ctrl
+        && !ev.mods.alt
+        && !ev.mods.logo
+        && !a.locked
+        && !crate::settings::showing(a)
+        && a.shell.popup.is_none()
+        && a.native.prompt.is_none()
+        && a.native.commands.is_none()
+        && a.detail.tab_menu.is_none()
+        && a.assistant.menu.is_none()
+        && (super::panel_shown(a) || super::detail_in_view(a))
+        && cycle(a, if ev.mods.shift { -1 } else { 1 }, tx)
+}
+
+// The assistant treats Details as one surface. Expand it into its visible
+// transaction tabs for keyboard navigation, in exactly the order displayed.
+fn cycle(a: &mut App, step: isize, tx: &mut Tx) -> bool {
+    let mut tabs = if super::hosts_panel(a) {
+        super::tabs(a)
+    } else {
+        vec![Front::Detail]
+    };
+    let current = if super::hosts_panel(a) {
+        super::front(a)
+    } else {
+        Some(Front::Detail)
+    };
+    let details = if tabs.last() == Some(&Front::Detail) {
+        tabs.pop();
+        a.detail.tabs.len().max(1)
+    } else {
+        0
+    };
+    let n = tabs.len() + details;
+    if n < 2 {
         return false;
     }
-    let cur = super::front(a)
-        .and_then(|f| tabs.iter().position(|t| *t == f))
-        .unwrap_or(0) as isize;
-    let next = tabs[((cur + step).rem_euclid(tabs.len() as isize)) as usize];
-    super::set_front(a, next);
+    let cur = tabs
+        .iter()
+        .position(|t| Some(*t) == current)
+        .unwrap_or(tabs.len() + a.detail.active_tab);
+    let next = (cur as isize + step).rem_euclid(n as isize) as usize;
+    let f = tabs.get(next).copied().unwrap_or(Front::Detail);
+    let key = match f {
+        Front::Assistant => "asst-tab-label".to_owned(),
+        Front::Surface(s) => format!("asst-stab-{}-label", s.id()),
+        Front::Detail => {
+            let i = next - tabs.len();
+            crate::txdetail::activate(a, i);
+            format!("txd-tab-label-{i}")
+        }
+    };
+    // Change the record and all its financial details in the same frame.
+    tx.instant();
+    super::set_front(a, f);
+    tx.focus_when_shown(key, true);
     true
 }
 
@@ -314,13 +367,15 @@ fn chip_tab(
                 .label(label.clone())
                 .focusable(active)
                 .on_press(move |a: &mut App| super::set_front(a, which))
-                .on_key(move |a: &mut App, ev: &KeyEvent, _: &mut Tx| match ev.key {
-                    Key::Delete | Key::Backspace => {
-                        close(a);
-                        true
-                    }
-                    _ => step_tab(a, ev),
-                })
+                .on_key(
+                    move |a: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+                        Key::Delete | Key::Backspace => {
+                            close(a);
+                            true
+                        }
+                        _ => step_tab(a, ev, tx),
+                    },
+                )
                 .child(
                     oneline::revealed(label, Cut::End)
                         .font(tk.txs(400.0))

@@ -21,11 +21,6 @@
 "key": "onb-continue"
 },
 {
-"t": 3.6,
-"type": "tap",
-"key": "onb-continue"
-},
-{
 "t": 4.4,
 "type": "tap",
 "key": "database-passphrase"

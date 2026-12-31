@@ -71,10 +71,6 @@ permissions:
 
 env:
   BUILD_CHANNEL: ${{ github.event_name == 'pull_request' && 'dev' || (github.event_name == 'workflow_dispatch' && inputs.release_channel || 'prerelease') }}
-  HOMEBREW_TAP_REPOSITORY: bitcoinaustria/homebrew-kassiber
-  HOMEBREW_TAP_BRANCH: main
-  HOMEBREW_CASK_PATH: Casks/kassiber.rb
-  HOMEBREW_FORMULA_PATH: Formula/kassiber-cli.rb
 
 concurrency:
   # Another label's run does nothing; it must not displace a requested run.
@@ -84,7 +80,54 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  source:
+    name: Pin build revision and verify release tags
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
+    runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.pin.outputs.commit }}
+      tag_object: ${{ steps.pin.outputs.tag_object }}
+      tree: ${{ steps.pin.outputs.tree }}
+    env:
+      PUBLISHES: ${{ github.event_name == 'push' || inputs.publish_release == true }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        if: env.PUBLISHES == 'true'
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: ./.github/actions/release-tool
+        if: env.PUBLISHES == 'true'
+      - id: pin
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
+          REVISION: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$PUBLISHES" != true ]; then
+            echo "commit=$REVISION" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            test "$GITHUB_REF" = refs/heads/main
+          fi
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+          commit="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          object="$(git rev-parse "refs/tags/$TAG")"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            [[ "$GITHUB_SHA" = "$commit" || "$GITHUB_SHA" = "$object" ]]
+          fi
+          git merge-base --is-ancestor "$commit" origin/main
+          "$KASSIBER_RELEASE_TOOL" manifest source --policy packaging/release/signing-policy.json \
+            --version "$TAG" --commit "$commit" --tag-object "$object"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "tag_object=$object" >> "$GITHUB_OUTPUT"
+          echo "tree=$(git rev-parse "$commit^{tree}")" >> "$GITHUB_OUTPUT"
+
   proof-programs:
+    needs: source
     name: Rebuild the proof programs the release signs
     permissions:
       contents: read
@@ -97,7 +140,19 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.sha }}
+          ref: ${{ needs.source.outputs.commit }}
+      - name: Require the pinned checkout
+        shell: bash
+        env:
+          COMMIT: ${{ needs.source.outputs.commit }}
+          TREE: ${{ needs.source.outputs.tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          if [ -n "$TREE" ]; then
+            test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+            git diff --quiet HEAD --
+          fi
       - uses: ./.github/actions/setup-rust
       # The signed list names each program by its SHA-256, so anyone can repeat
       # this. docs/reference/kassiber-proof.md has the commands.
@@ -128,7 +183,7 @@ jobs:
           if-no-files-found: error
 
   proof-exports:
-    needs: proof-programs
+    needs: [source, proof-programs]
     name: Export reports with real proofs
     permissions:
       contents: read
@@ -139,7 +194,19 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.sha }}
+          ref: ${{ needs.source.outputs.commit }}
+      - name: Require the pinned checkout
+        shell: bash
+        env:
+          COMMIT: ${{ needs.source.outputs.commit }}
+          TREE: ${{ needs.source.outputs.tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          if [ -n "$TREE" ]; then
+            test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+            git diff --quiet HEAD --
+          fi
       - uses: ./.github/actions/setup-rust
       - name: Fetch the test data
         run: scripts/fetch-test-data.sh
@@ -167,7 +234,7 @@ jobs:
   # Built in its own Cargo workspace (`crates/kassiber-proof`) so compiling the
   # proof system overlaps `build-cli` (`kassiber`) and `build-desktop` (Rune).
   build-proof:
-    needs: proof-programs
+    needs: [source, proof-programs]
     name: Build ${{ matrix.label }} proof program
     permissions:
       contents: read
@@ -195,7 +262,19 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.sha }}
+          ref: ${{ needs.source.outputs.commit }}
+      - name: Require the pinned checkout
+        shell: bash
+        env:
+          COMMIT: ${{ needs.source.outputs.commit }}
+          TREE: ${{ needs.source.outputs.tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          if [ -n "$TREE" ]; then
+            test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+            git diff --quiet HEAD --
+          fi
 
       # Linux compiles inside the pinned release container (which ships Rust in
       # /opt/rustup) and never invokes a host Cargo toolchain here.
@@ -231,6 +310,7 @@ jobs:
           retention-days: 7
 
   build-cli:
+    needs: source
     name: Build ${{ matrix.label }} CLI
     permissions:
       # Polls this run's jobs and artifacts to overlap kassiber compilation
@@ -276,7 +356,19 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.sha }}
+          ref: ${{ needs.source.outputs.commit }}
+      - name: Require the pinned checkout
+        shell: bash
+        env:
+          COMMIT: ${{ needs.source.outputs.commit }}
+          TREE: ${{ needs.source.outputs.tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          if [ -n "$TREE" ]; then
+            test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+            git diff --quiet HEAD --
+          fi
 
       - name: Set up Rust
         uses: ./.github/actions/setup-rust
@@ -328,7 +420,7 @@ jobs:
           fi
           package_commit="$(git rev-parse HEAD)"
           package_ref="$GITHUB_REF_NAME"
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -n "$DISPATCH_TAG_NAME" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$DISPATCH_PUBLISH_RELEASE" = true ]; then
             package_ref="$DISPATCH_TAG_NAME"
           fi
           SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
@@ -520,6 +612,7 @@ jobs:
   # alongside build-cli and waits only for its own OS's sidecar right before
   # packaging (never blocked by another OS's CLI leg).
   build-desktop:
+    needs: source
     name: Build ${{ matrix.label }} desktop preview
     permissions:
       # Polls this run's jobs and artifacts to overlap desktop compilation with
@@ -568,7 +661,19 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.sha }}
+          ref: ${{ needs.source.outputs.commit }}
+      - name: Require the pinned checkout
+        shell: bash
+        env:
+          COMMIT: ${{ needs.source.outputs.commit }}
+          TREE: ${{ needs.source.outputs.tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          if [ -n "$TREE" ]; then
+            test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+            git diff --quiet HEAD --
+          fi
 
       # Linux compiles inside the pinned release container (which ships Rust in
       # /opt/rustup) and never invokes a host Cargo toolchain here.
@@ -782,6 +887,20 @@ jobs:
           # release/* is uploaded as is: no WiX debug database beside the MSI.
           test ! -e release/kassiber-windows-x64.wixpdb
 
+      - name: Verify the installed Start menu shortcut on the Windows runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $setup = Start-Process ./release/kassiber-windows-x64.exe -ArgumentList '/S' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Setup failed ($($setup.ExitCode))" }
+          $shell = New-Object -ComObject Shell.Application
+          $programs = $shell.Namespace([Environment]::GetFolderPath('Programs'))
+          $link = $programs.ParseName('Kassiber.lnk')
+          if (!$link -or $link.ExtendedProperty('System.AppUserModel.ID') -ne 'at.bitcoinaustria.kassiber') {
+            throw 'Start menu shortcut does not match the Kassiber taskbar identity'
+          }
+
       - name: Upload desktop artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -797,6 +916,7 @@ jobs:
     permissions:
       contents: write
     needs:
+      - source
       - build-cli
       - build-proof
       - build-desktop
@@ -817,7 +937,19 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref }}
+          ref: ${{ needs.source.outputs.commit }}
+      - name: Require the pinned checkout
+        shell: bash
+        env:
+          COMMIT: ${{ needs.source.outputs.commit }}
+          TREE: ${{ needs.source.outputs.tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          if [ -n "$TREE" ]; then
+            test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+            git diff --quiet HEAD --
+          fi
 
       - name: Require the release tag to come from trusted main history
         run: |
@@ -830,20 +962,10 @@ jobs:
       - name: Build the release tool
         uses: ./.github/actions/release-tool
 
-      - name: Enforce release signing cutover policy
-        id: release-signing
-        env:
-          RELEASE_IS_DRAFT: 'true'
+      - name: Require an enabled signing policy in the build
         run: |
-          set -euo pipefail
-          policy_json="$("$KASSIBER_RELEASE_TOOL" manifest policy \
-            --policy packaging/release/signing-policy.json)"
-          policy_enabled="$(jq -r '.enabled' <<< "$policy_json")"
-          if [ "$policy_enabled" = true ] && [ "$RELEASE_IS_DRAFT" != true ]; then
-            echo "Signed-release policy is enabled; build a draft and publish it only through finalize-signed-release.yml." >&2
-            exit 1
-          fi
-          echo "enabled=$policy_enabled" >> "$GITHUB_OUTPUT"
+          "$KASSIBER_RELEASE_TOOL" manifest policy \
+            --policy packaging/release/signing-policy.json --require-enabled
 
       - name: Download CLI release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -888,21 +1010,6 @@ jobs:
             exit 1
           fi
 
-      - name: Generate release manifest
-        id: release-manifest
-        shell: bash
-        env:
-          RELEASE_TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
-        run: |
-          set -euo pipefail
-          version="${RELEASE_TAG_NAME#v}"
-          "$KASSIBER_RELEASE_TOOL" manifest generate \
-            --release-dir release \
-            --version "$version"
-          manifest_path="release/kassiber-${version}-manifest.txt"
-          test -s "$manifest_path"
-          echo "path=${manifest_path}" >> "$GITHUB_OUTPUT"
-
       - name: Never replace an already published release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -923,21 +1030,34 @@ jobs:
         run: |
           set -euo pipefail
           notes="$RUNNER_TEMP/release-notes.md"
-          "$KASSIBER_RELEASE_TOOL" release-notes --version "$RELEASE_TAG_NAME" --output "$notes"
-          if [ -x scripts/reproduce.sh ]; then
-            cat >> "$notes" <<EOF
+          "$KASSIBER_RELEASE_TOOL" release-notes --version "$RELEASE_TAG_NAME" --channel "$BUILD_CHANNEL" --output "$notes"
+      - name: Generate release manifest
+        shell: bash
+        env:
+          COMMIT: ${{ needs.source.outputs.commit }}
+          TAG_OBJECT: ${{ needs.source.outputs.tag_object }}
+          RELEASE_TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG_NAME#v}"
+          # A normal asset keeps the v1 manifest readable by older clients.
+          cp "$RUNNER_TEMP/release-notes.md" "release/kassiber-${version}-notes.md"
+          "$KASSIBER_RELEASE_TOOL" manifest source --version "$version" --commit "$COMMIT" \
+            --tag-object "$TAG_OBJECT" --policy packaging/release/signing-policy.json --write-dir release
+          "$KASSIBER_RELEASE_TOOL" manifest generate \
+            --release-dir release \
+            --version "$version"
+          manifest_path="release/kassiber-${version}-manifest.txt"
+          test -s "$manifest_path"
 
-          ### Verify the Linux x86-64 binaries
-
-          Download \`kassiber-cli-linux-x64.tar.gz\` and \`kassiber-linux-x64.deb\` into one directory.
-          First [verify both downloads against the signed manifest](https://github.com/bitcoinaustria/kassiber/blob/$RELEASE_TAG_NAME/docs/reference/release-signing.md#user-verification).
-          In a clean checkout of \`$RELEASE_TAG_NAME\` with Docker or Podman, run
-          \`scripts/reproduce.sh --channel $BUILD_CHANNEL --compare DIR\` with that directory.
-          This compares the standalone CLI, desktop app and bundled CLI byte for byte.
-          [Requirements and scope](https://github.com/bitcoinaustria/kassiber/blob/$RELEASE_TAG_NAME/docs/reference/rust-packaging.md#reproducibility)
-          EOF
-          fi
-      - name: Create or update release
+      - name: Require the original tag object before creating the draft
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
+          TAG_OBJECT: ${{ needs.source.outputs.tag_object }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object | select(.type == "tag") | .sha')" = "$TAG_OBJECT"
+      - name: Create the draft for final verification
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
@@ -947,87 +1067,3 @@ jobs:
           body_path: ${{ runner.temp }}/release-notes.md
           files: |
             release/*
-
-      - name: Check Homebrew tap publishing
-        id: homebrew-tap
-        shell: bash
-        env:
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          RELEASE_IS_DRAFT: 'true'
-          RELEASE_SIGNING_ENABLED: ${{ steps.release-signing.outputs.enabled }}
-        run: |
-          set -euo pipefail
-          if [ "$RELEASE_SIGNING_ENABLED" = "true" ]; then
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "Signed release metadata is published only after the finalizer verifies the manifest signature."
-          elif [ "$RELEASE_IS_DRAFT" = "true" ]; then
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "Release is a draft pending release-manifest signing; skipping Homebrew update."
-          elif [ -n "$HOMEBREW_TAP_TOKEN" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "HOMEBREW_TAP_TOKEN is not configured; skipping Homebrew cask update."
-          fi
-
-      - name: Check out Homebrew tap
-        if: steps.homebrew-tap.outputs.enabled == 'true'
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          repository: ${{ env.HOMEBREW_TAP_REPOSITORY }}
-          ref: ${{ env.HOMEBREW_TAP_BRANCH }}
-          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          path: homebrew-tap
-
-      - name: Render Homebrew cask and CLI formula
-        if: steps.homebrew-tap.outputs.enabled == 'true'
-        shell: bash
-        env:
-          RELEASE_TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
-          RELEASE_MANIFEST_PATH: ${{ steps.release-manifest.outputs.path }}
-        run: |
-          set -euo pipefail
-          tag_name="${RELEASE_TAG_NAME}"
-          version="${tag_name#v}"
-
-          release_sha256() {
-            local name="$1"
-            local sha256
-            test -f "release/${name}"
-            sha256="$(awk -v name="$name" '$2 == name { print $1 }' "$RELEASE_MANIFEST_PATH")"
-            test -n "$sha256"
-            printf '%s' "$sha256"
-          }
-
-          "$KASSIBER_RELEASE_TOOL" render-homebrew cask \
-            --version "$version" \
-            --sha256 "$(release_sha256 kassiber-macos-arm64.dmg)" \
-            --output "homebrew-tap/${HOMEBREW_CASK_PATH}"
-
-          "$KASSIBER_RELEASE_TOOL" render-homebrew cli-formula \
-            --version "$version" \
-            --sha256-macos-arm64 "$(release_sha256 kassiber-cli-macos-arm64.tar.gz)" \
-            --sha256-linux-x64 "$(release_sha256 kassiber-cli-linux-x64.tar.gz)" \
-            --output "homebrew-tap/${HOMEBREW_FORMULA_PATH}"
-
-      - name: Commit Homebrew tap update
-        if: steps.homebrew-tap.outputs.enabled == 'true'
-        shell: bash
-        working-directory: homebrew-tap
-        env:
-          RELEASE_TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
-        run: |
-          set -euo pipefail
-          tag_name="${RELEASE_TAG_NAME}"
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "$HOMEBREW_CASK_PATH" "$HOMEBREW_FORMULA_PATH"
-
-          if git diff --cached --quiet; then
-            echo "Homebrew tap already matches ${tag_name}; nothing to push."
-            exit 0
-          fi
-
-          git commit -m "Update Kassiber cask and CLI formula to ${tag_name}"
-          git push origin "HEAD:${HOMEBREW_TAP_BRANCH}"

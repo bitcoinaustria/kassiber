@@ -50,6 +50,10 @@ exceptions in [privacy and security](../../docs/reference/privacy-and-security.m
 
 macOS builds require macOS 13 (Ventura) or later for Rune's native Metal renderer.
 
+Windows builds embed the application icon with the Windows SDK resource
+compiler (`rc.exe`), `llvm-rc` for cross-compiling to MSVC, or `windres` for
+GNU targets. Set `RC` to the corresponding compiler path to override discovery.
+
 Linux builds need `pkg-config`, fontconfig and the Wayland client headers
 (`libfontconfig1-dev libwayland-dev libxkbcommon-dev libudev-dev`), and Vulkan and
 libudev at run time. Reading a hardware wallet needs the vendor’s udev rules.
@@ -92,6 +96,10 @@ $bin --data-root … --script scripts/txs-sort.json --out frames/ --trace run.js
 $bin --data-root … --lang de --snap de.png --scene transactions
 ```
 
+- Add `--shell-metrics` to a headless run on a disposable book to print
+  milliseconds to the first ready view and movements over one point for
+  selected shell controls to stderr. This measures view construction, before
+  presentation. Only fixed control IDs and measurements are emitted.
 - **Scenes** are named states for snapshots and the parity harness. Each area lists its own in
   a `SCENES` table (`crate::app::Scene`); `all_scenes` in `src/main.rs` collects them. Scenes
   marked `SYNTHETIC` inject sample state the demo book can't reach; nothing they inject is

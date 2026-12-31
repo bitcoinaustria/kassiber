@@ -184,8 +184,13 @@ fn apply(app: &mut App, p: &UiPrefs) {
     a.hide_on_unlock = p.hide_on_unlock;
     a.scale = p.scale;
     a.nav_collapsed = p.nav_collapsed;
+    a.sidebar_width = p.sidebar_width;
+    if let Some(section) = p.settings_section {
+        app.shell.settings_section = section;
+    }
     a.wallet_key_exposure = p.wallet_key_exposure;
     a.live_updates = p.live_updates.clone();
+    a.core_connections = p.core_connections.clone();
     a.developer_tools = p.developer_tools;
     a.ai_features = p.ai_features;
     a.alpha_visible = p.alpha_visible;
@@ -195,12 +200,15 @@ fn apply(app: &mut App, p: &UiPrefs) {
     s.clear_clipboard = p.clear_clipboard;
     s.desktop_notifications = p.desktop_notifications;
     s.hide_on_screen_share = p.hide_on_screen_share;
+    s.hide_in_background = p.hide_in_background;
+    s.exclude_capture = p.exclude_capture;
     s.exclude_unencrypted_backups = p.exclude_unencrypted_backups;
     s.explorer_fallbacks_allowed = p.explorer_fallbacks_allowed;
     s.auto_lock = p.lock.auto_lock;
     s.idle_minutes = p.lock.idle_minutes;
     s.require_on_launch = p.lock.require_on_launch;
     s.lock_on_close = p.lock.lock_on_close;
+    s.lock_on_sleep = p.lock.lock_on_sleep;
     s.closed_bar = p.closed_bar;
     s.dock_position = p.dock_position;
     s.permission_mode = p.permission_mode;
@@ -409,13 +417,19 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
             idle_minutes: s.idle_minutes.clamp(1, 1440),
             require_on_launch: s.require_on_launch,
             lock_on_close: s.lock_on_close,
+            lock_on_sleep: s.lock_on_sleep,
         },
         ai_features: a.ai_features,
         developer_tools: a.developer_tools,
         alpha_visible: a.alpha_visible,
+        settings_section: Some(app.shell.settings_section),
         nav_collapsed: a.nav_collapsed,
+        sidebar_width: a.sidebar_width,
+        hide_in_background: s.hide_in_background,
+        exclude_capture: s.exclude_capture,
         wallet_key_exposure: a.wallet_key_exposure,
         live_updates: a.live_updates.clone(),
+        core_connections: a.core_connections.clone(),
         model_selection: selection.clone().map(|(p, m, _)| (p, m)),
         model_selection_row: selection.and_then(|(_, _, row)| {
             let r = row?;
@@ -520,8 +534,11 @@ impl UiPrefs {
             || self.tool_profiles != old.tool_profiles
             || self.explorer_fallbacks_allowed != old.explorer_fallbacks_allowed
             || self.live_updates != old.live_updates
+            || self.core_connections != old.core_connections
             || self.privacy != old.privacy
             || self.hide_on_unlock != old.hide_on_unlock
+            || self.hide_in_background != old.hide_in_background
+            || self.exclude_capture != old.exclude_capture
             || self.hide_on_screen_share != old.hide_on_screen_share
             || self.clear_clipboard != old.clear_clipboard
             || self.exclude_unencrypted_backups != old.exclude_unencrypted_backups
@@ -976,8 +993,10 @@ mod tests {
         };
         app.wallets.list.sort = None;
         app.settings.prefs.lock_on_close = true;
+        app.settings.prefs.lock_on_sleep = true;
         let saved = settle(&mut app);
         assert!(saved.lock.lock_on_close);
+        assert!(saved.lock.lock_on_sleep);
         assert_eq!(saved.table_sorts["wallets"], None);
         app.settings.prefs.permission_mode = "approval";
         assert_eq!(settle(&mut app).permission_mode, "approval");

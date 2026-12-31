@@ -392,6 +392,37 @@ fn tls_through_socks_and_connect_uses_target_dns_sni_and_trust() {
 }
 
 #[test]
+fn single_hop_returns_location_without_connecting_to_it() {
+    let (server, port) = listener();
+    let (unconsented, other_port) = listener();
+    let handle = thread::spawn(move || {
+        let mut socket = accept(&server);
+        head(&mut socket);
+        socket.write_all(format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{other_port}/file\r\nContent-Length: 0\r\n\r\n").as_bytes()).unwrap();
+    });
+    let gate = test_gate(|| Offline::Online);
+    let request = Request::new(
+        Subsystem::Update,
+        Endpoint::new("127.0.0.1", port).unwrap(),
+        TlsTrust::Plaintext,
+    );
+    let response = HttpRequest::new("GET", &format!("http://127.0.0.1:{port}/"))
+        .unwrap()
+        .open_single_hop(route(&gate, request), HttpOptions::default())
+        .unwrap();
+    handle.join().unwrap();
+    assert_eq!(response.status, 302);
+    assert_eq!(
+        response.header("location").unwrap(),
+        format!("http://127.0.0.1:{other_port}/file")
+    );
+    assert_eq!(
+        unconsented.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
 fn redirects_never_connect_to_an_unconsented_origin() {
     for policy in [RedirectPolicy::Refuse, RedirectPolicy::SameOrigin] {
         let (server, port) = listener();

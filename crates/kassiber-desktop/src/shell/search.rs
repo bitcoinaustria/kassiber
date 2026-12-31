@@ -17,6 +17,7 @@ use crate::app::{App, Reply};
 use crate::i18n::{Lang, t, tc};
 use crate::icons as I;
 use crate::model::Snapshot;
+use crate::native::{commands, menu};
 use crate::theme::Tk;
 use crate::ui::ic;
 
@@ -24,6 +25,7 @@ use crate::wallets::detail::labels::KIND as LABELS;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
+    Command(&'static str),
     Nav(String),
     Transaction(String),
     /// A wallet, open on the address with this index, or on its coins without one.
@@ -789,6 +791,34 @@ fn fixed_entries(app: &App) -> Entries {
             ),
         ));
     }
+    // The local page and workflow aliases above keep the richer subtitles.
+    for e in menu::ENTRIES.iter().filter(|e| !e.id.is_empty()) {
+        if matches!(
+            e.id,
+            menu::LOCK
+                | menu::OPEN_SETTINGS
+                | menu::SEARCH
+                | menu::REFRESH
+                | menu::RESCAN
+                | "kassiber:workflow:process-journals"
+                | "kassiber:workflow:add-wallet"
+        ) || e.id.starts_with("kassiber:navigate:")
+        {
+            continue;
+        }
+        let title = e.text.get(app.prefs.lang);
+        out.push((
+            vec![commands::fields(e, app)],
+            item(
+                Group::Actions,
+                &title,
+                None,
+                commands::shortcut(e),
+                &I::SETTINGS,
+                Action::Command(e.id),
+            ),
+        ));
+    }
     // Sections and one result per setting (`settingsResults`); a setting opens its row.
     for r in crate::settings::search::results(app) {
         out.push((
@@ -1142,6 +1172,7 @@ fn ranked(app: &App, raw: &str, fixed: &Entries, lookup: Option<&Lookup>) -> Vec
 /// Inputs that can change the ranking without a new query or lookup.
 #[derive(PartialEq)]
 struct Scope {
+    commands: menu::MenuState,
     hide_sensitive: bool,
     generation: u64,
     lang: Lang,
@@ -1202,6 +1233,7 @@ impl Cache {
 fn results(app: &App) -> Rc<Results> {
     let q = app.shell.search.text.trim();
     let scope = Scope {
+        commands: menu::MenuState::of(app),
         hide_sensitive: app.locked || app.prefs.hide_sensitive(),
         generation: app.book_generation,
         lang: crate::i18n::lang(),
@@ -1223,7 +1255,7 @@ fn results(app: &App) -> Rc<Results> {
     {
         return list.clone();
     }
-    let items = if q.is_empty() {
+    let mut items = if q.is_empty() {
         launcher(app)
     } else {
         let key = (scope.lang, scope.developer_tools, scope.ai_features);
@@ -1234,6 +1266,12 @@ fn results(app: &App) -> Rc<Results> {
         let lookup = app.shell.lookup.as_ref().filter(|v| v.current(app));
         ranked(app, q, fixed, lookup)
     };
+    items.retain(|it| match it.action {
+        Action::Command(id) => menu::ENTRIES
+            .iter()
+            .any(|e| e.id == id && scope.commands.enabled(e.gate)),
+        _ => true,
+    });
     // Both delayed replies and snapshot refreshes can reorder the same query.
     // Resolve the highlighted action once per rebuild, before painting or Enter.
     let (selected, reveal) = match &cache.last {
@@ -1262,7 +1300,7 @@ fn results(app: &App) -> Rc<Results> {
 }
 
 /// A row built before a query, book or privacy change no longer has a valid action.
-fn select(app: &mut App, index: usize, version: u64) {
+fn select(app: &mut App, index: usize, version: u64, tx: &mut Tx) {
     if app.locked || app.shell.popup != Some(Popup::Search) {
         return;
     }
@@ -1270,27 +1308,28 @@ fn select(app: &mut App, index: usize, version: u64) {
     if list.version == version
         && let Some(it) = list.items.get(index)
     {
-        run(app, it.action.clone());
+        run(app, it.action.clone(), tx);
     }
 }
 
-fn run(app: &mut App, action: Action) {
+fn run(app: &mut App, action: Action, tx: &mut Tx) {
     if app.shell.popup != Some(Popup::Search) || app.locked {
         return;
     }
     close(app);
     match action {
+        Action::Command(id) => menu::fire(app, tx, id),
         Action::Nav(href) => go(app, &href),
         Action::Transaction(id) => crate::txdetail::open_search_result(app, &id),
         Action::Address(id, index) => crate::wallets::detail::open_address(app, &id, index),
-        Action::Refresh => app.refresh_book_from_title_bar(false),
-        Action::FullRescan => app.refresh_book_from_title_bar(true),
+        Action::Refresh => menu::fire(app, tx, menu::REFRESH),
+        Action::FullRescan => menu::fire(app, tx, menu::RESCAN),
         // As from the app menu: the connection dialog opens once Connections shows.
-        Action::AddWallet => crate::native::intent::add_wallet(app),
-        Action::ProcessJournals => app.process_journals(),
-        Action::Lock => super::overlays::lock(app),
+        Action::AddWallet => menu::fire(app, tx, "kassiber:workflow:add-wallet"),
+        Action::ProcessJournals => menu::fire(app, tx, "kassiber:workflow:process-journals"),
+        Action::Lock => menu::fire(app, tx, menu::LOCK),
         Action::CheckMessage => super::message_check::open(app),
-        Action::Settings => crate::settings::open(app),
+        Action::Settings => menu::fire(app, tx, menu::OPEN_SETTINGS),
         Action::PlanSale => crate::reports::plan::open_found(app),
     }
 }
@@ -1515,7 +1554,7 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Enter => {
             let list = results(s);
             if let Some(item) = list.items.get(list.selected.get()) {
-                run(s, item.action.clone());
+                run(s, item.action.clone(), tx);
             }
         }
         Key::Escape => close(s),
@@ -1743,7 +1782,7 @@ fn option(tk: &Tk, it: &Item, i: usize, sel: usize, version: u64) -> El {
         } else {
             title_attr
         })
-        .on_press(move |s: &mut App| select(s, i, version))
+        .on_press(move |s: &mut App, tx: &mut Tx| select(s, i, version, tx))
         .on_hover(move |s: &mut App| {
             let list = results(s);
             if list.version == version {
@@ -1841,7 +1880,7 @@ mod tests {
             Action::Nav("/settings/data#backup".into()),
         ] {
             app.shell.popup = Some(Popup::Search);
-            run(&mut app, action);
+            run(&mut app, action, &mut Tx::default());
             assert!(crate::onboarding::shows(&app));
             assert!(!app.shell.settings_open);
             assert!(app.settings.pending_anchor.is_none());
@@ -1930,7 +1969,7 @@ mod tests {
             .position(|it| it.action == Action::CheckMessage)
             .expect("listed");
         let version = results(&a).version;
-        select(&mut a, index, version);
+        select(&mut a, index, version, &mut Tx::default());
         assert!(a.shell.message_check.is_some());
         assert_eq!(a.route.path(), "/reports");
         a.reset_book_state();
@@ -2005,7 +2044,7 @@ mod tests {
         );
         a.prefs.privacy = crate::app::Privacy::HideAmounts;
         assert!(found(&a, Group::Wallets).is_empty());
-        select(&mut a, 0, before.version);
+        select(&mut a, 0, before.version, &mut Tx::default());
         assert_eq!(a.shell.popup, Some(Popup::Search));
         close(&mut a);
         assert!(a.shell.lookup.is_none());
@@ -2104,7 +2143,7 @@ mod tests {
         assert_eq!(hits.len(), 1);
         let version = results(&a).version;
         a.sent.clear();
-        select(&mut a, 0, version);
+        select(&mut a, 0, version, &mut Tx::default());
         assert_eq!(a.route.0, "/connections/w");
         assert!(a.detail.open.is_some());
         assert!(
@@ -2115,7 +2154,7 @@ mod tests {
         a.reset_book_state();
         a.sent.clear();
         a.shell.toggle(Popup::Search);
-        select(&mut a, 0, version);
+        select(&mut a, 0, version, &mut Tx::default());
         assert!(a.sent.is_empty());
     }
 
@@ -2126,7 +2165,7 @@ mod tests {
         a.prefs.ai_features = true;
         let search = |a: &mut App, id: &str| {
             a.shell.toggle(Popup::Search);
-            run(a, Action::Transaction(id.to_owned()));
+            run(a, Action::Transaction(id.to_owned()), &mut Tx::default());
         };
         search(&mut a, "first");
         crate::txdetail::pin(&mut a);

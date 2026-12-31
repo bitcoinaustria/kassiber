@@ -310,9 +310,6 @@ pub enum Slot {
     Settings,
     /// The assistant page and side panel while no model is chosen.
     Assistant,
-    /// The onboarding AI step: a draft saved when setup finishes. Never tests or saves on its
-    /// own; there is no book to ask yet.
-    Onboarding,
 }
 
 impl Slot {
@@ -321,7 +318,6 @@ impl Slot {
         match self {
             Slot::Settings => "set-aif",
             Slot::Assistant => "asst-setup",
-            Slot::Onboarding => "onb-ai",
         }
     }
 }
@@ -356,15 +352,12 @@ pub struct AiForm {
     pub saving: Option<String>,
     /// Which opening of the form this is (`Settings::aiform_opens`).
     pub opening: u64,
-    /// Onboarding only: the subscription agent chosen (a seeded provider's name).
-    pub agent: Option<&'static str>,
 }
 
 pub fn form(app: &App, slot: Slot) -> &AiForm {
     match slot {
         Slot::Settings => &app.settings.aiform,
         Slot::Assistant => &app.assistant.setup,
-        Slot::Onboarding => &app.onboarding.form.ai,
     }
 }
 
@@ -372,7 +365,6 @@ pub fn form_mut(app: &mut App, slot: Slot) -> &mut AiForm {
     match slot {
         Slot::Settings => &mut app.settings.aiform,
         Slot::Assistant => &mut app.assistant.setup,
-        Slot::Onboarding => &mut app.onboarding.form.ai,
     }
 }
 
@@ -400,7 +392,7 @@ pub fn blank(app: &mut App) -> AiForm {
     }
 }
 
-/// Starts the assistant's or onboarding's copy over.
+/// Starts the assistant's copy over.
 pub fn reset(app: &mut App, slot: Slot) {
     let f = blank(app);
     *form_mut(app, slot) = f;
@@ -502,9 +494,6 @@ pub fn choose_route(app: &mut App, slot: Slot, route: &'static str) {
     if !form(app, slot).open {
         reset(app, slot);
     }
-    if slot == Slot::Onboarding {
-        app.onboarding.form.ai_off = false;
-    }
     let f = form_mut(app, slot);
     f.error = None;
     if f.route == Some(route) {
@@ -515,16 +504,10 @@ pub fn choose_route(app: &mut App, slot: Slot, route: &'static str) {
     if f.preset.is_some_and(|p| !offered_in(p, Some(route))) {
         f.preset = None;
     }
-    if route != "app" {
-        f.agent = None;
-    }
 }
 
 /// The saved providers this copy can see (Settings' list, else the assistant's).
-fn saved(app: &App, slot: Slot) -> Vec<Value> {
-    if slot == Slot::Onboarding {
-        return vec![];
-    }
+fn saved(app: &App) -> Vec<Value> {
     let list = super::ai::providers(app);
     if !list.is_empty() {
         return list;
@@ -538,21 +521,19 @@ fn saved(app: &App, slot: Slot) -> Vec<Value> {
 
 /// The saved provider a preset stands for (Ollama and oMLX are seeded): saving updates it
 /// rather than failing on a second row with the same name.
-fn saved_match(app: &App, slot: Slot, p: &Preset) -> Option<Value> {
+fn saved_match(app: &App, p: &Preset) -> Option<Value> {
     if p.custom || p.display_name.is_empty() {
         return None;
     }
     let name = p.display_name.trim().to_lowercase();
-    saved(app, slot).into_iter().find(|s| {
+    saved(app).into_iter().find(|s| {
         s["name"].as_str() == Some(name.as_str())
             || (is_native_locator(p.base_url) && s["base_url"].as_str() == Some(p.base_url))
     })
 }
 
-/// The saved provider a new one from the assistant's setup takes the place of: one with the
-/// same name. Onboarding saves its choice without a test, so a provider it saved with no model
-/// leaves the assistant asking for setup; adding it there again updates that provider rather
-/// than failing on a second row with the same name. Settings' Add keeps refusing the duplicate.
+/// Reuse an existing provider with the same name when setting up the assistant.
+/// Settings still refuses duplicates.
 fn adopted(app: &App, slot: Slot) -> Option<String> {
     let f = form(app, slot);
     if slot != Slot::Assistant || editing(f) {
@@ -562,7 +543,7 @@ fn adopted(app: &App, slot: Slot) -> Option<String> {
     if name.is_empty() {
         return None;
     }
-    saved(app, slot).into_iter().find_map(|s| {
+    saved(app).into_iter().find_map(|s| {
         let stored = s["name"].as_str()?;
         let label = s["display_name"].as_str().unwrap_or(stored);
         (stored.to_lowercase() == name || label.trim().to_lowercase() == name)
@@ -571,7 +552,7 @@ fn adopted(app: &App, slot: Slot) -> Option<String> {
 }
 
 pub fn apply_preset(app: &mut App, slot: Slot, p: &'static Preset) {
-    let found = saved_match(app, slot, p);
+    let found = saved_match(app, p);
     let f = form_mut(app, slot);
     f.route = route_for(p.id);
     f.error = None;
@@ -758,10 +739,6 @@ pub fn listed_models(f: &AiForm) -> Vec<String> {
 
 /// `handleTest` (egress: only from Test connection).
 pub fn handle_test(app: &mut App, slot: Slot) {
-    // Onboarding has no book to ask yet: its choice is tested from the assistant later.
-    if slot == Slot::Onboarding {
-        return;
-    }
     let f = form_mut(app, slot);
     f.error = None;
     if guard_key(f) || sync_endpoint(f) {
@@ -827,10 +804,6 @@ pub fn handle_test(app: &mut App, slot: Slot) {
 
 /// `handleSubmit`.
 pub fn submit(app: &mut App, slot: Slot) {
-    // Onboarding saves its draft when setup finishes (`onboarding::finish`).
-    if slot == Slot::Onboarding {
-        return;
-    }
     // One provider save at a time: its later steps answer by tag.
     if app.settings.aiform_save.is_some() {
         return;

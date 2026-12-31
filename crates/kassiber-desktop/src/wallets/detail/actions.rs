@@ -134,6 +134,9 @@ pub fn btcpay_backends(app: &App) -> Vec<Value> {
 
 /// `backendOptionLabel`.
 pub fn backend_label(b: &Value) -> String {
+    if let Some(label) = crate::core_rpc::option_label(b) {
+        return label;
+    }
     let name = s(b, "name").unwrap_or("");
     let label = s(b, "display_name")
         .map(str::trim)
@@ -895,7 +898,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             match &r.error {
                 Some(e) => {
                     if here {
-                        app.wallets.detail.sync_error = Some(e.clone());
+                        app.wallets.detail.sync_error = Some(
+                            crate::shell::maint::sync_problem(&r.error_detail)
+                                .unwrap_or_else(|| e.clone()),
+                        );
                         app.wallets.detail.cert_problem =
                             problem_from_code(r.error_detail.get("code").and_then(Value::as_str))
                                 .or_else(|| problem_from_text(Some(e)));
@@ -982,7 +988,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 .and_then(|w| s(w, "birthday"))
                 .map(str::to_owned);
             let blocked = match &r.error {
-                Some(e) => {
+                Some(_) => {
                     if r.error_detail.get("code").and_then(Value::as_str)
                         == Some("bitcoinrpc_pruned_below_birthday")
                     {
@@ -1002,16 +1008,19 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                             &[("birthday", &b), ("retained", &retained)],
                         ))
                     } else {
-                        Some(e.clone())
+                        Some(t(crate::core_rpc::test_error(r, "")
+                            .unwrap_or("connections:detail.sync.rescanCoverageFailed")))
                     }
                 }
-                None if r.data.get("reachable").and_then(Value::as_bool) != Some(true) => Some(
-                    r.data
-                        .get("error")
-                        .and_then(|e| s(e, "message"))
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| t("connections:detail.sync.rescanCoverageFailed")),
-                ),
+                None if r.data["reachable"] != true
+                    || r.data["wallet_rpc"]["available"] == false =>
+                {
+                    Some(t(crate::core_rpc::test_error(r, "")
+                        .unwrap_or("connections:detail.sync.rescanCoverageFailed")))
+                }
+                None if r.data["tip_ready"] == false => {
+                    Some(crate::core_status::scan_wait(&r.data))
+                }
                 None if r.data.get("pruned").and_then(Value::as_bool) == Some(true)
                     && birthday.is_none() =>
                 {
@@ -1450,6 +1459,20 @@ mod tests {
 #[cfg(test)]
 mod reveal_tests {
     use super::*;
+
+    #[test]
+    fn session_interruption_dismisses_reveal_and_discards_unpublished_material() {
+        let mut a = crate::app::tests::quiet_app();
+        a.wallets.detail.reveal = Some(Default::default());
+        PENDING_COPY.with(|p| p.replace(Some("synthetic".into())));
+        crate::native::lifecycle::power(
+            &mut a,
+            rune::PowerEvent::SessionInactive,
+            &mut rune::Tx::default(),
+        );
+        assert!(a.wallets.detail.reveal.is_none());
+        assert!(PENDING_COPY.with(|p| p.borrow().is_none()));
+    }
 
     /// Reveal asked for wallet A, the dialog dismissed and wallet B's Reveal opened before the
     /// answer: A's descriptor is not copied, and B's dialog stays waiting for its own answer.

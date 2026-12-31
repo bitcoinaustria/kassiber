@@ -1,5 +1,31 @@
 use super::*;
 use kassiber_envelope::type_name;
+
+const CORE_LOGIN: [&str; 5] = ["cookiefile", "username", "password", "auth_header", "token"];
+
+/// Process overrides win field by field over a saved row. Do not bind a
+/// tested login to an endpoint or credential the user did not select.
+pub(super) fn check_core_name(config: &Config, name: &str, kind: &str) -> Result<()> {
+    let Some(fields) = config.env_fields.get(&name.to_lowercase()) else {
+        return Ok(());
+    };
+    if kind.eq_ignore_ascii_case("bitcoinrpc")
+        && fields.iter().any(|field| {
+            let key = field.as_str();
+            TRANSPORT_FIELDS.contains(&key)
+                || CORE_LOGIN.contains(&key)
+                || matches!(key, "chain" | "network")
+        })
+    {
+        return Err(
+            AppError::new("conflict", "Backend name is in use by the environment")
+                .with_hint("Choose a different backend name.")
+                .with_details(dict([("field", s("backend_name"))])),
+        );
+    }
+    Ok(())
+}
+
 fn optional_string(args: &Value, key: &str) -> Result<Option<String>> {
     match optional(args, key) {
         None => Ok(None),
@@ -123,6 +149,11 @@ fn promote(conn: &Connection, config: &Config, name: &str, sources: &dyn Sources
     }
     Ok(())
 }
+fn proxied(config: &Value) -> bool {
+    ["tor_proxy", "proxy"]
+        .iter()
+        .any(|key| string(value(config, key)).is_some())
+}
 pub(super) fn cookie_policy(kind: &str, url: &str, config: &Value) -> Result<()> {
     if kind.trim().to_lowercase() != "bitcoinrpc" {
         return Ok(());
@@ -135,6 +166,12 @@ pub(super) fn cookie_policy(kind: &str, url: &str, config: &Value) -> Result<()>
     if !super::core_credentials::loopback(url) {
         return Err(AppError::new("validation","Bitcoin Core cookie-file credentials can only be used with a loopback RPC URL").with_hint("Use username/password auth for remote Core RPC, or point the cookie-file backend at localhost."));
     }
+    if proxied(config) {
+        return Err(AppError::new(
+            "validation",
+            "Bitcoin Core cookie files require a direct connection",
+        ));
+    }
     let context = kassiber_paths::Context::from_env().map_err(storage_error)?;
     let path = context
         .expand_user(std::path::Path::new(&cookie))
@@ -142,11 +179,7 @@ pub(super) fn cookie_policy(kind: &str, url: &str, config: &Value) -> Result<()>
     if url == crate::core_credentials::MANAGED_URL
         && path == crate::core_credentials::managed_root()?.join("main/.cookie")
     {
-        if kassiber_paths::canonicalize_allow_missing(&path).map_err(storage_error)? != path
-            || ["tor_proxy", "proxy"]
-                .iter()
-                .any(|key| optional(config, key).is_some())
-        {
+        if kassiber_paths::canonicalize_allow_missing(&path).map_err(storage_error)? != path {
             return Err(crate::core_credentials::unavailable());
         }
         return Ok(());
@@ -365,6 +398,11 @@ pub(super) fn execute(
     sources: &dyn Sources,
 ) -> Result<Value> {
     match op {
+        "ui.backends.core_files" => {
+            let context = kassiber_paths::Context::from_env().map_err(storage_error)?;
+            let folder = optional_string(args, "core_folder")?;
+            crate::core_credentials::suggestions(&context, folder.as_deref())
+        }
         "ui.backends.options" | "ui.backends.settings.list" => {
             let Value::List(mut backends) = output::list(config)? else {
                 unreachable!()
@@ -373,6 +411,14 @@ pub(super) fn execute(
                 let name = text(b, "name");
                 let kind = text(b, "kind");
                 if op == "ui.backends.options" {
+                    // Resolve aliases after merging stored rows and overrides. A chain
+                    // change can leave the previous network spelling on a saved row.
+                    if text(b, "chain") == "liquid" && truthy(value(b, "network")) {
+                        if let Ok(network) = normalize_network(Some("liquid"), &text(b, "network"))
+                        {
+                            replace(b, "network", s(network));
+                        }
+                    }
                     let allowed = [
                         "name",
                         "display_name",
@@ -390,12 +436,18 @@ pub(super) fn execute(
                         "has_password",
                         "silent_payments",
                     ];
+                    let managed_core = kind == "bitcoinrpc"
+                        && name == "kassiber-core"
+                        && text(b, "url") == crate::core_credentials::MANAGED_URL;
                     let has_url = truthy(value(b, "url"));
                     let default = text(b, "default") == "yes";
                     if let Value::Dict(fields) = b {
                         fields.retain(|(k, _)| k.as_str().is_some_and(|k| allowed.contains(&k)));
                     }
                     replace(b, "has_url", Value::Bool(has_url));
+                    if managed_core {
+                        replace(b, "managed_core", Value::Bool(true));
+                    }
                     replace(b, "is_default", Value::Bool(default));
                 } else {
                     replace(b, "is_default", Value::Bool(name == config.default_backend));
@@ -516,48 +568,34 @@ pub(super) fn execute(
         }
         "ui.backends.create" => {
             let mut common = common(args)?;
-            replace(
-                &mut common,
-                "name",
-                s(required(args, "name", "Backend name")?),
-            );
+            let name = required(args, "name", "Backend name")?;
+            check_core_name(config, &name, &text(&common, "kind"))?;
+            replace(&mut common, "name", s(name));
             for k in ["kind", "url"] {
                 if matches!(value(&common, k), Value::Null) {
                     replace(&mut common, k, s(""));
                 }
             }
-            if let Some(reference) = optional_string(args, "credential_ref")? {
+            let reference = optional_string(args, "credential_ref")?;
+            if let Some(reference) = reference.as_deref() {
                 if text(&common, "kind").trim().to_lowercase() != "bitcoinrpc" {
                     return Err(AppError::new(
                         "validation",
                         "credential_ref is only supported for Bitcoin Core RPC backends",
                     ));
                 }
-                let home = kassiber_paths::Context::from_env()
-                    .map_err(storage_error)?
-                    .home;
-                let detected = crate::core_credentials::resolve(
-                    &home,
-                    optional_string(args, "core_folder")?.as_deref(),
-                    &reference,
-                )?;
+                let detected = resolve_detected(args, reference)?;
                 let url = text(&detected, "url");
                 if reference == crate::core_credentials::MANAGED_REF
                     && (text(&common, "url") != url
                         || text(&common, "network") != "main"
-                        || text(&common, "chain") != "bitcoin"
-                        || optional(&common, "tor_proxy").is_some())
+                        || text(&common, "chain") != "bitcoin")
                 {
                     return Err(crate::core_credentials::unavailable());
                 }
-                cookie_policy("bitcoinrpc", &url, &detected)?;
                 merge_detected(&mut common, &detected)?;
             }
-            let mut effective = value(&common, "config").clone();
-            if let (Value::Dict(_), Some(proxy)) = (&effective, optional(&common, "tor_proxy")) {
-                replace(&mut effective, "tor_proxy", proxy.clone());
-            }
-            cookie_policy(&text(&common, "kind"), &text(&common, "url"), &effective)?;
+            validate_core_change(&common, None, reference.is_some())?;
             output::redact(&create(conn, &common, sources)?)
         }
         "ui.backends.update" => {
@@ -566,22 +604,33 @@ pub(super) fn execute(
             replace(&mut common, "name", s(&name));
             let current = resolve(config, &name)?;
             let kind = string(value(&common, "kind")).unwrap_or_else(|| text(&current, "kind"));
-            let url = string(value(&common, "url")).unwrap_or_else(|| text(&current, "url"));
-            let mut effective = current.clone();
-            if let Value::List(clear) = value(&common, "clear") {
-                for k in clear {
-                    remove(&mut effective, &py_str(k));
+            check_core_name(config, &name, &kind)?;
+            let reference = optional_string(args, "credential_ref")?;
+            if let Some(reference) = &reference {
+                if text(&current, "kind") != "bitcoinrpc" {
+                    return Err(crate::core_credentials::unavailable());
                 }
-            }
-            if let Value::Dict(fields) = value(&common, "config") {
-                for (k, v) in fields {
-                    replace(&mut effective, k.as_str().unwrap(), v.clone());
+                for key in ["kind", "url", "chain", "network"] {
+                    if optional(&common, key).is_none() {
+                        replace(&mut common, key, value(&current, key).clone());
+                    }
                 }
+                bind_detected(&mut common, args, reference)?;
+                // A reference replaces an entire login, even if the form did
+                // not know which fields were set on the previous connection.
+                let mut clear = value(&common, "clear").clone();
+                if let Value::List(keys) = &mut clear {
+                    keys.retain(|key| !CORE_LOGIN.contains(&py_str(key).as_str()));
+                    keys.extend(
+                        CORE_LOGIN
+                            .into_iter()
+                            .filter(|key| optional(value(&common, "config"), key).is_none())
+                            .map(s),
+                    );
+                }
+                replace(&mut common, "clear", clear);
             }
-            if let Some(proxy) = optional(&common, "tor_proxy") {
-                replace(&mut effective, "tor_proxy", proxy.clone());
-            }
-            cookie_policy(&kind, &url, &effective)?;
+            validate_core_change(&common, Some(current), reference.is_some())?;
             promote(conn, config, &name, sources)?;
             output::redact(&update(conn, &common, sources)?)
         }
@@ -605,15 +654,91 @@ pub(super) fn execute(
     }
 }
 
-pub(super) fn merge_detected(common: &mut Value, detected: &Value) -> Result<()> {
+/// Validate exactly the URL, proxy and login that will remain after a write,
+/// including canonical field aliases and an existing backend's unchanged fields.
+fn validate_core_change(common: &Value, current: Option<Value>, detected: bool) -> Result<()> {
+    let update = current.is_some();
+    let mut effective = current.unwrap_or_else(|| dict::<&str>([]));
+    let kind = string(value(common, "kind")).unwrap_or_else(|| text(&effective, "kind"));
+    if !kind.eq_ignore_ascii_case("bitcoinrpc") {
+        return Ok(());
+    }
+    let url = string(value(common, "url")).unwrap_or_else(|| text(&effective, "url"));
+    if let Value::List(clear) = value(common, "clear") {
+        for key in clear {
+            remove(&mut effective, &py_str(key));
+        }
+    }
+    let (patch, removed) = normalize_config(value(common, "config"), update)?;
+    for key in removed {
+        remove(&mut effective, &key);
+    }
+    if let Value::Dict(fields) = patch {
+        for (k, v) in fields {
+            replace(&mut effective, k.as_str().unwrap(), v);
+        }
+    }
+    if let Some(proxy) = optional(common, "tor_proxy") {
+        replace(&mut effective, "tor_proxy", proxy.clone());
+    }
+    if detected && proxied(&effective) {
+        return Err(crate::core_credentials::unavailable());
+    }
+    cookie_policy(&kind, &url, &effective)
+}
+
+fn resolve_detected(args: &Value, reference: &str) -> Result<Value> {
+    if proxied(args) {
+        return Err(crate::core_credentials::unavailable());
+    }
+    let home = kassiber_paths::Context::from_env()
+        .map_err(storage_error)?
+        .home;
+    crate::core_credentials::resolve(
+        &home,
+        optional_string(args, "core_folder")?.as_deref(),
+        reference,
+    )
+}
+
+/// Re-check an explicitly selected login against the connection shown by the
+/// form before changing a saved backend or completing onboarding.
+pub(super) fn bind_detected(common: &mut Value, args: &Value, reference: &str) -> Result<()> {
+    let detected = resolve_detected(args, reference)?;
+    let (config, _) = normalize_config(value(common, "config"), false)?;
+    if text(common, "kind") != "bitcoinrpc"
+        || text(common, "chain") != "bitcoin"
+        || get(&detected, "url") != get(common, "url")
+        || get(&detected, "network") != get(common, "network")
+        || proxied(&config)
+        || CORE_LOGIN
+            .iter()
+            .any(|key| optional(&config, key).is_some() || optional(args, key).is_some())
+    {
+        return Err(crate::core_credentials::unavailable());
+    }
+    cookie_policy("bitcoinrpc", &text(common, "url"), &detected)?;
+    merge_detected(common, &detected)
+}
+
+fn merge_detected(common: &mut Value, detected: &Value) -> Result<()> {
     let mut config = match value(common, "config") {
         Value::Dict(_) => value(common, "config").clone(),
         _ => dict::<&str>([]),
     };
-    let cookie = string(value(detected, "cookiefile"));
-    let remove: &[&str] = if let Some(cookie) = cookie {
+    // Older wallet forms include the now-inactive inputs. Remove all their
+    // spellings before setting the selected login, as storage normalizes aliases.
+    if let Value::Dict(fields) = &mut config {
+        fields.retain(|(k, _)| {
+            let key = canonical(kassiber_pytext::strip(k.as_str().unwrap_or_default()));
+            !CORE_LOGIN.contains(&key.as_str())
+        });
+    }
+    for key in ["auth_header", "token"] {
+        remove(common, key);
+    }
+    if let Some(cookie) = string(value(detected, "cookiefile")) {
         replace(&mut config, "cookiefile", s(cookie));
-        &["username", "password"]
     } else {
         let username =
             string(value(detected, "username")).ok_or_else(crate::core_credentials::unavailable)?;
@@ -621,10 +746,6 @@ pub(super) fn merge_detected(common: &mut Value, detected: &Value) -> Result<()>
             string(value(detected, "password")).ok_or_else(crate::core_credentials::unavailable)?;
         replace(&mut config, "username", s(username));
         replace(&mut config, "password", s(password));
-        &["cookiefile"]
-    };
-    if let Value::Dict(fields) = &mut config {
-        fields.retain(|(k, _)| !remove.iter().any(|r| *k == (*r).into()));
     }
     replace(common, "config", config);
     replace(common, "chain", s("bitcoin"));
@@ -665,6 +786,7 @@ mod tests {
                 dict([
                     ("username", s("wrong")),
                     ("password", s("wrong")),
+                    ("RPC_PASSWORD", s("wrong")),
                     ("certificate", s("/synthetic/ca")),
                 ]),
             ),
@@ -678,6 +800,7 @@ mod tests {
         let config = value(&common, "config");
         assert!(get(config, "username").is_none());
         assert!(get(config, "password").is_none());
+        assert!(get(config, "RPC_PASSWORD").is_none());
         assert_eq!(get(config, "certificate"), Some(&s("/synthetic/ca")));
         assert_eq!(get(&common, "url"), get(&cookie, "url"));
         let basic = dict([

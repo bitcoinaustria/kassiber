@@ -105,7 +105,10 @@ exit 1
     "message": "Release manifest has no valid signature from the expected Kassiber release key",
     "hint": "Do not install or run the release artifact.",
     "details": {
-      "expected_fingerprint": "SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M"
+      "expected_fingerprints": [
+        "SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M",
+        "SHA256:ZsFuh9NJvT4wFU8QI2rRi05MspaPE404dJvgqQEyxjg"
+      ]
     },
     "retryable": false,
     "debug": null

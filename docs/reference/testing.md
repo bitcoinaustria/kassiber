@@ -511,10 +511,7 @@ passed; add a CI label again then. Pushes to `main` run the full lane of
 `ci.yml` except the PR accounting job. `.github/workflows/integration.yml`
 runs the fast replay lane nightly on `main` (or on demand for any branch with
 `gh workflow run integration.yml --ref <branch> -f lane=fast`).
-On pull requests, `ci.yml`'s `Rust crates` and `Chain observers` jobs run on
-Blacksmith; `push` to `main`, trivial orchestration jobs (`ci-label`,
-`tooling`, `required`), `integration.yml`, packaging, platform credential,
-and release/signing workflows run on GitHub-hosted runners.
+Every workflow runs on GitHub-hosted runners.
 
 The required PR workflow (`.github/workflows/ci.yml`) runs independent jobs
 that each fetch only the locked test data they read (`--only` / `--exclude`):
@@ -563,6 +560,12 @@ app checks on the chosen OS (`windows-latest` by default). Use it for the
 Windows or macOS desktop checks of work that is tested locally and merged
 without the full cloud lane:
 `gh workflow run ci.yml --ref <branch> -f desktop_os=windows-latest`.
+
+The macOS and Windows desktop jobs also open Welcome in a native window
+at 120% zoom with disposable preferences and egress disabled. They check
+the window's reported control insets and title-bar height against the
+position of the alpha badge. This covers layout on the hosted desktop.
+Button clicks and transitions into full screen still need hands-on testing.
 
 Every job that compiles Rust first installs the toolchain `rust-toolchain.toml`
 pins. The accounting job builds only the libraries its offline runner needs.

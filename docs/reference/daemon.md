@@ -285,7 +285,7 @@ configuration. Process overrides alone never enable migration. The flag
 adds no credential names, paths or values and is omitted for ordinary reads.
 
 The desktop manages [a single local Core session](backends.md#managed-bitcoin-core)
-with five Rust-only machine operations. `ui.node.status` (read) takes no
+with six Rust-only machine operations. `ui.node.status` (read) takes no
 fields. It reads cached progress and local installation and storage metadata
 without probing. Before first start, `ui.node.location` (operator) accepts
 only `folder`, an existing absolute local directory from the native picker or
@@ -324,6 +324,15 @@ mismatched data folder yields `drive`. Rechecking never starts a job. An
 existing folder can also yield `in_use` (another Core holds its lock; nothing
 was written) or `wrong_chain` (it follows the other side of the
 [2026 split](backends.md#the-2026-chain-split); Core was stopped).
+For an eligible foreground archive, cached status includes `txindex`
+(null, `absent`, `busy`, `restarting`, `building`, `ready` or `failed`),
+`txindex_min_gb` and a `txindex_offer` only when available. Each offer
+expires 15 seconds after issuance. Status updates never extend that deadline.
+`ui.node.enable_txindex` (operator) accepts exactly `confirm: true` and
+`token` from that offer. The owning worker rechecks the installation,
+archive, storage, chain and RPC activity before restarting its own child.
+A busy child stays up. A new offer requires a new confirmation. Acceptance
+of the request does not establish that the index is built. Check status.
 `ui.node.stop` (operator) takes no fields and requests cancellation
 or shutdown for the current foreground or background session. Daemon
 shutdown cancels only its own foreground worker. Responses contain stage, integer percent, installed flag,
@@ -1070,7 +1079,9 @@ other sensitive local-data changes, encrypted databases require
 
 `ui.backends.options` returns safe backend setup choices for desktop forms. It
 lists configured backend names, kinds, chain/network metadata, presence flags,
-and default state, but does not expose exact endpoint URLs or tokens.
+and default state, but does not expose exact endpoint URLs or tokens. The
+reserved Bitcoin Core name and supervisor endpoint together yield a
+`managed_core` flag so wallet pickers can identify the internal node.
 `ui.backends.create` / `ui.backends.update` can mark a backend with
 `silent_payments=true` and store either `silent_payment_scan_file` for a local
 scanner result or `silent_payment_scan_path` for an explicitly selected
@@ -1078,22 +1089,50 @@ server-assisted scanner API. The file/path values are backend config, not
 normal safe output fields. Desktop forms may send replacement values, but
 `ui.backends.list` / `ui.backends.options` expose only the safe capability bit
 and presence-style metadata, never the saved scanner path itself.
-`ui.backends.detect_core` probes common local Bitcoin Core RPC endpoints with
+`ui.backends.core_files` is a desktop-only local read for Core setup.
+It checks the default directories or the optional `core_folder` and returns
+unverified `candidates` with a loopback URL, network, authentication source,
+and an editable cookie path or opaque Basic login reference. It never opens
+the cookie file or connects to a server. Selecting Core uses this request.
+The desktop tests the chosen configuration only on explicit confirmation.
+
+The separate `ui.backends.detect_core` action probes common local Bitcoin Core RPC endpoints with
 default cookie-file locations plus local `bitcoin.conf` RPC settings and
 returns candidate URL/network/auth-source metadata without cookie contents.
 When `bitcoin.conf` contains `rpcuser`/`rpcpassword`, the daemon may use those
 credentials internally to prove reachability, but the response does not include
 the username or password. Basic-auth and cookie-file candidates include an opaque
-`credential_ref` for local probing or explicit backend creation. Creation
-re-resolves current local configuration, binds the candidate's endpoint/network,
-and removes conflicting authentication fields. References exclude passwords
-and are not a session credential cache. Renderer-supplied cookiefile
-probes and desktop-created Bitcoin Core cookiefile backends are constrained to
-default `~/.bitcoin/**/.cookie` paths and loopback RPC URLs. Basic auth can also
-be entered explicitly. `ui.backends.bitcoinrpc.test` probes
+`credential_ref` for local probing, creation, update or onboarding. An
+optional `core_folder` restricts discovery to a selected data folder. Saving
+re-resolves the current configuration, checks the endpoint and network and
+removes conflicting authentication fields. For a custom Bitcoin Core backend,
+`ui.onboarding.complete` also accepts `backend.cookiefile` or both
+`backend.username` and `backend.password`. The three login modes are mutually
+exclusive. Older clients may omit the login and complete it in Settings.
+A Bitcoin Core name conflict reports `details.field = backend_name` and may
+include an unused `details.suggestion`. The client must still submit the
+new name for validation.
+References exclude passwords
+and are not a session credential cache. Renderer-supplied `config.cookiefile`
+paths for tests and desktop-created Bitcoin Core backends require a direct
+loopback RPC URL without a proxy and a `.cookie` file in a [Core data folder](backends.md). Outside the
+platform defaults the file must sit beside `blocks` and `chainstate`. Settings
+receives only `has_cookiefile` for a saved path. Basic auth can also be
+entered explicitly. `ui.backends.bitcoinrpc.test` probes
 a saved or inline Core RPC backend with `getblockchaininfo`, `getnetworkinfo`,
-wallet RPC, and `getblockfilter`; it reports reachability, peer/sync state,
-pruning/IBD, wallet-RPC availability, and BIP158 filter-index availability. A
+wallet RPC, `getblockfilter` and `getindexinfo`. It reports `tip_ready`,
+`verification_progress` (fraction), `best_block_time`, peer count, pruning,
+wallet RPC access and individual index states. Optional measurements may
+be null. For an explicitly connected or selected node, a client can request
+`status_only: true` with the saved name in `status_backend`, bound to
+`expected_url`, `expected_proxy` (empty for direct) and its book scope.
+Omit `backend`, `url` and `credential_ref` so older daemons cannot run a full
+probe. Status requests reject overrides and skip wallet, filter and
+prune-date reads. It retains the applicable mainnet split check. Route
+comparison normalizes host case, preserves RPC path case and masks proxy
+credentials. An endpoint with hidden URL components cannot use status reads.
+Core login failures use `bitcoinrpc_auth` for HTTP 401/403 and
+`bitcoinrpc_cookie` for an unreadable or malformed cookie. A
 saved backend can be probed with an unsaved `url` so an edited endpoint is
 testable before saving, but credentials stored for the saved endpoint are
 dropped when that URL addresses a different scheme/host/port: the caller
@@ -2743,17 +2782,29 @@ size-limited plus redacted before they become `error.details.body`.
 
 The unlocked desktop can list `ui.backup.checkpoints` and remove one with
 `ui.backup.checkpoint_remove` using its `checkpoint_id` and `confirm: "DELETE"`.
-Removal fails while a chat holds the point and invalidates any pending
+Removal fails while a chat or upgrade holds the point and invalidates any pending
 preview as soon as the archive is deleted. If the directory sync then fails,
 the reply includes `removed: true` and `warning: checkpoint_directory_sync_failed`.
 These admin operations and restore
 are unavailable to the model and MCP. Inventory includes managed file,
 export and checkpoint sizes plus migration and recovery warnings.
+The inventory reports `database_encrypted` for the open project and
+groups upgrade points first. Their IDs end in `-upgrade`
+and their `upgrade` field is true. The fields `upgrade_bytes`,
+`upgrade_limit` and `upgrade_retention_pending` describe these copies.
+The `checkpoint_bytes` and `limit` fields remain specific to AI points.
+Each row reports `encrypted`. Per-point and category sizes include the
+full attachment payload. `restore_bytes` totals the two groups with shared
+attachment objects counted once. Both groups use the same confirmation
+and deletion paths.
 
-To preview an [automatic restore point](privacy-and-security.md#automatic-ai-restore-points),
-send `ui.backup.preview` with `checkpoint_id` and `database_passphrase_secret`
-from capture time. The daemon resolves the identifier in the local project
-and verifies the encrypted manifest against the directory and identifier.
+To preview an [upgrade](privacy-and-security.md#upgrade-restore-points)
+or [AI restore point](privacy-and-security.md#automatic-ai-restore-points),
+send `ui.backup.preview` with `checkpoint_id`. Encrypted points also require
+`database_passphrase_secret` from capture time. Only project-local
+`-plain-upgrade` points can skip this password and they require a plaintext
+target. The daemon checks the manifest against the directory and identifier
+and verifies the companion files before exposing the preview.
 The preview includes current and incoming counts of wallets, transactions,
 attachment records and journal quarantines across all books. Counts alone
 cannot show edited fields, ownership changes or tax effects. The normal

@@ -1,7 +1,6 @@
 //! "Set up the assistant": the one way to choose how Kassiber reaches a model, drawn the same
 //! on the assistant page and side panel (while no model is chosen, in place of the composer),
-//! on Settings › Assistant › Add provider, and in onboarding's AI step (with a fourth choice,
-//! No AI). It sizes itself to its host; the logic is the provider form's
+//! and in Settings › Assistant › Add provider. It sizes itself to its host and uses the provider form
 //! (`crate::settings::aiform`), one copy per host.
 //!
 //! Three ways, as quiet cards: **On this computer** (a server here; prompts stay on this
@@ -9,8 +8,7 @@
 //! user is signed in to) and **With an API key**. Choosing one opens it in place.
 //!
 //! Privacy: drawing this contacts nothing. A local server is probed only by Test connection, an
-//! agent is checked only by its Use, and onboarding (which has no book to ask yet) never does
-//! either; its choice is saved when setup finishes and tested from the assistant later.
+//! agent is checked only by its Use.
 
 use rune::{El, col, el, row, text};
 use serde_json::Value;
@@ -35,8 +33,6 @@ pub enum Host {
     Docked,
     /// Settings › Assistant › Add / edit provider.
     Settings,
-    /// Onboarding's AI step.
-    Onboarding,
 }
 
 impl Host {
@@ -44,15 +40,10 @@ impl Host {
         match self {
             Host::Page | Host::Docked => Slot::Assistant,
             Host::Settings => Slot::Settings,
-            Host::Onboarding => Slot::Onboarding,
         }
     }
     fn narrow(self) -> bool {
         self == Host::Docked
-    }
-    /// Whether this host can ask the daemon (onboarding has no book yet).
-    fn live(self) -> bool {
-        self != Host::Onboarding
     }
 }
 
@@ -177,19 +168,8 @@ pub fn view(app: &App, tk: &Tk, host: Host, layer: &mut Vec<El>) -> El {
                 ),
         );
     }
-    // Keep the off-device acknowledgement and access choice together. The
-    // selected card's header returns to the other choices.
-    if host == Host::Onboarding
-        && let Some(route @ ("api" | "app")) = f.route
-        && !offline(app)
-    {
-        return c.child(way(app, tk, host, f, route));
-    }
     for (id, _) in ROUTES {
         c = c.child(way(app, tk, host, f, id));
-    }
-    if host == Host::Onboarding {
-        c = c.child(off_card(app, tk));
     }
     if matches!(host, Host::Page | Host::Docked)
         && let Some(e) = &f.error
@@ -355,55 +335,6 @@ fn way(app: &App, tk: &Tk, host: Host, f: &AiForm, id: &'static str) -> El {
         );
     }
     card
-}
-
-/// Onboarding's fourth choice: no assistant at all.
-fn off_card(app: &App, tk: &Tk) -> El {
-    let on = app.onboarding.form.ai_off;
-    let title = t("onboarding:ai.disabled.title");
-    let line = t("onboarding:ai.disabled.description");
-    row()
-        .key("onb-ai-way-off")
-        .w_full()
-        .gap(tk.r(0.75))
-        .px(tk.r(0.75))
-        .py(tk.r(0.75))
-        .center_y()
-        .radius(card_radius(tk))
-        .continuous_corners()
-        .fill(if on { tk.fg.alpha(0.09) } else { soft(tk) })
-        .hover(if on {
-            tk.fg.alpha(0.09)
-        } else {
-            soft_hover(tk)
-        })
-        .role("radio")
-        .checked(on)
-        .label(title.clone())
-        .description(line.clone())
-        .focusable(true)
-        .cursor(rune::Cursor::Pointer)
-        .on_press(|a: &mut App| {
-            let f = &mut a.onboarding.form;
-            f.ai_off = !f.ai_off;
-            if f.ai_off {
-                f.ai.route = None;
-            }
-        })
-        .child(icon_tile(tk, ic(&I::POWER, tk.r(1.0), tk.muted_fg)))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(tk.r(0.125))
-                .child(text(title).font(tk.tsm(500.0)).color(tk.fg).wrap())
-                .child(text(line).font(tk.txs(400.0)).color(tk.muted_fg).wrap()),
-        )
-        .child(if on {
-            ic(&I::CHECK, tk.r(1.0), tk.fg).a11y_hidden()
-        } else {
-            el()
-        })
 }
 
 fn preset_label(p: &Preset) -> String {
@@ -788,11 +719,6 @@ fn privacy(tk: &Tk, host: Host, f: &AiForm) -> El {
         f.preset
             .and_then(preset)
             .map(|p| p.label.to_owned())
-            .or_else(|| {
-                f.agent
-                    .and_then(|a| AGENTS.iter().find(|(n, _, _)| *n == a))
-                    .map(|(_, l, _)| (*l).to_owned())
-            })
             .unwrap_or_default()
     } else {
         f.name.text.trim().to_owned()
@@ -809,42 +735,36 @@ fn privacy(tk: &Tk, host: Host, f: &AiForm) -> El {
         .gap(tk.r(0.25))
         .child(text(title).font(tk.tsm(500.0)).color(amber_soft(tk)).wrap())
         .child(
-            text(t(if host == Host::Onboarding {
-                "onboarding:aiStep.remoteWarning"
-            } else {
-                "settings:aiProvider.remoteWarning"
-            }))
-            .font(tk.txs(400.0))
-            .color(amber_soft(tk))
-            .wrap(),
+            text(t("settings:aiProvider.remoteWarning"))
+                .font(tk.txs(400.0))
+                .color(amber_soft(tk))
+                .wrap(),
         );
-    if host.live() {
-        let cli = af::is_cli_url(f) || f.kind == "cli_proxy";
-        for key in [
-            "settings:aiProvider.privacy.onlyWhenAsked",
-            "settings:aiProvider.privacy.noSecrets",
-            if cli {
-                "settings:aiProvider.privacy.cliTerms"
-            } else {
-                "settings:aiProvider.privacy.retention"
-            },
-        ] {
-            warn = warn.child(
-                row()
-                    .w_full()
-                    .gap(tk.r(0.375))
-                    .items_start()
-                    .child(ic(&I::CHECK, tk.r(0.75), emerald(tk)).mt(2.0).a11y_hidden())
-                    .child(
-                        text(t(key))
-                            .font(tk.txs(400.0))
-                            .color(tk.muted_fg)
-                            .wrap()
-                            .grow(1.0)
-                            .min_w(0.0),
-                    ),
-            );
-        }
+    let cli = af::is_cli_url(f) || f.kind == "cli_proxy";
+    for key in [
+        "settings:aiProvider.privacy.onlyWhenAsked",
+        "settings:aiProvider.privacy.noSecrets",
+        if cli {
+            "settings:aiProvider.privacy.cliTerms"
+        } else {
+            "settings:aiProvider.privacy.retention"
+        },
+    ] {
+        warn = warn.child(
+            row()
+                .w_full()
+                .gap(tk.r(0.375))
+                .items_start()
+                .child(ic(&I::CHECK, tk.r(0.75), emerald(tk)).mt(2.0).a11y_hidden())
+                .child(
+                    text(t(key))
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0),
+                ),
+        );
     }
     let mut c = col().w_full().gap(tk.r(0.5)).child(
         row()
@@ -900,11 +820,7 @@ fn privacy(tk: &Tk, host: Host, f: &AiForm) -> El {
         format!("{k}-restrict"),
         f.restrict,
         t("settings:aiProvider.restrictAccessLabel"),
-        Some(t(if host.live() {
-            "settings:aiProvider.restrictAccessHint"
-        } else {
-            "onboarding:aiStep.restrictHint"
-        })),
+        Some(t("settings:aiProvider.restrictAccessHint")),
         |f| f.restrict = !f.restrict,
     ))
 }
@@ -915,11 +831,8 @@ fn advanced(tk: &Tk, slot: Slot, f: &AiForm, url: bool, name: bool, key: bool, m
     let k = slot.key();
     let cli = af::is_cli_url(f);
     let proxy = f.kind == "cli_proxy";
-    let live = slot != Slot::Onboarding;
     let open = f.advanced_open;
-    let summary = if !live {
-        String::new()
-    } else if cli || proxy {
+    let summary = if cli || proxy {
         t(&format!("settings:aiProvider.postureName.{}", f.kind))
     } else {
         tr(
@@ -980,168 +893,166 @@ fn advanced(tk: &Tk, slot: Slot, f: &AiForm, url: bool, name: bool, key: bool, m
     if model {
         inner = inner.child(model_field(tk, slot, f));
     }
-    if live {
-        let mut posture = col()
-            .w_full()
-            .gap(tk.r(0.375))
-            .child(label_text(tk, t("settings:aiProvider.postureLabel")));
-        if !proxy {
-            let segs = ["local", "remote", "tee"]
-                .into_iter()
-                .map(|kind| {
-                    crate::ui::segment(
-                        tk,
-                        &format!("{k}-kind-{kind}"),
-                        t(&format!("settings:aiProvider.posture.{kind}")),
-                        f.kind == kind,
-                    )
-                    .grow(1.0)
-                    .on_press(move |a: &mut App| {
-                        let f = af::form_mut(a, slot);
-                        f.kind = kind.to_owned();
-                        f.auto_remote = None;
-                    })
-                })
-                .collect();
-            posture = posture.child(
-                crate::ui::segmented(tk, segs)
-                    .w_full()
-                    .label(t("settings:aiProvider.postureLabel")),
-            );
-        }
-        posture = posture.child(muted(
-            tk,
-            t(&format!("settings:aiProvider.kindHint.{}", f.kind)),
-        ));
-        inner = inner.child(posture);
-        if !cli && !proxy {
-            let mut fmts = col()
-                .w_full()
-                .gap(tk.r(0.25))
-                .role("radiogroup")
-                .label(t("settings:aiProvider.apiFormatLabel"));
-            for fmt in ["auto", "responses", "chat_completions"] {
-                let on = f.api_format == fmt;
-                fmts = fmts.child(
-                    row()
-                        .key(format!("{k}-fmt-{fmt}"))
-                        .w_full()
-                        .gap(tk.r(0.5))
-                        .items_start()
-                        .px(tk.r(0.5))
-                        .py(tk.r(0.375))
-                        .radius(tk.r(0.5))
-                        .fill(if on {
-                            tk.fg.alpha(0.07)
-                        } else {
-                            rune::Color::TRANSPARENT
-                        })
-                        .hover(tk.fg.alpha(0.05))
-                        .role("radio")
-                        .checked(on)
-                        .label(t(&format!("settings:aiProvider.apiFormat.{fmt}")))
-                        .focusable(true)
-                        .on_press(move |a: &mut App| {
-                            let f = af::form_mut(a, slot);
-                            af::touch_endpoint(f);
-                            f.api_format = fmt;
-                        })
-                        .child(
-                            row()
-                                .size(tk.r(0.875), tk.r(0.875))
-                                .mt(2.0)
-                                .center()
-                                .radius(tk.r(0.4375))
-                                .border(1.0, if on { tk.fg } else { tk.input })
-                                .child(if on {
-                                    el().size(tk.r(0.4375), tk.r(0.4375))
-                                        .radius(tk.r(0.22))
-                                        .fill(tk.fg)
-                                } else {
-                                    el()
-                                }),
-                        )
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .gap(tk.r(0.125))
-                                .child(
-                                    text(t(&format!("settings:aiProvider.apiFormat.{fmt}")))
-                                        .font(tk.txs(500.0))
-                                        .color(tk.fg),
-                                )
-                                .child(muted(
-                                    tk,
-                                    t(&format!("settings:aiProvider.apiFormatHint.{fmt}")),
-                                )),
-                        ),
-                );
-            }
-            inner = inner
-                .child(label_text(tk, t("settings:aiProvider.apiFormatLabel")))
-                .child(fmts);
-            let saved = f
-                .initial
-                .as_ref()
-                .filter(|i| i["base_url"].as_str().unwrap_or("").trim() == f.base_url.text.trim())
-                .and_then(|i| i["detected_api_format"].as_str());
-            if let Some(d) = saved {
-                inner = inner.child(muted(
+    let mut posture = col()
+        .w_full()
+        .gap(tk.r(0.375))
+        .child(label_text(tk, t("settings:aiProvider.postureLabel")));
+    if !proxy {
+        let segs = ["local", "remote", "tee"]
+            .into_iter()
+            .map(|kind| {
+                crate::ui::segment(
                     tk,
-                    tr(
-                        "settings:aiProvider.apiFormatLastDetected",
-                        &[(
-                            "format",
-                            &t(&format!("settings:aiProvider.apiFormatName.{d}")),
-                        )],
-                    ),
-                ));
-            }
-            inner = inner.child(
+                    &format!("{k}-kind-{kind}"),
+                    t(&format!("settings:aiProvider.posture.{kind}")),
+                    f.kind == kind,
+                )
+                .grow(1.0)
+                .on_press(move |a: &mut App| {
+                    let f = af::form_mut(a, slot);
+                    f.kind = kind.to_owned();
+                    f.auto_remote = None;
+                })
+            })
+            .collect();
+        posture = posture.child(
+            crate::ui::segmented(tk, segs)
+                .w_full()
+                .label(t("settings:aiProvider.postureLabel")),
+        );
+    }
+    posture = posture.child(muted(
+        tk,
+        t(&format!("settings:aiProvider.kindHint.{}", f.kind)),
+    ));
+    inner = inner.child(posture);
+    if !cli && !proxy {
+        let mut fmts = col()
+            .w_full()
+            .gap(tk.r(0.25))
+            .role("radiogroup")
+            .label(t("settings:aiProvider.apiFormatLabel"));
+        for fmt in ["auto", "responses", "chat_completions"] {
+            let on = f.api_format == fmt;
+            fmts = fmts.child(
                 row()
+                    .key(format!("{k}-fmt-{fmt}"))
                     .w_full()
                     .gap(tk.r(0.5))
                     .items_start()
-                    .child(checkbox(
-                        tk,
-                        &format!("{k}-omit"),
-                        f.omit_store,
-                        &t("settings:aiProvider.omitStoreLabel"),
-                        move |a| {
-                            let f = af::form_mut(a, slot);
-                            af::touch_endpoint(f);
-                            f.omit_store = !f.omit_store;
-                        },
-                    ))
+                    .px(tk.r(0.5))
+                    .py(tk.r(0.375))
+                    .radius(tk.r(0.5))
+                    .fill(if on {
+                        tk.fg.alpha(0.07)
+                    } else {
+                        rune::Color::TRANSPARENT
+                    })
+                    .hover(tk.fg.alpha(0.05))
+                    .role("radio")
+                    .checked(on)
+                    .label(t(&format!("settings:aiProvider.apiFormat.{fmt}")))
+                    .focusable(true)
+                    .on_press(move |a: &mut App| {
+                        let f = af::form_mut(a, slot);
+                        af::touch_endpoint(f);
+                        f.api_format = fmt;
+                    })
+                    .child(
+                        row()
+                            .size(tk.r(0.875), tk.r(0.875))
+                            .mt(2.0)
+                            .center()
+                            .radius(tk.r(0.4375))
+                            .border(1.0, if on { tk.fg } else { tk.input })
+                            .child(if on {
+                                el().size(tk.r(0.4375), tk.r(0.4375))
+                                    .radius(tk.r(0.22))
+                                    .fill(tk.fg)
+                            } else {
+                                el()
+                            }),
+                    )
                     .child(
                         col()
                             .grow(1.0)
                             .min_w(0.0)
                             .gap(tk.r(0.125))
-                            .child(label_text(tk, t("settings:aiProvider.omitStoreLabel")))
-                            .child(muted(tk, t("settings:aiProvider.omitStoreHint"))),
+                            .child(
+                                text(t(&format!("settings:aiProvider.apiFormat.{fmt}")))
+                                    .font(tk.txs(500.0))
+                                    .color(tk.fg),
+                            )
+                            .child(muted(
+                                tk,
+                                t(&format!("settings:aiProvider.apiFormatHint.{fmt}")),
+                            )),
                     ),
             );
         }
-        let notes_l = t("settings:aiProvider.notesLabel");
-        inner = inner.child(field(
-            tk,
-            notes_l.clone(),
-            input(
+        inner = inner
+            .child(label_text(tk, t("settings:aiProvider.apiFormatLabel")))
+            .child(fmts);
+        let saved = f
+            .initial
+            .as_ref()
+            .filter(|i| i["base_url"].as_str().unwrap_or("").trim() == f.base_url.text.trim())
+            .and_then(|i| i["detected_api_format"].as_str());
+        if let Some(d) = saved {
+            inner = inner.child(muted(
                 tk,
-                &f.notes,
-                &format!("{k}-notes"),
-                &notes_l,
-                &t("settings:aiProvider.notesPlaceholder"),
-                false,
-                true,
-                tk.r(2.25),
-                false,
-                move |a: &mut App| &mut af::form_mut(a, slot).notes,
-            ),
-        ));
+                tr(
+                    "settings:aiProvider.apiFormatLastDetected",
+                    &[(
+                        "format",
+                        &t(&format!("settings:aiProvider.apiFormatName.{d}")),
+                    )],
+                ),
+            ));
+        }
+        inner = inner.child(
+            row()
+                .w_full()
+                .gap(tk.r(0.5))
+                .items_start()
+                .child(checkbox(
+                    tk,
+                    &format!("{k}-omit"),
+                    f.omit_store,
+                    &t("settings:aiProvider.omitStoreLabel"),
+                    move |a| {
+                        let f = af::form_mut(a, slot);
+                        af::touch_endpoint(f);
+                        f.omit_store = !f.omit_store;
+                    },
+                ))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(tk.r(0.125))
+                        .child(label_text(tk, t("settings:aiProvider.omitStoreLabel")))
+                        .child(muted(tk, t("settings:aiProvider.omitStoreHint"))),
+                ),
+        );
     }
+    let notes_l = t("settings:aiProvider.notesLabel");
+    inner = inner.child(field(
+        tk,
+        notes_l.clone(),
+        input(
+            tk,
+            &f.notes,
+            &format!("{k}-notes"),
+            &notes_l,
+            &t("settings:aiProvider.notesPlaceholder"),
+            false,
+            true,
+            tk.r(2.25),
+            false,
+            move |a: &mut App| &mut af::form_mut(a, slot).notes,
+        ),
+    ));
     c = c.child(inner);
     c
 }
@@ -1168,7 +1079,6 @@ fn form_way(app: &App, tk: &Tk, host: Host, f: &AiForm, route: &'static str) -> 
 fn details(app: &App, tk: &Tk, host: Host, f: &AiForm, p: &'static Preset) -> El {
     let slot = host.slot();
     let k = slot.key();
-    let live = host.live();
     let proxy = p.id == "cli-proxy";
     let api = (p.kind == "remote" && !proxy) || p.key_required;
     let mut c = col().w_full().gap(tk.r(0.75));
@@ -1207,26 +1117,15 @@ fn details(app: &App, tk: &Tk, host: Host, f: &AiForm, p: &'static Preset) -> El
     if af::effective_kind(f) != "local" {
         c = c.child(privacy(tk, host, f));
     }
-    if live || !open_fields {
-        c = c.child(advanced(
-            tk,
-            slot,
-            f,
-            !open_fields,
-            live && !open_fields,
-            live && !(api || proxy),
-            live,
-        ));
-    }
-    if !live {
-        c = c.child(note(
-            tk,
-            &I::INFO,
-            t("assistant:setup.testLater"),
-            tk.muted_fg,
-        ));
-        return c;
-    }
+    c = c.child(advanced(
+        tk,
+        slot,
+        f,
+        !open_fields,
+        !open_fields,
+        !(api || proxy),
+        true,
+    ));
     c = c.child(test_area(tk, host, f));
     if host != Host::Settings
         && let Some(b) = use_button(tk, host, f)
@@ -1646,100 +1545,11 @@ fn agent_line(
 }
 
 /// The subscription way: the saved agents, each with **Use** (switch on if needed, ask before
-/// an off-device agent, check it, then make it the chat's model), and the CLI proxy. Onboarding
-/// picks one to save when setup finishes.
+/// an off-device agent, check it, then make it the chat's model), and the CLI proxy.
 fn subscription(app: &App, tk: &Tk, host: Host, f: &AiForm) -> El {
     let slot = host.slot();
     let k = slot.key();
     let mut list = col().w_full().gap(tk.r(0.125)).role("list");
-    if !host.live() {
-        let mut group = col()
-            .w_full()
-            .gap(tk.r(0.125))
-            .role("radiogroup")
-            .label(t("assistant:setup.way.app.which"));
-        for (name, label, url) in AGENTS {
-            let on = f.agent == Some(name);
-            let mark = super::picker::view::brand_mark(
-                tk,
-                super::picker::data::icon_key_of(name, Some(label), url),
-                tk.r(1.125),
-            )
-            .unwrap_or_else(el);
-            group = group.child(
-                row()
-                    .key(format!("{k}-agent-{name}"))
-                    .w_full()
-                    .gap(tk.r(0.75))
-                    .px(tk.r(0.5))
-                    .py(tk.r(0.5))
-                    .radius(tk.r(0.625))
-                    .continuous_corners()
-                    .center_y()
-                    .fill(if on {
-                        tk.fg.alpha(0.08)
-                    } else {
-                        rune::Color::TRANSPARENT
-                    })
-                    .hover(tk.fg.alpha(if on { 0.08 } else { 0.05 }))
-                    .role("radio")
-                    .checked(on)
-                    .label(label.to_owned())
-                    .focusable(true)
-                    .cursor(rune::Cursor::Pointer)
-                    .on_press(move |a: &mut App| {
-                        let f = af::form_mut(a, Slot::Onboarding);
-                        if f.agent != Some(name) {
-                            f.remote_ack = false;
-                        }
-                        f.agent = Some(name);
-                        f.preset = None;
-                        f.kind = "remote".into();
-                        f.name = rune::TextEdit::new(label);
-                        f.base_url = rune::TextEdit::new(url);
-                    })
-                    .child(
-                        row()
-                            .size(tk.r(2.0), tk.r(2.0))
-                            .center()
-                            .radius(tk.r(0.5))
-                            .continuous_corners()
-                            .fill(tk.fg.alpha(0.06))
-                            .a11y_hidden()
-                            .child(mark),
-                    )
-                    .child(
-                        oneline::revealed(label.to_owned(), Cut::End)
-                            .font(tk.tsm(500.0))
-                            .color(tk.fg)
-                            .grow(1.0),
-                    )
-                    .child(if on {
-                        ic(&I::CHECK, tk.r(1.0), tk.fg).a11y_hidden()
-                    } else {
-                        el()
-                    }),
-            );
-        }
-        let maple = preset("maple").unwrap();
-        let chosen = f.preset == Some(maple.id) && f.route == Some("app");
-        let mut c = col()
-            .w_full()
-            .gap(tk.r(0.75))
-            .child(group.child(maple_line(tk, k, f)));
-        if chosen {
-            c = c.child(details(app, tk, host, f, maple));
-        }
-        if f.agent.is_some() {
-            c = c.child(privacy(tk, host, f)).child(note(
-                tk,
-                &I::INFO,
-                t("assistant:setup.checkLater"),
-                tk.muted_fg,
-            ));
-        }
-        return c;
-    }
     let agents: Vec<Provider> = {
         let mut v: Vec<Provider> = app
             .assistant
@@ -1871,7 +1681,6 @@ fn maple_line(tk: &Tk, k: &str, f: &AiForm) -> El {
     let maple = preset("maple").unwrap();
     let slot = match k {
         "set-aif" => Slot::Settings,
-        "onb-ai" => Slot::Onboarding,
         _ => Slot::Assistant,
     };
     let chosen = f.preset == Some(maple.id) && f.route == Some("app");
@@ -1898,7 +1707,6 @@ fn maple_line(tk: &Tk, k: &str, f: &AiForm) -> El {
                 af::apply_preset(a, slot, maple);
                 // Stays in this way: the same preset, chosen from the subscriptions.
                 af::form_mut(a, slot).route = Some("app");
-                af::form_mut(a, slot).agent = None;
             })
         },
     )
@@ -2013,17 +1821,9 @@ mod tests {
         af::open_add(a);
     }
 
-    fn onboarding(a: &mut App) {
-        a.onboarding.identity = None;
-        crate::onboarding::enter_welcome_with(a, false);
-        crate::onboarding::begin_setup(a);
-        a.onboarding.step = 2;
-        a.onboarding.form.backend_mode = Some(crate::onboarding::model::BackendMode::Default);
-    }
-
     /// Drawing the setup, opening each way and choosing a server, an app or a service, in
     /// every host, sends nothing that reaches a provider: only Test connection and an agent's
-    /// Use do (and onboarding, which has no book yet, never does).
+    /// Use do.
     #[test]
     fn showing_and_choosing_contacts_no_provider() {
         type Case = (&'static str, fn(&mut App));
@@ -2063,37 +1863,12 @@ mod tests {
                 settings(a);
                 af::scene_pick(a, Slot::Settings, "api", "openrouter");
             }),
-            ("onboarding", onboarding),
-            ("onboarding local", |a| {
-                onboarding(a);
-                af::scene_pick(a, Slot::Onboarding, "local", "ollama");
-            }),
-            ("onboarding subscription", |a| {
-                onboarding(a);
-                af::choose_route(a, Slot::Onboarding, "app");
-                a.onboarding.form.ai.agent = Some("claude");
-            }),
-            ("onboarding api", |a| {
-                onboarding(a);
-                af::scene_pick(a, Slot::Onboarding, "api", "openai");
-            }),
         ];
         for (name, setup) in cases {
             let (sent, tree) = sent_by(*setup);
             // Not vacuous: the setup is on screen.
-            let shown = crate::i18n::t(match *name {
-                "onboarding subscription" => "assistant:setup.way.app.title",
-                "onboarding api" => "assistant:setup.way.api.title",
-                _ => "assistant:setup.way.local.title",
-            });
+            let shown = crate::i18n::t("assistant:setup.way.local.title");
             assert!(tree.contains(&shown), "{name}: the setup is drawn");
-            if name.starts_with("onboarding") {
-                assert_eq!(
-                    tree.contains(&crate::i18n::t("settings:aiProvider.restrictAccessLabel")),
-                    matches!(*name, "onboarding subscription" | "onboarding api"),
-                    "{name}"
-                );
-            }
             let bad: Vec<_> = sent
                 .iter()
                 .filter(|(k, args)| contacts_provider(k, args))
@@ -2102,10 +1877,8 @@ mod tests {
         }
     }
 
-    /// The setup's own buttons stay the only way out: Test connection sends the one test, and
-    /// onboarding's copy sends nothing even when its test or save is pressed.
     #[test]
-    fn only_the_test_press_contacts_and_onboarding_never_does() {
+    fn only_the_test_press_contacts_a_provider() {
         let mut app = crate::app::tests::quiet_app();
         app.prefs.ai_features = true;
         app.assistant.providers = providers();
@@ -2123,13 +1896,5 @@ mod tests {
             tests[0].1["provider"], "ollama",
             "the seeded row is tested, not a copy"
         );
-
-        let mut app = crate::app::tests::quiet_app();
-        af::scene_pick(&mut app, Slot::Onboarding, "api", "openai");
-        af::form_mut(&mut app, Slot::Onboarding).api_key = rune::TextEdit::new("sk-test");
-        af::form_mut(&mut app, Slot::Onboarding).remote_ack = true;
-        af::handle_test(&mut app, Slot::Onboarding);
-        af::submit(&mut app, Slot::Onboarding);
-        assert!(app.sent.is_empty(), "{:?}", app.sent);
     }
 }

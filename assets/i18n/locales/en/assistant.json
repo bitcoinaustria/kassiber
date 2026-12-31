@@ -868,6 +868,7 @@
     "askAboutGapPrompt": "Explain this custody gap and what I need to decide to resolve it.",
     "sideLabel": "Side panel",
     "tabs": "Side panel tabs",
+    "moveTab": "Move tab",
     "closeTab": "Close {{label}}",
     "hide": "Hide side panel",
     "maximize": "Maximize panel",
@@ -882,6 +883,9 @@
     "surfaceLogs": "Logs",
     "developerOnly": "Turn on developer tools to open this here.",
     "pin": "Pin tab",
+    "closeOthers": "Close other transaction tabs",
+    "closeRight": "Close transaction tabs to the right",
+    "keptOpen": "Tabs with unsaved edits or work in progress stayed open.",
     "closeCurrentTab": "Close tab",
     "previewHint": "Preview · Double-click or open the context menu to pin this tab.",
     "retry": "Try again",
@@ -1388,8 +1392,6 @@
     "chooseModel": "Choose a model",
     "useModel": "Use {{model}}",
     "useModelEmpty": "Choose a model first",
-    "testLater": "Nothing is contacted now. Once setup is done, test the connection and choose a model in the assistant.",
-    "checkLater": "Nothing is contacted now. Kassiber checks the app the first time you use the assistant.",
     "savedUpdates": "{{name}} is already one of your providers; saving updates it."
   }
 }

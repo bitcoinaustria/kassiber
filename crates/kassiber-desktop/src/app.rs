@@ -69,9 +69,11 @@ pub struct Prefs {
     pub privacy: Privacy,
     pub hide_on_unlock: bool,
     pub nav_collapsed: bool,
+    pub sidebar_width: u16,
     pub wallet_key_exposure: bool,
     /// The wallets with live updates switched on, on this computer ([`crate::wallets::live`]).
     pub live_updates: crate::wallets::live::Switches,
+    pub core_connections: crate::core_status::Selections,
     pub developer_tools: bool,
     pub ai_features: bool,
     pub alpha_visible: bool,
@@ -99,8 +101,10 @@ impl Default for Prefs {
             privacy: Privacy::Normal,
             hide_on_unlock: false,
             nav_collapsed: false,
+            sidebar_width: crate::shell::sidebar::DEFAULT_WIDTH,
             wallet_key_exposure: false,
             live_updates: Default::default(),
+            core_connections: Default::default(),
             developer_tools: false,
             ai_features: true,
             alpha_visible: true,
@@ -394,7 +398,7 @@ pub struct App {
     pub locked: bool,
     /// Request timings for the comparison write-up: (kind, elapsed).
     pub timings: VecDeque<(String, Duration)>,
-    pub shell: crate::shell::ShellUi,
+    pub shell: Box<crate::shell::ShellUi>,
     pub ov: crate::overview::OverviewUi,
     pub chart: crate::chart::ChartUi,
     pub txs: crate::transactions::TxUi,
@@ -674,6 +678,7 @@ pub fn unlock_failure(r: &Reply) -> String {
         Some("local_auth_rate_limited") => "chrome:lock.retryLater",
         Some("project_in_use") => "chrome:lock.setInUse",
         Some("database_busy") => "chrome:lock.setBusy",
+        Some("upgrade_restore_point_failed") => "chrome:lock.upgradeFailed",
         Some("missing_database" | "project_not_found" | "not_initialized") => {
             "chrome:lock.setMissing"
         }
@@ -811,7 +816,11 @@ impl App {
     }
 
     pub fn tk(&self) -> crate::theme::Tk {
-        crate::theme::Tk::new(self.dark(), self.prefs.scale)
+        let mut tk =
+            crate::theme::Tk::new(self.dark(), crate::theme::effective_scale(self.prefs.scale))
+                .accessible();
+        tk.sidebar_width = f32::from(self.prefs.sidebar_width) * tk.rem / 16.;
+        tk
     }
 
     pub fn set_waker(&mut self, wake: Wake) {
@@ -1108,6 +1117,25 @@ impl App {
         })
     }
 
+    /// Start a fresh process with a local request. Reassert the lock before any book read.
+    /// No arguments from failed requests are retained or replayed.
+    pub fn retry_service(&mut self) {
+        if self.daemon_error.is_none()
+            || self.switching()
+            || !self.daemon.is_some()
+            || self.daemon.running()
+            || self
+                .pending
+                .values()
+                .any(|(tag, _, _)| *tag == "app.reconnect")
+        {
+            return;
+        }
+        self.reload_after_respawn = true;
+        let kind = if self.locked { "daemon.lock" } else { "status" };
+        self.send(kind, Value::Null, "app.reconnect");
+    }
+
     /// Hands a registered request to the daemon.
     fn write(&mut self, id: &str, kind: &str, args: &Value) {
         match self.daemon.request(id, kind, args) {
@@ -1224,8 +1252,11 @@ impl App {
                 self.daemon_error = None;
                 // A respawn after a crash: what failed with the old process reads again (the
                 // web's queries retry a retryable daemon error).
-                if std::mem::take(&mut self.reload_after_respawn) {
-                    self.refresh_reads();
+                if std::mem::take(&mut self.reload_after_respawn)
+                    && !self.locked
+                    && self.onboarding.identity.is_some()
+                {
+                    self.refresh_reads_only();
                 }
             }
             Incoming::Exited(err) => {
@@ -1375,12 +1406,18 @@ impl App {
                 // `note_project_data_root_from_response`: a respawn opens the selected project.
                 if matches!(kind.as_str(), "ui.projects.select" | "ui.projects.create")
                     && rec_kind == kind
+                    && envelope["error"].is_null()
                     && let Some(root) = envelope["data"]["project"]["data_root"]
                         .as_str()
                         .filter(|r| !r.trim().is_empty())
                 {
                     self.daemon.note_project_root(PathBuf::from(root));
                     self.launch = self.daemon.launch.clone();
+                    // The daemon can commit a switch before a queued lock. Keep its
+                    // launch target even though the interrupted unlock is retired below.
+                    if tag == "app.unlock" && meta.session != self.session && self.locked {
+                        crate::onboarding::project_opened(self, &kind, root, &envelope["data"]);
+                    }
                 }
                 let code = envelope["error"]["code"]
                     .as_str()
@@ -1395,6 +1432,12 @@ impl App {
                 }
                 // Asked in this session (a challenge's lock below starts the next one).
                 let current = meta.session == self.session;
+                // A sleep/lock while a factor was being checked retires the unlock.
+                if !current && tag == "app.unlock" {
+                    self.tickets.remove(&request_id);
+                    self.release_parked(tag);
+                    return;
+                }
                 let challenged = rec_kind == "auth_required"
                     && self.on_auth_required(tag, &kind, &envelope, meta.session);
                 // After the challenge's lock, which forgets the last book: the daemon names the
@@ -1664,6 +1707,7 @@ impl App {
     /// `applyLock`: drop every cached read and screen state, show the lock screen, and (when
     /// `send_lock`) close the daemon's database handle with `daemon.lock`.
     pub fn lock_session(&mut self, send_lock: bool) {
+        crate::secrets::interrupt_unlock(self);
         if self
             .read("status")
             .is_some_and(|s| s["database_encrypted"] == true)
@@ -1809,6 +1853,16 @@ impl App {
     }
 
     fn reset_book_state_with(&mut self, retire_async: bool) {
+        self.native
+            .pending
+            .retain(|i| *i != crate::native::intent::Intent::Action("process-journals"));
+        self.native.prompt = None;
+        self.native.failed_in_background = false;
+        self.native.commands = None;
+        self.native.find = None;
+        self.back.clear();
+        self.forward.clear();
+        self.nav = Default::default();
         // Its answer would not come any more, and behind the lock it must not show.
         self.shell.message_check = None;
         // A scene's sample-connections preview belongs to the book it was set on.
@@ -1935,6 +1989,7 @@ impl App {
         sh.switching_profile = None;
         sh.books_error = None;
         sh.probes.clear();
+        sh.core_watches.clear();
         sh.probing = false;
         sh.search = rune::TextEdit::new("");
         sh.clear_search_cache();
@@ -2105,6 +2160,7 @@ impl App {
         if self.route.0 == to {
             return;
         }
+        crate::nav::remember(self, true);
         let prev = std::mem::replace(&mut self.route, Route(to.to_owned()));
         self.back.push(prev);
         self.forward.clear();
@@ -2118,6 +2174,8 @@ impl App {
     /// (`rightPanelMaximized` resets only when the panel closes), so a nav click looked like it
     /// did nothing.
     fn page_changed(&mut self) {
+        crate::shell::sidebar::dismiss(self);
+        self.native.find = None;
         crate::shell::on_leave(self);
         crate::shell::sidebar::reveal_route(self);
         self.detail.maximized = false;
@@ -2131,6 +2189,9 @@ impl App {
             crate::settings::back(self);
             return;
         }
+        if !self.back.is_empty() {
+            crate::nav::remember(self, false);
+        }
         if let Some(r) = self.back.pop() {
             let r = self.guarded(r);
             if r == self.route {
@@ -2139,6 +2200,7 @@ impl App {
             let cur = std::mem::replace(&mut self.route, r);
             self.forward.push(cur);
             self.page_changed();
+            crate::nav::restore(self);
             self.shell.close_popups();
         }
     }
@@ -2146,6 +2208,9 @@ impl App {
     pub fn go_forward(&mut self) {
         if crate::settings::showing(self) {
             return;
+        }
+        if !self.forward.is_empty() {
+            crate::nav::remember(self, false);
         }
         if let Some(r) = self.forward.pop() {
             let r = self.guarded(r);
@@ -2155,6 +2220,7 @@ impl App {
             let cur = std::mem::replace(&mut self.route, r);
             self.back.push(cur);
             self.page_changed();
+            crate::nav::restore(self);
             self.shell.close_popups();
         }
     }
@@ -2680,6 +2746,37 @@ pub(crate) mod tests {
         app
     }
 
+    #[test]
+    fn reconnect_reasserts_the_lock_and_only_refreshes_an_open_book() {
+        for locked in [true, false] {
+            let mut a = quiet_app();
+            a.sent.clear();
+            a.onboarding.identity = Some(Default::default());
+            let root = tempfile::tempdir().unwrap();
+            let missing = root.path().join("missing-service");
+            a.daemon = Supervisor::new(Launch {
+                data_root: Some(root.path().to_owned()),
+                explicit_root: true,
+                bin_flag: Some(missing.clone()),
+                binary: missing,
+                env: vec![],
+            });
+            a.daemon_error = Some("unavailable".into());
+            a.locked = locked;
+            a.retry_service();
+            a.retry_service();
+            assert_eq!(a.sent.len(), 1);
+            let request = if locked { "daemon.lock" } else { "status" };
+            assert_eq!(a.sent[0].0, request);
+            a.handle(1, Incoming::Ready(json!({"data": {}})));
+            assert_eq!(a.sent.len(), if locked { 1 } else { 2 });
+            assert!(a.sent.iter().all(|(kind, _)| kind == request));
+            if !locked {
+                assert!(a.cycle.mode == RefreshMode::ReadOnly);
+            }
+        }
+    }
+
     /// Drops the answers waiting to be delivered (the quiet app's transport errors), so a test
     /// can answer the requests itself.
     pub(crate) fn drop_answers(app: &mut App) {
@@ -3142,6 +3239,67 @@ pub(crate) mod tests {
         app.prefs.privacy = Privacy::HideAmounts;
         let withheld = crate::i18n::t("chrome:notifications.withheld");
         assert_eq!(shown(&app), [Some(withheld), Some("Fixed".into())]);
+    }
+
+    #[test]
+    fn interrupted_project_unlock_keeps_only_the_committed_launch_target() {
+        let mut app = quiet_app();
+        app.onboarding.approved = Default::default();
+        app.onboarding.identity = Some(Default::default());
+        app.settings.prefs.lock_on_sleep = true;
+        app.encrypted = true;
+        app.lock_session(false);
+        app.lock.submitting = true;
+        let project = json!({"id":"b","name":"Second","data_root":"/sets/b","encrypted":true});
+        app.lock.pending_project = Some(project.clone());
+        let select = inject(&mut app, "ui.projects.select", "app.unlock");
+        crate::native::lifecycle::power(
+            &mut app,
+            rune::PowerEvent::WillSleep,
+            &mut rune::Tx::default(),
+        );
+        drop_answers(&mut app);
+        let lock = app
+            .pending
+            .iter()
+            .find(|(_, (tag, _, _))| *tag == "app.lock")
+            .unwrap()
+            .0
+            .clone();
+        let status = json!({
+            "database_encrypted":true, "data_root":"/sets/b",
+            "current_workspace":"private workspace", "current_profile":"private profile"
+        });
+        answer(
+            &mut app,
+            &select,
+            "ui.projects.select",
+            json!({"project":project,"status":status}),
+        );
+        answer(&mut app, &lock, "daemon.lock", json!({}));
+        app.pump();
+
+        assert!(app.locked && !app.lock.submitting);
+        assert!(app.read("ui.projects.select").is_none() && app.read("status").is_none());
+        let id = app.onboarding.identity.as_ref().unwrap();
+        assert_eq!(id.project_alias.as_deref(), Some("Second"));
+        assert!(id.name.is_empty() && id.profile.is_empty() && id.workspace.is_empty());
+        assert!(app.encrypted);
+        let unlock = inject(&mut app, "daemon.unlock", "app.unlock");
+        answer(&mut app, &unlock, "daemon.unlock", json!({"status":status}));
+        app.pump();
+        assert!(!app.locked);
+        let saved = crate::demo::persisted_book(&app).unwrap().resume();
+        let root = app
+            .onboarding
+            .approved
+            .by_key(saved.imported.as_deref().unwrap())
+            .unwrap();
+        assert_eq!(root.as_deref(), Some("/sets/b"));
+        assert_eq!(
+            app.daemon.data_root(),
+            root.as_deref().map(std::path::Path::new)
+        );
     }
 
     #[test]

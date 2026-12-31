@@ -21,14 +21,9 @@
 "key": "onb-continue"
 },
 {
-"t": 2.8,
-"type": "tap",
-"key": "onb-continue"
-},
-{
 "t": 3.4,
 "type": "tap",
-"key": "onb-db-plaintext"
+"key": "onb-continue"
 },
 {
 "t": 3.8,
@@ -38,7 +33,7 @@
 {
 "t": 4.2,
 "type": "tap",
-"key": "onb-continue"
+"key": "onb-confirm-plaintext"
 },
 {
 "t": 4.8,
@@ -48,7 +43,7 @@
 {
 "t": 5.5,
 "type": "tap",
-"key": "onb-continue"
+"key": "onb-create-plaintext"
 },
 {
 "t": 12.0,

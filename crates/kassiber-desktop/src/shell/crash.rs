@@ -2,10 +2,8 @@
 //! handling a key shows "Something went wrong" with Reload, Copy diagnostics and Go to overview
 //! instead of ending the app. The daemon keeps running; Reload starts the UI state afresh.
 //!
-//! What Rune allows: the app's `view`, `poll` and `on_key` are ours, so they run under
-//! `catch_unwind` (`guard`). Press, drag and other handler closures are called by Rune's input
-//! dispatch inside the platform event loop, where a panic is not catchable from the app (Rune's
-//! README: "Handler-closure panics are not caught"); those still end the process.
+//! Rune catches panics from event handlers, virtual rows and callbacks outside our guards.
+//! A failed handler may have partially changed state. Only offer a fresh process in that case.
 //!
 //! The panic hook records the message and location in RAM only; nothing is written to disk.
 //! The message passes the logs' secret floor before it is shown, logged or copied.
@@ -257,6 +255,48 @@ fn copy(app: &mut App, tx: &mut Tx) {
         r.copied = true;
         r.copy_error = false;
     });
+}
+
+/// Never forward the platform report (which can include private values) to the UI or logs.
+pub fn interrupted(a: &mut App, _: &rune::PanicReport, tx: &mut Tx) {
+    crate::native::lifecycle::focus(a, false, tx);
+    crate::osleaks::clipboard::clear_held(Some(tx));
+    if let Ok(mut last) = LAST_PANIC.lock() {
+        *last = None;
+    }
+    update(|r| {
+        *r = Recovery {
+            bare: true,
+            crash: Some(Crash {
+                message: t("common:state.somethingWentWrong"),
+                location: String::new(),
+                stage: "handler",
+                route: String::new(),
+            }),
+            ..Default::default()
+        }
+    });
+    log_once(a);
+}
+
+pub fn fallback(a: &App, _: &rune::PanicReport, _: &mut rune::Cx<App>) -> El {
+    let tk = Tk::new(a.dark(), 1.);
+    col()
+        .w_full()
+        .h_full()
+        .center()
+        .gap(tk.r(1.))
+        .fill(tk.background)
+        .child(
+            text(t("common:state.somethingWentWrong"))
+                .font(tk.tlg(600.))
+                .color(tk.fg),
+        )
+        .child(
+            crate::ui::primary_button(&tk, "crash-restart", None, &t("chrome:desktop.restart"))
+                .autofocus()
+                .on_press(|_: &mut App, tx: &mut Tx| tx.relaunch()),
+        )
 }
 
 /// The error card (`kb-surface w-full max-w-lg space-y-4 p-6 text-center`).

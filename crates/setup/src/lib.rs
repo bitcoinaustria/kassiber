@@ -257,6 +257,7 @@ pub(crate) fn reads_only(command: &str) -> bool {
             | "snapshot"
             | "options"
             | "public_defaults"
+            | "core_files"
             | "settings"
     )
 }

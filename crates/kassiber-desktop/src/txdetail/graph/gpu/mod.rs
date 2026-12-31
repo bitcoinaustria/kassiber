@@ -80,6 +80,12 @@ thread_local! {
     static MESH_CACHE: std::cell::RefCell<Option<CachedMeshes>> = const { std::cell::RefCell::new(None) };
 }
 
+pub(super) fn reclaim() {
+    MESH_CACHE.with(|c| {
+        c.borrow_mut().take();
+    });
+}
+
 /// The meshes for a laid-out scene, kept while the same scene is drawn.
 pub fn meshes_for(scene: &Rc<Scene>) -> Rc<SceneMeshes> {
     let id = Rc::downgrade(scene);
@@ -334,12 +340,50 @@ fn shader_sources() -> (String, String) {
 
 #[test]
 fn ribbon_shader_compiles_without_a_device() {
-    use wgpu::wgsl_hooks::{self, SpvEmitRequest};
+    use wgpu::wgsl_hooks;
 
     wgpu::register_wgsl_compiler();
     let hooks = wgsl_hooks::get().expect("Rune WGSL compiler");
     let (scene, _) = shader_sources();
-    (hooks.emit_spv)(&SpvEmitRequest {
+    // Rune installs only the host's shader translator. Metal emits one entry at a time.
+    #[cfg(target_vendor = "apple")]
+    {
+        use wgsl_hooks::HookShaderStage::{Fragment, Vertex};
+        let module = (hooks.parse_msl)("graph scene", &scene).expect("parse the glass scene");
+        for (stage, name) in [
+            (Vertex, "vs"),
+            (Fragment, "fs_opaque"),
+            (Fragment, "fs_glass"),
+            (Fragment, "fs_sleeve"),
+        ] {
+            (hooks.emit_msl)(
+                &module,
+                &wgsl_hooks::MslEmitRequest {
+                    stage,
+                    entry_point: Some(name),
+                    constants: &[],
+                    bindings: &[],
+                    immediates_buffer: None,
+                    sizes_buffer: None,
+                },
+            )
+            .expect("compile the glass scene");
+        }
+    }
+    #[cfg(windows)]
+    (hooks.emit_hlsl)(&wgsl_hooks::HlslEmitRequest {
+        source: &scene,
+        entry_point: None,
+        resource_map: &[],
+        sampler_index_buffers: &[],
+        immediates_register: None,
+        special_constants_register: None,
+        constants: &[],
+    })
+    .expect("compile the glass scene");
+    #[cfg(not(any(windows, target_vendor = "apple")))]
+    (hooks.emit_spv)(&wgsl_hooks::SpvEmitRequest {
+        shader_f16: false,
         source: &scene,
         constants: &[],
         entry_point: None,
