@@ -40,6 +40,15 @@ pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), 
         {
             return Err(invalid());
         }
+        let invalid_field = |key: &str| {
+            refused(
+                format!(
+                    "Invalid Kraken ledger row {}: invalid {key} value",
+                    index + 1
+                ),
+                MAPPED,
+            )
+        };
         let numeric = |key| {
             let value = cell(key);
             if value.is_empty()
@@ -47,9 +56,9 @@ pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), 
                     .bytes()
                     .all(|c| c.is_ascii_digit() || matches!(c, b'.' | b'-' | b'+'))
             {
-                return Err(invalid());
+                return Err(invalid_field(key));
             }
-            PriceNumber::parse(value).map_err(|_| invalid())
+            PriceNumber::parse(value).map_err(|_| invalid_field(key))
         };
         let amount = numeric("amount")?;
         let fee = numeric("fee")?;
@@ -60,8 +69,10 @@ pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), 
         {
             return Err(invalid());
         }
-        let (date, clock) = cell("time").split_once(' ').ok_or_else(invalid)?;
-        let time = contract::wall_time("UTC", date, clock).map_err(|_| invalid())?;
+        let (date, clock) = cell("time")
+            .split_once(' ')
+            .ok_or_else(|| invalid_field("time"))?;
+        let time = contract::wall_time("UTC", date, clock).map_err(|_| invalid_field("time"))?;
         let entry = dict([
             ("refid", s(reference)),
             ("type", s(kind)),

@@ -742,6 +742,26 @@ fn known_venues_and_original_ids_can_rule_out_identical_economics() {
 }
 
 #[test]
+fn kraken_reports_the_bad_field_and_data_row_without_echoing_cells() {
+    let ledger = "txid,refid,time,type,subtype,aclass,subclass,asset,wallet,amount,fee,balance,amountusd,feeusd,balanceusd,feecurrency\n\
+        a,order,2025-01-02 12:00:00,spend,,currency,fiat,USD,spot,-100,1,0,-100,1,0,USD\n\
+        b,order,2025-01-02 12:00:00,receive,,currency,crypto,BTC,spot,0.001,0,0.001,100,0,100,BTC\n\
+        c,pay,2025-01-03 12:00:00,deposit,,currency,crypto,BTC,spot,0.002,0,0.003,100,0,200,BTC\n";
+    for (from, to, reason) in [
+        ("0.002,0,", "private,0,", "amount"),
+        ("0.002,0,", "0.002,private,", "fee"),
+        ("2025-01-03", "private", "date"),
+        ("0.002,0,", "\"0,002\",private,", "fee"),
+    ] {
+        let csv = ledger.replace(from, to);
+        let item = detect::classify(csv.as_bytes());
+        assert_eq!(item.issue, Some((Some(3), reason)));
+        assert_eq!(item.stored(), 0);
+        assert_eq!(item.reason, "review_rows");
+    }
+}
+
+#[test]
 fn kraken_spot_ledger_never_suggests_booking_trade_legs_separately() {
     let ledger = "txid,refid,time,type,subtype,aclass,subclass,asset,wallet,amount,fee,balance,amountusd,feeusd,balanceusd,feecurrency\n\
         a,order,2025-01-02 12:00:00,spend,,currency,fiat,USD,spot,-100,1,0,-100,1,0,USD\n\

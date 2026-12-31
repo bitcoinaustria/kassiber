@@ -208,7 +208,17 @@ pub(super) fn locate(
         None => &records[1..],
     };
     let written = |cell: &String| comma.is_match(cell);
-    if matches!(reason, "amount" | "fee") && rows.iter().flatten().any(written) {
+    if matches!(reason, "amount" | "fee")
+        && rows.iter().any(|cells| {
+            if matches!(format, Format::Kraken) {
+                return records[0]
+                    .iter()
+                    .zip(cells)
+                    .any(|(name, cell)| name == reason && written(cell));
+            }
+            cells.iter().any(written)
+        })
+    {
         return (row, DECIMAL_COMMA);
     }
     (row, reason)
