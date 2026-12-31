@@ -468,6 +468,28 @@ pub fn keeping_with(
         }
         receipt.push(item);
     }
+    // Validate every planned effect before joining wallets. The receipt must
+    // point at the wallet that kept the run, even if the plan created one.
+    let destinations = receipt
+        .iter()
+        .filter(|item| {
+            item["batch_id"].is_string()
+                || item["new_wallet"] == true
+                || item["updated"].as_u64().unwrap_or_default() > 0
+        })
+        .filter_map(|item| item["wallet_id"].as_str())
+        .collect();
+    let joined = crate::lifecycle::join_imported_wallets(&lock, profile, &destinations)?;
+    for item in &mut receipt {
+        if let Some(id) = item["wallet_id"].as_str().and_then(|id| joined.get(id)) {
+            item["wallet_id"] = json!(id);
+            item["label"] = json!(super::step::wallet_label(&lock, id)?);
+            item["new_wallet"] = json!(created.values().any(|made| made == id));
+            item["destination"] = json!("matched");
+            // A joined file does not replace the keeper's sync settings.
+            item["save_sync_path"] = json!(false);
+        }
+    }
     receipt.sort_by_key(|item| item["index"].as_u64());
     let result = from_json(
         &json!({"items":receipt,"imported":totals[0],"updated":totals[1],"skipped":totals[2]}),

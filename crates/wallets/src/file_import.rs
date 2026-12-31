@@ -2287,6 +2287,41 @@ pub fn execute_ledger_table(
     run(conn, request, column_map, table, None, None, identity)
 }
 
+/// File imports followed immediately by a journal refresh must record any
+/// automatic join under the same writer as the import. Standalone CLI file
+/// commands leave joins to an explicit journal run.
+pub fn execute_desktop_file(
+    conn: &Connection,
+    request: Request,
+    column_map: Option<&ledger::ColumnMap>,
+    inline: Option<Py>,
+    identity: Option<&Identity>,
+) -> Result<Py, AppError> {
+    let profile = request.profile_id.clone();
+    let target = request.wallet.clone();
+    let mut result = match inline {
+        Some(bundle) => execute_wasabi_payload(conn, request, bundle, identity)?,
+        None => execute_with_ledger_map(conn, request, column_map, identity)?,
+    };
+    // Exchange imports may choose or create a platform wallet themselves.
+    if target.is_empty() || kassiber_envelope::get(&result, "merged_into").is_some() {
+        return Ok(result);
+    }
+    let from = resolve(conn, &profile, &target)?;
+    let joined = lifecycle::join_imported_wallets(conn, &profile, &[from.id.as_str()].into())?;
+    if let Some(id) = joined.get(&from.id) {
+        let merge = exchange_api::Merge {
+            wallet: resolve(conn, &profile, id)?,
+            from: from.label,
+            left_behind: 0,
+            key_moved: None,
+        };
+        kassiber_envelope::set(&mut result, "wallet", s(merge.wallet.label.as_str()));
+        kassiber_envelope::set(&mut result, "merged_into", merge.envelope());
+    }
+    Ok(result)
+}
+
 /// `import_wasabi_bundle_payload_into_wallet`: the desktop's inline Wasabi
 /// bundle. Only the reply's source differs from a bundle file.
 pub fn execute_wasabi_payload(

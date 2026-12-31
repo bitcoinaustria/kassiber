@@ -60,6 +60,39 @@ fn history(conn: &Connection, id: &str, raw: &str) {
     conn.execute("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,created_at) VALUES('tx','ws','p',?,'fp','2025-01-01','inbound','BTC',1,?,'2025-01-01')",[id,raw]).unwrap();
 }
 #[test]
+fn import_joins_only_the_destination_group() {
+    let conn = fixture();
+    let pair = |name: &str, script: &str| {
+        let first = create(&conn, name, json!({}));
+        let second = create(&conn, &format!("{name} again"), json!({}));
+        for wallet in [&first, &second] {
+            conn.execute(
+                "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,direction,asset,amount,raw_json,created_at)
+                 VALUES(?1,'ws','p',?1,?2,?1,'2025-01-01','inbound','BTC',1,?3,'2025-01-01')",
+                params![wallet, script.repeat(64), json!({"observer_owned_scripts":[script]}).to_string()],
+            ).unwrap();
+        }
+        (first, second)
+    };
+    let (first, second) = pair("Imported", "a");
+    let (_, other) = pair("Unrelated", "b");
+    let lock = kassiber_store::WriteLock::begin(&conn, "import").unwrap();
+    let targets = [second.as_str()].into();
+    lock.execute_batch("INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,paused,updated_at)
+        VALUES('p','journals:p','journals','Journal refresh',1,'2025')").unwrap();
+    assert!(join_imported_wallets(&lock, "p", &targets)
+        .unwrap()
+        .is_empty());
+    lock.execute_batch("UPDATE freshness_source_states SET paused=0")
+        .unwrap();
+    let joined = join_imported_wallets(&lock, "p", &targets).unwrap();
+    assert_eq!(joined.len(), 1);
+    assert_eq!(joined[&second], first);
+    assert!(resolve(&lock, "p", &other).is_ok());
+    assert_eq!(join_new_wallets(&lock, "p").unwrap().len(), 1);
+}
+
+#[test]
 fn removing_the_store_retires_only_its_automatic_prices() {
     let conn = fixture();
     let route = json!({"backend":"shop", "store_id":"S1"});
