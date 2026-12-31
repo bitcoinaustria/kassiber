@@ -44,10 +44,6 @@ pub(super) fn handle(
             "database_encrypted",
             Value::Bool(daemon.store.database_is_encrypted(&daemon.data_root)?),
         );
-    } else if kind == "ui.backup.apply"
-        && kassiber_secrets::security_key::configured(daemon.data_root.as_ref())
-    {
-        kassiber_envelope::set(&mut result, "security_key", Value::Bool(true));
     }
     Ok((Some(with_request_id(success(kind, result), request)), false))
 }
@@ -58,6 +54,9 @@ impl Host for Daemon {
     }
     fn unlocked(&self) -> bool {
         self.book.is_some()
+    }
+    fn security_key_active(&self) -> bool {
+        crate::secrets::protected(self)
     }
     fn fingerprint(&self) -> Result<Fingerprint, AppError> {
         self.book
