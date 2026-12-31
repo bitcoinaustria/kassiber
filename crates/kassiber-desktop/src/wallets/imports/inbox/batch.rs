@@ -87,7 +87,7 @@ impl Entry {
         self.held += before.held;
         self.excluded += before.excluded;
         self.held_rows.splice(0..0, before.held_rows);
-        self.new_wallet |= before.new_wallet;
+        self.new_wallet |= before.new_wallet && self.wallet_id == before.wallet_id;
     }
 
     /// It only adds prices to transactions the book has.
@@ -1181,11 +1181,11 @@ fn applied(app: &mut App, r: &Reply) {
         };
         let mut plans = st.plan.iter().flat_map(|p| &p.items);
         let known = plans.find(|e| e.index == index).cloned();
-        let new = known.as_ref().is_some_and(|e| e.new_wallet);
+        // A planned new wallet can join an existing one during confirmation.
+        // Only the confirmed destination can grant the rename action.
         let answer = answers.iter().find(|i| i["index"] == index);
         let mut entry = answer.and_then(|i| Entry::deserialize(i).ok()).or(known);
         if let Some(entry) = &mut entry {
-            entry.new_wallet |= new;
             if entry.new_wallet
                 && let Some(id) = &entry.wallet_id
             {

@@ -1649,6 +1649,17 @@ fn undo_remembers_a_renamed_wallet_after_redrop_replaces_its_receipt() {
 }
 
 #[test]
+fn a_joined_import_does_not_offer_to_rename_the_existing_wallet() {
+    let mut a = half();
+    let mut joined = planned(1, "bitstamp_csv", "Existing", Some("w1"));
+    joined["destination"] = json!("matched");
+    deliver(&mut a, APPLY, json!({"items":[joined],"undo":"u1"}));
+    assert!(!st(&mut a).results["hash-1"].as_ref().unwrap().new_wallet);
+    batch::rename(&mut a, 1, "New name");
+    assert!(sent(&a, "ui.wallets.update").is_empty());
+}
+
+#[test]
 fn a_new_wallet_is_named_in_its_row() {
     const UPDATE: &str = "ui.wallets.update";
     let mut a = imported();
@@ -2374,8 +2385,15 @@ fn planned_table(index: usize, wallet: Option<&str>) -> Value {
 }
 
 /// What the import of that table answers.
-fn done_table(index: usize, imported: usize, skipped: usize, undo: &str) -> Value {
+fn done_table(
+    index: usize,
+    imported: usize,
+    skipped: usize,
+    undo: &str,
+    new_wallet: bool,
+) -> Value {
     let mut item = planned(index, "generic_ledger", "otc", Some("made"));
+    item["new_wallet"] = json!(new_wallet);
     item["imported"] = json!(imported);
     item["skipped"] = json!(skipped);
     json!({"items":[item],"undo":undo,"journals":{"status":"ok"}})
@@ -2403,7 +2421,7 @@ fn a_matched_table_is_imported_as_a_file_of_its_drop() {
         (&json!([4]), &json!(true))
     );
     assert_eq!(a.route.path(), columns::ROUTE);
-    deliver(&mut a, APPLY, done_table(4, 3, 0, "u1"));
+    deliver(&mut a, APPLY, done_table(4, 3, 0, "u1", true));
     assert_eq!(a.route.path(), "/imports");
     let inbox = st(&mut a);
     assert_eq!(inbox.opened.as_deref(), Some("hash-4"));
@@ -2520,7 +2538,7 @@ fn a_table_from_a_setup_becomes_a_file_of_the_list() {
     assert_eq!(args["paths"], json!(["/my/otc.csv"]));
     assert_eq!(args["files"], json!([{"index":1,"digest":"own"}]));
     deliver(&mut a, PLAN, planned_table(1, None));
-    deliver(&mut a, APPLY, done_table(1, 3, 0, "u1"));
+    deliver(&mut a, APPLY, done_table(1, 3, 0, "u1", true));
     assert_eq!(a.route.path(), "/imports");
     assert_eq!(st(&mut a).total().imported, 3);
 
@@ -2548,7 +2566,7 @@ fn a_table_imported_once_more_adds_to_its_row() {
     let mut a = on_columns();
     import_table(&mut a, table("hash-4", None));
     deliver(&mut a, PLAN, planned_table(4, None));
-    deliver(&mut a, APPLY, done_table(4, 3, 0, "u1"));
+    deliver(&mut a, APPLY, done_table(4, 3, 0, "u1", true));
     deliver(&mut a, PLAN, one_item());
     a.sent.clear();
     open_file(&mut a, 4);
@@ -2571,7 +2589,7 @@ fn a_table_imported_once_more_adds_to_its_row() {
     open_file(&mut a, 4);
     import_table(&mut a, more());
     deliver(&mut a, PLAN, planned_table(4, Some("made")));
-    deliver(&mut a, APPLY, done_table(4, 2, 3, "u2"));
+    deliver(&mut a, APPLY, done_table(4, 2, 3, "u2", false));
     let inbox = st(&mut a);
     let entry = inbox.results["hash-4"].as_ref().unwrap();
     assert_eq!((entry.counts.imported, entry.counts.skipped), (5, 0));
