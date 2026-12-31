@@ -400,6 +400,11 @@ something new or its mathematics change. The link stays the same. The page
 and app read the version from the file and must keep support for previously
 released proofs. An older checker may ask the reader to update.
 
+The first version 2 list retained the version 1 `funds` program. Its proofs
+bind the version 2 header but omit the wallet history mode byte. The checker
+uses the program hash in the list to recognize that layout and rejects
+`continuity` claims for that program.
+
 ## Who approved it
 
 A program is named by the SHA-256 of its file. `programs-v2.txt` in

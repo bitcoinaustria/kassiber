@@ -18,6 +18,7 @@ const MAX_PROGRAM: usize = 16 * 1024 * 1024;
 /// The programs and the block list this build of Kassiber knows, and their
 /// signature with the release key. It is empty while they are not approved.
 pub const PROGRAMS: &str = include_str!("../data/programs-v2.txt");
+const V1_PROGRAMS: &str = include_str!("../data/programs-v1.txt");
 pub const SIGNATURE: &[u8] = include_bytes!("../data/programs-v2.txt.sig");
 const FAMILY: &[u8] = b"KASSIBER PROOF ";
 const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILAm3bbSbPI3QCjLFDrMPP1vGhqt3O3BieWJhTGToVBy kassiber-release";
@@ -354,10 +355,11 @@ impl Statement {
     /// The program's public input. It starts with a hash of the whole
     /// statement, so no word can change afterwards.
     pub fn input(&self) -> Result<Vec<u8>> {
-        self.input_for(MAGIC)
+        self.input_for(Programs(PROGRAMS))
     }
 
-    fn input_for(&self, magic: &[u8]) -> Result<Vec<u8>> {
+    fn input_for(&self, programs: Programs<'_>) -> Result<Vec<u8>> {
+        let magic = programs.magic()?;
         let mut out = Sha256::new()
             .chain_update(magic)
             .chain_update(self.text()?)
@@ -398,9 +400,9 @@ impl Statement {
                 };
                 out.extend(digest);
                 varint(&mut out, before.into());
-                // Released v1 guests have no mode input and cannot attest to
-                // wallet history, even if a different statement is supplied.
-                if magic == MAGIC {
+                // The first v2 list updated only the report program. Its
+                // funds program still reads the v1 layout, with no mode.
+                if magic == MAGIC && programs.line("funds") != Programs(V1_PROGRAMS).line("funds") {
                     out.push(u8::from(history));
                 } else if history {
                     return Err(INVALID);
@@ -547,7 +549,7 @@ fn read_program(mut input: &[u8]) -> Result<Vec<u8>> {
 impl Proof {
     /// An existing proof keeps its original version's statement binding.
     pub fn input(&self) -> Result<Vec<u8>> {
-        self.statement.input_for(Programs(&self.programs).magic()?)
+        self.statement.input_for(Programs(&self.programs))
     }
 
     pub fn version(&self) -> Result<u32> {
@@ -986,6 +988,33 @@ mod tests {
     }
 
     #[test]
+    fn first_v2_funds_program_keeps_the_v2_binding_without_a_mode_byte() {
+        let mut old = funds("regtest");
+        let v1 = old.input().unwrap();
+        let current = old.statement.input().unwrap();
+        // Recreate the list from before wallet matches were introduced.
+        old.programs = PROGRAMS.replace(
+            Programs(PROGRAMS).line("funds").unwrap()[0],
+            Programs(V1_PROGRAMS).line("funds").unwrap()[0],
+        );
+        let old = Proof::parse(&old.to_bytes().unwrap()).unwrap();
+        let input = old.input().unwrap();
+        assert_eq!(&input[..32], &current[..32]);
+        assert_eq!(&input[32..], &v1[32..]);
+        assert_eq!(current.strip_suffix(&[0]), Some(input.as_slice()));
+        assert_eq!(old.approved(KEY), Err(UNKNOWN));
+
+        let history = Statement::Continuity {
+            code: "x".into(),
+            chain: old.statement.chain().unwrap().clone(),
+            deposit: "ab".repeat(32),
+            vout: 3,
+            on: None,
+        };
+        assert_eq!(history.input_for(Programs(&old.programs)), Err(INVALID));
+    }
+
+    #[test]
     fn every_word_of_a_statement_reaches_the_program() {
         let first = funds("mainnet").statement;
         let input = |statement: &Statement| statement.input().unwrap();
@@ -1102,7 +1131,7 @@ mod tests {
             vout: 1,
             on: Some(day.into()),
         };
-        assert!(claim.input_for(V1).is_err());
+        assert!(claim.input_for(Programs(V1_PROGRAMS)).is_err());
         let public = claim.input().unwrap();
         assert_eq!(&public[129..161], &message_digest(&text));
         assert_eq!(&public[161..], &[0, 1]);
