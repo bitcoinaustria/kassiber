@@ -668,6 +668,14 @@ fn mutate(
             "ui.source_funds.export_bundle"
         };
         let mut export_args = dict([("case", Value::Str(case))]);
+        if get(arguments, "wallet_history") == Some(&Value::Bool(true)) {
+            if !proven(arguments) {
+                return Err(
+                    AppError::new("validation", "Wallet history requires a PDF proof.").into(),
+                );
+            }
+            set(&mut export_args, "wallet_history", Value::Bool(true));
+        }
         if proven(arguments) {
             if export_kind != "ui.source_funds.export_pdf" {
                 return Err(AppError::new(

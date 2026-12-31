@@ -451,8 +451,13 @@ figures on the form.
 For a source of funds it shows that confirmed transactions lead to the deposit
 without naming any other transaction. It names the deposit, so a case that
 hides the deposit's transaction ID gets no proof. In the assistant, set `proof`
-on `ui_reports_export` or `ui_source_funds_export` only when the user asks. Links the blockchain does not show are
-counted as stated by the holder. Making one takes seconds to a minute and
+on `ui_reports_export` or `ui_source_funds_export` only when the user asks.
+A source-of-funds proof contacts the wallets' servers for block evidence.
+If the user explicitly requests wallet matches, also set `wallet_history`
+on the PDF proof. Matches alone cannot establish control or ownership.
+Never request keys, descriptors, signing addresses or signatures in chat.
+Links the blockchain does not show are counted as stated by the holder.
+Making one takes seconds to a minute and
 several gigabytes of memory. A proof never shows that the data is complete,
 who made the report or that coins are unspent. Never project private proof
 inputs or treat a file match as a proof.

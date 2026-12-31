@@ -5520,7 +5520,11 @@
       ]
      },
      "proof": {
-      "description": "Add a Kassiber Proof to the PDF. It shows that confirmed transactions lead to the deposit, names the deposit's transaction ID and asks the wallets' own servers for transactions the book lacks. Only on explicit request.",
+      "description": "Add a Kassiber Proof to the PDF. It shows that confirmed transactions lead to the deposit, names the deposit's transaction ID and asks the wallets' own servers for block evidence and missing transactions. Only on explicit request.",
+      "type": "boolean"
+     },
+     "wallet_history": {
+      "description": "Include wallet matches and gaps in a PDF proof only when requested. Requires proof. Uses no signatures. Never request keys or signatures in chat.",
       "type": "boolean"
      }
     }

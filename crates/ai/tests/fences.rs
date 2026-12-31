@@ -1659,6 +1659,44 @@ fn a_proof_is_forwarded_only_where_one_exists_and_says_when_it_asks_servers() {
 }
 
 #[test]
+fn wallet_matches_need_a_pdf_proof_and_keep_signing_material_out_of_chat() {
+    let mut fake = book();
+    let mut state = consented();
+    let tool = get_tool("ui.source_funds.export").unwrap();
+    let args = dict([
+        ("case", s("c1")),
+        ("format", s("pdf")),
+        ("wallet_history", Value::Bool(true)),
+    ]);
+    let refused = write(&mut fake, &mut state, &tool.name, args.clone(), None);
+    assert_eq!(reason(&refused).as_deref(), Some("validation"));
+    assert!(fake.writes.is_empty());
+
+    let mut args = args;
+    kassiber_envelope::set(&mut args, "proof", Value::Bool(true));
+    kassiber_ai::validate::validate_arguments(tool, &args).unwrap();
+    let summary = kassiber_ai::summary::summarize_tool_call(tool, &args).unwrap();
+    let summary = summary.as_str().unwrap();
+    assert!(summary.contains("wallet matches") && summary.contains("servers"));
+    assert!(tool.egresses_with(&args));
+    write(&mut fake, &mut state, &tool.name, args.clone(), None);
+    assert_eq!(fake.writes, ["ui.source_funds.export_pdf:worker"]);
+    assert_eq!(
+        get(&fake.written[0], "wallet_history"),
+        Some(&Value::Bool(true))
+    );
+    assert!(get_tool("ui.source_funds.wallet_matches").is_none());
+    for (name, value) in [
+        ("signatures", Value::List(vec![s("key=signature")])),
+        ("signed_on", s("2026-12-29")),
+    ] {
+        let mut signed = args.clone();
+        kassiber_envelope::set(&mut signed, name, value);
+        assert!(kassiber_ai::validate::validate_arguments(tool, &signed).is_err());
+    }
+}
+
+#[test]
 fn report_exports_never_silently_drop_wallet_filters() {
     let mut fake = book();
     let mut state = consented();

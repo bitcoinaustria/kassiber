@@ -1,7 +1,7 @@
 //! Lays out Bitcoin transactions as the private input of a proof.
-use crate::Result;
+use crate::{proof::WalletEvidence, Result};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The Merkle roots over every 2,048 block hashes of the main network, from
 /// the first block on. `kassiber-proof blocks` rebuilds and checks it.
@@ -103,6 +103,7 @@ pub struct Step {
 
 /// A wallet with one key, as an extended public key, and the address of it
 /// that signed. All big-endian.
+#[derive(PartialEq, Eq)]
 pub struct Wallet {
     pub point: [u8; 64],
     pub code: Hash,
@@ -112,9 +113,32 @@ pub struct Wallet {
 
 /// The wallets that own the coins of a path, and by its script the address
 /// each coin was paid to: the wallet's place and the steps below its key.
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub struct Owners {
     pub wallets: Vec<Wallet>,
+    pub scripts: BTreeMap<Vec<u8>, (u8, u32, u32)>,
+}
+
+/// One extended public key of a wallet. A supplied compact signature is
+/// always for its first receive key (0/0). This only travels over the pipe.
+#[derive(Clone, PartialEq, Eq)]
+pub struct HistoryKey {
+    pub point: [u8; 64],
+    pub code: Hash,
+    pub signature: Option<[u8; 64]>,
+}
+
+/// One single-key or sorted multisig wallet. The script commits to the
+/// threshold and all keys, including keys without a signature.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Policy {
+    pub required: u8,
+    pub keys: Vec<HistoryKey>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct History {
+    pub policies: Vec<Policy>,
     pub scripts: BTreeMap<Vec<u8>, (u8, u32, u32)>,
 }
 
@@ -161,10 +185,16 @@ fn parts(raw: &[u8]) -> Result<(Vec<Coin>, Vec<&[u8]>)> {
     Ok((spent, paid))
 }
 
-/// `steps` in any order that puts the deposit last. Sorts them so that every
-/// transaction follows the ones it spends. With `owners` it also names the
-/// wallet of every coin on the path.
-pub fn funds(steps: Vec<Step>, owners: Option<&Owners>) -> Result<Vec<u8>> {
+struct Path {
+    bytes: Vec<u8>,
+    // Every linked input in guest order. An endpoint spends a chosen origin
+    // or is an input to the deposit. A single input can be both.
+    inputs: Vec<(Vec<u8>, bool)>,
+    gaps: bool,
+}
+
+/// Sort the steps so each follows the ones it spends. The deposit comes last.
+fn path(steps: Vec<Step>) -> Result<Path> {
     let deposit = steps
         .last()
         .map(|step| double_sha(&step.raw))
@@ -182,7 +212,9 @@ pub fn funds(steps: Vec<Step>, owners: Option<&Owners>) -> Result<Vec<u8>> {
     let count = u16::try_from(waiting.len()).map_err(|_| "too many transactions")?;
     let mut out = count.to_le_bytes().to_vec();
     let mut order: Vec<Hash> = Vec::new();
-    let mut coins = Vec::new();
+    let mut inputs = Vec::new();
+    let mut gaps = false;
+    let mut origins = BTreeSet::new();
     while !waiting.is_empty() {
         let ready = waiting
             .iter()
@@ -197,11 +229,19 @@ pub fn funds(steps: Vec<Step>, owners: Option<&Owners>) -> Result<Vec<u8>> {
         out.extend((step.raw.len() as u32).to_le_bytes());
         out.extend(&step.raw);
         out.push(u8::from(step.origin));
-        if !step.origin {
+        if step.origin {
+            origins.insert(id);
+        } else {
+            gaps |= !step.stated.is_empty();
             for coin in spent {
                 let index = order.iter().position(|known| *known == coin.0);
                 out.extend(index.map_or(u16::MAX, |i| i as u16).to_le_bytes());
-                coins.extend(index.map(|_| coin));
+                if index.is_some() {
+                    let endpoint = id == deposit || origins.contains(&coin.0);
+                    inputs.push((scripts.get(&coin).ok_or(INVALID)?.clone(), endpoint));
+                } else {
+                    gaps = true;
+                }
             }
             out.push(u8::try_from(step.stated.len()).map_err(|_| INVALID)?);
             for from in &step.stated {
@@ -212,6 +252,20 @@ pub fn funds(steps: Vec<Step>, owners: Option<&Owners>) -> Result<Vec<u8>> {
         step.block.encode(&mut out)?;
         order.push(id);
     }
+    Ok(Path {
+        bytes: out,
+        inputs,
+        gaps,
+    })
+}
+
+/// With `owners` every linked input must belong to a wallet that signed.
+pub fn funds(steps: Vec<Step>, owners: Option<&Owners>) -> Result<Vec<u8>> {
+    let Path {
+        bytes: mut out,
+        inputs,
+        ..
+    } = path(steps)?;
     if let Some(owners) = owners {
         out.push(u8::try_from(owners.wallets.len()).map_err(|_| "too many wallets")?);
         for wallet in &owners.wallets {
@@ -221,8 +275,7 @@ pub fn funds(steps: Vec<Step>, owners: Option<&Owners>) -> Result<Vec<u8>> {
             out.extend(wallet.signer.1.to_le_bytes());
             out.extend(wallet.signature);
         }
-        for coin in &coins {
-            let script = scripts.get(coin).ok_or(INVALID)?;
+        for (script, _) in &inputs {
             let (wallet, branch, index) = owners
                 .scripts
                 .get(script)
@@ -233,6 +286,70 @@ pub fn funds(steps: Vec<Step>, owners: Option<&Owners>) -> Result<Vec<u8>> {
         }
     }
     Ok(out)
+}
+
+/// Prepare the separate wallet-history claim and independently predict the
+/// guest's public result. Unknown inputs cannot contribute to a signature.
+pub fn continuity(steps: Vec<Step>, history: &History) -> Result<(Vec<u8>, WalletEvidence)> {
+    let Path {
+        bytes: mut out,
+        inputs,
+        gaps,
+    } = path(steps)?;
+    let count = u8::try_from(history.policies.len()).map_err(|_| INVALID)?;
+    if count == 0 {
+        return Err(INVALID);
+    }
+    out.push(count);
+    for policy in &history.policies {
+        let total = u8::try_from(policy.keys.len()).map_err(|_| INVALID)?;
+        if !(1..=16).contains(&total) || !(1..=total).contains(&policy.required) {
+            return Err(INVALID);
+        }
+        out.extend([policy.required, total]);
+        for key in &policy.keys {
+            out.extend(key.point);
+            out.extend(key.code);
+            out.push(u8::from(key.signature.is_some()));
+            if let Some(signature) = key.signature {
+                out.extend(signature);
+            }
+        }
+    }
+    let mut used = BTreeSet::new();
+    let mut evidence = WalletEvidence {
+        endpoints_signed: !gaps,
+        ..Default::default()
+    };
+    for (script, endpoint) in inputs {
+        let Some(&(place, branch, index)) = history.scripts.get(&script) else {
+            evidence.unmatched = true;
+            evidence.endpoints_signed = false;
+            out.push(u8::MAX);
+            continue;
+        };
+        let policy = history.policies.get(usize::from(place)).ok_or(INVALID)?;
+        used.insert(place);
+        out.push(place);
+        out.extend(branch.to_le_bytes());
+        out.extend(index.to_le_bytes());
+        let signed = policy
+            .keys
+            .iter()
+            .filter(|key| key.signature.is_some())
+            .count();
+        if signed >= usize::from(policy.required) {
+            evidence.signed = true;
+        } else {
+            evidence.derived_only |= signed == 0;
+            evidence.partial_multisig |= signed != 0;
+            evidence.endpoints_signed &= !endpoint;
+        }
+    }
+    if used.len() != history.policies.len() {
+        return Err(INVALID);
+    }
+    Ok((out, evidence))
 }
 
 #[cfg(test)]

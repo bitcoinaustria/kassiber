@@ -61,6 +61,29 @@ pub fn provable(command: &str) -> bool {
 pub fn verification(command: &str, args: &Value) -> Result<Verification> {
     let omit = truthy(value(args, OPT_OUT));
     let proof = matches!(get(args, OPT_IN), Some(Value::Bool(true)));
+    let funds = matches!(
+        command,
+        "ui.source_funds.export_pdf" | "reports.export-source-funds-pdf"
+    );
+    // An old client requesting a signed claim must not receive a weaker proof.
+    if funds
+        && ["signed_on", "signatures"]
+            .iter()
+            .any(|key| get(args, key).is_some())
+    {
+        return Err(AppError::new(
+            "validation",
+            "Deposit exports do not accept signing options",
+        ));
+    }
+    if let Some(history) = get(args, "wallet_history") {
+        if !matches!(history, Value::Bool(_)) || !funds || (truthy(history) && !proof) {
+            return Err(AppError::new(
+                "validation",
+                "Wallet history needs a source-of-funds PDF with --proof",
+            ));
+        }
+    }
     if get(args, OPT_IN).is_some_and(|v| !matches!(v, Value::Bool(_)))
         || proof && (omit || !provable(command))
     {

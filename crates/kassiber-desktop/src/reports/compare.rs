@@ -3,6 +3,7 @@
 use crate::app::App;
 use crate::i18n::t;
 use kassiber_verify::pdf::{compare_pdf, embedded_code};
+use kassiber_verify::proof::{WalletEvidence, history_message};
 use rune::{El, Tx, col, text};
 use std::io::Read;
 use std::path::Path;
@@ -57,15 +58,20 @@ enum Claim {
         stated: u64,
         open: u64,
         since: Option<u64>,
-        held: Option<Held>,
+        wallets: Option<Wallets>,
     },
 }
 
-/// Every coin was in a wallet that signed `message`, before the day `before`.
 #[derive(Debug, PartialEq, Eq)]
-struct Held {
-    before: Option<String>,
-    message: String,
+enum Wallets {
+    Held {
+        before: Option<String>,
+        message: String,
+    },
+    History {
+        evidence: WalletEvidence,
+        day: Option<String>,
+    },
 }
 
 /// A year of a tax form: the name and the amount of each field.
@@ -176,32 +182,64 @@ fn proven(answer: &serde_json::Value) -> Option<Proven> {
                 unit,
             }
         }
-        "funds" => {
+        kind @ ("funds" | "continuity") => {
             // Explorers and wallets show the bytes of an id in reverse.
             let id = kassiber_verify::proof::hash(claim["deposit"].as_str()?).ok()?;
             let id: Vec<u8> = id.into_iter().rev().collect();
+            let mut deposit = kassiber_verify::proof::hex(&id);
+            let (stated, open) = (number("stated")?, number("open")?);
+            let wallets = if kind == "continuity" {
+                if claim.get("signed").is_some() {
+                    return None;
+                }
+                let vout = u32::try_from(claim["vout"].as_u64()?).ok()?;
+                deposit = format!("{deposit}:{vout}");
+                let evidence: WalletEvidence =
+                    serde_json::from_value(result["wallet_evidence"].clone()).ok()?;
+                let day = match claim.get("on") {
+                    None => None,
+                    Some(day) => {
+                        let day = day.as_str()?;
+                        history_message(network?, claim["deposit"].as_str()?, vout, day).ok()?;
+                        Some(day.to_owned())
+                    }
+                };
+                if !evidence.consistent(day.is_some(), stated != 0 || open != 0) {
+                    return None;
+                }
+                Some(Wallets::History { evidence, day })
+            } else {
+                if result.get("wallet_evidence").is_some() || claim.get("on").is_some() {
+                    return None;
+                }
+                match claim.get("signed") {
+                    None => None,
+                    Some(signed) => {
+                        let on = signed["on"].as_str()?;
+                        let before = match signed.get("before") {
+                            Some(day) => Some(day.as_str()?.to_owned()),
+                            None => None,
+                        };
+                        Some(Wallets::Held {
+                            before,
+                            message: kassiber_verify::proof::message(
+                                claim["deposit"].as_str()?,
+                                on,
+                            )
+                            .ok()?,
+                        })
+                    }
+                }
+            };
             Claim::Funds {
-                deposit: kassiber_verify::proof::hex(&id),
+                deposit,
                 sats: number("sats")?,
                 transactions: number("transactions")?,
                 origins: number("origins")?,
-                stated: number("stated")?,
-                open: number("open")?,
+                stated,
+                open,
                 since: number("since"),
-                held: match claim.get("signed") {
-                    None => None,
-                    Some(signed) => {
-                        let deposit = claim["deposit"].as_str()?;
-                        let on = signed["on"].as_str()?;
-                        let before = signed.get("before").map(serde_json::Value::as_str);
-                        let before = before.map(|day| day.map(str::to_owned));
-                        Some(Held {
-                            before: before.map_or(Some(None), |day| day.map(Some))?,
-                            // This text comes from the checker, not the sender.
-                            message: kassiber_verify::proof::message(deposit, on).ok()?,
-                        })
-                    }
-                },
+                wallets,
             }
         }
         _ => return None,
@@ -563,9 +601,16 @@ pub(super) fn dialog(app: &App, tk: &crate::theme::Tk, layer: &mut Vec<El>) {
     );
 }
 
-/// One line of the result: what holds, and what that means here.
+/// A supporting fact or a stated limit needs neither a check mark nor an alarm.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FactTone {
+    Checked,
+    Note,
+    Warning,
+}
+
 struct Fact {
-    holds: bool,
+    tone: FactTone,
     title: String,
     lines: Vec<String>,
 }
@@ -573,10 +618,10 @@ struct Fact {
 impl Fact {
     fn row(self, tk: &crate::theme::Tk) -> El {
         use crate::icons as I;
-        let (icon, color) = if self.holds {
-            (&I::CHECK, tk.primary)
-        } else {
-            (&I::TRIANGLE_ALERT, tk.warn.text)
+        let (icon, color) = match self.tone {
+            FactTone::Checked => (&I::CHECK, tk.primary),
+            FactTone::Note => (&I::INFO, tk.muted_fg),
+            FactTone::Warning => (&I::TRIANGLE_ALERT, tk.warn.text),
         };
         rune::row()
             .w_full()
@@ -585,13 +630,15 @@ impl Fact {
             .child(
                 col()
                     .grow(1.)
+                    .min_w(0.)
                     .gap(tk.r(0.25))
                     .child(text(self.title).font(tk.tsm(500.)).color(tk.fg).wrap())
-                    .children(
-                        self.lines
-                            .into_iter()
-                            .map(|line| text(line).font(tk.txs(400.)).color(tk.muted_fg).wrap()),
-                    ),
+                    .children(self.lines.into_iter().map(|line| {
+                        text(line)
+                            .font(tk.txs(400.))
+                            .color(tk.muted_fg)
+                            .wrap_anywhere()
+                    })),
             )
     }
 }
@@ -602,14 +649,15 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
     let with = |key: &str, values: &[(&str, &str)]| {
         tr(&format!("chrome:notifications.feedback.{key}"), values)
     };
-    let fact = |holds: bool, title: &str, lines: Vec<String>| Fact {
-        holds,
+    use FactTone::{Checked, Note, Warning};
+    let fact = |tone: FactTone, title: &str, lines: Vec<String>| Fact {
+        tone,
         title: say(title),
         lines,
     };
     let mut facts = vec![match &proven.signed_by {
-        Some(_) => fact(true, "proofSigned", vec![]),
-        None => fact(false, "proofUnsigned", vec![say("proofUnsignedBy")]),
+        Some(_) => fact(Checked, "proofSigned", vec![]),
+        None => fact(Warning, "proofUnsigned", vec![say("proofUnsignedBy")]),
     }];
     let bitcoin = |sats: u64| {
         if hidden {
@@ -642,9 +690,9 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
                     used.map(|(code, amount)| format!("KZ {code}   {} EUR", local(amount))),
                 );
             }
-            facts.push(fact(true, "proofFigures", lines));
+            facts.push(fact(Checked, "proofFigures", lines));
             if !compared {
-                facts.push(fact(false, "proofCompare", vec![say("proofUnread")]));
+                facts.push(fact(Warning, "proofCompare", vec![say("proofUnread")]));
             }
         }
         Claim::Report {
@@ -667,13 +715,13 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
                         format!("{}   {}{currency}", say(key), local(amount))
                     }));
             }
-            facts.push(fact(true, "proofFigures", lines));
+            facts.push(fact(Checked, "proofFigures", lines));
             if *rows_checked {
-                facts.push(fact(true, "proofRows", vec![say("proofInputs")]));
+                facts.push(fact(Checked, "proofRows", vec![say("proofInputs")]));
             }
             if let Some(fees) = fees.as_ref().filter(|_| !hidden) {
                 let amount = format!("{}{currency}", local(fees));
-                facts.push(fact(false, "proofFees", vec![amount]));
+                facts.push(fact(Warning, "proofFees", vec![amount]));
             }
             let gain = |form: &Form| {
                 let gain = form.field("gain_loss")?;
@@ -690,10 +738,10 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
                     // Nobody compared these with the file.
                     None => "proofAnlageCalculated",
                 };
-                facts.push(fact(true, title, lines));
+                facts.push(fact(Checked, title, lines));
             }
             if unit.is_none() {
-                facts.push(fact(false, "proofCompare", vec![say("proofUnread")]));
+                facts.push(fact(Warning, "proofCompare", vec![say("proofUnread")]));
             }
         }
         Claim::Funds {
@@ -704,7 +752,7 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
             stated,
             open,
             since,
-            held,
+            wallets,
         } => {
             let count = transactions.to_string();
             let mut lines = vec![match since {
@@ -723,31 +771,85 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
             }
             // The report around the proof could be about another payment.
             lines.push(say("proofSameDeposit"));
-            facts.push(fact(true, "proofChain", lines));
-            if let Some(Held { before, message }) = held {
-                let day = before.as_deref().map(|day| {
-                    let date = crate::format::Day::parse(day).map(crate::format::Day::long_ui);
-                    let date = date.unwrap_or_else(|| day.to_owned());
-                    with("proofHeldBefore", &[("date", &date)])
-                });
-                let mut lines: Vec<String> = day.into_iter().collect();
-                lines.push(with("proofMessage", &[("message", message)]));
-                facts.push(fact(true, "proofHeld", lines));
-            }
-            // What the blockchain does not show stands on its own line.
-            let gaps = [("proofStated", stated), ("proofUnexplained", open)];
-            let gaps: Vec<String> = gaps
-                .into_iter()
-                .filter(|(_, count)| **count > 0)
-                .map(|(key, count)| with(key, &[("count", &count.to_string())]))
-                .collect();
-            if !gaps.is_empty() {
-                facts.push(fact(false, "proofGaps", gaps));
+            if let Some(Wallets::History { evidence, day }) = wallets {
+                use kassiber_verify::proof::{EvidenceLevel, HistoryFact};
+                for row in evidence.assessment(*stated, *open) {
+                    let (tone, key) = match row.level {
+                        EvidenceLevel::Verified => (Checked, "proofVerified"),
+                        EvidenceLevel::Corroborated => (Note, "proofCorroborated"),
+                        EvidenceLevel::Declared => (Note, "proofDeclared"),
+                        EvidenceLevel::Unknown => (
+                            if evidence.unmatched || *open > 0 {
+                                Warning
+                            } else {
+                                Note
+                            },
+                            "proofUnknown",
+                        ),
+                    };
+                    let mut body = Vec::new();
+                    for finding in row.facts {
+                        match finding {
+                            HistoryFact::TransactionsAndDeposit => body.append(&mut lines),
+                            HistoryFact::EndpointSignatures => body.push(say("proofBothEnds")),
+                            HistoryFact::WalletSignatures => body.push(say("proofSomeSigned")),
+                            HistoryFact::UnsignedMatch => body.push(say("proofMatchedOnly")),
+                            HistoryFact::PartialMultisig => body.push(say("proofPartialKeys")),
+                            HistoryFact::SourceExplanation => {
+                                body.push(say("proofSourceExplanation"))
+                            }
+                            HistoryFact::StatedLinks => {
+                                body.push(with("proofStated", &[("count", &stated.to_string())]))
+                            }
+                            HistoryFact::UnmatchedOutput => body.push(say("proofUnmatched")),
+                            HistoryFact::UntracedInputs => {
+                                body.push(with("proofUnexplained", &[("count", &open.to_string())]))
+                            }
+                            HistoryFact::SigningTime => {
+                                if let Some(day) = day {
+                                    let date = crate::format::Day::parse(day)
+                                        .map(crate::format::Day::long_ui)
+                                        .unwrap_or_else(|| day.clone());
+                                    body.push(with("proofMessageDay", &[("day", &date)]));
+                                }
+                            }
+                            HistoryFact::IdentityAndContinuity => {
+                                body.push(say("proofNoOwnership"))
+                            }
+                        }
+                    }
+                    facts.push(fact(tone, key, body));
+                }
+            } else {
+                facts.push(fact(Checked, "proofChain", lines));
+                if let Some(Wallets::Held { before, message }) = wallets {
+                    let day = before.as_deref().map(|day| {
+                        let date = crate::format::Day::parse(day).map(crate::format::Day::long_ui);
+                        let date = date.unwrap_or_else(|| day.to_owned());
+                        with("proofHeldBefore", &[("date", &date)])
+                    });
+                    let mut lines: Vec<String> = day.into_iter().collect();
+                    if !hidden {
+                        lines.push(with("proofMessage", &[("message", message)]));
+                    }
+                    facts.push(fact(Checked, "proofHeld", lines));
+                    facts.push(fact(Note, "proofUnknown", vec![say("proofNoPastHolder")]));
+                }
+                // What the blockchain does not show stands on its own line.
+                let gaps = [("proofStated", stated), ("proofUnexplained", open)];
+                let gaps: Vec<String> = gaps
+                    .into_iter()
+                    .filter(|(_, count)| **count > 0)
+                    .map(|(key, count)| with(key, &[("count", &count.to_string())]))
+                    .collect();
+                if !gaps.is_empty() {
+                    facts.push(fact(Warning, "proofGaps", gaps));
+                }
             }
         }
     }
     if proven.test_network {
-        facts.push(fact(false, "proofTestNetwork", vec![]));
+        facts.push(fact(Warning, "proofTestNetwork", vec![]));
     }
     facts
 }
@@ -812,7 +914,7 @@ mod tests {
         // What the three totals leave out stands beside them, as a warning.
         report["checked"]["fees"] = "1.47".into();
         let fees = facts(&proven(&report).unwrap(), false);
-        assert!(!fees[2].holds && fees[2].lines == ["1.47 EUR"]);
+        assert!(fees[2].tone == FactTone::Warning && fees[2].lines == ["1.47 EUR"]);
         // Figures nobody compared are never shown as right.
         for (field, value) in [
             ("calculated_fields", serde_json::json!([])),
@@ -828,9 +930,9 @@ mod tests {
         unread["checked"] = serde_json::json!({"file":true,"compared":false,"decimal_places":2,
             "amounts":["37.04","49.38","\u{2212}12.34"]});
         let shown = facts(&proven(&unread).unwrap(), false);
-        assert!(shown[1].lines[2].ends_with("\u{2212}12.34") && !shown[2].holds);
+        assert!(shown[1].lines[2].ends_with("\u{2212}12.34") && shown[2].tone == FactTone::Warning);
         let masked = facts(&proven(&unread).unwrap(), true);
-        assert!(!masked[2].holds);
+        assert!(masked[2].tone == FactTone::Warning);
         assert!(
             masked
                 .iter()
@@ -847,9 +949,9 @@ mod tests {
         );
         // Without a signature the first line warns.
         let mut unsigned = answer("report");
-        assert!(facts(&proven(&unsigned).unwrap(), false)[0].holds);
+        assert!(facts(&proven(&unsigned).unwrap(), false)[0].tone == FactTone::Checked);
         unsigned["signed_by"] = serde_json::Value::Null;
-        assert!(!facts(&proven(&unsigned).unwrap(), false)[0].holds);
+        assert!(facts(&proven(&unsigned).unwrap(), false)[0].tone == FactTone::Warning);
     }
 
     /// A recipient may have no book, or a locked one. The answer goes with
@@ -907,7 +1009,7 @@ mod tests {
                 .all(|line| !line.contains("5,639"))
         );
         form["checked"]["compared"] = false.into();
-        assert!(!facts(&proven(&form).unwrap(), false)[2].holds);
+        assert!(facts(&proven(&form).unwrap(), false)[2].tone == FactTone::Warning);
         form["claim"]["year"] = 2024.into();
         assert_eq!(outcome(&form), Outcome::InvalidProof);
         // The reader compares it with a report in their own language.
@@ -951,7 +1053,10 @@ mod tests {
         assert!(deposit.ends_with("ab"), "ids read as in an explorer");
         let warnings = |answer: &serde_json::Value| {
             let shown = facts(&proven(answer).unwrap(), false);
-            shown.iter().filter(|fact| !fact.holds).count()
+            shown
+                .iter()
+                .filter(|fact| fact.tone == FactTone::Warning)
+                .count()
         };
         assert_eq!(warnings(&funds), 1);
         funds["claim"]["chain"]["network"] = "regtest".into();
@@ -960,9 +1065,11 @@ mod tests {
         assert_eq!(warnings(&funds), 1);
         // The day all coins were there, and the message as the checker builds it.
         funds["claim"]["signed"] = serde_json::json!({"on": "2026-12-25", "before": "2021-03-01"});
-        let shown = facts(&proven(&funds).unwrap(), true);
+        let hidden = facts(&proven(&funds).unwrap(), true);
+        assert_eq!(hidden[2].lines.len(), 1, "the message names part of a txid");
+        let shown = facts(&proven(&funds).unwrap(), false);
         let held = &shown[2];
-        assert!(held.holds && held.lines[0].contains("Mar 1, 2021"));
+        assert!(held.tone == FactTone::Checked && held.lines[0].contains("Mar 1, 2021"));
         assert!(held.lines[1].ends_with("Kassiber Proof 2026-12-25, deposit 000000000000"));
         funds["claim"]["signed"] = serde_json::json!({"on": "approved by the tax office"});
         assert!(proven(&funds).is_none());
@@ -975,6 +1082,54 @@ mod tests {
             panic!("expected an original export picker");
         };
         selected
+    }
+
+    #[test]
+    fn wallet_history_distinguishes_endpoints_partial_keys_matches_and_gaps() {
+        let mut answer = answer("funds");
+        answer["claim"]["kind"] = "continuity".into();
+        answer["claim"]["on"] = "2026-12-29".into();
+        answer["claim"]["vout"] = 2.into();
+        answer["result"]["stated"] = 0.into();
+        answer["result"]["wallet_evidence"] = serde_json::json!({
+            "signed": true, "derived_only": true, "partial_multisig": true,
+            "unmatched": false, "endpoints_signed": true
+        });
+        let shown = |a: &serde_json::Value| facts(&proven(a).unwrap(), false);
+        let rows = shown(&answer);
+        assert!(rows[1].lines.iter().any(|s| s.ends_with("ab:2")));
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[1].tone, FactTone::Checked);
+        assert_eq!(rows[2].tone, FactTone::Note);
+        assert_eq!(rows[2].lines.len(), 2);
+        assert_eq!(rows[3].tone, FactTone::Note);
+        assert_eq!(rows[3].lines.len(), 1);
+        assert_eq!(rows[4].lines.len(), 2);
+        let day = crate::format::Day::parse("2026-12-29").unwrap().long_ui();
+        assert!(rows[4].lines[0].contains(&day));
+        let masked = facts(&proven(&answer).unwrap(), true);
+        assert!(
+            masked
+                .iter()
+                .flat_map(|f| &f.lines)
+                .all(|s| !s.contains("0000"))
+        );
+        answer["result"]["open"] = 1.into();
+        assert!(proven(&answer).is_none(), "open inputs preclude both ends");
+        answer["result"]["wallet_evidence"]["endpoints_signed"] = false.into();
+        answer["result"]["wallet_evidence"]["unmatched"] = true.into();
+        answer["result"]["stated"] = 2.into();
+        let rows = shown(&answer);
+        assert_eq!(rows[3].lines.len(), 2);
+        assert_eq!(rows[4].lines.len(), 4);
+        assert_eq!(rows[4].tone, FactTone::Warning);
+        answer["claim"].as_object_mut().unwrap().remove("on");
+        assert!(proven(&answer).is_none());
+        answer["result"]["wallet_evidence"]["partial_multisig"] = false.into();
+        answer["result"]["wallet_evidence"]["signed"] = false.into();
+        assert_eq!(shown(&answer)[2].lines.len(), 1);
+        answer["claim"]["kind"] = "funds".into();
+        assert!(proven(&answer).is_none(), "a path alone has no such claim");
     }
 
     #[test]

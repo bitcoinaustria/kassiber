@@ -103,6 +103,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             });
         let date = tx.map(model::tx_date).unwrap_or_default();
         let title = match (wallet, tx) {
+            _ if app.prefs.hide_sensitive() => t("sourceFunds:case.targetSection"),
             (Some(w), Some(r)) if !receipt => {
                 let flow = t(&format!("sourceFunds:flow.{}", model::tx_flow(r)));
                 format!("{flow} · {w} · {title}")
@@ -462,18 +463,29 @@ fn language_label(tk: &Tk, key: &str) -> El {
     text(t(key)).font(tk.txs(400.)).color(tk.muted_fg)
 }
 
-pub(super) fn proof_choice(app: &App, tk: &Tk, c: &super::Case) -> Option<El> {
+pub(super) fn proof_choice(app: &App, tk: &Tk, c: &super::Case, layer: &mut Vec<El>) -> Option<El> {
     if c.exporting.is_some() || !super::provable(app, c, false) {
         return None;
     }
-    let choice = crate::verify_qr::choice(tk, "sof-proof", c.proof, |a| {
-        if let Some(c) = a.provenance.sof.case.as_mut() {
-            c.proof = !c.proof;
-        }
-        super::held::ask(a);
-    })?;
-    let held = super::held::option(app, tk, c);
-    Some(col().gap(tk.r(0.75)).child(choice).children(held))
+    let choice = crate::verify_qr::choice(tk, "sof-proof", c.proof, super::matches::toggle_proof)?;
+    let matches = super::matches::option(app, tk, c, layer);
+    let controls = col().gap(tk.r(0.75)).child(choice).children(matches);
+    if !c.proof || !super::current(app) {
+        return Some(controls);
+    }
+    let Some(scope) = c.matches.disclosure(&super::selected_tx_id(app)) else {
+        return Some(controls);
+    };
+    let preview = super::disclose::proof_preview(tk, c.edition, super::report(app)?, scope);
+    Some(
+        row()
+            .w_full()
+            .flex_wrap()
+            .items_start()
+            .gap(tk.section_gap())
+            .child(controls.w(tk.r(26.)).grow(1.).shrink().min_w(0.))
+            .child(preview.w(tk.r(26.)).grow(1.).shrink().min_w(0.)),
+    )
 }
 
 pub(super) fn save_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
@@ -494,7 +506,7 @@ pub(super) fn save_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         if super::inline_pdf(app) {
             let done = super::completed(app).filter(|d| !d.bundle);
-            let ready = super::preview_ready(app) && !super::unsigned(app);
+            let ready = super::preview_ready(app) && !super::proof_waits(app);
             let enabled = ready && c.exporting.is_none();
             let label = match &c.exporting {
                 Some((_, _, None)) => "sourceFunds:export.savingCase",
@@ -524,6 +536,7 @@ pub(super) fn save_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .w_full()
                     .items_end()
                     .gap(tk.r(0.5))
+                    .children(proof_choice(app, tk, c, layer))
                     .child(
                         row()
                             .w_full()
@@ -531,7 +544,6 @@ pub(super) fn save_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                             .flex_wrap()
                             .center_y()
                             .justify_end()
-                            .children(proof_choice(app, tk, c))
                             .child(crate::reports::report::print::sof_action(app, tk))
                             .child(save),
                     )

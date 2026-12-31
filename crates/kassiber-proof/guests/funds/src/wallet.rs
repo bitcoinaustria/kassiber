@@ -1,10 +1,6 @@
-//! Shows whose coins a path moves. One address of a wallet signed a message,
-//! and every coin was paid to an address of that wallet.
-//!
-//! A wallet is an extended public key. Whoever can sign for one of its
-//! addresses and knows that key also has the private keys of all the others:
-//! BIP 32 derives them from each other. So one signature covers the wallet,
-//! and neither the key nor an address or signature becomes public.
+//! Match spent outputs to BIP32 derivations. A message demonstrates use of
+//! the signing key for that message. It does not identify a person or date
+//! their control of the wallet.
 use alloc::vec::Vec;
 
 use jolt_inlines_secp256k1::{
@@ -14,7 +10,7 @@ use jolt_inlines_sha2::Sha256;
 use ripemd::Ripemd160;
 use sha2::{Digest, Sha512};
 
-use super::chain::Reader;
+use super::{chain::Reader, Coin};
 
 type KeyHash = [u8; 20];
 
@@ -111,6 +107,19 @@ struct Wallet {
 }
 
 impl Wallet {
+    fn read(input: &mut Reader<'_>) -> Self {
+        let (x, y) = (limbs(input.take(32)), limbs(input.take(32)));
+        let point = Secp256k1Point::from_u64_arr(&[x[0], x[1], x[2], x[3], y[0], y[1], y[2], y[3]])
+            .unwrap_or_spoil_proof();
+        let code = input.hash();
+        assert!(!point.is_infinity(), "not a key");
+        Self {
+            account: Node { point, code },
+            branches: Vec::new(),
+            addresses: Vec::new(),
+        }
+    }
+
     fn address(&mut self, branch: u32, index: u32) -> Node {
         let known = self.branches.iter().position(|(step, _)| *step == branch);
         let at = known.unwrap_or_else(|| {
@@ -131,32 +140,146 @@ impl Wallet {
     }
 }
 
+fn verify(signer: Node, digest: &[u8; 32], input: &mut Reader<'_>) {
+    let mut scalar = || Secp256k1Fr::from_u64_arr(&limbs(input.take(32))).unwrap_or_spoil_proof();
+    let (r, s) = (scalar(), scalar());
+    let z = Secp256k1Fr::from_u64_arr(&limbs(digest)).unwrap_or_spoil_proof();
+    ecdsa_verify(z, r, s, signer.point).unwrap_or_spoil_proof();
+}
+
 /// Reads the wallets, each with a signature of one of its addresses on
 /// `digest`, and for every script of `coins` which address it pays to.
-pub fn check(coins: &[&[u8]], digest: &[u8; 32], input: &mut Reader<'_>) {
+pub(super) fn check(coins: &[Coin<'_>], digest: &[u8; 32], input: &mut Reader<'_>) {
     let mut wallets = Vec::new();
     for _ in 0..input.u8() {
-        let (x, y) = (limbs(input.take(32)), limbs(input.take(32)));
-        let point = Secp256k1Point::from_u64_arr(&[x[0], x[1], x[2], x[3], y[0], y[1], y[2], y[3]])
-            .unwrap_or_spoil_proof();
-        let code = input.hash();
-        assert!(!point.is_infinity(), "not a key");
-        let mut wallet = Wallet {
-            account: Node { point, code },
-            branches: Vec::new(),
-            addresses: Vec::new(),
-        };
+        let mut wallet = Wallet::read(input);
         let signer = wallet.address(input.u32(), input.u32());
-        let mut scalar =
-            || Secp256k1Fr::from_u64_arr(&limbs(input.take(32))).unwrap_or_spoil_proof();
-        let (r, s) = (scalar(), scalar());
-        let z = Secp256k1Fr::from_u64_arr(&limbs(digest)).unwrap_or_spoil_proof();
-        ecdsa_verify(z, r, s, signer.point).unwrap_or_spoil_proof();
+        verify(signer, digest, input);
         wallets.push(wallet);
     }
-    for script in coins {
+    for coin in coins {
         let wallet = usize::from(input.u8());
         let key = wallets[wallet].key(input.u32(), input.u32());
-        assert!(pays(script, &key), "a coin of another wallet");
+        assert!(pays(coin.script, &key), "a coin of another wallet");
     }
+}
+
+const SIGNED: u8 = 1;
+const DERIVED_ONLY: u8 = 2;
+const PARTIAL: u8 = 4;
+const UNMATCHED: u8 = 8;
+const ENDPOINTS: u8 = 16;
+
+struct Policy {
+    keys: Vec<Wallet>,
+    required: u8,
+    evidence: u8,
+    used: bool,
+}
+
+impl Policy {
+    fn read(digest: &[u8; 32], input: &mut Reader<'_>) -> Self {
+        let (required, total) = (input.u8(), input.u8());
+        assert!((1..=16).contains(&total) && (1..=total).contains(&required));
+        let mut keys: Vec<Wallet> = Vec::new();
+        let mut signers = Vec::new();
+        for _ in 0..total {
+            let mut key = Wallet::read(input);
+            let point = key.account.compressed();
+            assert!(keys.iter().all(|other| other.account.compressed() != point));
+            match input.u8() {
+                0 => (),
+                1 => {
+                    assert!(*digest != [0; 32]);
+                    let signer = key.address(0, 0);
+                    let address = signer.compressed();
+                    assert!(!signers.contains(&address));
+                    verify(signer, digest, input);
+                    signers.push(address);
+                }
+                _ => panic!("invalid signature marker"),
+            }
+            keys.push(key);
+        }
+        let evidence = if signers.len() >= usize::from(required) {
+            SIGNED
+        } else if signers.is_empty() {
+            DERIVED_ONLY
+        } else {
+            PARTIAL
+        };
+        Self {
+            keys,
+            required,
+            evidence,
+            used: false,
+        }
+    }
+
+    fn matches(&mut self, script: &[u8], branch: u32, index: u32) -> bool {
+        assert!(branch < 2);
+        if self.keys.len() == 1 {
+            return pays(script, &self.keys[0].key(branch, index));
+        }
+        // sortedmulti sorts compressed keys *after* deriving the address.
+        // The script must commit to all of them and to the exact threshold.
+        let mut keys: Vec<_> = self
+            .keys
+            .iter_mut()
+            .map(|wallet| wallet.address(branch, index).compressed())
+            .collect();
+        keys.sort_unstable();
+        assert!(keys.windows(2).all(|pair| pair[0] != pair[1]));
+        let mut redeem = Vec::with_capacity(3 + 34 * keys.len());
+        redeem.push(0x50 + self.required);
+        for key in &keys {
+            redeem.push(33);
+            redeem.extend(key);
+        }
+        redeem.extend([0x50 + keys.len() as u8, 0xae]);
+        let mut witness = [0u8; 34];
+        witness[1] = 32;
+        witness[2..].copy_from_slice(&Sha256::digest(&redeem));
+        match script {
+            [0xa9, 0x14, hash @ .., 0x87] => {
+                (redeem.len() <= 520 && *hash == hash160(&redeem)) || *hash == hash160(&witness)
+            }
+            _ => script == witness,
+        }
+    }
+}
+
+/// Verify every supplied key and derive the exact spent scripts. Only
+/// evidence from policies actually used on this path may reach the result.
+pub(super) fn history(
+    coins: &[Coin<'_>],
+    digest: &[u8; 32],
+    input: &mut Reader<'_>,
+    mut ends: bool,
+) -> u8 {
+    let count = input.u8();
+    assert!(count != 0);
+    let mut policies: Vec<_> = (0..count).map(|_| Policy::read(digest, input)).collect();
+    let mut evidence = 0;
+    for coin in coins {
+        let place = input.u8();
+        if place == u8::MAX {
+            evidence |= UNMATCHED;
+            ends = false;
+            continue;
+        }
+        let policy = &mut policies[usize::from(place)];
+        assert!(policy.matches(coin.script, input.u32(), input.u32()));
+        policy.used = true;
+        evidence |= policy.evidence;
+        if coin.endpoint && policy.evidence != SIGNED {
+            ends = false;
+        }
+    }
+    assert!(policies.iter().all(|policy| policy.used));
+    assert_eq!(evidence & (SIGNED | PARTIAL) != 0, *digest != [0; 32]);
+    if ends {
+        evidence |= ENDPOINTS;
+    }
+    evidence
 }

@@ -145,7 +145,33 @@ pub fn target(
             "Show the deposit's transaction ID in the case, review it, then export again.",
         ));
     }
-    Ok((text(&profile, "id"), target))
+    // A row ID can survive a correction. The path is derived from the live
+    // deposit, so do not use it to qualify a different, frozen disclosure.
+    let profile = text(&profile, "id");
+    let current = rows(
+        conn,
+        "SELECT external_id,asset,direction,amount AS amount_msat,COALESCE(fee,0) AS fee_msat
+         FROM transactions WHERE profile_id=? AND id=? AND excluded=0",
+        [&profile, &target],
+    )?;
+    if !current.first().is_some_and(|tx| {
+        [
+            "external_id",
+            "asset",
+            "direction",
+            "amount_msat",
+            "fee_msat",
+        ]
+        .iter()
+        .all(|key| value(tx, key) == value(shown, key))
+    }) {
+        return Err(AppError::new(
+            "source_funds_snapshot_outdated",
+            "The deposit has changed since this case was saved",
+        )
+        .with_hint("Review the deposit and save a new case before making a proof."));
+    }
+    Ok((profile, target))
 }
 
 pub(super) fn prepare(

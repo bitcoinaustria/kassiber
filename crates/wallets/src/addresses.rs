@@ -90,9 +90,32 @@ pub(crate) fn policy(
     instance: Option<&str>,
     raw: &str,
 ) -> Result<Account> {
+    account_policy(conn, profile, network, instance, raw, false)
+}
+
+/// Retired descriptors may explain a past output. They must never be
+/// offered for a new receipt or treated as a fresh wallet observation.
+pub(crate) fn historical_policy(
+    conn: &Connection,
+    profile: &str,
+    network: &str,
+    instance: Option<&str>,
+    raw: &str,
+) -> Result<Account> {
+    account_policy(conn, profile, network, instance, raw, true)
+}
+
+fn account_policy(
+    conn: &Connection,
+    profile: &str,
+    network: &str,
+    instance: Option<&str>,
+    raw: &str,
+    historical: bool,
+) -> Result<Account> {
     let config: Value = serde_json::from_str(raw).map_err(|_| unavailable())?;
     network::guard(conn, profile, &config, None)?;
-    if config::boolean(config.get("deprecated")).map_err(|_| unavailable())?
+    if (config::boolean(config.get("deprecated")).map_err(|_| unavailable())? && !historical)
         || config.get("samourai").is_some()
         || config.get("sync_source").is_some_and(descriptors::truthy)
         || (network == "regtest"

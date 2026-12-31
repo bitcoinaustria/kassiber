@@ -442,7 +442,7 @@ pub fn disclose(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El
                 .w_full()
                 .gap(tk.r(1.0))
                 .children(merchant_references(app, tk, r))
-                .child(txid_list(tk, r, true))
+                .child(txid_list(app, tk, r, true))
                 .child(node_overrides(app, tk, r));
             let att: Vec<String> = model::arr(preview, "attachments")
                 .iter()
@@ -938,6 +938,74 @@ fn summary_amounts(app: &App, tk: &Tk, r: &Value) -> El {
     ))
 }
 
+/// The private graph cannot predict how many links the server will confirm.
+/// Only claim the omission of other IDs when the PDF projection confirms it.
+fn proof_scope(
+    edition: Edition,
+    report: &Value,
+    scope: super::matches::Disclosure,
+) -> (String, String) {
+    use super::matches::Disclosure;
+    let preview = &report["disclosure_preview"];
+    let mut shared = vec![t("sourceFunds:sharing.deposit")];
+    shared.push(t("sourceFunds:sharing.path"));
+    if scope == Disclosure::History {
+        shared.push(t("sourceFunds:sharing.matches"));
+    }
+    let mut private = vec![t("sourceFunds:sharing.private")];
+    if edition.compact() {
+        private.push(t("sourceFunds:sharing.names"));
+        let target = &report["target"]["external_id"];
+        if preview["txids"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().all(|id| id == target))
+        {
+            private.push(t("sourceFunds:sharing.otherIds"));
+        }
+    } else {
+        shared.push(t("sourceFunds:review.detailScope"));
+    }
+    (shared.join(" "), private.join(" · "))
+}
+
+pub(super) fn proof_preview(
+    tk: &Tk,
+    edition: Edition,
+    report: &Value,
+    scope: super::matches::Disclosure,
+) -> El {
+    let (shared, private) = proof_scope(edition, report, scope);
+    let group = |icon, key, body: String| {
+        row()
+            .w_full()
+            .items_start()
+            .gap(tk.r(0.625))
+            .child(ic(icon, tk.r(1.), tk.muted_fg).a11y_hidden())
+            .child(
+                col()
+                    .grow(1.)
+                    .min_w(0.)
+                    .gap(tk.r(0.25))
+                    .child(text(t(key)).font(tk.tsm(600.)).color(tk.fg).wrap())
+                    .child(text(body).font(tk.tsm(400.)).color(tk.muted_fg).wrap()),
+            )
+    };
+    col()
+        .gap(tk.card_gap())
+        .key("sof-proof-disclosure")
+        .child(group(&I::EYE, "sourceFunds:sharing.visible", shared))
+        .child(group(
+            &I::LOCK_KEYHOLE,
+            "sourceFunds:sharing.hidden",
+            private,
+        ))
+        .child(group(
+            &I::SERVER,
+            "sourceFunds:sharing.server",
+            t("sourceFunds:sharing.network"),
+        ))
+}
+
 /// The same last check in the editor and at export. Only show current, projected fields.
 fn release_summary(app: &App, tk: &Tk, report: &Value, saving: bool) -> Option<El> {
     let preview = &report["disclosure_preview"];
@@ -982,7 +1050,14 @@ fn release_summary(app: &App, tk: &Tk, report: &Value, saving: bool) -> Option<E
         if model::arr(statement, "documents").is_empty() && originals.is_empty() {
             omitted.push(t("sourceFunds:review.noDocuments"));
         }
-        if txids.is_empty() {
+        if txids.is_empty()
+            && !app
+                .provenance
+                .sof
+                .case
+                .as_ref()
+                .is_some_and(|c| c.proof && super::provable(app, c, false))
+        {
             omitted.push(t("sourceFunds:review.noReferences"));
         }
         if !omitted.is_empty() {
@@ -1008,7 +1083,7 @@ fn release_summary(app: &App, tk: &Tk, report: &Value, saving: bool) -> Option<E
                 || !app.provenance.sof.case.as_ref().is_some_and(|c| {
                     c.edition == Edition::PaymentPath && c.is_open("path-options")
                 });
-        out = out.child(txid_list(tk, report, warn));
+        out = out.child(txid_list(app, tk, report, warn));
     }
     if !originals.is_empty() {
         out = out.child(
@@ -1152,7 +1227,7 @@ fn merchant_references(app: &App, tk: &Tk, report: &Value) -> Option<El> {
 }
 
 /// Every disclosed reference. An explorer link opens only on a press.
-fn txid_list(tk: &Tk, report: &Value, warn_linkage: bool) -> El {
+fn txid_list(app: &App, tk: &Tk, report: &Value, warn_linkage: bool) -> El {
     let p = &report["disclosure_preview"];
     let txids: Vec<String> = model::arr(p, "txids")
         .iter()
@@ -1190,6 +1265,12 @@ fn txid_list(tk: &Tk, report: &Value, warn_linkage: bool) -> El {
                     .color(tk.fg)
                     .wrap(),
             );
+        }
+        // An explorer link would also reveal the ID through its help or URL.
+        // Keep the disclosure warning and role visible in privacy mode.
+        if app.prefs.hide_sensitive() {
+            list = list.child(text("••••").font(tk.tsm(400.)).color(tk.muted_fg));
+            continue;
         }
         let link = links.iter().find(|l| model::s(l, "txid") == txid);
         let right = match link {
@@ -1862,7 +1943,7 @@ pub fn export(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .min_w(0.0)
         .gap(tk.r(1.25))
         .children(completed_pdf.map(|d| super::page::saved_file(app, tk, d, layer)))
-        .children(super::page::proof_choice(app, tk, c))
+        .children(super::page::proof_choice(app, tk, c, layer))
         .child(
             col()
                 .w_full()
@@ -1954,7 +2035,7 @@ pub fn export(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .child(summary(tk, report))
             .children(merchant_references(app, tk, report));
         if !model::arr(preview, "txids").is_empty() {
-            out = out.child(txid_list(tk, report, true));
+            out = out.child(txid_list(app, tk, report, true));
         }
         let files: Vec<_> = model::arr(preview, "attachments")
             .iter()
@@ -1986,7 +2067,7 @@ pub fn export(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         "sourceFunds:export.saveAndExport"
     });
     let can = exportable && running.is_none();
-    let can_pdf = can && !super::unsigned(app);
+    let can_pdf = can && !super::proof_waits(app);
     let pdf_btn = button(
         tk,
         "sof-export-pdf",
@@ -2167,6 +2248,22 @@ mod tests {
         assert_eq!(id_warning(false), amount);
         assert!(id_warning(true).starts_with(&amount));
         assert!(id_warning(true).contains(&t("sourceFunds:review.pathRisk")));
+    }
+
+    #[test]
+    fn a_payment_path_can_disclose_ids_that_the_proof_leaves_out() {
+        use super::super::matches::Disclosure;
+        let mut r = serde_json::json!({"target":{"external_id":"dest"},
+            "disclosure_preview":{"txids":["dest"]}});
+        let omitted = t("sourceFunds:sharing.otherIds");
+        let private = |edition, report: &Value| proof_scope(edition, report, Disclosure::Path).1;
+        assert!(private(Edition::PaymentPath, &r).contains(&omitted));
+        assert!(!private(Edition::Technical, &r).contains(&omitted));
+        r["disclosure_preview"]["txids"] = serde_json::json!(["prior", "dest"]);
+        assert!(!private(Edition::PaymentPath, &r).contains(&omitted));
+        let (shared, _) = proof_scope(Edition::PaymentPath, &r, Disclosure::History);
+        assert!(shared.contains(&t("sourceFunds:sharing.matches")));
+        assert!(!shared.contains("prior"));
     }
 
     #[test]

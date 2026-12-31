@@ -587,8 +587,14 @@ fn frozen_residuals(definition: &mut Value) {
         // A Kassiber Proof, which may ask the wallets' servers
         // (docs/reference/kassiber-proof.md).
         "source_funds_export" => {
+            let history = get(properties, "wallet_history").unwrap();
+            assert_eq!(get(history, "type"), Some(&s("boolean")));
+            for name in ["signatures", "signed_on"] {
+                assert!(get(properties, name).is_none());
+            }
             if let Value::Dict(fields) = properties {
-                fields.retain(|(k, _)| *k != Key::from("proof"));
+                fields
+                    .retain(|(k, _)| *k != Key::from("proof") && *k != Key::from("wallet_history"));
             }
             let hints = at(definition, "annotations").unwrap();
             let open = at(hints, "openWorldHint").unwrap();

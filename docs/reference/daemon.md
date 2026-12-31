@@ -2702,18 +2702,19 @@ formats are `unsupported`: they need a script interpreter. An address that
 cannot be read is refused with `invalid_address`. Kassiber creates no request
 to sign and never signs.
 
-## Wallets that can sign for a source of funds
+## Wallet matches for a deposit
 
-`ui.source_funds.signers` (admin, desktop only) takes `expected_scope` and the
-`transaction` row of a deposit. It answers which wallets can sign for the
-[path to it](kassiber-proof.md#coins-held-since-before-a-day): `wallets`, each
-with `wallet_id`, `label`, `address` and `path` (null without a key origin), the
-`message`, its day `signed_on`, and the day `before`. `wallets` is empty when
-the statement would not hold. It reads the book and asks no server. The export
-takes the signatures as `signatures` (`WALLET_ID=SIGNATURE`) and `signed_on`,
-together with `proof: true`. It refuses a missing one with
-`proof_signature_missing`, with the same answer in `details`, and one that does
-not fit with `proof_signature_invalid`, before it asks a server.
+`ui.source_funds.wallet_matches` (admin, desktop only) takes `expected_scope`
+and a deposit `transaction` row or saved `case`. This local read returns
+`history: null` when no supported match is available. Otherwise `history`
+contains only two booleans. `stated` flags links supplied by the sender and
+`unknown` flags missing evidence in the local preview.
+
+On `ui.source_funds.export_pdf`, set both `proof` and `wallet_history` to true
+to include [wallet matches](kassiber-proof.md#wallet-matches). The default
+proof covers the payment path alone. The export rejects `signed_on` and
+`signatures` before network access. It checks the saved deposit against the
+current row and rechecks the path and wallet evidence before publication.
 
 ## Raw transaction bytes
 

@@ -287,7 +287,9 @@ pub fn check_figures(proof: &Proof, bytes: &[u8]) -> Result<Json> {
             }
             check_report(&result, code, bytes)
         }
-        Statement::Funds { .. } => Ok(json!({"file":true,"calculated_fields":[]})),
+        Statement::Funds { .. } | Statement::Continuity { .. } => {
+            Ok(json!({"file":true,"calculated_fields":[]}))
+        }
     }
 }
 

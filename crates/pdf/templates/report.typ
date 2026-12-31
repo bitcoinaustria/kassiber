@@ -1017,13 +1017,27 @@
         v(9pt,weak:true)
         text(size:10pt,fill:muted,c.verify)
       })))
-      // Small, and fading out inside the margins, because this page gets printed.
-      let horizon = if c.at("vector", default:false) {
-        image("horizon.svg",width:290pt)
+      if "history" in c {
+        // Keep the fixed vector QR and its quiet zone free in every language.
+        place(top + center,dy:620pt - top-edge,block(width:100%,align(left,{
+          line(length:100%,stroke:0.5pt+hairline)
+          v(10pt,weak:true)
+          set par(leading:3.5pt)
+          grid(columns:(auto,1fr),column-gutter:14pt,row-gutter:7pt,align:(left+top,left+top),
+            ..c.history.map(row => (
+              text(size:9.5pt,weight:600,fill:ink,row.label),
+              text(size:9.5pt,fill:ink,row.text),
+            )).flatten())
+        })))
       } else {
-        image("horizon.png",width:290pt,scaling:"pixelated")
+        // Small, and fading out inside the margins, because this page gets printed.
+        let horizon = if c.at("vector", default:false) {
+          image("horizon.svg",width:290pt)
+        } else {
+          image("horizon.png",width:290pt,scaling:"pixelated")
+        }
+        place(top + center,dx:4.5pt,dy:602pt - top-edge,pdf.artifact(horizon))
       }
-      place(top + center,dx:4.5pt,dy:602pt - top-edge,pdf.artifact(horizon))
     }) } else { page(header:none,margin:(x:18mm,top:22mm,bottom:20mm),{
       image("kassiber.svg",width:108pt,alt:"Kassiber")
       v(14pt)

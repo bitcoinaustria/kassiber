@@ -3,13 +3,28 @@
   "pdfEnglish": "PDF in English",
   "pdfSpanish": "PDF in Spanish",
   "pdfJapanese": "PDF in Japanese",
-  "held": {
-    "option": "All coins in own wallets before {{date}}",
-    "about": "Your wallet signs a message for this. The recipient sees neither the signature nor any address.",
-    "message": "Message",
-    "address": "Sign with this address",
-    "signature": "Signature",
-    "copy": "Copy"
+  "sharing": {
+    "visible": "What the proof reveals",
+    "deposit": "Transaction ID, network, output number and full deposit amount.",
+    "path": "Oldest block year and counts of transactions, starting points, stated links and gaps.",
+    "matches": "Whether wallet keys matched the spent outputs.",
+    "hidden": "Left out of this PDF",
+    "private": "Wallet keys and unrelated book entries",
+    "names": "Wallet names",
+    "otherIds": "Other transaction IDs on the path",
+    "server": "When you save",
+    "network": "Your wallet server sees requests for transactions and blocks. Anyone with the deposit ID can look up its inputs."
+  },
+  "matches": {
+    "evidence": "Wallet evidence",
+    "plain": "Payment path only",
+    "history": "Wallet matches",
+    "historyAbout": "A match shows that a spent output fits an imported wallet. Who controlled the wallet remains unknown.",
+    "gaps": "Some links are stated or still open. They stay separate in the proof.",
+    "choose": "Choose wallet evidence",
+    "changed": "Wallet details changed. Review the options and choose again.",
+    "checking": "Checking the wallets in this book…",
+    "unavailable": "Couldn’t refresh the wallet details."
   },
   "proof": {
     "optional": "Optional",

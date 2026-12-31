@@ -3,13 +3,28 @@
   "pdfEnglish": "PDF auf Englisch",
   "pdfSpanish": "PDF auf Spanisch",
   "pdfJapanese": "PDF auf Japanisch",
-  "held": {
-    "option": "Alle Coins vor dem {{date}} in eigenen Wallets",
-    "about": "Deine Wallet signiert dafür eine Nachricht. Der Empfänger sieht weder die Signatur noch eine Adresse.",
-    "message": "Nachricht",
-    "address": "Mit dieser Adresse signieren",
-    "signature": "Signatur",
-    "copy": "Kopieren"
+  "sharing": {
+    "visible": "Was der Beweis zeigt",
+    "deposit": "TXID, Netzwerk, Ausgangsnummer und voller Betrag der Einzahlung.",
+    "path": "Jahr des ältesten Blocks und Anzahl der Transaktionen, Ausgangspunkte, angegebenen Verbindungen und Lücken.",
+    "matches": "Vorhandene und fehlende Wallet-Zuordnungen.",
+    "hidden": "Was im PDF fehlt",
+    "private": "Wallet-Schlüssel und sonstige Bucheinträge",
+    "names": "Wallet-Namen",
+    "otherIds": "Weitere TXIDs auf dem Zahlungsweg",
+    "server": "Beim Speichern",
+    "network": "Dein Wallet-Server sieht Anfragen zu Transaktionen und Blöcken. Über die TXID der Einzahlung lassen sich ihre Eingänge nachschlagen."
+  },
+  "matches": {
+    "evidence": "Wallet-Nachweis",
+    "plain": "Nur Zahlungsweg",
+    "history": "Wallet-Zuordnungen",
+    "historyAbout": "Ein ausgegebener Ausgang passt zu einer importierten Wallet. Wer sie kontrolliert hat, bleibt offen.",
+    "gaps": "Einige Verbindungen beruhen auf Angaben oder sind noch offen. Der Beweis weist sie getrennt aus.",
+    "choose": "Wallet-Nachweis auswählen",
+    "changed": "Die Wallet-Daten haben sich geändert. Prüfe die Auswahl und entscheide erneut.",
+    "checking": "Wallets im Buch werden geprüft…",
+    "unavailable": "Die Wallet-Daten konnten nicht aktualisiert werden."
   },
   "proof": {
     "optional": "Optional",

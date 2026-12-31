@@ -769,6 +769,16 @@ PDF rendering (`reports export-source-funds-pdf`, `ui.source_funds.export_pdf`)
 and PDF-containing bundles (`ui.source_funds.export_bundle`) use the native
 PDF renderer (`crates/pdf`).
 
+A saved deposit case that shows its transaction ID can include a
+[wallet history proof](kassiber-proof.md#wallet-matches)
+in its PDF. This adds an independent assessment of the selected payment path.
+It leaves the case's link grades, reviewed custody, tax inputs and export
+gates unchanged. A retired descriptor can corroborate an intermediate
+output even if its signing device is gone. The sender's explanation stays
+a declaration. A match cannot establish continuous ownership.
+The proof export refuses a saved deposit whose ID, direction, asset, amount
+or fee has since changed. Review and save the corrected case first.
+
 Native `source-funds review-context` / `request-input` and the corresponding
 daemon kinds bind the recipe, reachable editor records, evidence metadata and
 input version to the same review fingerprint. The 200-record inspection caps,

@@ -42,10 +42,22 @@ It makes no price requests. A proof
 of a source of funds discloses the deposit, its amount, how many transactions
 lead to it, how many of them the path begins with, how many links are the
 holder's own statement, how many inputs nothing explains, and the oldest year.
-If the user has the path's wallets sign, it discloses the day named in the
-signed message and a day before which all coins were in those wallets, in place
-of that year.
-Neither holds another transaction ID, address, public key, signature or amount. Both show
+Optional [wallet matches](kassiber-proof.md#wallet-matches) reveal whether
+spent outputs matched the imported wallets and whether any lacked a match.
+
+These proofs reveal the deposit output index. Its transaction ID lets
+recipients look up public inputs and follow the chain. The proof omits other
+transaction IDs, wallet names, addresses and extended keys. Neither importing
+a wallet nor exporting a deposit asks for a signature. The local preview
+checks wallet scripts and returns only match availability and gap indicators.
+Turning off the proof or finishing the export clears the choice.
+
+Only the explicit proof export asks the wallet servers for evidence, after
+checking the book, transaction, sync and server networks. A third party
+running such a server can correlate requests. Use your own server if this
+matters for your disclosure.
+
+All proofs show
 the rough size of the calculation, as a power of two. The report around a proof
 shows what it always shows. A PDF carries the proof in the file. The QR
 on its page opens the checker. For a spreadsheet or CSV archive, the

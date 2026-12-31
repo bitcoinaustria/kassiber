@@ -5,9 +5,11 @@ calculations without receiving the private ledger. The checker separately
 reports whether the release key approved the program. Both parties work on
 their own computers. Verification requires no server, account or registry.
 
-Proofs are optional. Each report stands on its own. Creating or checking a
-proof never requires an earlier report or proof. The checker evaluates only
-the selected export. It does not track filings or enforce tax compliance.
+You shouldn't have to prove anything to use Bitcoin. When you need to answer
+a question, choose the proof that reveals the least about you.
+
+Proofs are optional. Each report stands on its own. The checker evaluates
+only the selected export. It does not track filings or enforce tax compliance.
 
 ## What each proof shows
 
@@ -17,7 +19,7 @@ the selected export. It does not track filings or enforce tax compliance.
 | XLSX, CSV ZIP and version 1 tax reports | Annual proceeds, cost basis and gain under the stated method and country rules | Every entry, wallet and price |
 | Austria's E 1kv (PDF) | With Austria's rules and the report's method, Kassiber's tax engine calculates these figures of the form for this one year: KZ 172, 174 and 176, and 801 of the E 1 | Every entry, wallet and price, and every other year |
 | [Source of funds](source-of-funds-review.md) PDF | The named deposit is a confirmed transaction of this amount, and confirmed transactions lead to it: how many, from how many starting points, since which year | Every other transaction ID, address and amount on the path |
-| The same, [signed by the wallets](#coins-held-since-before-a-day) | All coins of the deposit were in wallets of whoever signed, before a day the tax rules ask about | The above, the wallets' keys, addresses and signatures, and the real dates |
+| [Wallet matches](#wallet-matches) | Whether spent outputs match imported wallets and where gaps remain | Wallet names, keys and individual addresses |
 
 The privacy column describes the proof alone. The PDF can still disclose
 individual sales, prices and other details. Share it only with people who
@@ -110,40 +112,40 @@ reviewed, for example a payment through a mixer or an exchange. When a wallet
 is missing from the book, the exporter looks for its transactions in the
 blockchain first and only counts the link as stated if it finds none.
 
-### Coins held since before a day
+### Wallet matches
 
-In Austria bitcoin bought before 1 March 2021 is free of tax, in Germany after
-a year. An exchange or a bank asks for evidence of that when coins arrive. A
-source-of-funds proof can show it, if the wallets on the path sign a message.
+You can check a deposit against imported watch-only wallets without signing
+anything or reconnecting old devices. For example, a payment may have passed
+through a retired wallet on its way to a multisig vault. Kassiber can check
+the spent outputs against both descriptors without giving either descriptor
+to the recipient. A match alone says nothing about who held the keys.
 
-The day alone would prove nothing. Every coin has a history that is old enough,
-and a buyer of 2025 could present the seller's old transactions as their own.
-So the program derives the address of every coin on the path from the extended
-public keys of the wallets that signed. Whoever can sign for one address of a
-wallet and knows that key has the keys of all its other addresses. The keys and
-signatures stay private, and one signature covers a whole wallet.
+The checker reports each finding separately. It leaves out empty rows.
 
-Kassiber only offers this when it would hold:
+| Finding | What it means |
+| --- | --- |
+| **Verified** | The program checked the transactions, block evidence and deposit output. |
+| **Corroborated** | A spent output matches the public keys of an imported wallet. Someone else could have a copy of the public keys. |
+| **Declared** | The sender explains how they acquired the funds. Any links supplied by the sender that the chain does not establish are counted separately. |
+| **Unknown** | The checker identifies missing matches or untraced inputs. It cannot determine who held the keys or whether control continued uninterrupted. |
 
-- every input on the path is explained, and no link is only stated;
-- each coin from someone else came in before the day. That is 1 March 2021 for
-  an Austrian book. Where the rules ask for a holding period, it is that long
-  before the deposit. A country where the time held does not matter has none;
-- every wallet on the path is a synced wallet with one key and a native,
-  nested or legacy address. Multisig and Taproot wallets cannot sign yet.
+The proof covers the path presented. It cannot establish that the sender
+included every earlier transaction.
 
-The day counts from its first time zone on, less two hours for slow block
-clocks, so coins of the last 16 hours before it are left out.
+Wallet history supports Bitcoin P2PKH, P2WPKH, P2SH-P2WPKH and
+`sortedmulti` in P2SH (2 to 15 keys), P2SH-P2WSH and P2WSH (2 to 16 keys).
+It uses the book's receive and change branches, including retired descriptors
+that are still available. A missing or unsupported wallet can leave a gap.
+At least one spent output must match. A match makes no holding-period claim.
 
-The message is `Kassiber Proof 2026-12-25, deposit 1a2b3c4d5e6f`: a day and the
-first digits of the deposit's transaction ID. The app takes the day it asks on,
-but it is the sender's word. The proof shows that a wallet signed this text, not
-when. A checker builds
-this text itself, so a sender cannot add words of their own. The wallet signs
-with its first receive address in the format most wallets call *Standard* or
-*Electrum* (BIP 137), not BIP 322.
+The proof discloses the deposit outpoint and amount, network, oldest block
+year, transaction, origin and gap counts, and the kinds of wallet evidence
+present. Someone who knows the deposit ID can look up its public inputs
+and outputs. Check the rest of the PDF separately for details you included.
 
-With the day the proof no longer names the year of the oldest coin.
+The checker can still verify older proofs that include wallet signatures
+or a cutoff for the starting outputs. New deposit exports use watch-only
+records exclusively.
 
 ### What no proof can show
 
@@ -153,9 +155,7 @@ With the day the proof no longer names the year of the oldest coin.
   approved program on their own data and put the proof into a report of their
   own making. The signature approves the program.
 - That any other figure or text in the report is right.
-- Who owned the coins on a path, unless its wallets signed. A signature shows
-  that whoever made it has the keys, not who had them years ago: a wallet can
-  change hands together with its keys.
+- Who owned the coins. Public wallet information can be copied.
 - When coins were bought, for how much, or what they are in tax law. Which
   coins a sale uses up is a rule of each country.
 - That coins are unspent today. Offline, nobody can know that.
@@ -216,17 +216,22 @@ Tick **Include Kassiber Proof** in the export, or pass `--proof` to `reports
 export-pdf`, `export-xlsx`, `export-csv`, `export-austrian-e1kv-pdf` or
 `export-source-funds-pdf`. An ordinary export makes no proof.
 
-If the path of a source of funds [qualifies](#coins-held-since-before-a-day),
-the app offers **All coins in own wallets before …** below that. It names an
-address and a message for each wallet, to sign in the wallet's own program, and
-takes the signatures. They stay in memory for a second export. On the command
-line, `--signed-on 2026-12-25` without a signature prints the same (in
-`error.details`), and `--signature WALLET_ID=SIGNATURE`, once for each wallet,
-gives them back:
+For a source-of-funds PDF, **Payment path only** is the default when you
+enable the proof. Review the disclosure beside the switch and the PDF details
+below it. The proof names the full deposit output even if the report explains
+only part of it. Selecting more transaction IDs for the PDF can reveal links
+the proof omits. The preview stays local. Save can ask your wallet server for
+transactions and blocks, which lets the server link those requests.
+
+To include [wallet matches](#wallet-matches), choose **Wallet matches**
+under **Wallet evidence**. Turning off the proof or finishing the export
+clears that choice. Each new proof starts with the payment path alone.
+
+For the same export on the command line, run
 
 ```bash
 kassiber reports export-source-funds-pdf --case ID --file Deposit.pdf --proof \
-  --signed-on 2026-12-25 --signature "WALLET_ID=SIGNATURE"
+  --wallet-history
 ```
 
 The version 2 proof added about 1.8 MB to each of five small sample tax
@@ -283,8 +288,8 @@ run inside a virtual machine whose every step is proven with zero knowledge:
 - `funds` recomputes the ID of every transaction on the path, checks that each
   spends an output of the one before, and that each, the deposit included, is
   in a block of the [known list](#known-blocks) or in a later one with enough
-  work. With a signature it also checks that every coin was paid to a wallet
-  that signed, and when the last one came.
+  work. For wallet matches it checks spent outputs against the supplied
+  policies and derived scripts.
 
 The proof system is [Jolt](https://github.com/a16z/jolt) with lattice
 commitments, which need no trusted setup and resist quantum computers. It is
@@ -328,7 +333,7 @@ After proving, Kassiber verifies the proof, checks the file binding and requires
 entire public result to match that calculation, including the engine version,
 country policy, method, pool scope, yearly figures and any financial row digest.
 For a source of funds it checks the deposit, amount and counts, the oldest
-year when disclosed, and any signature and cutoff dates against the page inputs.
+year and the wallet match flags against the page inputs.
 Both exports recheck the book and cancellation before saving.
 
 On the 74 stored ledger fixtures with successful engine responses and no
@@ -371,12 +376,34 @@ truncation, trailing bytes and programs larger than 16 MiB after expansion.
 The output and the padded length of the run are public. The length is a power
 of two, so it shows the rough size of a ledger or a path.
 
+### Wallet history result
+
+Version 2's `continuity` statement binds the file code, chain, deposit and
+`vout`. The masked `funds` program returns the path facts and a bit mask.
+In new exports `derived_only` (2) means a spent output matched wallet keys
+and `unmatched` (8) means at least one spent output lacked a match.
+The recipient sees neither the individual keys nor the number of wallets.
+The checker computes `result.assessment` from `result.wallet_evidence`
+and the stated and open counts. The sender supplies no ratings.
+
+For compatibility, the checker also understands older proofs with a message
+day `on` and flags for `signed` (1), `partial_multisig` (4) and
+`endpoints_signed` (16). The last flag requires enough signatures for
+every starting output used and every deposit input, with every intermediate
+output matched and no stated links or unexplained inputs. A message date
+cannot establish signing time or continuous control.
+
 ### Version
 
 The first line identifies the proof version. It changes when a proof covers
 something new or its mathematics change. The link stays the same. The page
 and app read the version from the file and must keep support for previously
 released proofs. An older checker may ask the reader to update.
+
+The first version 2 list retained the version 1 `funds` program. Its proofs
+bind the version 2 header but omit the wallet history mode byte. The checker
+uses the program hash in the list to recognize that layout and rejects
+`continuity` claims for that program.
 
 ## Who approved it
 
