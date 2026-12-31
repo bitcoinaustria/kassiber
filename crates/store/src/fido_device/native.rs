@@ -112,9 +112,13 @@ impl<'a> Device<'a> {
         pin: &CStr,
         salt: &[u8; 32],
         exclude: &[super::Credential<'_>],
+        stop: &std::sync::atomic::AtomicBool,
     ) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>)> {
         let primary = exclude.first().copied();
         let credential = self.create(pin, exclude)?;
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(failed());
+        }
         let new = super::split_credential(&credential)?;
         let (slot, secret) =
             self.assert(pin, primary.unwrap_or(new), primary.map(|_| new), salt)?;

@@ -41,16 +41,28 @@ fn field<'a>(args: &'a Value, name: &str) -> Option<&'a str> {
 }
 
 fn verification(auth: &Value) -> Result<Option<key::Verification<'_>>, AppError> {
+    let methods = ["pin_secret", "windows_security", "recovery_secret"];
+    if methods
+        .iter()
+        .filter(|name| get(auth, name).is_some())
+        .count()
+        > 1
+        || ["pin_secret", "recovery_secret"]
+            .iter()
+            .any(|name| get(auth, name).is_some() && field(auth, name).is_none())
+    {
+        return Err(missing());
+    }
     let pin = field(auth, "pin_secret");
     let system = get(auth, "windows_security");
     #[cfg(windows)]
     if system == Some(&Value::Bool(true)) && get(auth, "pin_secret").is_none() {
-        return Ok(Some(key::Verification::Windows));
+        return Ok(Some(key::Verification::windows()));
     }
     if system.is_some() || (cfg!(windows) && pin.is_some()) {
         return Err(missing());
     }
-    Ok(pin.map(key::Verification::Pin))
+    Ok(pin.map(key::Verification::pin))
 }
 
 /// Only offer a pending key after the ordinary password was actually
@@ -74,13 +86,18 @@ pub(super) fn offer_pending_key(root: &str, args: &Value) -> Result<(), AppError
     Ok(())
 }
 
-pub(super) fn unlock_key(root: &str, pass: &str, args: &Value) -> Result<Secret, AppError> {
+pub(super) fn unlock_key(
+    root: &str,
+    pass: &str,
+    args: &Value,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Secret, AppError> {
     let auth = get(args, "auth_response").ok_or_else(missing)?;
     let key = match (verification(auth)?, field(auth, "recovery_secret")) {
         (Some(method), None) => key::unlock(
             root.as_ref(),
             pass,
-            method,
+            method.until(cancel),
             get(auth, "previous_registration") == Some(&Value::Bool(true)),
         )?,
         (None, Some(code)) => key::recovery(pass, code)?,
@@ -165,7 +182,12 @@ fn verify_current(daemon: &mut Daemon, current: &Secret) -> Result<(), AppError>
     Ok(())
 }
 
-fn manage_key(daemon: &mut Daemon, args: &Value, id: &RequestId) -> Handled {
+fn manage_key(
+    daemon: &mut Daemon,
+    args: &Value,
+    id: &RequestId,
+    cancel: &dyn Fn() -> bool,
+) -> Handled {
     let action = field(args, "action").ok_or_else(missing)?;
     if action == "cancel" {
         if daemon
@@ -222,7 +244,7 @@ fn manage_key(daemon: &mut Daemon, args: &Value, id: &RequestId) -> Handled {
         _ => Err(missing()),
     };
     let auth = get(args, "auth_response").unwrap_or(&Value::Null);
-    let method = verification(auth)?;
+    let method = verification(auth)?.map(|m| m.until(cancel));
     let code = field(auth, "recovery_secret");
     let pass = || field(auth, "passphrase_secret").ok_or_else(missing);
     if action == "rename" {
@@ -349,6 +371,7 @@ pub(super) fn handle(
     kind: &str,
     args: Option<&Value>,
     request_id: &RequestId,
+    cancel: &dyn Fn() -> bool,
 ) -> Handled {
     if kind == "ui.secrets.forget_cli_unlock" {
         let result = daemon.store.forget_cli_unlock(&daemon.data_root)?;
@@ -371,7 +394,7 @@ pub(super) fn handle(
         }
     };
     if kind == "ui.secrets.security_key" {
-        return manage_key(daemon, args, request_id);
+        return manage_key(daemon, args, request_id, cancel);
     }
     let current = get(args, "auth_response")
         .and_then(|auth| get(auth, "passphrase_secret"))
@@ -496,6 +519,11 @@ fn rotate(
         Err(error) => {
             if acquired && daemon.book.is_none() {
                 daemon.release_owner()?;
+            }
+            if key_change && key::rotating(daemon.data_root.as_ref()) {
+                return Err(error
+                    .with_details(dict([("security_key_rotating", Value::Bool(true))]))
+                    .into());
             }
             return Err(error.into());
         }
@@ -624,6 +652,18 @@ mod tests {
             ("pin_secret", s("1234")),
         ]);
         assert!(verification(&mixed).is_err());
+        for value in [s("code"), s(""), Value::Null] {
+            for other in [
+                ("pin_secret", s("1234")),
+                ("windows_security", Value::Bool(true)),
+            ] {
+                assert!(verification(&dict([other, ("recovery_secret", value.clone())])).is_err());
+            }
+        }
+        for name in ["pin_secret", "recovery_secret"] {
+            assert!(verification(&dict([(name, s(""))])).is_err());
+            assert!(verification(&dict([(name, Value::Bool(true))])).is_err());
+        }
         assert_eq!(
             verification(&dict([("pin_secret", s("1234"))])).is_ok(),
             !cfg!(windows)
@@ -632,6 +672,9 @@ mod tests {
 
     #[test]
     fn backup_requires_fresh_both_factor_authentication_before_device_access() {
+        let manage_key = |daemon: &mut Daemon, args: &Value, id: &RequestId| {
+            super::manage_key(daemon, args, id, &|| false)
+        };
         let tmp = tempfile::tempdir().unwrap();
         let saved = format!("KSK1-{}", "a".repeat(64));
         let current = format!("{saved}:test passphrase");
@@ -674,16 +717,20 @@ mod tests {
         .unwrap()
         .revision();
         let request = |action: &str, pass: &str, code: &str, token: &str| {
+            // Only begin presents the recovery code. A placeholder on later
+            // steps would fail factor validation before the plan is checked.
+            let auth = if action == "begin" {
+                dict([("passphrase_secret", s(pass)), ("recovery_secret", s(code))])
+            } else {
+                dict::<&str>([])
+            };
             dict([
                 ("action", s(action)),
                 ("change", s("add")),
                 ("revision", s(revision.as_str())),
                 ("plan_secret", s(token)),
                 ("confirm", Value::Bool(true)),
-                (
-                    "auth_response",
-                    dict([("passphrase_secret", s(pass)), ("recovery_secret", s(code))]),
-                ),
+                ("auth_response", auth),
             ])
         };
         for (pass, code, expected) in [
@@ -858,6 +905,7 @@ mod tests {
                 "ui.secrets.change_passphrase",
                 Some(&args),
                 &RequestId::Missing,
+                &|| false,
             );
             assert!(
                 matches!(result, Err(crate::Failure::App(error)) if error.message == "injected reopen failure")

@@ -328,6 +328,13 @@ impl AgentAccess {
         self.now() >= lease.expires
     }
 
+    /// An interactive device wait may defer routine refreshes, never expiry
+    /// or a scheduled retry of an unconfirmed revocation.
+    pub(crate) fn revocation_due(&self) -> Option<Instant> {
+        let lease = self.lease.as_ref()?;
+        Some(lease.retry_at.unwrap_or(lease.expires))
+    }
+
     /// When the request loop next has work: the next check of a live
     /// session, its expiry, or the next retry of a failed lock.
     pub(crate) fn due(&self) -> Option<Instant> {

@@ -104,7 +104,9 @@ fn enrollment_requires_a_verified_assertion_with_the_supplied_salt() {
     let mut api = mock_api();
     {
         let device = Device::connect(&api, c"test").unwrap();
-        let (credential, secret) = device.enroll(c"1234", &SALT, &[]).unwrap();
+        let (credential, secret) = device
+            .enroll(c"1234", &SALT, &[], &Default::default())
+            .unwrap();
         assert_eq!(&credential[64..], ID);
         assert_eq!(*secret, SECRET);
     }
@@ -113,7 +115,9 @@ fn enrollment_requires_a_verified_assertion_with_the_supplied_salt() {
     }
     api.fido_assert_verify = bad_signature;
     let device = Device::connect(&api, c"test").unwrap();
-    assert!(device.enroll(c"1234", &SALT, &[]).is_err());
+    assert!(device
+        .enroll(c"1234", &SALT, &[], &Default::default())
+        .is_err());
     assert!(device.assert(c"1234", (&[5; 64], ID), None, &SALT).is_err());
 }
 
@@ -129,13 +133,13 @@ fn rejects_partial_secrets_and_missing_user_verification() {
     api.fido_assert_hmac_secret_len = short;
     assert!(Device::connect(&api, c"test")
         .unwrap()
-        .enroll(c"1234", &SALT, &[])
+        .enroll(c"1234", &SALT, &[], &Default::default())
         .is_err());
     let mut api = mock_api();
     api.fido_cred_flags = presence_only;
     assert!(Device::connect(&api, c"test")
         .unwrap()
-        .enroll(c"1234", &SALT, &[])
+        .enroll(c"1234", &SALT, &[], &Default::default())
         .is_err());
 }
 
@@ -228,7 +232,9 @@ fn backup_excludes_original_and_selects_one_signed_credential_per_attempt() {
     let device = Device::connect(&api, c"test").unwrap();
     let first = (&[4; 64][..], FIRST);
     SELECTED.set(ID);
-    let (backup, _) = device.enroll(c"1234", &SALT, &[first]).unwrap();
+    let (backup, _) = device
+        .enroll(c"1234", &SALT, &[first], &Default::default())
+        .unwrap();
     assert!(EXCLUDED.get());
     assert_eq!(ASSERTIONS.replace(0), 1);
     let second = super::super::split_credential(&backup).unwrap();
@@ -245,7 +251,9 @@ fn backup_excludes_original_and_selects_one_signed_credential_per_attempt() {
         assert_eq!(ASSERTIONS.replace(0), 1);
     }
     SELECTED.set(FIRST);
-    assert!(device.enroll(c"1234", &SALT, &[first]).is_err());
+    assert!(device
+        .enroll(c"1234", &SALT, &[first], &Default::default())
+        .is_err());
     assert_eq!(ASSERTIONS.replace(0), 1);
     assert!(device.assert(c"1234", first, Some(first), &SALT).is_err());
     assert_eq!(ASSERTIONS.get(), 0);
@@ -260,7 +268,7 @@ fn existing_device_refusal_stops_before_any_assertion() {
     api.fido_dev_make_cred = excluded;
     let device = Device::connect(&api, c"test").unwrap();
     let err = device
-        .enroll(c"1234", &SALT, &[(&[4; 64], FIRST)])
+        .enroll(c"1234", &SALT, &[(&[4; 64], FIRST)], &Default::default())
         .unwrap_err();
     assert!(EXCLUDED.get());
     assert_eq!(err.code, "interaction_required");
@@ -284,7 +292,12 @@ fn replacing_a_key_excludes_both_current_devices_before_creation() {
     api.fido_cred_exclude = exclude;
     let device = Device::connect(&api, c"test").unwrap();
     device
-        .enroll(c"1234", &SALT, &[(&[4; 64], FIRST), (&[6; 64], &[4, 5, 6])])
+        .enroll(
+            c"1234",
+            &SALT,
+            &[(&[4; 64], FIRST), (&[6; 64], &[4, 5, 6])],
+            &Default::default(),
+        )
         .unwrap();
     assert_eq!(MASK.get(), 3);
 }

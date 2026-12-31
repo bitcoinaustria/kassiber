@@ -202,13 +202,13 @@ pub fn prompt(root: &Path, pass: Passphrase) -> Result<Passphrase> {
     }
     #[cfg(windows)]
     let verification = match answer.as_str() {
-        "key" => Verification::Windows,
+        "key" => Verification::windows(),
         _ => return Err(invalid()),
     };
     #[cfg(not(windows))]
     let verification = {
         eprintln!("Touch your security key.");
-        Verification::Pin(&answer)
+        Verification::pin(&answer)
     };
     unlock(root, pass.expose(), verification, previous)
 }

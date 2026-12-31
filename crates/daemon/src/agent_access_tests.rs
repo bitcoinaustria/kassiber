@@ -819,6 +819,53 @@ fn desktop_daemon(fixture: &mut Fixture) -> crate::Daemon {
 }
 
 #[test]
+fn prompt_interrupt_revokes_lease_before_queued_requests_run() {
+    use crate::input::{Chunk, Input};
+    let mut fixture = Fixture::new();
+    fixture.unlock().unwrap();
+    let mut daemon = desktop_daemon(&mut fixture);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut input = Input::new(rx);
+    let first = Chunk::Text(r#"{"kind":"status","args":{"note":"daemon.lock"}}"#.into());
+    let lock = Chunk::Text(r#"{"kind":"daemon.lock","request_id":4}"#.into());
+    input.defer(first.clone());
+    let result = daemon.with_prompt_interrupt(&mut input, |_, cancelled| {
+        assert!(!cancelled());
+        tx.send(lock.clone()).unwrap();
+        assert!(cancelled());
+        Ok((None, false))
+    });
+    assert!(matches!(result, Err(crate::Failure::App(e)) if e.code=="interaction_cancelled"));
+    assert!(fixture.broker.state().lease_id.is_none());
+    assert!(daemon.unlocked_passphrase.is_none());
+    assert_eq!(input.next_chunk(), first);
+    assert_eq!(input.next_chunk(), lock);
+    daemon.lock().unwrap();
+    assert_eq!(fixture.broker.names(), ["unlock", "lock"]);
+}
+
+#[test]
+fn agent_only_lock_interrupts_a_prompt_without_closing_the_desktop() {
+    use crate::input::{Chunk, Input};
+    let mut fixture = Fixture::new();
+    fixture.unlock().unwrap();
+    let mut daemon = desktop_daemon(&mut fixture);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut input = Input::new(rx);
+    let lock = Chunk::Text(r#"{"kind":"ui.agent_access.lock"}"#.into());
+    let result = daemon.with_prompt_interrupt(&mut input, |_, cancelled| {
+        assert!(!cancelled());
+        tx.send(lock.clone()).unwrap();
+        assert!(cancelled());
+        Ok((None, false))
+    });
+    assert!(matches!(result, Err(crate::Failure::App(e)) if e.code=="interaction_cancelled"));
+    assert!(fixture.broker.state().lease_id.is_none());
+    assert!(daemon.unlocked_passphrase.is_some());
+    assert_eq!(input.next_chunk(), lock);
+}
+
+#[test]
 fn test_ending_the_desktop_session_ends_the_agent_lease() {
     let mut fixture = Fixture::new();
     fixture.unlock().unwrap();

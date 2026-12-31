@@ -23,12 +23,13 @@ pub(super) fn handle(
     kind: &str,
     args: Option<&Value>,
     request_id: &RequestId,
+    cancel: &dyn Fn() -> bool,
 ) -> Handled {
     let data = match kind {
         "ui.projects.list" => list(daemon)?,
         "ui.projects.rename" => rename(daemon, &coerce(args)?)?,
         "ui.projects.create" => create(daemon, &coerce(args)?)?,
-        _ => return select(daemon, &coerce(args)?, request_id),
+        _ => return select(daemon, &coerce(args)?, request_id, cancel),
     };
     Ok((
         Some(with_request_id(success(kind, data), request_id)),
@@ -205,7 +206,12 @@ fn create(daemon: &mut Daemon, args: &Value) -> Result<Value, AppError> {
 }
 
 /// `_select_project_payload(ctx, args, request_id)`.
-fn select(daemon: &mut Daemon, args: &Value, request_id: &RequestId) -> Handled {
+fn select(
+    daemon: &mut Daemon,
+    args: &Value,
+    request_id: &RequestId,
+    cancel: &dyn Fn() -> bool,
+) -> Handled {
     daemon.retry_retired();
     let reference = match get(args, "project_id").filter(|v| truthy(v)) {
         Some(value) => Some(value),
@@ -277,7 +283,7 @@ fn select(daemon: &mut Daemon, args: &Value, request_id: &RequestId) -> Handled 
             };
             let secret = supplied
                 .as_str()
-                .map(|text| super::secrets::unlock_key(&target.data_root, text, args))
+                .map(|text| super::secrets::unlock_key(&target.data_root, text, args, cancel))
                 .transpose()?;
             let verified = match secret.as_ref() {
                 Some(key) => {

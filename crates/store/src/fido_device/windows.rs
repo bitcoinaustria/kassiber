@@ -154,6 +154,7 @@ unsafe fn bytes<'a>(p: *const u8, len: u32, limit: usize) -> Result<&'a [u8]> {
 pub(super) fn enroll(
     credentials: &[Credential<'_>],
     salt: &[u8; 32],
+    stop: &std::sync::atomic::AtomicBool,
 ) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>)> {
     prompt(|api, window| {
         let (_bytes, client) = request(true)?;
@@ -247,6 +248,9 @@ pub(super) fn enroll(
                 bytes((*att).pbCredentialId, (*att).cbCredentialId, MAX_ID_LEN)?,
             )?
         };
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(failed());
+        }
         let new = split_credential(&credential)?;
         let (chosen, secret) = assertion(
             api,

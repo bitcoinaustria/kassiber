@@ -1350,7 +1350,9 @@ impl Daemon {
             return backup::handle(self, &kind_text, args.as_ref(), &request_id);
         }
         if projects::KINDS.contains(&kind_text.as_str()) {
-            return projects::handle(self, &kind_text, args.as_ref(), &request_id);
+            return self.with_prompt_interrupt(input, |daemon, cancel| {
+                projects::handle(daemon, &kind_text, args.as_ref(), &request_id, cancel)
+            });
         }
         if workspace_reads::handles(&kind_text) {
             if let Some(locked) = self.open_lazily(&request_id)? {
@@ -1638,7 +1640,9 @@ impl Daemon {
             return ai_providers::handle(self, &kind_text, args.as_ref(), &request_id, input);
         }
         if secrets::KINDS.contains(&kind_text.as_str()) {
-            return secrets::handle(self, &kind_text, args.as_ref(), &request_id);
+            return self.with_prompt_interrupt(input, |daemon, cancel| {
+                secrets::handle(daemon, &kind_text, args.as_ref(), &request_id, cancel)
+            });
         }
         if rates::KINDS.contains(&kind_text.as_str()) {
             if let Some(locked) = self.open_lazily(&request_id)? {
@@ -1757,15 +1761,38 @@ impl Daemon {
             }
             "daemon.lock" => {
                 self.lock()?;
+                let mut data = dict([("locked", Value::Bool(true))]);
+                if args.as_ref().and_then(|a| get(a, "protection")) == Some(&Value::Bool(true)) {
+                    // A change can have committed before a sleep-triggered lock.
+                    // Read the active root after closing, never a caller-supplied path.
+                    use kassiber_secrets::security_key as key;
+                    let root = self.data_root.as_ref();
+                    let pending = key::pending(root);
+                    let rotating = pending && key::rotating(root);
+                    kassiber_envelope::set(
+                        &mut data,
+                        "security_key",
+                        Value::Bool(rotating || key::configured(root)),
+                    );
+                    kassiber_envelope::set(
+                        &mut data,
+                        "security_key_rotating",
+                        Value::Bool(rotating),
+                    );
+                    kassiber_envelope::set(
+                        &mut data,
+                        "security_key_pending",
+                        Value::Bool(pending && !rotating),
+                    );
+                }
                 Ok((
-                    Some(with_request_id(
-                        success("daemon.lock", dict([("locked", Value::Bool(true))])),
-                        &request_id,
-                    )),
+                    Some(with_request_id(success("daemon.lock", data), &request_id)),
                     false,
                 ))
             }
-            "daemon.unlock" => self.unlock(args.as_ref(), &request_id),
+            "daemon.unlock" => self.with_prompt_interrupt(input, |daemon, cancel| {
+                daemon.unlock(args.as_ref(), &request_id, cancel)
+            }),
             "status" => {
                 if let Some(locked) = self.open_lazily(&request_id)? {
                     return Ok((Some(locked), false));
@@ -2306,8 +2333,47 @@ impl Daemon {
         lease_result
     }
 
+    fn with_prompt_interrupt(
+        &mut self,
+        input: &mut Input,
+        run: impl FnOnce(&mut Self, &dyn Fn() -> bool) -> Handled,
+    ) -> Handled {
+        use input::PromptStop;
+        let monitor = std::cell::RefCell::new((input, 0));
+        let interrupted = std::cell::Cell::new(None);
+        let deadline = self.agent_access.revocation_due();
+        let result = run(self, &|| {
+            let (input, checked) = &mut *monitor.borrow_mut();
+            let stop = input.interrupt_prompt(checked).or_else(|| {
+                deadline
+                    .filter(|d| *d <= std::time::Instant::now())
+                    .map(|_| PromptStop::ResumeLoop)
+            });
+            interrupted.set(stop);
+            stop.is_some()
+        });
+        if let Some(stop) = interrupted.get() {
+            // Revoke before sending any reply or processing other queued work.
+            // The original lock request still receives its normal acknowledgement.
+            match stop {
+                PromptStop::Session => self.lock()?,
+                PromptStop::Agent => self.agent_access.end_lease(true)?,
+                PromptStop::ResumeLoop => self.agent_access.expire()?,
+            }
+            return Err(
+                AppError::new("interaction_cancelled", "Security key request cancelled.").into(),
+            );
+        }
+        result
+    }
+
     /// `daemon.unlock`.
-    fn unlock(&mut self, args: Option<&Value>, request_id: &RequestId) -> Handled {
+    fn unlock(
+        &mut self,
+        args: Option<&Value>,
+        request_id: &RequestId,
+        cancel: &dyn Fn() -> bool,
+    ) -> Handled {
         let args = match args {
             None | Some(Value::Null) => dict::<&str>([]),
             Some(args @ Value::Dict(_)) => args.clone(),
@@ -2343,7 +2409,7 @@ impl Daemon {
             let Some(text) = supplied.as_str() else {
                 return Ok((Some(denied()), false));
             };
-            let passphrase = secrets::unlock_key(&self.data_root, text, &args)?;
+            let passphrase = secrets::unlock_key(&self.data_root, text, &args, cancel)?;
             if !self
                 .store
                 .verify_passphrase(&self.data_root, UNLOCK_SCOPE, &passphrase)?
@@ -2385,7 +2451,17 @@ impl Daemon {
             daemon_status_payload(self.build.version, &facts, &self.runtime_config, project);
         if secrets::protected(self) {
             kassiber_envelope::set(&mut status, "security_key", Value::Bool(true));
-            if kassiber_secrets::security_key::has_backup(self.data_root.as_ref()) {
+            let root = self.data_root.as_ref();
+            let backup = if kassiber_secrets::security_key::rotating(root) {
+                kassiber_envelope::set(&mut status, "security_key_rotating", Value::Bool(true));
+                self.unlocked_passphrase.as_ref().is_some_and(|session| {
+                    kassiber_secrets::security_key::manager::Inventory::load(root, session.expose())
+                        .is_ok_and(|keys| keys.labels.len() == 2)
+                })
+            } else {
+                kassiber_secrets::security_key::has_backup(root)
+            };
+            if backup {
                 kassiber_envelope::set(&mut status, "backup_key", Value::Bool(true));
             }
         }

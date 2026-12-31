@@ -183,6 +183,13 @@ impl LineReader {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum PromptStop {
+    Session,
+    Agent,
+    ResumeLoop,
+}
+
 /// Chunks from the reader thread, behind the lines a control-channel wait
 /// set aside.
 pub struct Input {
@@ -234,6 +241,42 @@ impl Input {
             self.eof = true;
         }
         Some(chunk)
+    }
+
+    /// Look ahead without consuming or reordering requests. The regular
+    /// loop still validates and acknowledges each line.
+    pub(super) fn interrupt_prompt(&mut self, checked: &mut usize) -> Option<PromptStop> {
+        loop {
+            if *checked == self.deferred.len() {
+                let chunk = self.next_new(Some(Duration::ZERO))?;
+                self.defer(chunk);
+            }
+            let chunk = &self.deferred[*checked];
+            *checked += 1;
+            let line = match chunk {
+                Chunk::Eof => return Some(PromptStop::Session),
+                Chunk::Undecodable => continue,
+                Chunk::Text(line) => line,
+            };
+            // Let the main loop drain oversized requests without parsing fragments.
+            if line.chars().count() > MAX_REQUEST_LINE_CHARS {
+                return Some(PromptStop::ResumeLoop);
+            }
+            if let Ok(request) = kassiber_pytext::loads(kassiber_pytext::strip(line)) {
+                if let Some(kassiber_pyjson::Value::Str(k)) =
+                    kassiber_envelope::get(&request, "kind")
+                {
+                    match k.as_str() {
+                        Some("daemon.lock" | "daemon.shutdown") => {
+                            return Some(PromptStop::Session)
+                        }
+                        Some("ui.agent_access.lock") => return Some(PromptStop::Agent),
+                        Some("ui.agent_access.configure") => return Some(PromptStop::ResumeLoop),
+                        _ => (),
+                    }
+                }
+            }
+        }
     }
 
     /// Sets a chunk aside for the main loop, in arrival order.
