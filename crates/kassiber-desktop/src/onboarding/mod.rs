@@ -1579,17 +1579,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             .as_str()
             .filter(|s| !s.trim().is_empty())
     {
-        if let Err(e) = app.onboarding.approved.approve(root) {
-            app.toast(
-                crate::app::ToastTone::Error,
-                &t("chrome:projects.approveFailedTitle"),
-                Some(format!("{} {e}", t("chrome:projects.approveFailedBody"))),
-                Some("project-approve"),
-            );
-        }
-        if r.kind == "ui.projects.select" {
-            project_selected(app, &r.data);
-        }
+        project_opened(app, &r.kind, root, &r.data);
     }
     match tag {
         "app.projects" if r.error.is_none() => {
@@ -2097,35 +2087,52 @@ fn catalog_alias(data: &Value, root: Option<&std::path::Path>) -> Option<String>
     (!name.is_empty() && matching.next().is_none()).then(|| name.to_owned())
 }
 
-/// `identityFromProject` after a successful `ui.projects.select`.
-fn project_selected(app: &mut App, data: &Value) {
+/// Record the committed root for the next launch, even if the session has since locked.
+pub(crate) fn project_opened(app: &mut App, kind: &str, root: &str, data: &Value) {
+    if let Err(e) = app.onboarding.approved.approve(root) {
+        app.toast(
+            crate::app::ToastTone::Error,
+            &t("chrome:projects.approveFailedTitle"),
+            Some(format!("{} {e}", t("chrome:projects.approveFailedBody"))),
+            Some("project-approve"),
+        );
+    }
+    if kind != "ui.projects.select" {
+        return;
+    }
     let (project, status) = (&data["project"], &data["status"]);
     let encrypted = status["database_encrypted"]
         .as_bool()
         .or(project["encrypted"].as_bool())
         .unwrap_or(false);
-    let pname = project["name"].as_str().unwrap_or_default();
-    let profile = status["current_profile"]
-        .as_str()
-        .unwrap_or(pname)
-        .to_owned();
-    let root = project["data_root"].as_str().unwrap_or_default();
-    app.onboarding.identity = Some(Identity {
-        name: profile.clone(),
+    let mut identity = Identity {
         project_alias: project["name"].as_str().map(str::to_owned),
-        workspace: status["current_workspace"]
-            .as_str()
-            .unwrap_or(pname)
-            .to_owned(),
-        profile,
-        country: "Generic".into(),
         encrypted,
-        database_mode: Some(if encrypted { "sqlcipher" } else { "plaintext" }.into()),
         imported: Some(crate::persist::model::book_key(Some(std::path::Path::new(
             root,
         )))),
         ..Identity::default()
-    });
+    };
+    if app.locked {
+        // Only the public alias and launch metadata belong behind the lock.
+        if app.lock.pending_project.is_none() {
+            app.encrypted = encrypted;
+        }
+    } else {
+        let pname = project["name"].as_str().unwrap_or_default();
+        identity.profile = status["current_profile"]
+            .as_str()
+            .unwrap_or(pname)
+            .to_owned();
+        identity.name = identity.profile.clone();
+        identity.workspace = status["current_workspace"]
+            .as_str()
+            .unwrap_or(pname)
+            .to_owned();
+        identity.country = "Generic".into();
+        identity.database_mode = Some(if encrypted { "sqlcipher" } else { "plaintext" }.into());
+    }
+    app.onboarding.identity = Some(identity);
     app.onboarding.validated = true;
 }
 

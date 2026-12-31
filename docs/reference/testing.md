@@ -557,6 +557,12 @@ Windows or macOS desktop checks of work that is tested locally and merged
 without the full cloud lane:
 `gh workflow run ci.yml --ref <branch> -f desktop_os=windows-latest`.
 
+The macOS and Windows desktop jobs also open Welcome in a native window
+at 120% zoom with disposable preferences and egress disabled. They check
+the window's reported control insets and title-bar height against the
+position of the alpha badge. This covers layout on the hosted desktop.
+Button clicks and transitions into full screen still need hands-on testing.
+
 Every job that compiles Rust first installs the toolchain `rust-toolchain.toml`
 pins. The accounting job builds only the libraries its offline runner needs.
 The other Rust checks restore a Cargo cache of the registry and dependency builds (the

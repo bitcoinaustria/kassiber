@@ -1085,7 +1085,10 @@ review and send only the required report and specific supporting evidence.
   Clicking one only brings Kassiber to the front; nothing is guessed from
   window focus and no entry is opened. Delivery
   only reacts to work that was already authorized and adds no network request,
-  poll, or probe.
+  poll, or probe. On supported desktops the same opt-in allows a generic
+  busy indicator in the taskbar during sync, journal processing and selected
+  imports, exports and backups. It carries no progress count or book data
+  and clears when Kassiber locks.
 - Main-window geometry (size, position, maximized) is kept in the same
   preferences file. It holds no book, account, or path data.
 - `<state-root>/config/projects.json` — global project catalog. Contains only
@@ -1636,6 +1639,38 @@ startup fails closed when neither mechanism can prove logout lifetime; manual
 mode remains available on such unusual no-PAM systems.
 
 ## Operating-system surfaces
+
+When the window loses focus or becomes hidden, the desktop conceals
+revealed setup and unlock credentials and the security key recovery code.
+It closes descriptor views and cancels unpublished descriptor copies.
+Switching applications still lets you paste a completed copy. When the OS
+reports screen lock, sleep or a macOS user switch, the desktop also asks
+to clear clipboard contents it still holds. On Linux, sleep and lock
+notifications depend on systemd-logind and the session's lock reporting.
+These same events drive the optional lock-on-sleep setting. Clipboard
+history and copies kept by other applications are outside its control.
+
+**Hide the window contents in the background** is off by default. When
+enabled, the desktop replaces the window contents, including dialogs, with
+a neutral screen while the window is unfocused or hidden. The book stays
+in its current lock state. Idle and system locking still apply. Returning
+restores the view only as permitted by the current lock state. A system
+switcher or recorder may already have saved an earlier frame. Use
+Cmd/Ctrl+L when leaving the computer.
+
+On Windows, **Exclude Kassiber from screen capture** asks the system to
+exclude the main window from compatible capture tools. It starts off.
+The request uses Windows display affinity and can fail or be ignored.
+It does not cover other applications or native file dialogs. Check the
+shared view before displaying sensitive details. Both switches are stored
+locally in the desktop preferences.
+
+The optional system-lock setting is stored locally and applies to
+encrypted books. It relies on the operating system delivering session
+events. Use Cmd/Ctrl+L before leaving a machine where these events are
+unavailable. External journal links require confirmation for the current
+book. An interruption cancels a pending confirmation or a confirmed link
+still waiting for Settings to finish.
 
 The desktop's [wallet address browser](desktop.md) derives receive and
 change addresses locally from the last successful BDK sync, including

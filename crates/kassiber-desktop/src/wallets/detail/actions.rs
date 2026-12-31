@@ -1460,6 +1460,20 @@ mod tests {
 mod reveal_tests {
     use super::*;
 
+    #[test]
+    fn session_interruption_dismisses_reveal_and_discards_unpublished_material() {
+        let mut a = crate::app::tests::quiet_app();
+        a.wallets.detail.reveal = Some(Default::default());
+        PENDING_COPY.with(|p| p.replace(Some("synthetic".into())));
+        crate::native::lifecycle::power(
+            &mut a,
+            rune::PowerEvent::SessionInactive,
+            &mut rune::Tx::default(),
+        );
+        assert!(a.wallets.detail.reveal.is_none());
+        assert!(PENDING_COPY.with(|p| p.borrow().is_none()));
+    }
+
     /// Reveal asked for wallet A, the dialog dismissed and wallet B's Reveal opened before the
     /// answer: A's descriptor is not copied, and B's dialog stays waiting for its own answer.
     #[test]

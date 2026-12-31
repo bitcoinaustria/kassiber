@@ -53,6 +53,47 @@ pub fn privacy_rows(app: &App, tk: &Tk) -> Vec<El> {
         vec![toggle],
         Some("hideOnScreenShare"),
     )];
+    let p = &app.settings.prefs;
+    let label = t("settings:privacy.backgroundLabel");
+    rows.push(srow_a(
+        app,
+        tk,
+        label.clone(),
+        desc(tk, t("settings:privacy.backgroundNote")),
+        vec![switch(
+            tk,
+            "set-hide-background",
+            p.hide_in_background,
+            &label,
+            true,
+            |a, v| a.settings.prefs.hide_in_background = v,
+        )],
+        Some("hideInBackground"),
+    ));
+    #[cfg(target_os = "windows")]
+    {
+        let label = t("settings:privacy.excludeCaptureLabel");
+        rows.push(srow_a(
+            app,
+            tk,
+            label.clone(),
+            desc(tk, t("settings:privacy.excludeCaptureNote")),
+            vec![switch(
+                tk,
+                "set-exclude-capture",
+                p.exclude_capture,
+                &label,
+                true,
+                |a, v| {
+                    a.settings.prefs.exclude_capture = v;
+                    if let Some(window) = crate::persist::window::handle() {
+                        window.set_exclude_from_capture(v);
+                    }
+                },
+            )],
+            Some("excludeCaptureWindows"),
+        ));
+    }
     if screen::forced() {
         rows.push(para(tk, t("settings:privacy.screenShareActive"), amber(tk)).role("status"));
     }

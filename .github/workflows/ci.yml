@@ -370,6 +370,31 @@ jobs:
         shell: bash
         run: crates/kassiber-desktop/packaging/ci/rune-checks.sh --skip-scenes
 
+      - name: Build the native window check
+        if: runner.os != 'Linux'
+        working-directory: crates/kassiber-desktop
+        run: cargo build --locked --release
+
+      - name: Check native window controls at 120% zoom
+        if: runner.os != 'Linux'
+        timeout-minutes: 2
+        working-directory: crates/kassiber-desktop
+        shell: pwsh
+        env:
+          RUNE_CPU_FIRST: only
+          KASSIBER_CHECK_NATIVE_CHROME: "1"
+          KASSIBER_DISABLE_UPDATE_CHECK: "1"
+        run: |
+          $scratch = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'native-window')
+          $env:HOME = $scratch.FullName
+          $env:KASSIBER_DESKTOP_PREFS_FILE = Join-Path $scratch 'prefs.json'
+          $env:KASSIBER_OFFLINE_PREFERENCE_FILE = Join-Path $scratch 'offline.json'
+          $output = & ./target/release/kassiber-desktop --data-root (Join-Path $scratch 'book') --app-scale 1.2 2>&1
+          $output
+          if ($LASTEXITCODE -ne 0 -or !($output -match 'native window verified:')) {
+            throw 'Welcome did not clear the native window controls'
+          }
+
   required:
     name: required
     # Runs for every label, not only the CI labels: a skipped required job would

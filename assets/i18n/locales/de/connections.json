@@ -1108,6 +1108,7 @@
       "waitingFrames": "Warte auf einen animierten QR-Code.",
       "framesInSingle": "Das ist ein animierter QR-Code. Wechsle zu Auto, um ihn zu sammeln.",
       "cameraNotFound": "Keine Kamera gefunden.",
+      "openSettings": "Kameraeinstellungen öffnen",
       "cameraDenied": "Erlaube Kassiber in den Systemeinstellungen den Zugriff auf die Kamera."
     }
   },

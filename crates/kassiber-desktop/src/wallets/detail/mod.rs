@@ -1931,6 +1931,14 @@ pub fn notices_enc(s: &str) -> String {
         .collect()
 }
 
+/// Close both reveal flows and cancel any unpublished clipboard write.
+/// Keep outstanding request serials so late replies cannot satisfy a new dialog.
+pub(crate) fn conceal(app: &mut App) {
+    app.wallets.detail.output = None;
+    app.wallets.detail.reveal = None;
+    forget_pending_copy();
+}
+
 /// Drops revealed wallet material still waiting for the clipboard (lock, book switch).
 pub fn forget_pending_copy() {
     actions::forget_pending_copy();

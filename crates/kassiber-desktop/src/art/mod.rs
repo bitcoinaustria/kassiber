@@ -536,8 +536,15 @@ mod tests {
             // Simulate the Windows caption, a single Wayland close button,
             // macOS traffic lights and a separate system frame.
             let caption = 3. * rune::Titlebar::CAPTION_BUTTON_WIDTH;
-            for (left, right) in [(0., caption), (0., 46.), (80., 0.), (0., 0.)] {
-                rt.set_chrome_insets(rune::ChromeInsets::new(left, right, 40.));
+            for (left, right, zoom) in [
+                (0., caption, 1.2),
+                (0., 46., 1.),
+                (80., 0., 1.2),
+                (0., 0., 1.),
+            ] {
+                rt.update(|a, _| a.prefs.scale = zoom);
+                let bar = 40. * zoom;
+                rt.set_chrome_insets(rune::ChromeInsets::new(left, right, bar));
                 rt.frame(1. / 60.);
                 rt.frame(1. / 60.);
                 let elements = rt.elements();
@@ -550,7 +557,7 @@ mod tests {
                 };
                 assert_eq!(rect("dawn-field"), [0., 0., 1440., 900.], "{scene}");
                 let [x, y, w, h] = rect("sh-alpha");
-                assert!(x > left && y >= 0. && w > 0. && y + h <= 40., "{scene}");
+                assert!(x > left && y >= 0. && w > 0. && y + h <= bar, "{scene}");
                 let gap = 1440. - right - x - w;
                 assert!(
                     (8. ..=16.).contains(&gap),

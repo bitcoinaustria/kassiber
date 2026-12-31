@@ -164,6 +164,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     i18n::set_lang(app.prefs.lang);
     // What draws this run (`gpu`): the CPU renderer keeps the view to what it draws, and a
     // software GPU (or KASSIBER_REDUCED_EFFECTS=1) draws with reduced motion: fewer frames.
+    theme::observe_accessibility(cx);
     gpu::observe_renderer(cx.renderer_kind());
     if gpu::reduced_effects() {
         cx.reduced_motion(true);
@@ -172,18 +173,42 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     // Windows: Rune draws the caption buttons over the title bar's right end. Their symbols follow
     // the app's theme, not the system's light or dark setting.
     cx.caption_color(tk.sidebar_fg);
+    shell::titlebar::configure(cx, &tk);
+    // Replace the entire tree, including dialogs and accessibility nodes. Never
+    // mutate the saved privacy mode or treat returning to the window as unlock.
+    if app.settings.prefs.hide_in_background && (app.native.hidden || !cx.window_focused()) {
+        cx.reduced_motion(true);
+        let cover = rune::col()
+            .key("privacy-curtain")
+            .w_full()
+            .h_full()
+            .center()
+            .fill(tk.background)
+            .window_drag()
+            .child(rune::text("Kassiber").font(tk.tlg(600.)).color(tk.fg))
+            .child(
+                rune::text(i18n::t("settings:privacy.backgroundHidden"))
+                    .font(tk.tsm(400.))
+                    .color(tk.muted_fg),
+            );
+        return native::commands::root(cover, vec![], cx.has_native_menubar());
+    }
     if crash::current().is_none()
         && let Some(el) = crash::guard("view", app.route.path(), || view_app(app, cx))
     {
+        #[cfg(feature = "tooling")]
+        let el = native::metrics::observe(app, el);
         return el;
     }
     let rec = crash::current().unwrap_or_default();
     if !rec.bare {
-        let panel_h = (app.shell.window_h - 40.0 - tk.r(0.375) - 2.0).max(tk.r(30.0));
+        let bar = shell::titlebar::height();
+        let panel_h = (app.shell.window_h - bar - tk.r(0.375) - 2.0).max(tk.r(30.0));
         let shelled = crash::guard("view", app.route.path(), || {
             crash_trigger();
             let mut layer = Vec::new();
             let body = shell::view(app, cx, &tk, crash::page(&tk, &rec, panel_h), &mut layer);
+            native::lifecycle::recovery_overlay(app, &tk, &mut layer);
             rune_kit::root(body, layer)
         });
         match shelled {
@@ -191,9 +216,11 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
             None => crash::mark_bare(),
         }
     }
+    let mut layer = Vec::new();
+    native::lifecycle::recovery_overlay(app, &tk, &mut layer);
     rune_kit::root(
         crash::page(&tk, &rec, app.shell.window_h.max(tk.r(30.0))),
-        Vec::new(),
+        layer,
     )
 }
 
@@ -225,10 +252,10 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
     if onboarding::shows(app) {
         let body = onboarding::root(app, cx, &mut layer);
         reports::overlay(app, &tk, &mut layer);
-        return rune_kit::root(body, layer)
-            .on_window_focus(|a: &mut App, f: bool, _| settings::effects::window_focus(a, f));
+        native::overlay(app, &tk, &mut layer);
+        return native::commands::root(body, layer, cx.has_native_menubar());
     }
-    let page = match app.route.path() {
+    let mut page = match app.route.path() {
         _ if settings::showing(app) => settings::page(app, &tk, &mut layer),
         "/overview" | "/" => overview::view(app, cx, &tk, &mut layer),
         "/transactions" => transactions::view(app, cx, &tk, &mut layer),
@@ -248,11 +275,11 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
         p if provenance::owns(p) => provenance::view(app, cx, &tk, &mut layer),
         _ => ui::not_found_page(app, &tk),
     };
+    shell::find::mount(app, &tk, &mut page, &mut layer);
     let body = shell::view(app, cx, &tk, page, &mut layer);
     reports::overlay(app, &tk, &mut layer);
     native::overlay(app, &tk, &mut layer);
-    rune_kit::root(body, layer)
-        .on_window_focus(|a: &mut App, f: bool, _| settings::effects::window_focus(a, f))
+    native::commands::root(body, layer, cx.has_native_menubar())
 }
 
 fn setup(app: &mut App, waker: rune::Waker) {
@@ -324,13 +351,21 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     changed |= persist::poll(app, tx);
     changed |= native::poll(app, tx);
     changed |= secrets::poll(app, tx);
-    changed |= shell::wordmark::poll(app, tx);
-    changed |= art::poll(app, tx);
-    changed |= shell::progress::poll(app, tx);
+    // A visibility/focus event will resume drawing. Keep the daemon, timers,
+    // progress delivery and automatic locking running while the view is covered.
+    let covered =
+        app.settings.prefs.hide_in_background && app.settings.fx.window_focused == Some(false);
+    if !app.native.hidden && !covered {
+        changed |= shell::wordmark::poll(app, tx);
+        changed |= art::poll(app, tx);
+        changed |= shell::progress::poll(app, tx);
+    }
     changed |= shell::proof::poll(app, tx);
     changed |= shell::skip_link_poll(app, tx);
     changed |= shell::search::poll(app, tx);
     changed |= nav::poll(app, tx);
+    changed |= shell::find::poll(app, tx);
+    changed |= shell::sidebar::poll(app, tx);
     // A toast no press caused still rises into its corner, and new figures still roll.
     if std::mem::take(&mut app.figures_moved) | (toasts != (app.toasts.len(), app.next_toast)) {
         tx.animated();
@@ -371,9 +406,34 @@ fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn on_key_app(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // AltGr and Option compose text, including @, [] and {} on QWERTZ.
+    if ev.mods.alt && matches!(ev.key, rune::Key::Text(_) | rune::Key::Command(_)) {
+        return false;
+    }
+    // The lock shortcut takes precedence over modal keyboard handling.
+    if ev.is_command('l') && !ev.mods.shift {
+        // The user can lock as soon as the book opens, even before profiles load.
+        if app.onboarding.identity.is_some() {
+            shell::overlays::lock(app);
+        }
+        return true;
+    }
+    if app.native.commands.is_some() && app.native.prompt.is_none() {
+        return native::commands::key(app, ev, tx);
+    }
+    if app.native.prompt.is_some() {
+        if ev.key == rune::Key::Escape {
+            app.native.prompt = None;
+            return true;
+        }
+        return ev.mods.cmd || ev.mods.ctrl || ev.mods.alt;
+    }
     // A suspended page must not consume input or run shortcuts behind Settings.
     if settings::showing(app) {
         return settings::on_key(app, ev, tx) || native::on_key(app, ev, tx);
+    }
+    if shell::find::key(app, ev, tx) {
+        return true;
     }
     // Innermost first: an open chart dialog or detail sheet takes Escape before the shell.
     onboarding::on_key(app, ev, tx)
@@ -491,6 +551,18 @@ fn main() {
         return;
     }
     crash::install();
+    #[cfg(feature = "tooling")]
+    native::metrics::start();
+    #[cfg(target_os = "linux")]
+    {
+        rune::set_app_id("Kassiber");
+        let _ = rune::set_app_icon(include_bytes!("../packaging/icons/128x128@2x.png").as_slice());
+    }
+    #[cfg(windows)]
+    {
+        native::notify::adopt();
+        rune::set_app_icon_resource(1);
+    }
     // The web sets `-webkit-font-smoothing: antialiased`; Rune's `Off` is that rendering (and
     // measured closest to Chromium on Linux too, parity/font_smoothing.py).
     let app = rune::App::new(AppSpec::<App> {
@@ -519,18 +591,45 @@ fn main() {
         )
     })
     .font_smoothing(rune::FontSmoothing::Off)
-    // The shell draws its own 40 pt title bar (WINDOW_TITLEBAR_HEIGHT_PX). Declaring it gives the
-    // window drag-regions-only chrome: only `.window_drag()` areas move the window and take the
-    // double-click zoom, so a double press on a bar button stays that button's (with no titlebar
-    // declared, AppKit's native band zoomed the window over the buttons too). The traffic lights
-    // sit where Tauri's `trafficLightPosition` puts them: x 14, centred on the bar's 20 pt line
-    // (Rune centres the 14 pt button in 14 + 2y, so y = 13).
-    .titlebar(rune::Titlebar::new(40.0).traffic_lights(14.0, 13.0))
+    // Only explicit drag regions move or zoom the window. The first view
+    // updates the starting height for the user's text size and app zoom.
+    .titlebar(shell::titlebar::initial_bar())
     // Share Rune's native Metal, Vulkan or DX12 device with the 3D transaction graph.
     .compositor(txdetail::graph::gpu::compositor())
     // Let Rune follow the display for all focused motion. Live input also lifts
     // the background cap immediately, even over an unfocused window.
     .unfocused_fps(30.0)
+    .ambient_fps(60.)
+    .reveal_fps(30.)
+    .release_gpu_when_minimized(std::time::Duration::from_secs(90))
+    .recover_panics_with(crash::fallback)
+    .on_panic(crash::interrupted)
+    .on_power(native::lifecycle::power)
+    .on_visibility(native::lifecycle::visible)
+    .on_close_request(native::lifecycle::close)
+    .on_quit_request_with_reason(native::lifecycle::quit)
+    .on_memory_warning(|a, _| {
+        // Keep selections, zoom and drafts. Geometry and markdown are computed
+        // locally and can be rebuilt from the existing snapshot on demand.
+        if a.locked || a.native.hidden || !matches!(a.route.path(), "/overview" | "/") {
+            drop(a.chart.install(None, None));
+        }
+        a.txs.invalidate_wallet_labels();
+        if !assistant::assistant_in_view(a) && a.route.path() != "/assistant" {
+            drop(a.assistant.thread.take_markdown());
+        }
+        false
+    })
+    .on_rest(|a, _| {
+        txdetail::graph::reclaim();
+        if a.route.path() != "/assistant" && !assistant::panel_shown(a) {
+            drop(a.assistant.thread.take_markdown());
+        }
+        if a.shell.popup.is_none() {
+            a.shell.clear_search_cache();
+        }
+        false
+    })
     .prewarm_effects(
         rune::PrewarmEffects::ISOLATION
             | rune::PrewarmEffects::LAYER_BLUR
@@ -539,6 +638,7 @@ fn main() {
     // Preferences and the window frame survive the launch (`persist`): the frame is sampled
     // through the window's handle and written as the window closes or the app quits.
     .on_window(persist::window::remember_handle)
+    .on_window_geometry(persist::window::geometry)
     // One close handler (a second `.on_close` replaces the first): "Lock when the window
     // closes" (AppShell's `pagehide` lock), then the pending preferences are written.
     .on_close(|a: &mut App, tx: &mut Tx| {
