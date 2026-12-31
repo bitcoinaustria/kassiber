@@ -1,7 +1,9 @@
-//! The part of a proof a wallet signs for: whose coins these are, and since when. Kassiber names
-//! an address and a message, the wallet signs elsewhere, and the user pastes the signature here.
-//! It stays with the case until the app closes it, so a second export needs no second signing.
+//! Optional wallet evidence for one deposit. Sign externally. The two
+//! messages and their edits are deliberately separate. None are saved in
+//! the case, the user's book or the recipient's PDF.
 use super::*;
+
+mod history;
 use crate::theme::Tk;
 use crate::ui::button::{Variant, copied, copy_button};
 use rune::{El, col, row, text};
@@ -18,6 +20,16 @@ const FIELDS: [kit::EditFn; MOST] = [
     |a| signature(a, 3),
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Mode {
+    #[default]
+    Path,
+    History,
+    Held,
+    /// The chosen proof no longer fits. Require a fresh choice before Save.
+    Changed,
+}
+
 #[derive(Default)]
 pub(super) struct Held {
     /// The deposit the answer is about, and the request for it.
@@ -26,7 +38,9 @@ pub(super) struct Held {
     signers: Option<Value>,
     /// The book changed since that answer.
     stale: bool,
-    on: bool,
+    mode: Mode,
+    failed: bool,
+    history: Option<history::History>,
     signatures: [TextEdit; MOST],
 }
 
@@ -36,6 +50,19 @@ fn signature(app: &mut App, n: usize) -> &mut TextEdit {
 }
 
 impl Held {
+    fn update(&mut self, data: &Value) {
+        self.failed = false;
+        if self.signers.as_ref() == Some(data) {
+            return;
+        }
+        if self.mode != Mode::Path {
+            self.mode = Mode::Changed;
+        }
+        self.signatures = Default::default();
+        self.history = history::History::read(&data["history"]);
+        self.signers = Some(data.clone());
+    }
+
     fn wallets(&self) -> &[Value] {
         let wallets = self.signers.as_ref().map(|s| model::arr(s, "wallets"));
         wallets
@@ -48,19 +75,60 @@ impl Held {
         self.stale = true;
     }
 
-    /// Whether the wallets of the path to `deposit` sign. Another one may be on screen by now.
-    fn signs(&self, deposit: &str) -> bool {
-        self.on && self.deposit == deposit && !self.wallets().is_empty()
+    /// A rejected message stopped the export before any network request.
+    /// Reopen only the same active worksheet, without starting another save.
+    pub(super) fn correct_signature(&mut self, deposit: &str, error: &Value) -> bool {
+        if self.mode != Mode::History
+            || self.deposit != deposit
+            || self.waits(deposit)
+            || error["code"] != "proof_signature_invalid"
+        {
+            return false;
+        }
+        let Some(id) = error["details"]["key_id"].as_str() else {
+            return false;
+        };
+        self.history.as_mut().is_some_and(|h| h.select_rejected(id))
     }
 
-    /// Whether a signature the user asked for is still missing.
+    /// Whether the wallets of the path to `deposit` sign. Another one may be on screen by now.
+    fn signs(&self, deposit: &str) -> bool {
+        self.mode == Mode::Held && self.deposit == deposit && !self.wallets().is_empty()
+    }
+
+    /// Don't send stale signatures or silently fall back to a plain path.
     pub(super) fn waits(&self, deposit: &str) -> bool {
-        let given = &self.signatures[..self.wallets().len()];
-        self.signs(deposit) && given.iter().any(|text| text.text.trim().is_empty())
+        if self.deposit != deposit || self.mode == Mode::Path {
+            return false;
+        }
+        if self.ticket.is_some() || self.failed || self.stale {
+            return true;
+        }
+        match self.mode {
+            Mode::History => self.history.is_none(),
+            Mode::Held => {
+                let wallets = self.wallets();
+                wallets.is_empty()
+                    || self.signatures[..wallets.len()]
+                        .iter()
+                        .any(|text| text.text.trim().is_empty())
+            }
+            Mode::Changed => true,
+            Mode::Path => false,
+        }
     }
 
     /// Adds the signatures to an export with a proof about `deposit`.
     pub(super) fn sign(&self, deposit: &str, args: &mut Value) {
+        if self.deposit != deposit || self.waits(deposit) {
+            return;
+        }
+        if self.mode == Mode::History {
+            if let Some(history) = &self.history {
+                history.sign(args);
+            }
+            return;
+        }
         let signers = self.signers.as_ref();
         let Some(signers) = signers.filter(|_| self.signs(deposit)) else {
             return;
@@ -72,6 +140,19 @@ impl Held {
         });
         args["signatures"] = signed.collect();
         args["signed_on"] = signers["signed_on"].clone();
+    }
+}
+
+/// Withdrawing the proof also drops any pending local lookup and pasted signatures.
+pub(super) fn toggle_proof(app: &mut App) {
+    let Some(c) = app.provenance.sof.case.as_mut() else {
+        return;
+    };
+    c.proof = !c.proof;
+    if c.proof {
+        ask(app);
+    } else {
+        c.held = Held::default();
     }
 }
 
@@ -109,17 +190,12 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
     if let Some(c) = app.provenance.sof.case.as_mut() {
         c.held.ticket = None;
         if r.error.is_some() {
-            // The proof works without, and the export checks every signature. What is known stays,
-            // and nothing asks again until the book changes: this runs with every frame.
+            // A transient error keeps the edits, but cannot authorize using them.
+            c.held.failed = true;
             c.held.signers.get_or_insert_with(|| json!({"wallets": []}));
             return;
         }
-        // Signatures made for another message or other wallets are void.
-        let known = c.held.signers.replace(r.data.clone());
-        if known.is_some_and(|known| known != r.data) {
-            c.held.on = false;
-            c.held.signatures = Default::default();
-        }
+        c.held.update(&r.data);
     }
 }
 
@@ -161,44 +237,97 @@ fn line(app: &App, tk: &Tk, key: &str, name: &str, value: &str) -> El {
         )
 }
 
-/// The option under "Include Kassiber Proof". It only shows when the path qualifies.
-pub(super) fn option(app: &App, tk: &Tk, c: &Case) -> Option<El> {
-    let signers = c.held.signers.as_ref().filter(|_| c.proof)?;
-    let wallets = c.held.wallets();
-    if wallets.is_empty() || c.held.deposit != selected_tx_id(app) {
+/// A single choice. History never authorizes a holding-period claim.
+pub(super) fn option(app: &App, tk: &Tk, c: &Case, layer: &mut Vec<El>) -> Option<El> {
+    let held = &c.held;
+    let signers = held
+        .signers
+        .as_ref()
+        .filter(|_| c.proof && held.deposit == selected_tx_id(app))?;
+    let wallets = held.wallets();
+    let mut choices = vec![("path".into(), label("plain"), false)];
+    if held.history.is_some() {
+        choices.push(("history".into(), label("history"), false));
+    }
+    if !wallets.is_empty()
+        && let Some(day) = crate::format::Day::parse(model::s(signers, "before"))
+    {
+        let name = tr("sourceFunds:held.option", &[("date", &day.long_ui())]);
+        choices.push(("held".into(), name, false));
+    }
+    if choices.len() == 1 && held.mode != Mode::Changed {
         return None;
     }
-    let day = crate::format::Day::parse(model::s(signers, "before"))?;
-    let name = tr("sourceFunds:held.option", &[("date", &day.long_ui())]);
-    let on = c.held.on;
-    let head = row()
-        .key("sof-held")
-        .center_y()
-        .gap(tk.r(0.5))
-        .role("checkbox")
-        .checked(on)
-        .label(name.clone())
-        .focusable(true)
+    let current = match held.mode {
+        Mode::Path => "path",
+        Mode::Held => "held",
+        Mode::History => "history",
+        Mode::Changed => "",
+    };
+    let select = kit::select(
+        app,
+        tk,
+        layer,
+        "wallet-proof",
+        &label("evidence"),
+        choices,
+        current,
+        &label("choose"),
+        tk.r(2.25),
+        |a, v| {
+            if let Some(c) = a.provenance.sof.case.as_mut() {
+                c.held.mode = match v {
+                    "held" => Mode::Held,
+                    "history" => Mode::History,
+                    _ => Mode::Path,
+                };
+            }
+        },
+    );
+    let mut out = col()
+        .w_full()
+        .max_w(tk.r(34.))
+        .gap(tk.r(0.75))
+        .child(kit::field(tk, &label("evidence"), select));
+    let note = |key| {
+        text(label(key))
+            .font(tk.txs(400.))
+            .color(tk.muted_fg)
+            .wrap()
+    };
+    if held.mode == Mode::Path {
+        return Some(out);
+    }
+    if held.mode == Mode::Changed {
+        return Some(out.child(note("changed")));
+    }
+    if held.ticket.is_some() || held.stale {
+        return Some(out.child(note("checking")));
+    }
+    if held.failed {
+        let retry = crate::ui::button::button(
+            tk,
+            "sof-retry-signers",
+            Variant::Link,
+            crate::ui::button::Size::Xs,
+            None,
+            &t("sourceFunds:journey.retry"),
+            true,
+        )
         .on_press(|a: &mut App| {
             if let Some(c) = a.provenance.sof.case.as_mut() {
-                c.held.on = !c.held.on;
+                c.held.outdated();
             }
-        })
-        .child(
-            crate::ui::switch(tk, "sof-held-switch", on, &name)
-                .focusable(false)
-                .a11y_hidden(),
-        )
-        .child(text(name.clone()).font(tk.txs(400.)).color(tk.fg).wrap());
-    let head = row()
-        .center_y()
-        .gap(tk.r(0.25))
-        .child(head)
-        .child(crate::txdetail::widgets::hint(tk, &name, label("about")));
-    // The copy buttons stay near what they copy.
-    let mut out = col().w_full().max_w(tk.r(38.)).gap(tk.r(0.75)).child(head);
-    if !on {
-        return Some(out);
+            ask(a);
+        });
+        return Some(out.child(note("unavailable")).child(retry));
+    }
+    if held.mode == Mode::History {
+        return Some(out.child(held.history.as_ref()?.view(app, tk, layer)));
+    }
+    out = out.child(note("about"));
+    if app.prefs.hide_sensitive() {
+        return Some(out.child(note("hidden")));
     }
     let message = model::s(signers, "message");
     out = out.child(line(
@@ -247,7 +376,7 @@ pub(super) fn option(app: &App, tk: &Tk, c: &Case) -> Option<El> {
 }
 
 /// The option chosen, with one of the signatures given.
-pub(super) fn scene(app: &mut App) {
+pub(super) fn scene(app: &mut App, history: bool) {
     if let Some(c) = app.provenance.sof.case.as_mut() {
         c.proof = true;
     }
@@ -262,8 +391,15 @@ pub(super) fn scene(app: &mut App) {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     if let Some(c) = app.provenance.sof.case.as_mut() {
-        c.held.on = true;
-        c.held.signatures[0] = TextEdit::new("IAbcdefghijklmnopqrstuvwxyz0123456789=");
+        if history {
+            if let Some(keys) = c.held.history.as_mut() {
+                c.held.mode = Mode::History;
+                keys.scene();
+            }
+        } else if !c.held.wallets().is_empty() {
+            c.held.mode = Mode::Held;
+            c.held.signatures[0] = TextEdit::new("IAbcdefghijklmnopqrstuvwxyz0123456789=");
+        }
     }
 }
 
@@ -282,7 +418,7 @@ impl Held {
 pub(super) fn missing_signature() -> Held {
     Held {
         signers: Some(json!({"wallets": [{"wallet_id": "w"}]})),
-        on: true,
+        mode: Mode::Held,
         ..Held::default()
     }
 }
@@ -316,7 +452,7 @@ mod tests {
         };
         // Offered is not chosen.
         assert_eq!((held.waits(""), signed(&held)), (false, plain.clone()));
-        held.on = true;
+        held.mode = Mode::Held;
         held.signatures[1] = TextEdit::new("HxB=");
         assert!(held.waits(""));
         // Mail and terminals wrap a signature.
@@ -331,11 +467,13 @@ mod tests {
             json!({"proof": true, "signatures": ["w0=IAbcdef=", "w1=HxB="],
                 "signed_on": "2026-12-25"})
         );
-        // Nothing to sign for, or too much.
+        // A stale selection must never silently become a plain proof.
         for wallets in [0, MOST + 1] {
             let mut other = self::held(wallets);
-            other.on = true;
-            assert_eq!((other.waits(""), signed(&other)), (false, plain.clone()));
+            other.mode = Mode::Held;
+            assert_eq!((other.waits(""), signed(&other)), (true, plain.clone()));
+            other.mode = Mode::History;
+            assert_eq!((other.waits(""), signed(&other)), (true, plain.clone()));
         }
     }
 
@@ -346,7 +484,7 @@ mod tests {
         let mut app = crate::app::tests::quiet_app();
         let mut case = Case::new(&Draft::default(), "");
         case.held = held(1).about("deposit");
-        case.held.on = true;
+        case.held.mode = Mode::Held;
         case.held.signatures[0] = TextEdit::new("IAbc=");
         let same = case.held.signers.clone().unwrap();
         app.provenance.sof.case = Some(case);
@@ -368,7 +506,7 @@ mod tests {
             }
             app.pump();
             let held = &app.provenance.sof.case.as_ref().unwrap().held;
-            (held.on, held.signatures[0].text.to_string())
+            (held.mode == Mode::Held, held.signatures[0].text.to_string())
         };
         assert_eq!(answered(Some(same)), (true, "IAbc=".into()));
         // One failed question takes nothing away.
@@ -412,7 +550,7 @@ mod tests {
             (KIND, &json!("new"))
         );
         let held = &app.provenance.sof.case.as_ref().unwrap().held;
-        assert!(!held.on && held.signers.is_none() && !held.waits("new"));
+        assert!(held.mode == Mode::Path && held.signers.is_none() && !held.waits("new"));
     }
 
     #[test]

@@ -560,6 +560,35 @@ fn scenes_are_accessible_and_translated() {
                 continue 'scenes;
             }
             let (tree, elements) = (rt.accessibility_json(), rt.elements());
+            // A focused wallet history check needs a book with a traceable
+            // outgoing payment from "cold". General demo books may lack it.
+            if name == "provenance-sof-story-wallet-history" && only.is_some() {
+                for key in [
+                    "sof-history-keys",
+                    "sof-history-message",
+                    "sof-sel-history-key",
+                ] {
+                    assert!(
+                        elements.iter().any(|e| e.key.as_deref() == Some(key)),
+                        "{label}: missing {key}. Use --book with a traceable payment from cold"
+                    );
+                }
+                assert!(
+                    elements.iter().any(|e| e
+                        .key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("sof-history-signature-"))),
+                    "{label}: missing signature field"
+                );
+            }
+            if name == "reports-proof-history" {
+                assert!(
+                    elements
+                        .iter()
+                        .any(|e| e.key.as_deref() == Some("rep-proof-result")),
+                    "{label}: missing wallet history result"
+                );
+            }
             // The Overview still loading is accessible too: the chart scenes must reach the chart.
             if !default_book && name.starts_with("chart-") {
                 assert!(

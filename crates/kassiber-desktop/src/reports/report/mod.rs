@@ -1707,6 +1707,17 @@ pub const SCENES: &[super::Scene] = &[
             json!({"sats": 1_000_000_000_u64, "transactions": 12, "origins": 2, "stated": 1, "open": 0, "since": 2019}),
         );
     }),
+    ("reports-proof-history", |a| {
+        open(a, "/reports");
+        super::compare::scene(
+            a,
+            json!({"kind": "continuity", "deposit": "5a".repeat(32), "vout": 1,
+                "chain": {"network": "mainnet"}, "on": "2026-12-29"}),
+            json!({"sats": 12_500_000_u64, "transactions": 5, "origins": 1, "stated": 0, "open": 0,
+                "since": 2016, "wallet_evidence": {"signed": true, "derived_only": true,
+                    "partial_multisig": true, "unmatched": false, "endpoints_signed": true}}),
+        );
+    }),
     ("reports-pdf-tax", |a| {
         open(a, "/reports");
         print::prime(a, Fmt::Pdf);

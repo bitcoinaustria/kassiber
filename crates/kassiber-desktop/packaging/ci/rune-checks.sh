@@ -58,6 +58,10 @@ export KASSIBER_DISABLE_UPDATE_CHECK=1 KASSIBER_NO_EGRESS=1
 "$kassiber_bin" offline on >/dev/null
 if [ -n "$book" ]; then
   cp -R "$book"/. "$scratch/book/"
+  # Opening a copied book also needs a launch profile. Without it, the
+  # desktop renders Welcome even when the requested page is accessible.
+  export KASSIBER_DESKTOP_PREFS_TOOLING=1
+  printf '%s\n' '{"schemaVersion":2,"ui":{"launchBook":{"target":"launch","encrypted":false,"customBackend":false}}}' > "$KASSIBER_DESKTOP_PREFS_FILE"
 else
   "$kassiber_bin" --data-root "$scratch/book" init >/dev/null
   # Only this book may skip the wallet scenes it cannot draw; on a --book they must draw.

@@ -103,6 +103,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             });
         let date = tx.map(model::tx_date).unwrap_or_default();
         let title = match (wallet, tx) {
+            _ if app.prefs.hide_sensitive() => t("sourceFunds:case.targetSection"),
             (Some(w), Some(r)) if !receipt => {
                 let flow = t(&format!("sourceFunds:flow.{}", model::tx_flow(r)));
                 format!("{flow} · {w} · {title}")
@@ -462,17 +463,12 @@ fn language_label(tk: &Tk, key: &str) -> El {
     text(t(key)).font(tk.txs(400.)).color(tk.muted_fg)
 }
 
-pub(super) fn proof_choice(app: &App, tk: &Tk, c: &super::Case) -> Option<El> {
+pub(super) fn proof_choice(app: &App, tk: &Tk, c: &super::Case, layer: &mut Vec<El>) -> Option<El> {
     if c.exporting.is_some() || !super::provable(app, c, false) {
         return None;
     }
-    let choice = crate::verify_qr::choice(tk, "sof-proof", c.proof, |a| {
-        if let Some(c) = a.provenance.sof.case.as_mut() {
-            c.proof = !c.proof;
-        }
-        super::held::ask(a);
-    })?;
-    let held = super::held::option(app, tk, c);
+    let choice = crate::verify_qr::choice(tk, "sof-proof", c.proof, super::held::toggle_proof)?;
+    let held = super::held::option(app, tk, c, layer);
     Some(col().gap(tk.r(0.75)).child(choice).children(held))
 }
 
@@ -531,7 +527,7 @@ pub(super) fn save_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                             .flex_wrap()
                             .center_y()
                             .justify_end()
-                            .children(proof_choice(app, tk, c))
+                            .children(proof_choice(app, tk, c, layer))
                             .child(crate::reports::report::print::sof_action(app, tk))
                             .child(save),
                     )

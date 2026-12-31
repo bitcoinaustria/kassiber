@@ -83,6 +83,14 @@ and Windows. The scene check is not in CI yet: on an empty book every Transactio
 out its 30 s load deadline, so a full run takes hours (see `TODO.md`). `RUNE_CHECK_SCENES=a,b`
 limits it to named scenes, and each render is logged as `scene check: <name> (<lang>)`.
 
+To check the wallet history worksheet and its verifier together, set
+`RUNE_CHECK_SCENES=provenance-sof-story-wallet-history,reports-proof-history`.
+Pass `--book` a disposable book with a traceable outgoing Bitcoin payment from a wallet
+labelled `cold` and at least one matching descriptor. The launcher gives the copy a
+temporary launch profile. Put the matching `kassiber-proof` next to the desktop test
+executable (normally in `target/release/deps`). Release builds ignore `KASSIBER_PROOF_BIN`.
+The check requires the key picker, message, signature field and verifier dialog to appear.
+
 ## Headless tooling
 
 Builds with the `tooling` feature (the default) take Rune's agent

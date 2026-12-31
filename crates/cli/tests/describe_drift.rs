@@ -132,8 +132,9 @@ fn python_catalog() -> Value {
                 arguments.push(kassiber_pytext::loads(r#"{"name":"proof","flags":["--proof"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Add a Kassiber Proof made on this computer: the result can be checked without seeing what it is based on"}"#).unwrap());
                 if funds {
                     for option in [
-                        r#"{"name":"signed_on","flags":["--signed-on"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"With --proof, also show that all coins were in own wallets before the day the tax rules ask about. YYYY-MM-DD, the day the wallets sign. Without --signature, names the address and the message for each wallet"}"#,
-                        r#"{"name":"signatures","flags":["--signature"],"positional":false,"required":false,"repeatable":true,"choices":null,"secret_input":false,"help":"A wallet's signature as WALLET_ID=SIGNATURE, in the format Standard (Electrum); repeat for each wallet"}"#,
+                        r#"{"name":"wallet_history","flags":["--wallet-history"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"With --proof, show wallet matches without sharing wallet keys. Signatures are optional. No holding period is claimed"}"#,
+                        r#"{"name":"signed_on","flags":["--signed-on"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Message day YYYY-MM-DD. Without --signature, show what to sign locally. With --wallet-history, any subset may sign. Otherwise all wallets must sign for the holding date"}"#,
+                        r#"{"name":"signatures","flags":["--signature"],"positional":false,"required":false,"repeatable":true,"choices":null,"secret_input":false,"help":"A Standard (Electrum) message signature as KEY_ID=SIGNATURE. Repeat once per signing key"}"#,
                     ] {
                         arguments.push(kassiber_pytext::loads(option).unwrap());
                     }

@@ -587,8 +587,13 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
                 .push("Export source-funds ")
                 .py(format)
                 .push(if crate::mutate::proven(arguments) {
-                    " with a Kassiber Proof. It names the deposit's transaction ID and asks \
-                     the wallets' own servers for transactions the book lacks"
+                    if get(arguments, "wallet_history") == Some(&Value::Bool(true)) {
+                        " with a Kassiber Proof showing wallet matches and gaps without signatures. \
+                         It names the deposit output and asks the wallets' servers for block evidence and missing transactions"
+                    } else {
+                        " with a Kassiber Proof. It names the deposit's transaction ID and asks \
+                         the wallets' own servers for block evidence and missing transactions"
+                    }
                 } else {
                     ""
                 })

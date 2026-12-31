@@ -1223,22 +1223,14 @@ projections stay Python. Progress and remaining work for this slice:
   explain the offline check on the proof page.
 - [x] Start a local tax report proof on selection, keep it in memory during
   review and recheck the book on Save. Discard abandoned work.
-- [ ] Replace what the sender claims by evidence, in this order (owner,
-  2026-12-25, after a second agent's vibe check):
-  1. [x] [Coins held since before a day](docs/reference/kassiber-proof.md#coins-held-since-before-a-day),
-     signed by the wallets on the path. Still missing: multisig and Taproot
-     wallets, BIP 322 signatures, and wallets that sync without a stored
-     history. Ask Austrian exchanges whether they accept it.
-  2. Trades: emails an exchange signs (DKIM) and signed PDFs, checked against a
-     bundled list of keys. CSV exports are not signed. Find out which exchanges
-     sign something usable.
-  3. Name the SHA-256 of each imported exchange file (`file_sha256`), so a
-     recipient can ask for that file.
-  4. Answer a recipient's question "is this address part of it?" with a proof.
-
-  Left out on purpose: how many entries are in the blockchain. Trades on an
-  exchange never are, so honest users would look suspect, and dust would raise
-  the number.
+- [x] Keep the payment path as the default deposit proof. Offer
+  [wallet matches](docs/reference/kassiber-proof.md#wallet-history-with-optional-signatures)
+  for legacy, SegWit and sorted multisig wallets without requiring signatures.
+  Leave the [strict cutoff](docs/reference/kassiber-proof.md#coins-held-since-before-a-day)
+  as a separate choice for eligible single-key wallets.
+- [ ] Check which details users can leave out of a deposit report and still
+  answer their question. Preview what the PDF and proof each reveal before Save.
+- [ ] Assess Taproot and BIP 322 support for optional wallet evidence.
 - [ ] Prove the forms of other countries, and an E 1kv workbook or CSV export.
 - [ ] Add a Stop button to a running proof. Locking or quitting stops it.
 - [x] Give the tax program [binary input](docs/reference/kassiber-proof.md#private-ledger-input)

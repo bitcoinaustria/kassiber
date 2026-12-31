@@ -1,0 +1,41 @@
+{
+  "genesis": "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a008f4d5fae77031e8ad22203",
+  "message": "Kassiber wallet history 2026-12-29, signet deposit 8244023dcb66bb8ee388db0571f459065fbc326366483c0a62a5af5d8a6a2aeb:1",
+  "signatures": [
+    {
+      "address": "mrh8GH4CpPBK7GQsDQxoubpnaa1vcavzoA",
+      "signature": "H0k+Z3BEPHtxnpFUqqzB+mUR0R9KAWwHDj8X58JdUVxFBDLNNX/XWGjarPKDym1zXVFo2WclopnurEFsjBeqxyU="
+    },
+    {
+      "address": "tb1qw4lsdsjam2g3qw5pcddc7zmsw52u6xhd3w8xjm",
+      "signature": "IIWJhBnScLpecA+6o0C/FkikP3gjE0cb1UkkCHejoZxZa58WZQItpGvgFYwFSZIWUEH1RI7B84I4wdu5/7sCX70="
+    },
+    {
+      "address": "tb1qws2cweu86gesava58xchrjurqkkpvqhdgw6rxu",
+      "signature": "IGAfYj0e1otuf1O0jtERDGeilDilnH3sWlQAgazgA/mZNdr9hR/fNL3CmeJ7F4iipGZ3hJcCTbeBMgjQTvGLS0c="
+    }
+  ],
+  "transactions": [
+    {
+      "id": "18445a8a545af8c472645632c1b75a101cf4207fbcbb5f4f225c4474dcaefb63",
+      "raw": "02000000011efa202214f8ef8d36912d55299955a481e800f128fe2a805155decdd0637be20000000000ffffffff01602a9d00000000001976a914e3757931e6e8a5267ad2f45588e3b9b025042ae588ac00000000"
+    },
+    {
+      "id": "4b4b090b2c0c95050b895272e42aa908bacab13ac64ec0b771b3bf2da84979da",
+      "raw": "020000000163fbaedc74445c224f5fbbbc7f20f41c105ab7c132566472c4f85a548a5a44180000000000ffffffff01c0a39b000000000016001479d1708cea662cf0cb0c854cf307d1751fd0d40e00000000"
+    },
+    {
+      "id": "cd25930adf2f153aed376de4ffed711f300c9111c5bff86221d01cc9e53d9216",
+      "raw": "0200000001da7949a82dbfb371b7c04ec63ab1caba08a92ae47252890b05950c2c0b094b4b0000000000ffffffff01201d9a0000000000220020b8abb81e71684bd0b486547e8a3666d4482a9dd4265569390401a7c2cc03c90100000000"
+    },
+    {
+      "id": "8244023dcb66bb8ee388db0571f459065fbc326366483c0a62a5af5d8a6a2aeb",
+      "raw": "020000000116923de5c91cd02162f8bfc511910c301f71edffe46d37ed3a152fdf0a9325cd0000000000ffffffff02b88201000000000001518096980000000000015100000000"
+    }
+  ],
+  "descriptors": [
+    "pkh(tpubDCXZhr2gyU3AsjyhdMmLs8MWsyMTcnjRB5A1UYshxLwaLe6nc9QxFTLUEent47xh2RvUDQekahUW1A3Xr2iTjEsSQqeG3q3JW5YiV9Mrg6z/0/*)",
+    "wpkh([aabbccdd/84'/1'/0']tpubDCTsBs9nyNcLWio9MuaXxpQAjvDH7LDmCbareKg3nEdi1rP7BVzJhHCBJ4hfR7ZhCv9gYUKAJPUyUDz4S2LPmuZfbtKpLaWFBNvoUtUmGrD/0/*)",
+    "wsh(sortedmulti(2,tpubDDBjwFvAc3sB8kxkFndyhthsMzjGEn7NFXpnkF9WFm4LxeAB17ipGtNxPZNXy1Gp9QzEYboa4iSuawRf2Xf3P74uqqa1Ss8KTxq4xykh9L4/0/*,tpubDCsEDy9NeUoQ5hfmQ2meGT3noaKa3RphKpeqY4WNhtYjtdmwZqbg3dF5dUMnYeb2bkA5UZKCEACHnZ8b37ghAVWJfiC9cMn9yFtr33qz3qz/0/*,tpubDC5NKh8dwvxTyBbzKFJkdmKUrzJ25t3N6hnfATunrw8YWWYaaxdHKZm3fjqxoQ5xrrss5NTCC1T2cDaF1aZfpqimVJY3UNwT1dEGq5bypWo/0/*))"
+  ]
+}

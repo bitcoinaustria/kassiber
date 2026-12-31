@@ -49,6 +49,152 @@ pub enum Statement {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         signed: Option<Signed>,
     },
+    /// Evidence on the selected path. The program reports which kinds of
+    /// evidence it found. No assertion of ownership or holding period.
+    Continuity {
+        code: String,
+        chain: Chain,
+        deposit: String,
+        vout: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<String>,
+    },
+}
+
+/// Facts about spent outputs, without revealing the number of wallets,
+/// their policies or which input matched which key. The first four flags
+/// each mean "at least one". A partial multisig is never a quorum.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WalletEvidence {
+    pub signed: bool,
+    pub derived_only: bool,
+    pub partial_multisig: bool,
+    pub unmatched: bool,
+    pub endpoints_signed: bool,
+}
+
+/// These levels apply to individual findings, never to people or a whole
+/// wallet. They are derived by the checker, not supplied by the sender.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceLevel {
+    Verified,
+    Corroborated,
+    Declared,
+    Unknown,
+}
+
+/// The value, date and counts are already public in the checked statement
+/// and result. Keep the assessment free of names and per-wallet details.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryFact {
+    TransactionsAndDeposit,
+    EndpointSignatures,
+    WalletSignatures,
+    PartialMultisig,
+    UnsignedMatch,
+    SourceExplanation,
+    StatedLinks,
+    UnmatchedOutput,
+    UntracedInputs,
+    SigningTime,
+    IdentityAndContinuity,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct HistoryRow {
+    pub level: EvidenceLevel,
+    pub facts: Vec<HistoryFact>,
+}
+
+impl WalletEvidence {
+    /// One interpretation for the offline checker, the desktop and the PDF.
+    /// Even complete key coverage leaves the source of funds and identity
+    /// outside this proof. A threshold applies to a single wallet policy.
+    pub fn assessment(self, stated: u64, open: u64) -> Vec<HistoryRow> {
+        use EvidenceLevel::*;
+        use HistoryFact::*;
+        let mut verified = vec![TransactionsAndDeposit];
+        if self.endpoints_signed {
+            verified.push(EndpointSignatures);
+        } else if self.signed {
+            verified.push(WalletSignatures);
+        }
+        let mut corroborated = vec![];
+        if self.derived_only {
+            corroborated.push(UnsignedMatch);
+        }
+        if self.partial_multisig {
+            corroborated.push(PartialMultisig);
+        }
+        let mut declared = vec![SourceExplanation];
+        if stated != 0 {
+            declared.push(StatedLinks);
+        }
+        let mut unknown = vec![];
+        if self.unmatched {
+            unknown.push(UnmatchedOutput);
+        }
+        if open != 0 {
+            unknown.push(UntracedInputs);
+        }
+        if self.signed || self.partial_multisig {
+            unknown.push(SigningTime);
+        }
+        unknown.push(IdentityAndContinuity);
+        [
+            (Verified, verified),
+            (Corroborated, corroborated),
+            (Declared, declared),
+            (Unknown, unknown),
+        ]
+        .into_iter()
+        .filter(|(_, facts)| !facts.is_empty())
+        .map(|(level, facts)| HistoryRow { level, facts })
+        .collect()
+    }
+
+    fn read(mask: u64, dated: bool, gaps: bool) -> Result<Self> {
+        let evidence = Self {
+            signed: mask & 1 != 0,
+            derived_only: mask & 2 != 0,
+            partial_multisig: mask & 4 != 0,
+            unmatched: mask & 8 != 0,
+            endpoints_signed: mask & 16 != 0,
+        };
+        if mask > 31 || !evidence.consistent(dated, gaps) {
+            return Err(INVALID);
+        }
+        Ok(evidence)
+    }
+
+    /// The date belongs to a message signed by at least one key. A gap
+    /// anywhere rules out the stronger statement about both ends.
+    pub fn consistent(self, dated: bool, gaps: bool) -> bool {
+        (self.signed || self.derived_only || self.partial_multisig)
+            && dated == (self.signed || self.partial_multisig)
+            && (!self.endpoints_signed || (self.signed && !self.unmatched && !gaps))
+    }
+}
+
+/// Bind each key's message to the whole outpoint, network and purpose. A
+/// signature for this request can never stand in for the dated holding claim.
+pub fn history_message(network: &str, deposit: &str, vout: u32, on: &str) -> Result<String> {
+    day(on)?;
+    if !matches!(
+        network,
+        "mainnet" | "signet" | "test" | "testnet4" | "regtest"
+    ) {
+        return Err(INVALID);
+    }
+    let mut id = hash(deposit)?;
+    id.reverse();
+    Ok(format!(
+        "Kassiber wallet history {on}, {network} deposit {}:{vout}",
+        hex(&id)
+    ))
 }
 
 /// Every coin of a path was paid to a wallet that signed the [`message`] of
@@ -186,20 +332,22 @@ impl Statement {
     pub fn program(&self) -> &'static str {
         match self {
             Self::Report { .. } => "report",
-            Self::Funds { .. } => "funds",
+            Self::Funds { .. } | Self::Continuity { .. } => "funds",
         }
     }
 
     pub fn code(&self) -> &str {
         match self {
-            Self::Report { code, .. } | Self::Funds { code, .. } => code,
+            Self::Report { code, .. }
+            | Self::Funds { code, .. }
+            | Self::Continuity { code, .. } => code,
         }
     }
 
     fn chain(&self) -> Option<&Chain> {
         match self {
             Self::Report { .. } => None,
-            Self::Funds { chain, .. } => Some(chain),
+            Self::Funds { chain, .. } | Self::Continuity { chain, .. } => Some(chain),
         }
     }
 
@@ -222,19 +370,41 @@ impl Statement {
                 chain,
                 deposit,
                 vout,
-                signed,
+                ..
+            }
+            | Self::Continuity {
+                chain,
+                deposit,
+                vout,
                 ..
             } => {
                 chain.encode(&mut out)?;
                 out.extend(hash(deposit)?);
                 varint(&mut out, u64::from(*vout));
-                let Some(Signed { on, before }) = signed else {
-                    out.extend([0; 33]);
-                    return Ok(out);
+                let history = matches!(self, Self::Continuity { .. });
+                let (digest, before) = match self {
+                    Self::Funds {
+                        signed: Some(Signed { on, before }),
+                        ..
+                    } => (
+                        message_digest(&message(deposit, on)?),
+                        before.as_deref().map(deadline).transpose()?.unwrap_or(0),
+                    ),
+                    Self::Continuity { on: Some(on), .. } => (
+                        message_digest(&history_message(&chain.network, deposit, *vout, on)?),
+                        0,
+                    ),
+                    _ => ([0; 32], 0),
                 };
-                out.extend(message_digest(&message(deposit, on)?));
-                let before = before.as_deref().map(deadline).transpose()?;
-                varint(&mut out, before.unwrap_or(0).into());
+                out.extend(digest);
+                varint(&mut out, before.into());
+                // Released v1 guests have no mode input and cannot attest to
+                // wallet history, even if a different statement is supplied.
+                if magic == MAGIC {
+                    out.push(u8::from(history));
+                } else if history {
+                    return Err(INVALID);
+                }
             }
         }
         Ok(out)
@@ -255,11 +425,18 @@ impl Statement {
                 }
                 totals
             }
-            Self::Funds { .. } => {
+            Self::Funds { .. } | Self::Continuity { .. } => {
                 let (transactions, origins, stated) = (next()?, next()?, next()?);
                 let (open, since, sats) = (next()?, next()?, next()?);
-                json!({"transactions": transactions, "origins": origins, "stated": stated, "open": open,
-                    "since": if since == 0 { Value::Null } else { json!(since) }, "sats": sats})
+                let mut facts = json!({"transactions": transactions, "origins": origins, "stated": stated, "open": open,
+                    "since": if since == 0 { Value::Null } else { json!(since) }, "sats": sats});
+                if let Self::Continuity { on, .. } = self {
+                    let evidence =
+                        WalletEvidence::read(next()?, on.is_some(), stated != 0 || open != 0)?;
+                    facts["wallet_evidence"] = json!(evidence);
+                    facts["assessment"] = json!(evidence.assessment(stated, open));
+                }
+                facts
             }
         };
         if rest.iter().any(|b| *b != 0) {
@@ -836,7 +1013,7 @@ mod tests {
         // The program also reads the deposit and its output on their own.
         assert_eq!(
             input(&first)[96..],
-            [&[0xab; 32][..], &[3], &[0; 33]].concat()
+            [&[0xab; 32][..], &[3], &[0; 34]].concat()
         );
         // A report's program reads the year, and 0 stands for all of them.
         let report = |year| {
@@ -901,6 +1078,68 @@ mod tests {
             signed.as_mut().unwrap().on = date.into();
             assert!(statement.input().is_err(), "{date}");
         }
+    }
+
+    #[test]
+    fn history_has_its_own_message_and_cannot_relabel_a_strict_or_v1_proof() {
+        let day = "2026-12-29";
+        let deposit = format!("01{}", "00".repeat(31));
+        let text = history_message("mainnet", &deposit, 1, day).unwrap();
+        assert!(text.contains(&format!("{}01:1", "00".repeat(31))));
+        for other in [
+            message(&deposit, day).unwrap(),
+            history_message("signet", &deposit, 1, day).unwrap(),
+            history_message("mainnet", &deposit, 0, day).unwrap(),
+            history_message("mainnet", &"00".repeat(32), 1, day).unwrap(),
+        ] {
+            assert_ne!(other, text);
+        }
+        assert!(history_message("mainnet extra", &deposit, 1, day).is_err());
+        let claim = Statement::Continuity {
+            code: "x".into(),
+            chain: Programs(PROGRAMS).chain("mainnet").unwrap(),
+            deposit,
+            vout: 1,
+            on: Some(day.into()),
+        };
+        assert!(claim.input_for(V1).is_err());
+        let public = claim.input().unwrap();
+        assert_eq!(&public[129..161], &message_digest(&text));
+        assert_eq!(&public[161..], &[0, 1]);
+        let facts = |mask, stated, open| claim.result(&[4, 1, stated, open, 0xe3, 0x0f, 50, mask]);
+        assert_eq!(
+            facts(19, 0, 0).unwrap()["wallet_evidence"],
+            json!({"signed":true,"derived_only":true,"partial_multisig":false,"unmatched":false,"endpoints_signed":true})
+        );
+        for mask in [0, 2, 8, 16, 20, 25, 32, 63] {
+            assert!(facts(mask, 0, 0).is_err());
+        }
+        assert!(facts(19, 1, 0).is_err());
+        assert!(facts(19, 0, 1).is_err());
+        assert_eq!(
+            facts(19, 0, 0).unwrap()["assessment"],
+            json!([
+                {"level":"verified","facts":["transactions_and_deposit","endpoint_signatures"]},
+                {"level":"corroborated","facts":["unsigned_match"]},
+                {"level":"declared","facts":["source_explanation"]},
+                {"level":"unknown","facts":["signing_time","identity_and_continuity"]},
+            ])
+        );
+        assert_eq!(
+            facts(12, 1, 2).unwrap()["assessment"],
+            json!([
+                {"level":"verified","facts":["transactions_and_deposit"]},
+                {"level":"corroborated","facts":["partial_multisig"]},
+                {"level":"declared","facts":["source_explanation","stated_links"]},
+                {"level":"unknown","facts":["unmatched_output","untraced_inputs","signing_time","identity_and_continuity"]},
+            ])
+        );
+        let mut no_message = claim;
+        if let Statement::Continuity { on, .. } = &mut no_message {
+            *on = None;
+        }
+        assert!(no_message.result(&[4, 1, 0, 0, 0xe3, 0x0f, 50, 1]).is_err());
+        assert!(no_message.result(&[4, 1, 0, 0, 0xe3, 0x0f, 50, 2]).is_ok());
     }
 
     #[test]

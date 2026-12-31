@@ -674,7 +674,7 @@ mod proof {
                 (Statement::Report { year, .. }, Some(totals), None) => {
                     self.shows(totals, *year)?
                 }
-                (Statement::Funds { .. }, None, Some(_)) => {}
+                (Statement::Funds { .. } | Statement::Continuity { .. }, None, Some(_)) => {}
                 _ => return Err(failed("The calculation does not match the report.")),
             }
             let proof = match self.prover.take() {
@@ -725,20 +725,55 @@ mod proof {
     }
 
     fn funds_match(page: &Value, statement: &Statement, result: &serde_json::Value) -> bool {
-        let Statement::Funds {
-            deposit, signed, ..
-        } = statement
-        else {
-            return false;
+        let (deposit, vout, before, on) = match statement {
+            Statement::Funds {
+                deposit,
+                vout,
+                signed,
+                ..
+            } => {
+                if get(page, "wallet_evidence").is_some() || result.get("wallet_evidence").is_some()
+                {
+                    return false;
+                }
+                (
+                    deposit,
+                    vout,
+                    signed.as_ref().and_then(|s| s.before.as_deref()),
+                    signed.as_ref().map(|s| s.on.as_str()),
+                )
+            }
+            Statement::Continuity {
+                deposit,
+                vout,
+                on,
+                chain,
+                ..
+            } => {
+                if text(page, "network") != chain.network {
+                    return false;
+                }
+                let Some(evidence) = get(page, "wallet_evidence") else {
+                    return false;
+                };
+                let flags = kassiber_custody::codec::to_json(evidence);
+                if flags != result["wallet_evidence"]
+                    || serde_json::from_value::<kassiber_verify::proof::WalletEvidence>(flags)
+                        .is_err()
+                {
+                    return false;
+                }
+                (deposit, vout, None, on.as_deref())
+            }
+            Statement::Report { .. } => return false,
         };
         let Ok(mut id) = kassiber_verify::proof::hash(deposit) else {
             return false;
         };
         id.reverse();
-        let before = signed.as_ref().and_then(|s| s.before.as_deref());
-        let on = signed.as_ref().map(|s| s.on.as_str());
         let day = |date: Option<&str>| date.map_or(Value::Null, kassiber_envelope::s);
         if text(page, "deposit") != kassiber_verify::proof::hex(&id)
+            || value(page, "vout") != &Value::Int((*vout).into())
             || value(page, "before") != &day(before)
             || value(page, "signed_on") != &day(on)
         {
@@ -819,6 +854,7 @@ mod proof {
         };
         let mut page = dict([
             ("deposit", s(format!("{}01", "00".repeat(31)))),
+            ("vout", Value::Int(0.into())),
             ("sats", Value::Int(123.into())),
             ("transactions", Value::Int(2.into())),
             ("origins", Value::Int(1.into())),
@@ -831,6 +867,36 @@ mod proof {
         let mut result = json!({"sats":123, "transactions":2, "origins":1,
             "stated":0, "open":0, "since":2023});
         assert!(funds_match(&page, &statement(None), &result));
+        let history = Statement::Continuity {
+            code: String::new(),
+            chain: Programs(PROGRAMS).chain("mainnet").unwrap(),
+            deposit: format!("01{}", "00".repeat(31)),
+            vout: 0,
+            on: Some("2026-03-01".into()),
+        };
+        let mut history_page = page.clone();
+        let flags = json!({"signed":true,"derived_only":true,"partial_multisig":false,"unmatched":false,"endpoints_signed":true});
+        let mut history_result = result.clone();
+        history_result["wallet_evidence"] = flags.clone();
+        replace(
+            &mut history_page,
+            "wallet_evidence",
+            kassiber_custody::codec::from_json(&flags).unwrap(),
+        );
+        replace(&mut history_page, "signed_on", s("2026-03-01"));
+        replace(&mut history_page, "network", s("signet"));
+        assert!(!funds_match(&history_page, &history, &history_result));
+        replace(&mut history_page, "network", s("mainnet"));
+        assert!(funds_match(&history_page, &history, &history_result));
+        assert!(!funds_match(&history_page, &statement(None), &result));
+        assert!(!funds_match(&page, &history, &history_result));
+        for (key, flag) in flags.as_object().unwrap() {
+            let mut changed = history_result.clone();
+            changed["wallet_evidence"][key] = json!(!flag.as_bool().unwrap());
+            assert!(!funds_match(&history_page, &history, &changed), "{key}");
+        }
+        replace(&mut history_page, "before", s("2021-03-01"));
+        assert!(!funds_match(&history_page, &history, &history_result));
         replace(&mut page, "since", Value::Int(1_704_067_200.into()));
         assert!(!funds_match(&page, &statement(None), &result));
         let signed = statement(Some(Signed {
@@ -844,6 +910,7 @@ mod proof {
         assert!(funds_match(&page, &signed, &result));
         for key in [
             "deposit",
+            "vout",
             "before",
             "signed_on",
             "sats",

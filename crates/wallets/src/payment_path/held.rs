@@ -1,5 +1,5 @@
-//! Shows whose coins a payment path moves, and that they were there before a
-//! day the book's tax rules ask about.
+//! Checks signature coverage and a cutoff for the starting outputs of a
+//! payment path. A message signature cannot establish past ownership.
 //!
 //! The day alone would say nothing: every coin has a history that is old
 //! enough, and anyone could present the one of a seller. So each wallet on
@@ -32,8 +32,8 @@ pub struct Signer {
     pub address: String,
     /// The steps to that address, where the wallet's key names its origin.
     pub path: Option<String>,
-    point: [u8; 64],
-    code: Hash,
+    pub(super) point: [u8; 64],
+    pub(super) code: Hash,
 }
 
 /// What the wallets of a path can sign for.
@@ -56,6 +56,12 @@ impl Held {
     /// Checks one signature per wallet, by the wallet's id, made on `on`.
     pub fn signed(&self, on: &str, signatures: &BTreeMap<String, String>) -> Result<Holding> {
         let message = self.message(on)?;
+        if signatures
+            .keys()
+            .any(|id| !self.signers.iter().any(|s| &s.wallet == id))
+        {
+            return Err(unrelated());
+        }
         let mut wallets = Vec::new();
         for signer in &self.signers {
             let refused = |code: &str, text: &str| {
@@ -97,7 +103,15 @@ impl Held {
     }
 }
 
+pub(super) fn unrelated() -> AppError {
+    AppError::new(
+        "proof_signature_invalid",
+        "A signature does not belong to a key on this payment path",
+    )
+}
+
 /// A path's wallets with their signatures, ready for the proof.
+#[derive(PartialEq, Eq)]
 pub struct Holding {
     pub signed: Signed,
     pub(super) owners: Owners,
@@ -134,16 +148,44 @@ fn cutoff(conn: &Connection, profile: &str, deposit: i64) -> Result<Option<Strin
     })
 }
 
-/// One wallet of the book with one key, and how many addresses it uses.
-struct Account {
-    signer: Signer,
+/// A checked pair of receive and change descriptors. A historical policy
+/// may have several keys. The strict holding claim only takes one.
+pub(super) struct Account {
+    pub signers: Vec<Signer>,
+    pub required: u8,
     branches: [Descriptor<DescriptorPublicKey>; 2],
     used: u32,
 }
 
-/// The wallets of the book a hardware wallet can sign a message for: one key,
-/// and no Taproot, for which few devices sign one.
-fn accounts(conn: &Connection, profile: &str) -> Result<Vec<Account>> {
+impl Account {
+    pub fn matches(
+        &self,
+        coins: &BTreeSet<Vec<u8>>,
+        scripts: &mut BTreeMap<Vec<u8>, (u8, u32, u32)>,
+        place: u8,
+    ) -> Result<bool> {
+        let secp = Secp256k1::verification_only();
+        let known = scripts.len();
+        for index in 0..=self.used {
+            if scripts.len() == coins.len() {
+                break;
+            }
+            for (branch, descriptor) in (0..).zip(&self.branches) {
+                let script = descriptor
+                    .derived_descriptor(&secp, index)
+                    .map_err(|_| mismatch())?
+                    .script_pubkey()
+                    .to_bytes();
+                if coins.contains(&script) {
+                    scripts.entry(script).or_insert((place, branch, index));
+                }
+            }
+        }
+        Ok(scripts.len() > known)
+    }
+}
+
+pub(super) fn accounts(conn: &Connection, profile: &str, historical: bool) -> Result<Vec<Account>> {
     let Some((network, instance)) = network::binding(conn, profile)? else {
         return Ok(vec![]);
     };
@@ -153,13 +195,13 @@ fn accounts(conn: &Connection, profile: &str) -> Result<Vec<Account>> {
             "SELECT w.id,w.label,w.config_json,
                     (SELECT o.state_json FROM chain_observer_instances o
                      WHERE o.source_wallet_id=w.id AND o.profile_id=w.profile_id
-                       AND o.observer_kind='bdk' AND o.state_version=1 AND o.chain='bitcoin'
+                       AND o.observer_kind='bdk' AND o.state_version=1 AND o.chain='bitcoin' AND o.network=?2
                      ORDER BY o.updated_at DESC LIMIT 1)
              FROM wallets w WHERE w.profile_id=?1 AND w.kind='descriptor' ORDER BY w.id",
         )
         .map_err(database_error)?;
     let rows = statement
-        .query_map(params![profile], |r| {
+        .query_map(params![profile, network], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -170,16 +212,20 @@ fn accounts(conn: &Connection, profile: &str) -> Result<Vec<Account>> {
         .and_then(Iterator::collect::<std::result::Result<Vec<_>, _>>)
         .map_err(database_error)?;
     let mut found = Vec::new();
+    let read = if historical {
+        addresses::historical_policy
+    } else {
+        addresses::policy
+    };
+    let secp = Secp256k1::verification_only();
     for (wallet, label, config, state) in rows {
-        let Ok(policy) = addresses::policy(conn, profile, &network, instance.as_deref(), &config)
-        else {
+        let Ok(policy) = read(conn, profile, &network, instance.as_deref(), &config) else {
             continue;
         };
-        let ("pkh" | "wpkh" | "sh-wpkh", [DescriptorPublicKey::XPub(key)]) =
-            (policy.kind, policy.keys.as_slice())
-        else {
+        let single = matches!(policy.kind, "pkh" | "wpkh" | "sh-wpkh");
+        if !(single || historical && matches!(policy.kind, "sh" | "sh-wsh" | "wsh")) {
             continue;
-        };
+        }
         let state: Value =
             serde_json::from_str(state.as_deref().unwrap_or("{}")).unwrap_or_default();
         let revealed = bdk_state::decode(&state["bdk_changeset"])
@@ -189,25 +235,44 @@ fn accounts(conn: &Connection, profile: &str) -> Result<Vec<Account>> {
             continue;
         };
         let branches: [Descriptor<DescriptorPublicKey>; 2] = [receive, change];
-        let Some(address) = branches[0]
-            .at_derivation_index(SIGNER.1)
-            .ok()
-            .and_then(|key| key.address(chain).ok())
-        else {
-            continue;
-        };
-        let origin = key.origin.as_ref();
-        let path = origin.map(|(_, path)| format!("m/{path}/{}/{}", SIGNER.0, SIGNER.1));
-        let point = key.xkey.public_key.serialize_uncompressed();
-        found.push(Account {
-            signer: Signer {
-                wallet,
-                label,
+        let signer = |key: &DescriptorPublicKey| {
+            let DescriptorPublicKey::XPub(key) = key else {
+                return None;
+            };
+            let steps =
+                [SIGNER.0, SIGNER.1].map(|index| bitcoin::bip32::ChildNumber::Normal { index });
+            let address = if single {
+                branches[0]
+                    .at_derivation_index(SIGNER.1)
+                    .ok()?
+                    .address(chain)
+                    .ok()?
+            } else {
+                // A compact message identifies an individual cosigner. The
+                // guest checks the multisig script itself for every coin.
+                let child = key.xkey.derive_pub(&secp, &steps).ok()?;
+                bitcoin::Address::p2wpkh(&bitcoin::CompressedPublicKey(child.public_key), chain)
+            };
+            let path = key
+                .origin
+                .as_ref()
+                .map(|(_, path)| format!("m/{}", path.extend(steps)));
+            let point = key.xkey.public_key.serialize_uncompressed();
+            Some(Signer {
+                wallet: wallet.clone(),
+                label: label.clone(),
                 address: address.to_string(),
                 path,
-                point: point[1..].try_into().unwrap_or([0; 64]),
+                point: point[1..].try_into().ok()?,
                 code: key.xkey.chain_code.to_bytes(),
-            },
+            })
+        };
+        let Some(signers) = policy.keys.iter().map(signer).collect::<Option<Vec<_>>>() else {
+            continue;
+        };
+        found.push(Account {
+            signers,
+            required: policy.required as u8,
             branches,
             used: revealed.unwrap_or(0).saturating_add(policy.gap_limit),
         });
@@ -236,6 +301,7 @@ pub fn held(conn: &Connection, profile: &str, plan: &Plan) -> Result<Option<Held
         let Some(tx) = &entry.raw else {
             return Ok(None);
         };
+        check_stored(txid, tx)?;
         let spent = tx.input.iter().map(|input| input.previous_output);
         let own: Vec<_> = spent
             .filter(|coin| entry.paid && plan.known.contains_key(&coin.txid))
@@ -263,29 +329,15 @@ pub fn held(conn: &Connection, profile: &str, plan: &Plan) -> Result<Option<Held
             }
         }
     }
-    let secp = Secp256k1::verification_only();
     let mut signers = Vec::new();
     let mut scripts = BTreeMap::new();
-    for account in accounts(conn, profile)? {
-        let place = u8::try_from(signers.len()).map_err(|_| mismatch())?;
-        let known = scripts.len();
-        for index in 0..=account.used {
-            for (branch, descriptor) in (0..).zip(&account.branches) {
-                if scripts.len() == coins.len() {
-                    break;
-                }
-                let script = descriptor
-                    .derived_descriptor(&secp, index)
-                    .map_err(|_| mismatch())?
-                    .script_pubkey()
-                    .to_bytes();
-                if coins.contains(&script) {
-                    scripts.entry(script).or_insert((place, branch, index));
-                }
-            }
+    for mut account in accounts(conn, profile, false)? {
+        if scripts.len() == coins.len() {
+            break;
         }
-        if scripts.len() > known {
-            signers.push(account.signer);
+        let place = u8::try_from(signers.len()).map_err(|_| mismatch())?;
+        if account.matches(&coins, &mut scripts, place)? {
+            signers.push(account.signers.pop().ok_or_else(mismatch)?);
         }
     }
     Ok((scripts.len() == coins.len()).then_some(Held {

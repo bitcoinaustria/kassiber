@@ -2340,20 +2340,20 @@ pub fn export(app: &mut App, bundle: bool) {
         "provenance.sof.save",
     ) {
         app.provenance.sof.saves.push_back((bundle, recipe, proof));
-    } else if let Some(c) = app.provenance.sof.case.as_mut() {
-        c.exporting = None;
+    } else {
+        end_export(app, &recipe);
     }
 }
 
-/// Ends the mounted case's running export if it is the one for `recipe`.
-fn end_export(app: &mut App, recipe: &str) -> bool {
-    match app.provenance.sof.case.as_mut() {
-        Some(c) if c.exporting.as_ref().is_some_and(|e| e.1 == recipe) => {
-            c.exporting = None;
-            true
-        }
-        _ => false,
+/// Wallet disclosures belong to one export. Only a rejected signature can
+/// reopen the worksheet for correction on the same deposit.
+fn end_export(app: &mut App, recipe: &str) -> Option<held::Held> {
+    let c = app.provenance.sof.case.as_mut()?;
+    if c.exporting.as_ref()?.1 != recipe {
+        return None;
     }
+    c.exporting = None;
+    Some(std::mem::take(&mut c.held))
 }
 
 /// Records that write `kind` was just sent from the case on screen.
@@ -2389,7 +2389,7 @@ fn on_saved(app: &mut App, r: &Reply) {
         return;
     };
     if r.error.is_some() {
-        if end_export(app, &recipe)
+        if end_export(app, &recipe).is_some()
             && let Some(c) = app.provenance.sof.case.as_mut()
         {
             c.export_failure = Some(recipe);
@@ -2425,15 +2425,25 @@ fn on_exported(app: &mut App, r: &Reply) {
     let Some((bundle, recipe, case)) = app.provenance.sof.exports.pop_front() else {
         return;
     };
-    let mounted = end_export(app, &recipe);
+    let worksheet = end_export(app, &recipe);
     if let Some(e) = &r.error {
-        if mounted && let Some(c) = app.provenance.sof.case.as_mut() {
+        let retry = !bundle && still_current(app, &recipe);
+        let deposit = selected_tx_id(app);
+        let mut message = e.clone();
+        if let Some(mut held) = worksheet
+            && let Some(c) = app.provenance.sof.case.as_mut()
+        {
+            if retry && held.correct_signature(&deposit, &r.error_detail) {
+                c.held = held;
+                c.proof = true;
+                message = t("sourceFunds:held.invalid");
+            }
             c.export_failure = Some(recipe);
         }
         app.toast(
             ToastTone::Error,
             &t("sourceFunds:case.exportError"),
-            Some(e.clone()),
+            Some(message),
             Some("sof-export"),
         );
         return;
@@ -2441,7 +2451,7 @@ fn on_exported(app: &mut App, r: &Reply) {
     if !still_current(app, &recipe) {
         return;
     }
-    if mounted && !bundle {
+    if worksheet.is_some() && !bundle {
         crate::reports::report::print::exported(app, "provenance.sof.export", r);
     }
     let filename = r.data["filename"].as_str().unwrap_or("").to_owned();

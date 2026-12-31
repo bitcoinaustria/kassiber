@@ -42,10 +42,33 @@ It makes no price requests. A proof
 of a source of funds discloses the deposit, its amount, how many transactions
 lead to it, how many of them the path begins with, how many links are the
 holder's own statement, how many inputs nothing explains, and the oldest year.
-If the user has the path's wallets sign, it discloses the day named in the
-signed message and a day before which all coins were in those wallets, in place
-of that year.
-Neither holds another transaction ID, address, public key, signature or amount. Both show
+The strict cutoff proof replaces that year with the day in the signed message
+and a cutoff for the starting outputs. Optional
+[wallet history](kassiber-proof.md#wallet-history-with-optional-signatures)
+keeps the year and discloses whether spent outputs have enough signatures,
+unsigned matches, partial multisig signatures or no match. It also indicates
+whether both ends meet the signing requirements. A partial signature reveals
+that a multisig wallet was involved. If any key signs, the message day is public.
+
+These proofs reveal the deposit output index. Its transaction ID lets
+recipients look up public inputs and follow the chain. The proof omits other
+transaction IDs, wallet names, addresses, extended keys and signature bytes.
+Importing a wallet never prompts for a signature. A payment path or wallet
+match needs none. The desktop keeps pasted signatures in the current export
+form only. Turning off the proof or finishing the export clears the form.
+If a wallet-history signature fails validation, the same form reopens for
+correction without resubmitting. Kassiber never scores wallet ownership.
+
+Local signing requests show the message and individual addresses. The CLI
+accepts signatures as arguments, which can appear in process listings or
+shell history. Prefer the desktop to keep them out of command lines.
+Matching wallet scripts and checking signatures during review are local.
+Only the explicit proof export asks the wallet servers for evidence, after
+checking the book, transaction, sync and server networks. A third party
+running such a server can correlate requests. Use your own server if this
+matters for your disclosure.
+
+All proofs show
 the rough size of the calculation, as a power of two. The report around a proof
 shows what it always shows. A PDF carries the proof in the file. The QR
 on its page opens the checker. For a spreadsheet or CSV archive, the

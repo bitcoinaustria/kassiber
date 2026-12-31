@@ -38,7 +38,9 @@ use std::{
 mod held;
 #[cfg(test)]
 mod held_tests;
+mod history;
 pub use held::{held, Held, Holding, Signer, SIGNERS};
+pub use history::{history, HistoryReview, SigningGroup, WalletProof};
 
 type Result<T> = std::result::Result<T, AppError>;
 type Hash = [u8; 32];
@@ -59,6 +61,17 @@ fn mismatch() -> AppError {
         "proof_input_refused",
         "The server's answer does not match this payment path",
     )
+}
+
+/// Check a local transaction before following any of its inputs or asking
+/// the wallet's server about them. Server replies have the same check.
+fn check_stored(txid: Txid, tx: &Transaction) -> Result<()> {
+    if tx.compute_txid() != txid {
+        return Err(refused(
+            "Stored transaction bytes do not match this payment path",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -106,6 +119,8 @@ pub struct Evidence {
     pub open: usize,
     /// Unix time of the oldest block.
     pub since: u32,
+    /// Present only on a wallet history request. Derived again by the guest.
+    pub wallet_evidence: Option<kassiber_verify::proof::WalletEvidence>,
 }
 
 impl Evidence {
@@ -156,19 +171,22 @@ pub fn plan(conn: &Connection, backends: &Config, profile: &str, row: &str) -> R
     let mut known: HashMap<Txid, Known> = HashMap::new();
     let mut names: HashMap<String, Option<String>> = HashMap::new();
     let mut servers = BTreeMap::new();
+    let mut networks = BTreeSet::new();
     let mut deposit = None;
     let mut ids: HashMap<String, Txid> = HashMap::new();
     for (id, external, raw, (amount, fee), (wallet, kind), (config, paid)) in rows {
         let raw: Value = serde_json::from_str(raw.as_deref().unwrap_or("{}")).unwrap_or_default();
         let settings: Value = serde_json::from_str(&config).unwrap_or_default();
-        let on_chain = kassiber_custody::evidence::scope(&json!({
+        let Ok((chain, network)) = kassiber_custody::evidence::scope(&json!({
             "wallet_kind": kind, "asset": "BTC", "config_json": settings,
             "raw_json": {"chain": raw["chain"], "network": raw["network"]}
-        }))
-        .is_ok_and(|(chain, _)| chain == "bitcoin");
-        let Some(txid) = external.parse::<Txid>().ok().filter(|_| on_chain) else {
+        })) else {
             continue;
         };
+        let Some(txid) = external.parse::<Txid>().ok().filter(|_| chain == "bitcoin") else {
+            continue;
+        };
+        networks.insert(network.clone());
         if id == row {
             let fee = fee.unwrap_or(0);
             deposit = Some((txid, [amount, amount.saturating_sub(fee)]));
@@ -190,12 +208,16 @@ pub fn plan(conn: &Connection, backends: &Config, profile: &str, row: &str) -> R
             let name = freshness::sources::onchain_backend_selection(&kind, &config)?;
             let backend = resolve_backend(conn, backends, &name).ok()?;
             let bitcoin = backend["chain"].as_str().unwrap_or("bitcoin") == "bitcoin";
-            if backend["kind"] != "electrum" || !bitcoin {
+            if backend["kind"] != "electrum"
+                || !bitcoin
+                || kassiber_custody::evidence::network("bitcoin", &backend["network"]).ok()?
+                    != network
+            {
                 return None;
             }
             let name = backend["name"].as_str()?.to_owned();
             // A server chosen since the last sync has never seen this wallet.
-            if !crate::transaction_bytes::synced_from(conn, &wallet, &name) {
+            if !crate::transaction_bytes::synced_from(conn, &wallet, &name, &network) {
                 return None;
             }
             servers.insert(name.clone(), backend);
@@ -212,19 +234,28 @@ pub fn plan(conn: &Connection, backends: &Config, profile: &str, row: &str) -> R
             "This payment has no Bitcoin transaction that a proof could follow",
         ));
     };
-    observed(conn, profile, &mut known)?;
-    let paired = pairings(conn, profile, &ids)?;
-    let networks: BTreeSet<String> = servers
-        .values()
-        .filter_map(|b| kassiber_custody::evidence::network("bitcoin", &b["network"]).ok())
-        .collect();
-    let mut networks = networks.into_iter();
-    let (Some(network), None) = (networks.next(), networks.next()) else {
+    if servers.is_empty() {
         return Err(refused(
             "A source-of-funds proof needs a wallet that last synced from an Electrum server",
         )
         .with_hint("Sync the wallet, then export again."));
-    };
+    }
+    let network = networks.pop_first().ok_or_else(mismatch)?;
+    let binding = crate::network::binding(conn, profile)?;
+    if !networks.is_empty()
+        || binding.as_ref().is_some_and(|(book, _)| book != &network)
+        || network == "regtest"
+            && binding
+                .as_ref()
+                .and_then(|(_, id)| id.as_deref())
+                .is_none_or(str::is_empty)
+    {
+        return Err(refused(
+            "The payment path must use one Bitcoin network in this book",
+        ));
+    }
+    observed(conn, profile, &network, &mut known)?;
+    let paired = pairings(conn, profile, &ids)?;
     Ok(Plan {
         known,
         paired,
@@ -289,15 +320,20 @@ fn pairings(
 }
 
 /// Full transactions and their heights from the wallets' stored history.
-fn observed(conn: &Connection, profile: &str, known: &mut HashMap<Txid, Known>) -> Result<()> {
+fn observed(
+    conn: &Connection,
+    profile: &str,
+    network: &str,
+    known: &mut HashMap<Txid, Known>,
+) -> Result<()> {
     let mut statement = conn
         .prepare(
             "SELECT state_json FROM chain_observer_instances
-             WHERE profile_id=?1 AND observer_kind='bdk' AND state_version=1 AND chain='bitcoin'",
+             WHERE profile_id=?1 AND observer_kind='bdk' AND state_version=1 AND chain='bitcoin' AND network=?2",
         )
         .map_err(database_error)?;
     let states = statement
-        .query_map(params![profile], |r| r.get::<_, String>(0))
+        .query_map(params![profile, network], |r| r.get::<_, String>(0))
         .and_then(Iterator::collect::<std::result::Result<Vec<_>, _>>)
         .map_err(database_error)?;
     for state in states {
@@ -571,16 +607,16 @@ impl<'a> Servers<'a> {
 }
 
 /// Follows the deposit back through the book and fetches what is missing.
-/// No question is asked once `stop` holds. With a `holding` the evidence also
-/// names the wallet of every coin.
+/// No question is asked once `stop` holds. The caller has already checked
+/// each supplied signature, before asking a wallet server anything.
 pub fn gather(
     plan: Plan,
-    holding: Option<&Holding>,
+    wallets: Option<&WalletProof>,
     gate: &Gate,
     stop: &dyn Fn() -> bool,
 ) -> Result<Evidence> {
     let deadline = Instant::now() + PATIENCE;
-    collect(plan, holding, &|backend| {
+    collect(plan, wallets, &|backend| {
         let mut ask = electrum(backend, gate, deadline)?;
         Ok(Box::new(move |method: &str, params: Value| {
             if stop() {
@@ -593,7 +629,7 @@ pub fn gather(
 
 fn collect<'a>(
     plan: Plan,
-    holding: Option<&Holding>,
+    wallets: Option<&WalletProof>,
     connect: &'a dyn Fn(&Value) -> Result<Ask<'a>>,
 ) -> Result<Evidence> {
     let Plan {
@@ -624,7 +660,10 @@ fn collect<'a>(
         let entry = known.get_mut(&txid).ok_or_else(mismatch)?;
         let (own, paid) = (entry.server.clone(), entry.paid);
         let tx = match entry.raw.take() {
-            Some(tx) => tx,
+            Some(tx) => {
+                check_stored(txid, &tx)?;
+                tx
+            }
             None => servers.of(own.as_deref())?.transaction(txid)?,
         };
         let spent: BTreeSet<Txid> = tx.input.iter().map(|i| i.previous_output.txid).collect();
@@ -733,7 +772,7 @@ fn collect<'a>(
     };
     let times = blocks.iter().map(|(_, block, _)| time(block));
     let since = times.min().unwrap_or(0);
-    if let Some(Holding { signed, .. }) = holding {
+    if let Some(WalletProof::Held(Holding { signed, .. })) = wallets {
         let mut begun = path.iter().zip(&blocks).filter(|(found, _)| found.origin);
         let before = signed.before.as_deref().map(deadline).transpose();
         let before = before.map_err(refused)?.unwrap_or(u32::MAX);
@@ -752,8 +791,20 @@ fn collect<'a>(
     }
     // The deposit was found first and comes last.
     steps.rotate_left(1);
+    let (private, wallet_evidence) = match wallets {
+        Some(WalletProof::History { history, .. }) => {
+            let (bytes, evidence) =
+                kassiber_verify::chain::continuity(steps, history).map_err(refused)?;
+            (bytes, Some(evidence))
+        }
+        Some(WalletProof::Held(holding)) => {
+            (funds(steps, Some(&holding.owners)).map_err(refused)?, None)
+        }
+        None => (funds(steps, None).map_err(refused)?, None),
+    };
     Ok(Evidence {
-        private: funds(steps, holding.map(|holding| &holding.owners)).map_err(refused)?,
+        private,
+        wallet_evidence,
         chain,
         deposit: hex(deposit.as_byte_array()),
         vout,
@@ -1189,6 +1240,21 @@ mod tests {
         // Another read of the same book is the same plan, a changed one is not.
         assert!(plan().ok().as_ref() == Some(&read));
         let change = |sql: &str| conn.execute_batch(sql).unwrap();
+        // A server name may survive a network correction. None of these
+        // changes authorizes sending payment identifiers to a different chain.
+        for (edit, restore) in [
+            ("UPDATE wallet_utxo_refreshes SET network='test'", "UPDATE wallet_utxo_refreshes SET network='main'"),
+            ("UPDATE backends SET network='test'", "UPDATE backends SET network='main'"),
+            (r#"UPDATE transactions SET raw_json='{"network":"test"}' WHERE id='paid'"#,
+             "UPDATE transactions SET raw_json='{}' WHERE id='paid'"),
+            ("INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at)
+              VALUES('p','network','signet','{}','{}','test','2025')", "DELETE FROM book_network_bindings WHERE profile_id='p'"),
+        ] {
+            change(edit);
+            assert_eq!(plan().err().unwrap().code, "proof_input_refused", "{edit}");
+            change(restore);
+            assert!(plan().ok().as_ref() == Some(&read));
+        }
         change("UPDATE transactions SET direction='outbound' WHERE id='got'");
         assert!(plan().ok().as_ref() != Some(&read));
         change("UPDATE profiles SET journal_input_version=5");
@@ -1199,6 +1265,18 @@ mod tests {
         assert_eq!(plan().err().unwrap().code, "proof_input_refused");
         drop(book);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn unrelated_stored_bytes_cannot_direct_a_payment_path_request() {
+        let origin = pay(&[elsewhere(1)], &[90]);
+        let deposit = pay(&[(origin.compute_txid(), 0)], &[60]);
+        let mut plan = planned(&[&origin, &deposit], &[]);
+        plan.known.get_mut(&plan.deposit).unwrap().raw = Some(origin);
+        let error = collect(plan, None, &|_| panic!("unexpected network request"))
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "proof_input_refused");
     }
 
     /// Whatever a server gets wrong ends here, not after a long proof.

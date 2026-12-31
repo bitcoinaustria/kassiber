@@ -17,6 +17,9 @@ use sha2::{Digest, Sha256};
 
 type Hash = [u8; 32];
 
+#[path = "proofs/history.rs"]
+mod history;
+
 fn filler(tag: &str, n: usize) -> Hash {
     Sha256::digest(format!("{tag}/{n}")).into()
 }

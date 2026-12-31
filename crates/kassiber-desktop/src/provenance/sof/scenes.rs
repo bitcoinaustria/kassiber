@@ -62,6 +62,15 @@ fn story(a: &mut App) {
     }
 }
 
+fn proof_options(a: &mut App) {
+    story(a);
+    super::forward(a);
+    // A proof names the deposit's transaction ID.
+    with(a, |c| c.summary_target_id = true);
+    super::forward(a);
+    super::prime(a);
+}
+
 fn disclose(a: &mut App, tx: &str) {
     // The exportable case is seeded on a copy of the book (the blocked one needs no seed).
     if tx == b_tx() {
@@ -149,13 +158,12 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     // A path only this book's wallets paid, held since before the day its tax rules name.
     ("provenance-sof-story-signature", |a| {
-        story(a);
-        super::forward(a);
-        // A proof names the deposit's transaction ID.
-        with(a, |c| c.summary_target_id = true);
-        super::forward(a);
-        super::prime(a);
-        super::held::scene(a);
+        proof_options(a);
+        super::held::scene(a, false);
+    }),
+    ("provenance-sof-story-wallet-history", |a| {
+        proof_options(a);
+        super::held::scene(a, true);
     }),
     ("provenance-sof-story-preview", |a| {
         story(a);
@@ -236,13 +244,7 @@ pub const SCENES: &[crate::app::Scene] = &[
         super::prime(a);
         save_overview(a);
     }),
-    ("provenance-sof-story-export", |a| {
-        story(a);
-        super::forward(a);
-        with(a, |c| c.summary_target_id = true);
-        super::forward(a);
-        super::prime(a);
-    }),
+    ("provenance-sof-story-export", proof_options),
     ("provenance-sof-target", |a| open(a, "/source-of-funds")),
     ("provenance-sof-target-light", |a| {
         a.prefs.theme = ThemeMode::Light;

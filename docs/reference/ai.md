@@ -2395,6 +2395,14 @@ evidence. `ui_source_funds_assemble`, `ui_source_funds_cases_save`, and the
 virtual `ui_source_funds_export` complete that workflow; export results sent to
 the model include the filename/format but not the managed local path.
 
+For a saved source-of-funds PDF, `proof: true` requests a proof and needs
+permission to contact the wallets' servers. With the user's explicit
+request, `wallet_history: true` also includes aggregate wallet matches and
+gaps without signatures. This option requires a PDF proof. The consent
+summary names the extra disclosure. Signing messages, key IDs, individual
+addresses and signatures stay outside this tool. Use the local desktop
+for a signed [wallet history](kassiber-proof.md#wallet-history-with-optional-signatures).
+
 On `ui_source_funds_preview` or `ui_source_funds_review_context`,
 `evidence_grades: true` requests per-link grades, amounts by weakest route
 grade and proportional source attribution. The assistant can see the shared

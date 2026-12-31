@@ -1,6 +1,10 @@
 //! Check codes on real exports: the binary writes them beside its files, and
 //! the public verifier's own code reads them back. Every child runs under the
-//! strict egress guard.
+//! test egress guard. The wallet history tests relax it only for their
+//! own loopback Electrum server.
+
+#[path = "verify_qr/wallet_history.rs"]
+mod wallet_history;
 
 use std::path::{Path, PathBuf};
 
