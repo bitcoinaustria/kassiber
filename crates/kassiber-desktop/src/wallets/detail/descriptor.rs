@@ -539,6 +539,26 @@ mod tests {
     }
 
     #[test]
+    fn system_lock_cancels_both_pending_and_queued_copies_even_without_auto_lock() {
+        let mut a = test_wallet();
+        let mut tx = Tx::default();
+        open(&mut a, Mode::Copy);
+        crate::native::lifecycle::power(&mut a, rune::PowerEvent::ScreenLocked, &mut tx);
+        deliver(&mut a, json!({"wallet":"w","descriptor":"public"}));
+        assert!(!a.locked && a.wallets.detail.output.is_none());
+        open(&mut a, Mode::Text);
+        deliver(&mut a, json!({"wallet":"w","descriptor":"public"}));
+        let (write, handle) =
+            rune::ClipboardWrite::secret("example".into(), clipboard::CLEAR_DELAY);
+        track_copy(&mut a, &mut tx, Publication::Queued(handle.clone()));
+        crate::native::lifecycle::power(&mut a, rune::PowerEvent::WillSleep, &mut tx);
+        assert!(a.wallets.detail.output.is_none());
+        // Rune completes cancellation when the host releases the pending write.
+        drop(write);
+        assert_eq!(handle.state(), rune::SecretState::Cleared);
+    }
+
+    #[test]
     fn locking_discards_a_queued_descriptor_copy() {
         let mut a = test_wallet();
         let mut tx = Tx::default();

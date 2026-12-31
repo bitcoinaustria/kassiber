@@ -80,6 +80,12 @@ thread_local! {
     static MESH_CACHE: std::cell::RefCell<Option<CachedMeshes>> = const { std::cell::RefCell::new(None) };
 }
 
+pub(super) fn reclaim() {
+    MESH_CACHE.with(|c| {
+        c.borrow_mut().take();
+    });
+}
+
 /// The meshes for a laid-out scene, kept while the same scene is drawn.
 pub fn meshes_for(scene: &Rc<Scene>) -> Rc<SceneMeshes> {
     let id = Rc::downgrade(scene);

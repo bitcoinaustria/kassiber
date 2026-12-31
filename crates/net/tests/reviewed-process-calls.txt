@@ -145,6 +145,8 @@ crates/kassiber-desktop/src/assistant/mod.rs|toggle_speech|let mut cmd = std::pr
 crates/kassiber-desktop/src/secrets/operator.rs|codesign_identity|let verified = Command::new("/usr/bin/codesign")
 crates/kassiber-desktop/src/secrets/operator.rs|codesign_identity|let details = Command::new("/usr/bin/codesign")
 crates/kassiber-desktop/src/reports/diag/time.rs|local_offset|let out = std::process::Command::new("date").arg("+%z").output().ok();
+# Build time only. Compile the bundled Windows application icon into a linker resource.
+crates/kassiber-desktop/build.rs|windows_icon|let mut compiler = Command::new(tool);
 crates/kassiber-desktop/src/main.rs|chromium_fallback|let out = std::process::Command::new("fc-match")
 crates/reports/build_commit.rs|git|let out = Command::new("git").args(args).output().ok()?;
 crates/kassiber-desktop/src/fixtures.rs|process_alive|std::process::Command::new("kill")

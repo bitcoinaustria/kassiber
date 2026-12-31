@@ -234,7 +234,10 @@ before packaging. They package it around that exact sidecar:
 - Windows (`windows-2022`, which has WiX v3 and NSIS; `windows-2025` lacks
   NSIS): `crates/kassiber-desktop/packaging/windows/build-installers.sh`
   writes the MSI and the NSIS setup. The MSI keeps the Tauri MSI's upgrade
-  code, so it replaces an installed Tauri build.
+  code, so it replaces an installed Tauri build. Both installers give the
+  Start menu shortcut the running app's `at.bitcoinaustria.kassiber`
+  identity. The Windows packaging job installs the NSIS build on the
+  disposable runner and reads this property back from the shortcut.
 
 Artifact names are unchanged from the earlier Tauri bundles.
 

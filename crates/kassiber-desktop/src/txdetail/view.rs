@@ -130,6 +130,68 @@ fn resize_handle(tk: &Tk) -> El {
         )
 }
 
+// Keep transaction data out of the drag payload and preview.
+struct TabDrag(u64);
+
+// Resolve both ends again at drop. A preview may have been replaced mid-drag.
+fn move_tab(a: &mut App, source: u64, target: u64, tx: &mut Tx) {
+    let locate = |serial| {
+        (0..a.detail.tabs.len()).find(|&i| slot_open(a, i).is_some_and(|o| o.serial == serial))
+    };
+    let (Some(from), Some(to)) = (locate(source), locate(target)) else {
+        return;
+    };
+    if from == to || a.locked {
+        return;
+    }
+    let d = &mut a.detail;
+    let item = d.tabs.remove(from);
+    d.tabs.insert(to, item);
+    // Only the active slot has no parked record.
+    d.active_tab = d
+        .tabs
+        .iter()
+        .position(|tab| tab.parked.is_none())
+        .expect("active slot");
+    d.tab_hover = None;
+    d.tab_menu = None;
+    let prefix = if crate::assistant::panel::in_front(a) {
+        "asst-dtab"
+    } else {
+        "txd-tab"
+    };
+    tx.focus_when_shown(format!("{prefix}-label-{to}"), false);
+}
+
+fn close_group(a: &mut App, keep: usize, right: bool, original: &[u64]) {
+    a.detail.tab_menu = None;
+    let mut skipped = false;
+    for i in (0..a.detail.tabs.len()).rev() {
+        if i == keep || (right && i < keep) {
+            continue;
+        }
+        let Some(o) = slot_open(a, i) else { continue };
+        if original.get(i) != Some(&o.serial)
+            || o.unsaved()
+            || o.saving()
+            || o.busy != super::Busy::default()
+            || (i == a.detail.active_tab && a.detail.active_inputs())
+        {
+            skipped = true;
+            continue;
+        }
+        super::close_tab(a, i);
+    }
+    if skipped {
+        a.toast(
+            crate::app::ToastTone::Info,
+            &t("assistant:panel.keptOpen"),
+            None,
+            Some("tabs-kept"),
+        );
+    }
+}
+
 /// One panel tab chip (`PanelTab`): `h-6 max-w-44 rounded-md pr-2 pl-1 text-xs`, filled while
 /// in front. Its icon turns into the close mark while the pointer is over the chip; a page's
 /// preview reads in italics and a double click keeps it open.
@@ -153,7 +215,7 @@ pub(crate) fn panel_tab(
     if let Some(target) = serial
         && app.detail.tab_menu == Some(target)
     {
-        tab_menu(tk, layer, &anchor, i, target, preview);
+        tab_menu(app, tk, layer, &anchor, i, target, preview);
     }
     let hover = app.detail.tab_hover == Some(i);
     let close_label = tr("assistant:panel.closeTab", &[("label", &label)]);
@@ -167,7 +229,7 @@ pub(crate) fn panel_tab(
         .role("button")
         .label(close_label.clone())
         .help(close_label)
-        .on_press(move |a: &mut App| super::close_tab(a, i))
+        .on_press(move |a: &mut App, tx: &mut Tx| close_from_bar(a, i, tx))
         .child(ic(
             glyph,
             tk.r(0.75),
@@ -192,7 +254,9 @@ pub(crate) fn panel_tab(
         .checked(active)
         .label(label.clone())
         .focusable(true)
-        .on_press(move |a: &mut App| {
+        .on_press(move |a: &mut App, tx: &mut Tx| {
+            // The outgoing swap route must never linger under the next amount.
+            tx.instant();
             if !details_front {
                 crate::assistant::set_front(a, crate::assistant::Front::Detail);
             }
@@ -203,9 +267,12 @@ pub(crate) fn panel_tab(
                 super::pin_tab(a, i);
             }
         })
-        .on_key(move |a: &mut App, ev: &KeyEvent, _: &mut Tx| {
+        .on_key(move |a: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+            if crate::assistant::panel::step_tab(a, ev, tx) {
+                return true;
+            }
             if matches!(ev.key, rune::Key::Delete | rune::Key::Backspace) {
-                super::close_tab(a, i);
+                close_from_bar(a, i, tx);
                 return true;
             }
             false
@@ -215,6 +282,16 @@ pub(crate) fn panel_tab(
         } else {
             tk.muted_fg
         }));
+    if let Some(target) = serial
+        && app.detail.tabs.len() > 1
+    {
+        name = name
+            .drag_payload(TabDrag(target))
+            .drag_preview_label(t("assistant:panel.moveTab"))
+            .on_payload_drop_as(move |a: &mut App, source: &TabDrag, _, tx: &mut Tx| {
+                move_tab(a, source.0, target, tx)
+            });
+    }
     if let Some(h) = title {
         name = name.help(h);
     }
@@ -251,12 +328,27 @@ pub(crate) fn panel_tab(
             a.detail.tab_menu = serial;
         })
         // A middle click closes the tab as its × does (`onAuxClick`), focus untouched.
-        .on_middle_press(move |a: &mut App, _: &mut Tx| super::close_tab(a, i))
+        .on_middle_press(move |a: &mut App, tx: &mut Tx| close_from_bar(a, i, tx))
         .child(close)
         .child(name)
 }
 
-fn tab_menu(tk: &Tk, layer: &mut Vec<El>, anchor: &str, i: usize, target: u64, preview: bool) {
+fn close_from_bar(a: &mut App, i: usize, tx: &mut Tx) {
+    if i == a.detail.active_tab && a.detail.tabs.len() > 1 {
+        tx.instant();
+    }
+    super::close_tab(a, i);
+}
+
+fn tab_menu(
+    app: &App,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    anchor: &str,
+    i: usize,
+    target: u64,
+    preview: bool,
+) {
     use crate::ui::kit_menu::{self, Entry, Item};
     // A previous frame can still deliver a press after a switch or preview replacement.
     let current = move |a: &App| {
@@ -278,12 +370,30 @@ fn tab_menu(tk: &Tk, layer: &mut Vec<El>, anchor: &str, i: usize, target: u64, p
     entries.push(Entry::Item(
         Item::new(t("assistant:panel.closeCurrentTab"))
             .icon(&I::X)
-            .on_select(move |a| {
+            .on_select_tx(move |a, tx| {
                 if current(a) {
-                    super::close_tab(a, i);
+                    close_from_bar(a, i, tx);
                 }
             }),
     ));
+    let n = app.detail.tabs.len();
+    for (right, key) in [
+        (false, "assistant:panel.closeOthers"),
+        (true, "assistant:panel.closeRight"),
+    ] {
+        if n < 2 || (right && i + 1 == n) {
+            continue;
+        }
+        let original: Vec<_> = (0..n)
+            .filter_map(|j| slot_open(app, j).map(|o| o.serial))
+            .collect();
+        entries.push(Entry::Item(Item::new(t(key)).on_select_tx(move |a, tx| {
+            if current(a) {
+                tx.instant();
+                close_group(a, i, right, &original);
+            }
+        })));
+    }
     kit_menu::mount(
         tk,
         layer,
@@ -291,7 +401,7 @@ fn tab_menu(tk: &Tk, layer: &mut Vec<El>, anchor: &str, i: usize, target: u64, p
         anchor,
         rune_kit::Placement::BottomStart,
         6.,
-        tk.r(10.),
+        tk.r(if n > 1 { 18. } else { 10. }),
         entries,
         std::rc::Rc::new(move |a| {
             if current(a) {
@@ -983,6 +1093,7 @@ pub fn dock(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
     let panel_layer = layer.len();
     let mut panel = col()
         .key("txd-panel")
+        .on_key_preview(crate::assistant::panel::cycle_key)
         .role("complementary")
         .label(t("assistant:panel.surfaceDetails"))
         .h_full()
@@ -1661,6 +1772,84 @@ mod tests {
         rt.secondary_up(x, y);
         rt.frame(1. / 60.);
         assert!(rt.find("txd-tab-context-menu").is_some());
+    }
+
+    #[test]
+    fn reorder_and_bulk_close_preserve_active_and_parked_drafts() {
+        use crate::txdetail::{activate, open, pin};
+        let mut rt = detail_window();
+        rt.update(|a, tx| {
+            a.detail.open.as_mut().unwrap().draft.label = "unsaved".into();
+            pin(a);
+            open(a, "keep", "details");
+            pin(a);
+            open(a, "clean", "details");
+            let keys: Vec<_> = (0..3).map(|i| slot_open(a, i).unwrap().serial).collect();
+            move_tab(a, keys[0], keys[2], tx);
+            assert_eq!(a.detail.active_tab, 1);
+            assert_eq!(slot_open(a, 1).unwrap().serial, keys[2]);
+            assert_eq!(slot_open(a, 2).unwrap().draft.label, "unsaved");
+            activate(a, 0);
+        });
+        context_menu(&mut rt, "txd-tab-label-0");
+        rt.click_by_role("menuitem", &t("assistant:panel.closeRight"));
+        assert_eq!(rt.state.detail.tabs.len(), 2);
+        assert_eq!(slot_open(&rt.state, 1).unwrap().draft.label, "unsaved");
+        assert_eq!(rt.state.detail.active_tab, 0);
+        rt.update(|a, _| activate(a, 1));
+        context_menu(&mut rt, "txd-tab-label-0");
+        rt.click_by_role("menuitem", &t("assistant:panel.closeOthers"));
+        assert_eq!(rt.state.detail.tabs.len(), 2);
+        assert_eq!(
+            rt.state.detail.open.as_ref().unwrap().draft.label,
+            "unsaved"
+        );
+    }
+
+    #[test]
+    fn bulk_close_keeps_refund_writes_and_loan_edits_in_the_exit_guard() {
+        use crate::txdetail::{loan::Loan, open, pin};
+        let mut rt = detail_window();
+        rt.update(|a, _| {
+            pin(a);
+            open(a, "refund", "details");
+            a.detail.open.as_mut().unwrap().refund.busy = true;
+            pin(a);
+            open(a, "loan", "details");
+            a.detail.open.as_mut().unwrap().loan_pick = Some(Loan::Borrowed);
+            let serials: Vec<_> = (0..3).map(|i| slot_open(a, i).unwrap().serial).collect();
+            close_group(a, 0, false, &serials);
+            assert_eq!(a.detail.tabs.len(), 3);
+            assert!(a.detail.saving());
+            assert!(a.detail.unsaved());
+        });
+    }
+
+    #[test]
+    fn control_tab_and_arrow_keys_visit_each_transaction() {
+        let mut rt = detail_window();
+        rt.update(|a, tx| {
+            crate::txdetail::pin(a);
+            crate::txdetail::open(a, "second", "details");
+            tx.focus("txd-tab-label-1", true);
+        });
+        rt.frame(0.02);
+        for (key, ctrl, shift, expected) in [
+            (rune::Key::Tab, true, false, 0),
+            (rune::Key::Tab, true, true, 1),
+            (rune::Key::Left, false, false, 0),
+        ] {
+            rt.key(KeyEvent {
+                key,
+                mods: rune::Mods {
+                    ctrl,
+                    shift,
+                    ..Default::default()
+                },
+            });
+            rt.frame(0.02);
+            assert_eq!(rt.state.detail.active_tab, expected);
+        }
     }
 
     #[test]

@@ -162,7 +162,7 @@ fn row_el(app: &App, tk: &Tk, i: usize, c: Cols) -> El {
         app.prefs.hide_sensitive(),
         tk.dark,
         tk.rem.to_bits(),
-        ui.highlighted.contains(&r.id),
+        ui.highlighted.contains(&r.id) || crate::shell::find::selected_row(app, &r.id),
         matches!(&ui.popup, Some(Popup::RowMenu(id)) if *id == r.id),
         (
             ui.loans.version,
@@ -720,7 +720,8 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         cells.child(cell(tk, Some(W_STATUS), status)).child(actions)
     };
     let open_id = r.id.clone();
-    let highlighted = ui.highlighted.contains(&r.id);
+    let highlighted =
+        ui.highlighted.contains(&r.id) || crate::shell::find::selected_row(app, &r.id);
     // `<tr onClick>`: a plain row (no accessible control), hover `bg-muted/35`.
     // `border-b`: the collapsed table border adds 0.9 pt under each row (measured 69.3 pt pitch).
     row()
@@ -1832,7 +1833,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         overflow,
         true,
     );
-    card = card.child(scroll);
+    let y = app.nav.table.clone();
+    card = card.child(scroll.chain_scroll_offset(move |p| y.set(p.offset[1])));
     // Footer.
     let n = ui.filtered.len();
     // One line (an owner request; the web stacks a count and a `text-xs` hint): the count, and while

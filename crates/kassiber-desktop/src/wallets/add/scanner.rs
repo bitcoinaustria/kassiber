@@ -110,6 +110,7 @@ pub struct State {
     status: Status,
     /// The camera start error, or a scan's.
     pub error: Option<String>,
+    denied: bool,
     starting: bool,
     /// Material decoded from a QR (or a complete set of frames).
     pub(super) scanned: Option<String>,
@@ -153,6 +154,7 @@ pub fn open(app: &mut App, title: String) {
 
 fn start_camera(app: &mut App) {
     let s = &mut app.wallets.add.scanner;
+    s.denied = false;
     s.starting = true;
     s.error = None;
     let surface = rune::NativeSurface::new();
@@ -247,6 +249,7 @@ fn apply(app: &mut App, e: Event) {
         }
         Event::Failed(message) => {
             s.starting = false;
+            s.denied = message == camera::DENIED;
             s.error = Some(camera_message(&message));
             s.status = Status::Unavailable;
         }
@@ -624,6 +627,25 @@ fn content_and_mount(
                         .wrap()
                         .w_full(),
                 ),
+        );
+    }
+    #[cfg(target_os = "macos")]
+    if s.denied && s.error.is_some() {
+        body = body.child(
+            button(
+                tk,
+                "scanner-permissions",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &t("connections:scanner.messages.openSettings"),
+                true,
+            )
+            .on_press(|_: &mut App| {
+                crate::txdetail::open_external(
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera",
+                );
+            }),
         );
     }
     let ready = s.scanned.is_some();

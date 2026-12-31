@@ -3,7 +3,7 @@
 //! Tauri restores the user's last frame (macOS: AppKit frame autosave; Windows/Linux: the
 //! window-state plugin with size, position and maximized), refitted to the connected displays,
 //! and otherwise opens at `first_launch_window_size`: 82 % × 88 % of the display, at most
-//! 1440 × 960, at least the 980 × 700 minimum, centred. Full screen is never restored: Tauri
+//! 1440 × 960, at least the 800 × 600 minimum, centred. Full screen is never restored: Tauri
 //! leaves it out on Windows/Linux and AppKit never records a full-screen frame.
 //!
 //! Rune: the frame is read from the window's `WindowHandle::placement` (sampled while it runs
@@ -16,7 +16,7 @@ use std::cell::{Cell, RefCell};
 use serde_json::{Value, json};
 
 /// `tauri.conf.json`'s `minWidth` / `minHeight`.
-pub const MIN_SIZE: (f32, f32) = (980.0, 700.0);
+pub const MIN_SIZE: (f32, f32) = (800.0, 600.0);
 /// Rune's own default when no display is known (headless and tooling runs keep it).
 pub const FALLBACK_SIZE: (f32, f32) = (1440.0, 900.0);
 
@@ -25,8 +25,7 @@ pub const FALLBACK_SIZE: (f32, f32) = (1440.0, 900.0);
 /// `WindowOptions::position` takes), size in points (content).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
-    pub x: i32,
-    pub y: i32,
+    pub position: Option<(i32, i32)>,
     pub width: f32,
     pub height: f32,
     pub maximized: bool,
@@ -45,8 +44,11 @@ impl Frame {
                 .map(|n| n as f32)
         };
         Some(Frame {
-            x: int("x")?,
-            y: int("y")?,
+            position: if v["x"].is_null() && v["y"].is_null() {
+                None
+            } else {
+                Some((int("x")?, int("y")?))
+            },
             width: size("width")?,
             height: size("height")?,
             maximized: v["maximized"].as_bool() == Some(true),
@@ -54,7 +56,7 @@ impl Frame {
     }
 
     pub fn write(&self) -> Value {
-        json!({"x": self.x, "y": self.y, "width": self.width.round() as i64, "height": self.height.round() as i64, "maximized": self.maximized})
+        json!({"x": self.position.map(|p|p.0), "y": self.position.map(|p|p.1), "width": self.width.round() as i64, "height": self.height.round() as i64, "maximized": self.maximized})
     }
 }
 
@@ -90,6 +92,39 @@ pub fn sample(prev: Option<Frame>, clock: Option<f64>) -> Option<Frame> {
     Some(from_placement(&p, prev))
 }
 
+/// Wayland does not provide window positions. Ignore unmapped and transient sizes.
+fn from_geometry(g: rune::WindowGeometry, prev: Option<Frame>) -> Option<Frame> {
+    let s = g.scale_factor;
+    let (w, h) = g.physical_size;
+    if !g.has_output || g.full_screen || !s.is_finite() || s <= 0. || w == 0 || h == 0 {
+        return prev;
+    }
+    if g.maximized {
+        return prev.map(|f| Frame {
+            maximized: true,
+            ..f
+        });
+    }
+    let width = (f64::from(w) / s) as f32;
+    let height = (f64::from(h) / s) as f32;
+    if !(100.0..=16384.).contains(&width) || !(100.0..=16384.).contains(&height) {
+        return prev;
+    }
+    Some(Frame {
+        position: None,
+        width,
+        height,
+        maximized: false,
+    })
+}
+
+pub fn geometry(a: &mut crate::app::App, g: rune::WindowGeometry, _: &mut rune::Tx) -> bool {
+    if cfg!(target_os = "linux") && handle().is_some_and(|h| h.placement().is_none()) {
+        a.persist.window = from_geometry(g, a.persist.window);
+    }
+    false
+}
+
 /// What a placement says to remember. A maximized window keeps the frame it restores to (the
 /// system's record on Windows, else the last normal frame seen); a minimized or full-screen
 /// window changes nothing.
@@ -100,8 +135,7 @@ pub fn from_placement(p: &rune::WindowPlacement, prev: Option<Frame>) -> Frame {
         1.0
     };
     let normal = |(x, y): (i32, i32), (w, h): (u32, u32)| Frame {
-        x,
-        y,
+        position: Some((x, y)),
         width: (f64::from(w) / scale) as f32,
         height: (f64::from(h) / scale) as f32,
         maximized: false,
@@ -186,6 +220,20 @@ pub fn launch_frame(
     };
     let (min_w, min_h) = (f64::from(min.0), f64::from(min.1));
     let fitted = saved.and_then(|f| {
+        let Some((x, y)) = f.position else {
+            let scale = scale_of(primary);
+            let dimension = |size: f32, min: f64, limit: u32| {
+                (f64::from(size).max(min) * scale).round().min(limit.into()) as u32
+            };
+            return Some(Launch {
+                position: primary.position,
+                physical_size: (
+                    dimension(f.width, min_w, primary.size.0),
+                    dimension(f.height, min_h, primary.size.1),
+                ),
+                maximized: f.maximized,
+            });
+        };
         let on = displays
             .iter()
             .map(|d| {
@@ -194,8 +242,8 @@ pub fn launch_frame(
                     d,
                     overlap(
                         (
-                            f64::from(f.x),
-                            f64::from(f.y),
+                            f64::from(x),
+                            f64::from(y),
                             f64::from(f.width) * s,
                             f64::from(f.height) * s,
                         ),
@@ -212,8 +260,8 @@ pub fn launch_frame(
         let w = f64::from(f.width).max(min_w).min(dw / s);
         let h = f64::from(f.height).max(min_h).min(dh / s);
         let (pw, ph) = ((w * s).round(), (h * s).round());
-        let x = f64::from(f.x).min(dx + dw - pw).max(dx);
-        let y = f64::from(f.y).min(dy + dh - ph).max(dy);
+        let x = f64::from(x).min(dx + dw - pw).max(dx);
+        let y = f64::from(y).min(dy + dh - ph).max(dy);
         Some(Launch {
             position: (x as i32, y as i32),
             physical_size: (pw as u32, ph as u32),
@@ -243,7 +291,18 @@ pub fn run(app: rune::App<crate::app::App>) {
         return app.run();
     }
     let saved = super::launch_window();
+    #[cfg(target_os = "windows")]
+    let app = app.exclude_from_capture(super::loaded().prefs.exclude_capture);
     rune::run_windows(move |displays| {
+        let wayland = displays
+            .iter()
+            .any(|d| matches!(d.native_id(), Some(rune::NativeDisplayId::Wayland(_))));
+        let saved = saved.map(|mut f| {
+            if wayland {
+                f.position = None;
+            }
+            f
+        });
         let place = launch_frame(saved, displays, MIN_SIZE);
         let app = if place.is_some_and(|p| p.maximized) {
             app.maximized(true)
@@ -252,7 +311,9 @@ pub fn run(app: rune::App<crate::app::App>) {
         };
         let mut spec = rune::WindowSpec::from_app("main", app);
         if let Some(p) = place {
-            spec.options.position = Some(p.position);
+            if saved.is_none_or(|f| f.position.is_some()) && !wayland {
+                spec.options.position = Some(p.position);
+            }
             spec.options.physical_size = Some(p.physical_size);
         }
         vec![spec]
@@ -275,12 +336,33 @@ mod tests {
     }
 
     #[test]
+    fn compositor_owns_position_and_transient_sizes_do_not_replace_normal_size() {
+        let g = rune::WindowGeometry::from_parts((1500, 1050), 1.5, true, false, false);
+        let normal = from_geometry(g, None).unwrap();
+        assert_eq!(normal.position, None);
+        assert_eq!(Frame::read(&normal.write()), Some(normal));
+        let m = from_geometry(
+            rune::WindowGeometry::from_parts((3000, 2000), 1.5, true, true, false),
+            Some(normal),
+        );
+        for transient in [
+            rune::WindowGeometry::from_parts((2000, 1100), 1.5, false, false, false),
+            rune::WindowGeometry::from_parts((3000, 2000), 1.5, true, false, true),
+            rune::WindowGeometry::from_parts((0, 0), 1.5, true, false, false),
+        ] {
+            assert_eq!(from_geometry(transient, m), m);
+        }
+        let launch = launch_frame(m, &[display((0, 0), (3000, 2000), 2., true)], MIN_SIZE).unwrap();
+        assert_eq!(launch.physical_size, (2000, 1400));
+        assert!(launch.maximized);
+    }
+
+    #[test]
     fn a_saved_frame_is_clamped_to_its_display() {
         let ds = [display((0, 0), (1920, 1080), 1.0, true)];
         // Hanging off the right and bottom, and larger than the screen.
         let f = Frame {
-            x: 1500,
-            y: 900,
+            position: Some((1500, 900)),
             width: 3000.0,
             height: 400.0,
             maximized: false,
@@ -288,18 +370,17 @@ mod tests {
         let l = launch_frame(Some(f), &ds, MIN_SIZE).unwrap();
         assert_eq!(
             l.physical_size,
-            (1920, 700),
+            (1920, 600),
             "width to the display, height up to the minimum"
         );
-        assert_eq!(l.position, (0, 380));
+        assert_eq!(l.position, (0, 480));
     }
 
     #[test]
     fn a_frame_on_a_disconnected_display_falls_back_to_the_primary() {
         let ds = [display((0, 0), (1920, 1080), 1.0, true)];
         let f = Frame {
-            x: 5000,
-            y: 0,
+            position: Some((5000, 0)),
             width: 1200.0,
             height: 800.0,
             maximized: true,

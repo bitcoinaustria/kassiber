@@ -96,6 +96,13 @@ the tab or right-click it and choose **Pin tab** to keep it open. Shift+F10
 opens the same menu on a focused tab. Choose **Close tab** to close either a
 preview or a pinned transaction. Pinning or closing a background tab keeps
 the current tab in front.
+
+Drag a transaction tab onto another transaction tab to reorder them.
+Right-click a tab to close the other transaction tabs or those to its
+right. Both commands keep tabs with pending edits or operations open.
+Ctrl+Tab and Ctrl+Shift+Tab move through the open panel tabs. When a
+tab has focus, Left and Right do the same.
+
 Closing a detail returns to the tab it was opened from. A tab's icon turns
 into its close mark on hover; a middle click or Delete closes it too, and
 only that tab. `+` in the tab bar adds a surface, and a panel whose last tab
@@ -278,7 +285,7 @@ connections** contacts the servers, and it does not contact the price source.
 The 40 pt title bar aligns the page title with the content beside the expanded
 sidebar. Navigation and history stay on the left. Refresh, notifications,
 privacy, network, lock and the optional side panel stay directly available.
-**More actions** offers the display currency and theme. On Overview it also
+**More actions** beside the page title offers the display currency and theme. On Overview it also
 offers layout editing and, for connected books outside the demo, adding a
 connection. Search stays at the top of the sidebar. Support and Extras scroll
 with the page links, keeping Settings and the book switcher at the bottom.
@@ -533,13 +540,38 @@ the user selects an operator.
 The side nav remembers whether it was folded to its icon rail, and folds by
 itself while the window is narrower than 1100px (plus the docked right
 panel's width, so the page keeps that room beside it) without changing that choice;
-the profile stays on the rail either way. Chat starts at 480 pt and remembers
+the profile stays on the rail either way. Pause over the rail to see its
+labels without moving the page. In a narrow window the sidebar toggle
+also opens this overlay. Escape dismisses it. In a wide window drag the
+expanded sidebar's right edge to resize it. Double-click to reset. With
+the divider focused, Left and Right resize, Home and End go to the
+limits, and Enter resets. Kassiber remembers the width across launches.
+
+Chat starts at 480 pt and remembers
 its width independently of transaction details for the session. Drag the divider to
 resize it or double-click to reset the active panel. Back and forward also run from
 Cmd/Ctrl+[ and ] or Alt+Left/Right. History stays put while typing, with a
 dialog open, or while locked. Tooltips and menus
 write shortcuts in the platform's notation (`⌘⇧A` on macOS, `Ctrl+Shift+A`
 elsewhere).
+
+Right-click a navigation arrow to choose a recent page in that direction.
+Unavailable arrows are dimmed. For up to 100 visits, history remembers the
+page scroll position, transaction filters, period and table position. It
+can return to a transaction tab that is still open. Closing a tab keeps it
+closed. Locking or switching books clears this history. Settings remembers
+the last section across launches.
+
+Open **More → All commands** to search the available actions or **Keyboard
+shortcuts** to look up a key combination. Without a native menu bar, F10 or
+a tap on left Alt opens the command list directly. On the start and lock
+screens, the menu button at the top left opens it too. Cmd/Ctrl+K searches
+the book and commands. Cmd/Ctrl+F searches text on the current page and
+loaded, filtered transaction rows without changing filters. Press Enter or
+F3 to advance, add Shift to go back, or press Escape to return to the
+previous control. Page search skips input fields and overlays. Content
+drawn directly into a chart or document preview may be unavailable.
+Hiding sensitive data closes page search and clears the query.
 
 Dialogs, confirmations, the palette, and the sync progress card share the
 command palette's treatment: the same faint, unblurred backdrop
@@ -573,8 +605,8 @@ such as a settings section or a wallet’s name.
 
 Settings fills the window. **Back to app** returns to the previous page
 with its route, query and history intact. The section list and content
-scroll independently. Nested forms show a breadcrumb such as **Bitcoin ›
-Add backend**. Select the parent section to return to it. If you have
+scroll independently. Nested forms show a link back to the parent section
+above the title, for example **← Bitcoin** above **Add backend**. If you have
 unsaved edits, you can discard them or keep editing. In Book settings, explanations sit beside
 the controls. The compact editor in Books stacks the fields.
 On narrow panes, settings rows stack their controls below their labels.
@@ -597,7 +629,9 @@ detail. If the current editor saves successfully while the discard
 prompt is open, navigation continues to the requested destination.
 The Sync All Wallets and Process Journals menu items and shortcuts are disabled
 while Settings fills the window. The `kassiber://workflow/process-journals`
-link returns to the main window before starting work so progress is visible.
+link asks for confirmation for the open book, with **Cancel** focused.
+After confirmation, the usual draft checks apply. The app returns to the
+main window before starting work so progress is visible.
 During a Book settings preview or save, Settings keeps the latest navigation
 destination for that book. If sync or journal processing starts while the
 journal link is waiting, the link waits for that job to finish too. If the
@@ -702,14 +736,45 @@ Opening the menu, navigating and opening import forms never start a sync.
 
 The main window is sized before it opens. The first launch centres a frame on
 the primary display (82% by 88%, capped at 1440×960 and floored at the
-980×700 minimum). After that the last normal frame and whether the window was
+800×600 minimum). After that the last normal frame and whether the window was
 maximized are restored, refitted onto the display the frame is mostly on, or
 the first-launch frame when it lands on none; full screen is never restored
-and Wayland, which hides window positions, keeps no position
+and Wayland restores the size while the compositor chooses the position
 (`src/persist/window.rs`). The frame is kept in the desktop preferences file
 (`desktop-ui.json`, or `KASSIBER_DESKTOP_PREFS_FILE`): owner-only, written
 atomically, never inside a book, and on macOS kept in `~/.kassiber` until the
 default-root migration moves it (`src/persist/file.rs`).
+
+On macOS, reopening a hidden window brings it to the active Space. If
+camera access was denied, the scanner offers a link to the system camera
+settings. The desktop follows system contrast, transparency and text size
+where available. App zoom combines with the system text size. The
+combined size ranges from 80% to 150%, with the upper limit reduced
+to 120% in the smallest window. Moving between displays leaves the
+saved zoom and sidebar width unchanged.
+
+**Settings → Privacy** can cover the entire window when switching apps.
+On Windows you can also request capture exclusion. Both options start
+off. See [operating-system surfaces](privacy-and-security.md#operating-system-surfaces)
+for their limits. With desktop notifications enabled, the Windows taskbar
+shows a moving bar for active work, amber for a pending window confirmation
+and red for a background refresh or journal error. Locking clears the bar.
+
+Closing the window or quitting asks for confirmation when transaction
+edits, staged Settings changes or operations such as sync, import and
+export could be lost or interrupted. System logout proceeds without a
+prompt. If the local service exits, **Reconnect** requests its status and
+reloads local views. Check the result of any interrupted change before
+trying again. If an event handler fails and Rune enters recovery, choose
+**Restart Kassiber** to start a fresh process. Unsaved changes can be lost.
+
+For encrypted books, **Settings → Security → Lock when the screen locks
+or the computer sleeps** starts off. macOS also reports switching users.
+On Linux, this setting relies on systemd-logind reporting sleep and the
+desktop session reporting its lock state to logind. If either signal is
+unavailable, use Ctrl+L before stepping away. Waking or returning does
+not unlock the book. Cmd/Ctrl+L locks immediately, including from the
+command list or a confirmation.
 
 The lock screen uses the project name from the local catalog when
 available and a generic heading otherwise. Choose a neutral project name if

@@ -51,8 +51,11 @@ pub fn root(app: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
         tk.muted_fg = rune::color::hex("#b4b4b8").expect("hex");
     }
     let (w, h) = cx.window_size();
-    let bar = crate::shell::titlebar::entry(app, &tk, cx.chrome_insets(), layer);
-    let panel_h = (h - crate::shell::titlebar::ENTRY_INSET).max(0.);
+    let bar =
+        crate::shell::titlebar::entry(app, &tk, cx.chrome_insets(), cx.has_native_menubar(), layer);
+    #[cfg(feature = "tooling")]
+    let bar = crate::native::metrics::check_entry(bar, cx.chrome_insets(), w);
+    let panel_h = (h - crate::shell::titlebar::height()).max(0.);
     let body = page(app, &tk, layer, panel_h);
     let light =
         crate::art::welcome_light(app, &tk, w, h).map(|l| crate::art::backdrop(app, w, h, &l));

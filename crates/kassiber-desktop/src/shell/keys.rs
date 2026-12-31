@@ -3,15 +3,13 @@
 
 use rune::{Key, KeyEvent, Tx};
 
-use super::Popup;
-use crate::app::{App, Privacy};
-
-fn set_scale(app: &mut App, scale: f32) {
-    app.prefs.scale = ((scale * 20.0).round() / 20.0).clamp(0.8, 1.2);
-}
+use crate::app::App;
 
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let m = ev.mods;
+    if m.alt && matches!(ev.key, Key::Text(_) | Key::Command(_)) {
+        return false;
+    }
     // ⌘L locks from anywhere; locked, only the passphrase unlocks (the menu item is disabled).
     if ev.is_command('l') && !m.shift {
         super::overlays::lock(app);
@@ -19,6 +17,9 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if app.locked {
         return super::overlays::on_lock_key(app, ev, tx);
+    }
+    if tx.focused().is_none() && crate::assistant::panel::cycle_key(app, ev, tx) {
+        return true;
     }
     match &ev.key {
         Key::Escape if app.shell.donate_confirm => {
@@ -29,6 +30,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             app.shell.popup = None;
             true
         }
+        Key::Escape if super::sidebar::escape(app) => true,
         Key::Left if m.alt && !m.cmd => {
             app.go_back();
             true
@@ -37,40 +39,30 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             app.go_forward();
             true
         }
-        Key::Command(c) => {
-            let c = *c;
-            match (c, m.shift) {
-                ('k', false) if app.onboarding.identity.is_some() => {
-                    if !crate::wallets::private_dialog_open(app) {
-                        app.shell.toggle(Popup::Search)
-                    }
-                }
-                ('b', false) => super::toggle_nav(app, super::narrow_now(app)),
-                ('r', _) | ('s', true) => {
-                    if crate::native::menu::sync_allowed(app) {
-                        app.refresh_book_from_title_bar(c == 'r' && m.shift);
-                    }
-                }
-                ('j', true) => app.process_journals(),
-                ('h', true) => {
-                    app.prefs.privacy = match app.prefs.privacy {
-                        Privacy::Normal => Privacy::HideAmounts,
-                        Privacy::HideAmounts => Privacy::HideAll,
-                        Privacy::HideAll => Privacy::Normal,
-                    }
-                }
-                ('[', _) => app.go_back(),
-                (']', _) => app.go_forward(),
-                (',', false) => crate::settings::open(app),
-                ('-', _) => set_scale(app, app.prefs.scale - 0.05),
-                ('=', _) | ('+', _) => set_scale(app, app.prefs.scale + 0.05),
-                ('0', false) => set_scale(app, crate::app::DEFAULT_SCALE),
-                // ⌘⇧A and ⌘1–⌘9 are menu accelerators: `native::on_key` fires the item, with the
-                // menu's gates and the route guards (`dispatchMenuIntent`).
-                _ => return false,
-            }
+        Key::BrowserBack => {
+            app.go_back();
             true
         }
+        Key::BrowserForward => {
+            app.go_forward();
+            true
+        }
+        Key::Command('[') => {
+            app.go_back();
+            true
+        }
+        Key::Command(']') => {
+            app.go_forward();
+            true
+        }
+        Key::Command('s') if m.shift => {
+            crate::native::menu::fire(app, tx, crate::native::menu::REFRESH);
+            true
+        }
+        Key::Command('-' | '=' | '+' | '0' | 'h') if crate::settings::showing(app) => {
+            crate::native::menu::fire_accelerator(app, ev, tx)
+        }
+        Key::Command(_) => crate::native::menu::on_key(app, ev, tx),
         _ => false,
     }
 }

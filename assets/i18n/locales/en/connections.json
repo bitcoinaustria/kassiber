@@ -1108,6 +1108,7 @@
       "waitingFrames": "Waiting for an animated QR code.",
       "framesInSingle": "This is an animated QR code. Switch to Auto to collect it.",
       "cameraNotFound": "Camera not found.",
+      "openSettings": "Open camera settings",
       "cameraDenied": "Camera access was denied. Allow Kassiber to use the camera in System Settings."
     }
   },

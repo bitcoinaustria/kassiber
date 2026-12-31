@@ -178,6 +178,8 @@ pub struct LocalPrefs {
     pub desktop_notifications: bool,
     /// Privacy: hide amounts while the screen is shared (`crate::osleaks::screen`).
     pub hide_on_screen_share: bool,
+    pub hide_in_background: bool,
+    pub exclude_capture: bool,
     /// Data: keep unencrypted books out of Time Machine (`crate::osleaks::backup`).
     pub exclude_unencrypted_backups: bool,
     pub update_checks: bool,
@@ -185,6 +187,7 @@ pub struct LocalPrefs {
     pub idle_minutes: u32,
     pub require_on_launch: bool,
     pub lock_on_close: bool,
+    pub lock_on_sleep: bool,
     pub closed_bar: &'static str,
     pub dock_position: &'static str,
     pub permission_mode: &'static str,
@@ -201,12 +204,15 @@ impl Default for LocalPrefs {
             clear_clipboard: true,
             desktop_notifications: false,
             hide_on_screen_share: true,
+            hide_in_background: false,
+            exclude_capture: false,
             exclude_unencrypted_backups: true,
             update_checks: false,
             auto_lock: false,
             idle_minutes: 5,
             require_on_launch: false,
             lock_on_close: false,
+            lock_on_sleep: false,
             closed_bar: "hidden",
             dock_position: "right",
             permission_mode: "auto",
@@ -847,7 +853,7 @@ fn layout(app: &App, tk: &Tk) -> Layout {
     }
 }
 
-/// A nested form shares its heading row with a link to its parent section.
+/// Use the space above a nested form's title for the way back to its section.
 fn heading(app: &App, tk: &Tk, title: String, description: Option<String>, back: Option<El>) -> El {
     let top = tk.r(if crate::shell::window_h(app) >= 900. {
         3.75
@@ -859,24 +865,24 @@ fn heading(app: &App, tk: &Tk, title: String, description: Option<String>, back:
     } else {
         "set-heading"
     };
-    let mut head = col().w_full().mb(tk.r(2.)).pt(top).child(
-        row()
+    let mut head = col().w_full().mb(tk.r(2.));
+    if let Some(link) = back {
+        head = head
+            .pt((top - tk.r(2.5)).max(tk.r(1.)))
+            .child(row().w_full().mb(tk.r(0.5)).child(link));
+    } else {
+        head = head.pt(top);
+    }
+    head = head.child(
+        text(title)
+            .key(key)
             .w_full()
             .min_h(tk.r(2.))
-            .center_y()
-            .gap(tk.r(0.5))
-            .children(back)
-            .child(
-                text(title)
-                    .key(key)
-                    .grow(1.)
-                    .min_w(0.)
-                    .font(tk.px(tk.r(1.5), 500.))
-                    .color(tk.fg)
-                    .role("heading")
-                    .level(1)
-                    .wrap(),
-            ),
+            .font(tk.px(tk.r(1.5), 500.))
+            .color(tk.fg)
+            .role("heading")
+            .level(1)
+            .wrap_anywhere(),
     );
     if let Some(d) = description {
         head = head.child(
@@ -972,7 +978,7 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             el().key("titlebar")
                 .absolute(0., 0.)
                 .w_full()
-                .h(40.)
+                .h(40_f32.max(tk.r(2.5)))
                 .window_drag(),
         )
 }
@@ -2192,7 +2198,7 @@ mod tests {
     }
 
     #[test]
-    fn section_and_form_breadcrumbs_share_the_content_edge_and_guard_edits() {
+    fn parent_link_sits_above_the_aligned_form_title_and_guards_edits() {
         for size in [(980., 700.), (1440., 960.)] {
             let mut rt = settings_runtime(size);
             rt.state.prefs.developer_tools = true;
@@ -2200,13 +2206,11 @@ mod tests {
                 for _ in 0..3 {
                     rt.frame(1. / 60.);
                 }
-                let [x, y, w, _] = rt
-                    .elements()
+                rt.elements()
                     .iter()
                     .find(|e| e.key.as_deref() == Some(key))
                     .unwrap()
-                    .rect;
-                [x, y, w]
+                    .rect
             };
             rt.state.navigate("/settings/appearance");
             let reference = heading(&mut rt, "set-heading");
@@ -2229,8 +2233,9 @@ mod tests {
             let form = heading(&mut rt, "set-form-heading");
             let parent = heading(&mut rt, "set-page-back");
             assert_eq!(parent[0], reference[0]);
-            assert!(form[0] > parent[0] + parent[2]);
-            assert_eq!(form[1], reference[1]);
+            assert_eq!(form[0], reference[0]);
+            assert_eq!(form[2], reference[2]);
+            assert!(form[1] > parent[1] + parent[3]);
             rt.update(|a, _| a.settings.backend.name = rune::TextEdit::new("Draft"));
             rt.frame(1. / 60.);
             rt.click("set-page-back");
