@@ -5504,6 +5504,98 @@ fn an_import_survives_encryption_with_gaps_in_the_books_row_numbers() {
 }
 
 #[test]
+fn journal_facts_from_a_duplicate_are_reversed_with_the_import() {
+    check_journal_facts(false);
+}
+
+#[test]
+fn journal_facts_only_linked_after_the_import_block_undo() {
+    check_journal_facts(true);
+}
+
+fn check_journal_facts(later: bool) {
+    use kassiber_imports::undo::{history, Undos};
+    use kassiber_wallets::inbox::trace::Trace;
+    let desk = fresh_book();
+    for id in ["original", "copy"] {
+        add_wallet(&desk, id, id, "custom");
+    }
+    let incoming = "a".repeat(64);
+    let outgoing = "b".repeat(64);
+    received(&desk, &incoming, "original", "2021-01-02T10:00:00Z", 500);
+    moved(
+        &desk,
+        &outgoing,
+        "original",
+        "outbound",
+        "2021-01-03T10:00:00Z",
+        100,
+    );
+    let mut conn = desk.connection();
+    let trace = Trace::start(&mut conn).unwrap();
+    let before =
+        kassiber_journals::pipeline::memory_snapshot(&conn, || Ok("fixture".into())).unwrap();
+    let lock = kassiber_store::WriteLock::begin(&conn, "test_import").unwrap();
+    lock.execute_batch(
+        "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,direction,asset,amount,fee,kind,raw_json,created_at,fiat_currency,fiat_rate_exact,fiat_price_source)
+         SELECT 'copy-'||id,workspace_id,profile_id,'copy',external_id,'copy-'||fingerprint,occurred_at,direction,asset,amount,fee,
+                CASE WHEN direction='inbound' THEN 'income' ELSE kind END,raw_json,created_at,'EUR','40000','import'
+         FROM transactions WHERE wallet_id='original';"
+    ).unwrap();
+    let record = || {
+        history::record(&lock, "p", &trace, &before)
+            .unwrap()
+            .unwrap()
+    };
+    let early = later.then(record);
+    kassiber_journals::prebuild::carry_import_facts(
+        &lock,
+        "p",
+        &trace,
+        &kassiber_transfers::SystemSources,
+    )
+    .unwrap();
+    let id = early.unwrap_or_else(record);
+    lock.commit().unwrap();
+    Trace::stop(&mut conn).unwrap();
+    let facts = || {
+        conn.query_row(
+            "SELECT kind_override,fiat_rate_exact FROM transactions WHERE id=?",
+            [&incoming],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                ))
+            },
+        )
+        .unwrap()
+    };
+    assert_eq!(facts(), (Some("income".into()), Some("40000".into())));
+    let preview = kassiber_imports::execute(
+        &conn,
+        kassiber_imports::Operation::Plan {
+            profile_id: "p".into(),
+            batch: format!("whole:{id}"),
+        },
+    );
+    if later {
+        assert_eq!(preview.unwrap_err().code, "inbox_undo_unavailable");
+        assert_eq!(facts(), (Some("income".into()), Some("40000".into())));
+        return;
+    }
+    assert_eq!(
+        kassiber_envelope::get(&preview.unwrap(), "restored"),
+        Some(&kassiber_pyjson::Value::from(2))
+    );
+    let mut undos = Undos::default();
+    undos.remember(&id);
+    undos.undo(&conn, "p", &id).unwrap();
+    assert_eq!(facts(), (None, None));
+    assert_eq!(counted(&desk), (2, 600));
+}
+
+#[test]
 fn journal_copy_exclusion_of_an_imported_row_does_not_block_undo() {
     let desk = fresh_book();
     add_wallet(&desk, "older", "Older", "custom");
