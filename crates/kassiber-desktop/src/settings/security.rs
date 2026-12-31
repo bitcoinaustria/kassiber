@@ -27,6 +27,15 @@ pub fn touch_id_supported() -> bool {
     crate::secrets::touch_id_supported()
 }
 
+pub fn protected(app: &App) -> bool {
+    app.read("status")
+        .is_some_and(|s| s["security_key"] == true)
+}
+
+pub(super) fn has_backup(app: &App) -> bool {
+    protected(app) && app.read("status").is_some_and(|s| s["backup_key"] == true)
+}
+
 pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let p = &app.settings.prefs;
     let enc = encrypted(app);
@@ -101,6 +110,48 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             },
             Some("passphrase"),
         ));
+    let keyed = protected(app);
+    let encryption = if enc {
+        let pair = has_backup(app);
+        let actions = vec![
+            button(
+                tk,
+                "set-security-key",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &t(if keyed {
+                    "settings:fido.manage"
+                } else {
+                    "settings:security.setUp"
+                }),
+                true,
+            )
+            .on_press(super::fido::open),
+        ];
+        encryption.row(srow(
+            app,
+            tk,
+            t(if pair {
+                "settings:fido.pairTitle"
+            } else {
+                "settings:fido.title"
+            }),
+            desc(
+                tk,
+                t(if pair {
+                    "settings:fido.pairOn"
+                } else if keyed {
+                    "settings:fido.on"
+                } else {
+                    "settings:fido.off"
+                }),
+            ),
+            actions,
+        ))
+    } else {
+        encryption
+    };
     let mut lock = group()
         .title(t("settings:security.appLockHeading"))
         .row(srow_a(
@@ -194,7 +245,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             Some("lockOnClose"),
         ));
     let supported = touch_id_supported();
-    let actionable = enc && supported;
+    let actionable = enc && supported && !keyed;
     let st = app.secrets.status.as_ref();
     let configured = st.is_some_and(|s| s.configured);
     let held = st.is_some_and(|s| s.held);
@@ -207,7 +258,9 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let pending = app.secrets.status_pending;
     // Touch ID belongs to the open book: what is saved for it, or what stands in the way, the
     // blocker first.
-    let detail = if !enc {
+    let detail = if keyed {
+        t("settings:fido.biometric")
+    } else if !enc {
         t("settings:security.biometricNeedsEncryption")
     } else if !supported {
         t(if crate::secrets::touch_id_signed_only() {

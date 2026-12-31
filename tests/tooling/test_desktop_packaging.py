@@ -94,8 +94,11 @@ class DesktopPackagingTest(unittest.TestCase):
         self.assertNotIn("broker:build", workflow)
         self.assertIn('"$sidecar_dir/BUILD_INFO.json"', workflow)
         self.assertIn('test ! -e "$root/_internal"', workflow)
-        # The production binary: never the test harness.
-        self.assertNotIn("--features", build)
+        # Only the bundled macOS USB backend may opt into a production feature.
+        self.assertEqual(
+            [line.strip() for line in build.splitlines() if "--features" in line],
+            ["extra_features+=(--features kassiber-store/macos-static-fido)"],
+        )
         self.assertNotIn("--all-features", build)
         self.assertIn("-p kassiber --bin kassiber", build)
         self.assertIn("check-linux-glibc-floor.sh", build)

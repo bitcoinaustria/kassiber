@@ -260,6 +260,7 @@ struct Preview {
     expires: Instant,
     incoming: Value,
     unavailable: bool,
+    encrypted: bool,
 }
 
 #[derive(Default)]
@@ -379,10 +380,24 @@ impl Sessions {
                         "Recover this unencrypted copy into a separate empty project using backup import."));
                 }
                 let prepare = || -> Result<Preview> {
-                    let outer = if plain {
+                    let recovery;
+                    let database_pass = if plain {
                         None
-                    } else if checkpoint_id.is_some() {
-                        Some(secret(args, "database_passphrase_secret")?)
+                    } else {
+                        let pass = secret(args, "database_passphrase_secret")?;
+                        Some(
+                            if let Some(code) =
+                                string(args, "recovery_secret").filter(|s| !s.is_empty())
+                            {
+                                recovery = kassiber_secrets::security_key::recovery(pass, code)?;
+                                recovery.expose()
+                            } else {
+                                pass
+                            },
+                        )
+                    };
+                    let outer = if checkpoint_id.is_some() {
+                        database_pass
                     } else {
                         Some(secret(args, "backup_passphrase_secret")?)
                     };
@@ -399,13 +414,9 @@ impl Sessions {
                             "Backup database is not encrypted",
                         ));
                     }
-                    let conn = if plain {
-                        kassiber_store::encryption::open_container(&db, None)
-                    } else {
-                        kassiber_store::encryption::open_backup_container(
-                            &db,
-                            secret(args, "database_passphrase_secret")?,
-                        )
+                    let conn = match database_pass {
+                        Some(pass) => kassiber_store::encryption::open_backup_container(&db, pass),
+                        None => kassiber_store::encryption::open_container(&db, None),
                     }
                     .map_err(service::restore_error)?;
                     let check: String = conn
@@ -434,6 +445,7 @@ impl Sessions {
                         expires: Instant::now() + Duration::from_secs(600),
                         incoming,
                         unavailable,
+                        encrypted: !plain,
                     })
                 };
                 let preview = prepare().map_err(|e| {
@@ -531,6 +543,7 @@ impl Sessions {
                     Ok(dict([
                         ("warning", warning),
                         ("restored", Value::Bool(true)),
+                        ("database_encrypted", Value::Bool(preview.encrypted)),
                         ("locked", Value::Bool(true)),
                         (
                             "pre_restore_backup",

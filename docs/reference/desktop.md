@@ -359,6 +359,34 @@ the Touch ID button shows a spinner and the waiting status. Cancelling the
 prompt leaves the button ready again; a refusal that asks for the passphrase
 brings the field forward.
 
+On Linux, macOS and Windows, **Settings → Security → Security key** can
+require a FIDO2 USB key for an encrypted set. Open **Which keys work?** to check compatibility.
+Confirm your passphrase, name and test the key, then save and re-enter
+the entire recovery code. Review the change within ten minutes. **Enable
+and lock** applies it to every book in the set.
+
+Under **Manage keys**, choose **Add a key** to register a spare. Verify
+the existing key or the recovery code first. Connect one device at a time.
+Use **More options** to identify similar devices, change the recovery
+code or turn off security keys. Each key’s **…** menu lets you test,
+rename or replace it. With two keys it also offers **Remove**.
+
+Use **Replace** for a lost or retiring key, even with both slots full.
+Verify the key you are keeping. If you have lost every key, use your
+passphrase, recovery code and a new device. Save the new code and review
+which keys will remain active. Only **Turn off security keys** switches
+the set to passphrase-only access.
+
+The lock screen, Open folder and setup in a locked
+explicit data folder ask for the passphrase and key verification.
+On Linux and macOS, enter the key PIN in Kassiber. On Windows, choose
+**Security key** in Windows Security and verify there. The system can
+prompt more than once during enrollment. Windows needs WebAuthn API 6 or
+later. **Use recovery code** replaces the PIN and touch
+with the saved code. Keep that code for restoring backups and checkpoints.
+See [security keys](privacy-and-security.md#fido2-security-keys) for device
+requirements, loss and recovery. Protected sets disable saved unlock.
+
 Touch ID belongs to the database. Each encrypted set has its own saved passphrase,
 and there is no app-wide Touch ID switch. A book saved for Touch ID shows the
 Touch ID button and prompts by itself at launch and when another book is opened

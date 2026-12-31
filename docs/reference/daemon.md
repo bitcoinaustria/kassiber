@@ -1636,6 +1636,49 @@ wallet action omits this condition and uses the same authentication.
 
 ## Desktop invoke contract
 
+The admin-only desktop kind `ui.secrets.security_key` manages the open
+encrypted set. It is excluded from AI, MCP, automatic reads and reply caches.
+Bind each request to the active book with `expected_scope`. The desktop
+keeps one form ticket. The daemon checks the workspace, profile, data root,
+session and registration revision. The following actions use the same kind.
+
+- `list` returns the registration revision and private display labels in
+  `keys_secret`. No hardware access. Subsequent requests use that revision.
+  `rename` takes a string slot (`0` or `1`) and `auth_response.name_secret`.
+- `test` verifies one slot. `identify` verifies either and returns its slot.
+  Both require fresh passphrase and device verification. On Linux and macOS
+  use `auth_response.pin_secret`. On Windows use
+  `auth_response.windows_security=true` to request the OS prompt. Reject
+  mixed methods. PINs never go through Kassiber on Windows.
+- `begin` takes `change` (`enable`, `add`, `replace`, `remove`, `rotate`,
+  `recover` or `disable`), a slot for replacement or removal, and a fresh
+  `auth_response.passphrase_secret`. Protected sets also require the
+  appropriate verified key or `auth_response.recovery_secret` under the
+  [key management rules](privacy-and-security.md#fido2-security-keys).
+- Follow the returned `step` as the next action with the private
+  `plan_secret`. Only the server chooses the sequence. `retain_first`
+  and `retain_second` verify specific devices for the new generation.
+  `enroll` needs the new name and device. `test_new` requires a fresh
+  assertion. A new code appears once as `recovery_secret`. Return the
+  entire saved code under `auth_response` at `confirm_code`.
+- `commit` requires `confirm=true` after review and for `disable` also
+  `new_passphrase_secret`. A successful change locks the set. `cancel`
+  discards the matching plan. A plan expires after ten minutes or on
+  session teardown. Failed verification cannot authorize later steps.
+
+A protected set advertises `security_key=true` on ready, unlock challenges,
+catalog entries and unlocked status. `daemon.unlock` and `ui.projects.select`
+require the passphrase plus one factor in `auth_response`. For a USB key use
+`pin_secret` on Linux and macOS or `windows_security=true` on Windows. For
+recovery use `recovery_secret` on every platform. After an interrupted key
+change, a rejected password-only
+attempt returns `security_key_pending` so the user can try either factor
+or retry the passphrase. Interrupted protected-to-protected rotation returns
+`security_key_rotating` and accepts `auth_response.previous_registration=true`
+for an explicit attempt with the previous device registration. Backup and checkpoint previews accept a top-level
+`recovery_secret` with the backup-time database passphrase. All of these
+secret fields require redaction. See [FIDO2 recovery](privacy-and-security.md#fido2-security-keys).
+
 `ui.projects.rename` updates the open set’s public catalog name. It takes
 `project_id`, `expected_name` and `name`. The open database root must match
 exactly one catalog entry with that ID and previous name. The new name
@@ -2800,7 +2843,9 @@ installation failures. Projects using `satbooks.sqlite3` keep that live
 filename and its matching sidecars. Their restore journal records the name
 in version 2 so recovery works even between renames. Current layouts keep
 version 1. Archive and pre-restore copies use canonical `kassiber.sqlite3`
-member names in both cases. The restored session stays locked; credential settings
+member names in both cases. The reply carries the verified snapshot's
+`database_encrypted` flag and indicates when a security key is configured.
+The restored session stays locked and credential settings
 are invalidated and never enrolled implicitly. Post-install unlock-setting
 failures return `restored: true` with `warning: restore_unlock_settings_failed`.
 Analysis-job admission remains closed during installation. Cancellation waits

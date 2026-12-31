@@ -34,6 +34,7 @@ kassiber-pyjson = { path = "../pyjson" }
 kassiber-pytext = { path = "../pytext" }
 kassiber-runtime = { path = "../runtime" }
 kassiber-setup = { path = "../setup" }
+kassiber-secrets = { path = "../secrets" }
 kassiber-operator = { path = "../operator" }
 zeroize = "1"
 

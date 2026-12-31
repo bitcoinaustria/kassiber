@@ -582,8 +582,8 @@
   {
     "id": "D-preview-inner",
     "file": "crates/backup/src/desktop.rs",
-    "find": "secret(args, \"database_passphrase_secret\")?,",
-    "replace": "string(args, \"database_passphrase_secret\").unwrap_or(\"\"),",
+    "find": "let pass = secret(args, \"database_passphrase_secret\")?;",
+    "replace": "let pass = string(args, \"database_passphrase_secret\").unwrap_or(\"\");",
     "expect_failing": [
       "preview_secret_path_and_validation_error_contracts_match_reference"
     ],

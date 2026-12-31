@@ -22,6 +22,7 @@ struct Choice {
     alias: String,
     root: String,
     encrypted: bool,
+    security_key: bool,
     current: bool,
 }
 
@@ -73,6 +74,7 @@ pub(crate) fn catalog(app: &App) -> Catalog {
                 alias: field("name")?,
                 root: field("data_root")?,
                 encrypted: p["encrypted"].as_bool()?,
+                security_key: p["security_key"] == true,
                 current: crate::onboarding::current_project(p, app.daemon.data_root()),
             })
         })
@@ -111,7 +113,9 @@ fn choose(app: &mut App, id: &str) {
     app.secrets.status = None;
     // Choosing a target cancels any queued launch prompt. Only Unlock may open it.
     app.secrets.auto_prompt_pending = false;
-    app.lock = LockUi {
+    let security_key = choice.security_key;
+    *app.lock = LockUi {
+        security_key,
         sets: std::mem::take(&mut app.lock.sets),
         pending_project,
         ..Default::default()
@@ -368,6 +372,34 @@ mod tests {
             }),
         );
         a.pump();
+    }
+
+    #[test]
+    fn security_key_unlock_requires_explicit_factor_and_drops_it_on_submit() {
+        for recovery in [true, false] {
+            let mut a = locked();
+            a.lock.security_key = true;
+            a.lock.recovery = recovery;
+            a.lock.passphrase = TextEdit::new("synthetic passphrase");
+            let before = a.sent.len();
+            if recovery || !cfg!(windows) {
+                a.submit_unlock();
+            }
+            assert_eq!(a.sent.len(), before);
+            a.lock.factor = TextEdit::new("synthetic factor");
+            a.submit_unlock();
+            let (kind, args) = a.sent.last().unwrap();
+            assert_eq!(kind, "daemon.unlock");
+            assert!(a.lock.factor.text.is_empty());
+            let auth = &args["auth_response"];
+            assert_eq!(auth["passphrase_secret"], "synthetic passphrase");
+            assert_eq!(auth.get("recovery_secret").is_some(), recovery);
+            assert_eq!(
+                auth.get("pin_secret").is_some(),
+                !recovery && !cfg!(windows)
+            );
+            assert_eq!(auth["windows_security"] == true, !recovery && cfg!(windows));
+        }
     }
 
     #[test]

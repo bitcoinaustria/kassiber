@@ -79,7 +79,9 @@ typst-layout
 typst-pdf
 typst-svg
 windows-native-keyring-store
-windows-sys Win32_Foundation Win32_Storage_FileSystem Win32_UI_Shell Win32_Security Win32_Security_Authorization Win32_System_Threading Win32_System_Memory Win32_System_Pipes Win32_System_IO Win32_System_Console Win32_System_Registry Win32_Security_Isolation Win32_System_JobObjects
+# Windows Security uses the foreground HWND and system32 loader. WebAuthn
+# types live in WindowsWebServices. chokepoint.rs restricts its only import.
+windows-sys Win32_Foundation Win32_Storage_FileSystem Win32_UI_Shell Win32_Security Win32_Security_Authorization Win32_System_Threading Win32_System_Memory Win32_System_Pipes Win32_System_IO Win32_System_Console Win32_System_Registry Win32_Security_Isolation Win32_System_JobObjects Win32_UI_WindowsAndMessaging Win32_System_LibraryLoader Win32_Networking_WindowsWebServices
 zbus-secret-service-keyring-store rt-tokio-crypto-rust
 zeroize
 # kassiber-net-only transport/parser dependencies; the crate owns the connector.
@@ -180,6 +182,9 @@ qr_code
 # Public account keys over USB HID. Its HTTP client (jade), serial ports (specter)
 # and polling service stay off. The app never calls its TCP device simulators.
 async-hwi bitbox coldcard ledger
+# Explicit macOS security key requests enumerate USB devices through IOKit.
+# No optional features, network client or device polling.
+hidapi
 # The same for Jade and Specter DIY over a local serial port, and for Trezor over
 # its USB interface. minicbor encodes Jade's messages. None has a network client.
 serialport

@@ -398,6 +398,14 @@ impl kassiber_operator::server::NativeAuth for RealNativeAuth {
             .broker_passphrase(&|| touch_id_account(data_root), Some(expected))
     }
     fn store(&self, data_root: &str, passphrase: &[u8], expected: &str) -> Result<()> {
+        if std::str::from_utf8(passphrase).is_ok_and(kassiber_secrets::security_key::protected)
+            || kassiber_secrets::security_key::configured(Path::new(data_root))
+        {
+            return Err(app(AppError::new(
+                "security_key_required",
+                "Security key databases cannot use operator Touch ID.",
+            )));
+        }
         self.helper
             .store(&|| touch_id_account(data_root), passphrase, Some(expected))
     }

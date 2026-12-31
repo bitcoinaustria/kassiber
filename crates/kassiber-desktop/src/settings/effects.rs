@@ -34,6 +34,8 @@ pub struct Effects {
     pub seen_input: Option<rune::time::Instant>,
     /// The window's focus (None until the platform reports it: counts as focused).
     pub window_focused: Option<bool>,
+    /// A loss of focus or a session interruption hides revealed secrets until explicit reveal.
+    pub secrets_concealed: bool,
     pub os: OsNotifications,
 }
 
@@ -361,6 +363,16 @@ fn deliver(text: &'static str) {
 #[allow(dead_code)]
 pub fn window_focus(app: &mut App, focused: bool) {
     app.settings.fx.window_focused = Some(focused);
+    if !focused {
+        conceal_secrets(app);
+    }
+}
+
+pub(crate) fn conceal_secrets(app: &mut App) {
+    app.onboarding.reveal.clear();
+    app.onboarding.import_reveal = false;
+    app.lock.revealed = false;
+    app.settings.fx.secrets_concealed = true;
 }
 
 #[cfg(test)]

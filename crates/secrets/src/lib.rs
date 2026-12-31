@@ -9,6 +9,7 @@ mod native;
 #[path = "native_disabled.rs"]
 mod native;
 pub mod policy;
+pub mod security_key;
 pub mod service;
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -363,6 +364,7 @@ impl UnlockSession {
         let bound = project_binding == Some(project.identity.as_str())
             && database_binding.is_some_and(|s| valid_hex(s, 32));
         if mode == "unattended"
+            && !settings.contains_key(security_key::SETTING)
             && bound
             && settings
                 .get("cli_remembered_unlock")
@@ -410,6 +412,12 @@ impl UnlockSession {
                     .map_err(|_| invalid("no TTY available for passphrase prompt"))?,
             );
             let secret = Passphrase::new(value)?;
+            let secret = security_key::prompt(data_root, secret).map_err(|_| {
+                Error::new(
+                    ErrorKind::UnlockFailed,
+                    "Check the security key, PIN or recovery code.",
+                )
+            })?;
             let result = open(Some(secret.expose()), options.expected_database_identity)?;
             self.cached = Some(secret);
             return Ok(result);

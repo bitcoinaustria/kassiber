@@ -64,6 +64,7 @@ impl Target {
                 expires: Instant::now() + Duration::from_secs(600),
                 incoming: dict::<&str>([]),
                 unavailable: true,
+                encrypted: true,
             }),
         }
     }
@@ -573,6 +574,9 @@ fn export_paths_plaintext_and_secret_refusals_match_reference() {
 }
 
 fn bundle(root: &Path, encrypted: bool, corrupt: bool) -> PathBuf {
+    bundle_with_key(root, encrypted, corrupt, "inner-secret")
+}
+fn bundle_with_key(root: &Path, encrypted: bool, corrupt: bool, key: &str) -> PathBuf {
     let db = root.join(if encrypted {
         if corrupt {
             "source-corrupt.db"
@@ -583,10 +587,10 @@ fn bundle(root: &Path, encrypted: bool, corrupt: bool) -> PathBuf {
         "source-plain.db"
     });
     if encrypted {
-        kassiber_store::encryption::create_empty_database(&db, "inner-secret").unwrap();
+        kassiber_store::encryption::create_empty_database(&db, key).unwrap();
     }
     let conn = if encrypted {
-        kassiber_store::encryption::open_container(&db, Some("inner-secret")).unwrap()
+        kassiber_store::encryption::open_container(&db, Some(key)).unwrap()
     } else {
         Connection::open(&db).unwrap()
     };
@@ -1070,4 +1074,28 @@ fn restore_encrypted_checkpoint(filename: &str) {
     assert_eq!(get(&result, "removed"), Some(&Value::Bool(true)));
     assert!(sessions.preview.is_none());
     assert!(!path.exists());
+}
+
+#[test]
+fn backup_preview_requires_both_recovery_code_and_original_passphrase() {
+    let mut host = Target::new();
+    let mut sessions = host.preview();
+    let root = tempfile::tempdir().unwrap();
+    let code = format!("KSK1-{}", "b".repeat(64));
+    let archive = bundle_with_key(root.path(), true, false, &format!("{code}:inner-secret"));
+    let mut args = preview_args(&archive);
+    assert!(sessions
+        .handle(&mut host, "ui.backup.preview", &args)
+        .is_err());
+    kassiber_envelope::set(&mut args, "recovery_secret", s(code.as_str()));
+    let data = sessions
+        .handle(&mut host, "ui.backup.preview", &args)
+        .unwrap();
+    assert!(!format!("{data:?}").contains(&code));
+    assert!(sessions.preview.as_ref().unwrap().encrypted);
+    kassiber_envelope::set(&mut args, "database_passphrase_secret", s("wrong"));
+    assert!(sessions
+        .handle(&mut host, "ui.backup.preview", &args)
+        .is_err());
+    assert!(sessions.preview.is_none());
 }

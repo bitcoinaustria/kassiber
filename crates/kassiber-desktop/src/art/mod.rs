@@ -457,6 +457,10 @@ fn unlocked_at(a: &mut App, at: f64) {
 
 pub static SCENES: &[crate::app::Scene] = &[
     ("art-lock", locked),
+    ("art-lock-key", |a| {
+        locked(a);
+        a.lock.security_key = true;
+    }),
     ("art-lock-attempt", |a| {
         locked(a);
         a.lock.attempt = 1;

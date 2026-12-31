@@ -44,6 +44,10 @@ pub(super) fn handle(
             "database_encrypted",
             Value::Bool(daemon.store.database_is_encrypted(&daemon.data_root)?),
         );
+    } else if kind == "ui.backup.apply"
+        && kassiber_secrets::security_key::configured(daemon.data_root.as_ref())
+    {
+        kassiber_envelope::set(&mut result, "security_key", Value::Bool(true));
     }
     Ok((Some(with_request_id(success(kind, result), request)), false))
 }
@@ -102,6 +106,7 @@ impl Host for Daemon {
             .close_for_restore(expected, self.project_id.as_deref())?;
         self.book = None;
         let _ = self.agent_access.end_lease(false);
+        self.key_registration = None;
         self.unlocked_passphrase = None;
         Ok(())
     }

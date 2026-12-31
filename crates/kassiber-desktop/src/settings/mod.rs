@@ -14,6 +14,7 @@ pub mod dialogs;
 pub mod effects;
 mod extensions;
 pub(crate) use extensions::WRITE_TAG as EXTENSION_WRITE;
+mod fido;
 pub mod market;
 pub mod model;
 pub mod network;
@@ -602,6 +603,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             ai::on_reply(app, tag, r);
             aiform::on_reply(app, tag, r);
             data::on_reply(app, tag, r);
+            if tag == "settings.fido" {
+                fido::on_reply(app, r);
+            }
             dialogs::on_reply(app, tag, r);
         }
     }
@@ -1341,6 +1345,20 @@ fn open_scene(a: &mut App, i: usize) {
     prime(a);
 }
 
+fn security_key_scene(a: &mut App, pair: bool) {
+    open_scene(a, SECURITY);
+    // Finish the first-frame status read before substituting the synthetic
+    // key count. The disposable demo itself remains unencrypted.
+    effects::poll(a, &mut Tx::default());
+    a.settle(std::time::Duration::from_secs(10));
+    a.encrypted = true;
+    if let Some(status) = a.reads.get_mut("status") {
+        status.data["database_encrypted"] = json!(true);
+        status.data["security_key"] = json!(true);
+        status.data["backup_key"] = json!(pair);
+    }
+}
+
 /// Named states for `--scene` (headless snapshots and the parity harness).
 pub const SCENES: &[crate::app::Scene] = &[
     ("settings-appearance", |a| open_scene(a, APPEARANCE)),
@@ -1693,6 +1711,94 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.prefs.lang = crate::i18n::Lang::De;
         open_scene(a, DATA);
         dialogs::open_delete_books(a);
+    }),
+    ("settings-page-key", |a| {
+        open_scene(a, SECURITY);
+        fido::scene(a, "enable", fido::Stage::Enroll, false);
+    }),
+    ("settings-page-key-windows", |a| {
+        open_scene(a, SECURITY);
+        fido::scene(a, "enable", fido::Stage::Enroll, false);
+        a.settings.dialog.fido.preview_windows = true;
+    }),
+    ("settings-page-key-backup-windows", |a| {
+        security_key_scene(a, false);
+        fido::scene(a, "add", fido::Stage::Enroll, false);
+        a.settings.dialog.fido.preview_windows = true;
+    }),
+    ("settings-page-key-save", |a| {
+        open_scene(a, SECURITY);
+        fido::scene(
+            a,
+            "enable",
+            fido::Stage::Save(zeroize::Zeroizing::new(format!(
+                "KSK1-{}",
+                "0123456789abcdef".repeat(4)
+            ))),
+            false,
+        );
+    }),
+    ("settings-security-one-key", |a| {
+        security_key_scene(a, false)
+    }),
+    ("settings-security-two-keys", |a| {
+        security_key_scene(a, true)
+    }),
+    ("settings-page-key-backup", |a| {
+        security_key_scene(a, false);
+        fido::scene(a, "add", fido::Stage::Auth, false);
+    }),
+    ("settings-page-key-options", |a| {
+        security_key_scene(a, true);
+        fido::scene(a, "options", fido::Stage::List, true);
+    }),
+    ("settings-page-key-actions", |a| {
+        security_key_scene(a, true);
+        fido::scene(a, "actions", fido::Stage::List, true);
+    }),
+    ("settings-page-key-manage", |a| {
+        security_key_scene(a, true);
+        fido::scene(a, "", fido::Stage::List, true);
+    }),
+    ("settings-page-key-single", |a| {
+        security_key_scene(a, false);
+        fido::scene(a, "", fido::Stage::List, false);
+    }),
+    ("settings-page-key-replace", |a| {
+        security_key_scene(a, true);
+        fido::scene(a, "replace", fido::Stage::Auth, true);
+    }),
+    ("settings-page-key-review", |a| {
+        security_key_scene(a, true);
+        fido::scene(a, "replace", fido::Stage::Review, true);
+    }),
+    ("settings-page-key-remove-both", |a| {
+        security_key_scene(a, true);
+        fido::scene(a, "disable", fido::Stage::Review, true);
+    }),
+    ("settings-page-key-remove", |a| {
+        security_key_scene(a, true);
+        fido::scene(a, "remove", fido::Stage::Review, true);
+    }),
+    ("settings-page-key-recover", |a| {
+        security_key_scene(a, true);
+        fido::scene(a, "recover", fido::Stage::Auth, true);
+    }),
+    ("settings-page-key-enroll", |a| {
+        security_key_scene(a, false);
+        fido::scene(a, "add", fido::Stage::Enroll, false);
+    }),
+    ("settings-page-key-test", |a| {
+        security_key_scene(a, true);
+        fido::scene(a, "replace", fido::Stage::Test, true);
+    }),
+    ("settings-page-key-rotate", |a| {
+        security_key_scene(a, true);
+        fido::scene(a, "rotate", fido::Stage::Auth, true);
+    }),
+    ("settings-page-key-rename", |a| {
+        security_key_scene(a, true);
+        fido::scene(a, "rename", fido::Stage::Rename, true);
     }),
     ("settings-page-passphrase", |a| {
         open_scene(a, SECURITY);

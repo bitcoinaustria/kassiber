@@ -20,6 +20,12 @@ pub(crate) mod sets;
 pub struct LockUi {
     pub sets: sets::Catalog,
     pub passphrase: TextEdit,
+    pub security_key: bool,
+    pub key_interrupted: bool,
+    pub rotating: bool,
+    pub previous: bool,
+    pub recovery: bool,
+    pub factor: TextEdit,
     pub revealed: bool,
     pub error: Option<String>,
     pub submitting: bool,
@@ -48,6 +54,12 @@ impl Default for LockUi {
         LockUi {
             sets: Default::default(),
             passphrase,
+            security_key: false,
+            key_interrupted: false,
+            rotating: false,
+            previous: false,
+            recovery: false,
+            factor: TextEdit::new(""),
             revealed: false,
             error: None,
             submitting: false,
@@ -64,6 +76,12 @@ impl Default for LockUi {
 }
 
 impl LockUi {
+    pub fn clear_factor(&mut self) {
+        use zeroize::Zeroize;
+        self.factor.text.zeroize();
+        self.factor = TextEdit::new("");
+    }
+
     // The daemon enforces the delay per database. This local display is reset on set change.
     pub fn wait_before_retry(&mut self, now: f64, seconds: u64) {
         self.retry_until = now + seconds as f64;
@@ -188,15 +206,85 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
     form = form.child(if touch {
         touch_button(tk, l.touch_submitting, blocked)
     } else if required {
-        col()
+        let mut fields = col()
             .w_full()
             .gap(tk.r(0.75))
-            .child(passphrase_field(app, tk, busy))
-            .child(
-                unlock_button(tk, l.submitting, &t("chrome:lock.unlock"), blocked).on_press(unlock),
-            )
+            .child(passphrase_field(app, tk, busy));
+        if cfg!(windows) && l.security_key && !l.recovery {
+            fields = fields.child(crate::settings::controls::muted(
+                tk,
+                t("settings:fido.windowsPrompt"),
+            ));
+        } else if l.security_key || l.recovery {
+            let label = t(if l.recovery {
+                "settings:fido.recovery"
+            } else {
+                "settings:fido.pin"
+            });
+            let input = TextInput::new(&l.factor)
+                .leading_icon(&I::KEY_ROUND)
+                .leading_icon_size(tk.r(1.0))
+                .label(label.clone())
+                .placeholder(label)
+                .height(tk.r(2.75))
+                .width(None)
+                .text_style(tk.tsm(400.0))
+                .secure()
+                .disabled(busy)
+                .on_edit(|a: &mut App| &mut a.lock.factor)
+                .on_submit(|a: &mut App, _tx: &mut rune::Tx| unlock(a))
+                .build(&form_kit(tk))
+                .key("sh-lock-factor");
+            fields = fields.child(field(tk, input).w_full());
+        }
+        fields =
+            fields.child(unlock_button(tk, l, &t("chrome:lock.unlock"), blocked).on_press(unlock));
+        if l.security_key || l.recovery || l.key_interrupted || l.error.is_some() {
+            let (label, key, recovery) =
+                crate::app::next_factor(l.security_key, l.recovery, l.key_interrupted);
+            fields = fields.child(
+                button::button(
+                    tk,
+                    "sh-lock-recovery",
+                    Variant::Link,
+                    Size::Sm,
+                    None,
+                    &t(label),
+                    !busy,
+                )
+                .on_press(move |a: &mut App| {
+                    a.lock.security_key = key;
+                    a.lock.recovery = recovery;
+                    a.lock.clear_factor();
+                    a.lock.error = None;
+                }),
+            );
+        }
+        if l.rotating && l.security_key && !l.recovery {
+            fields = fields.child(
+                button::button(
+                    tk,
+                    "sh-lock-previous",
+                    Variant::Link,
+                    Size::Sm,
+                    None,
+                    &t(if l.previous {
+                        "settings:fido.proposed"
+                    } else {
+                        "settings:fido.previous"
+                    }),
+                    !busy,
+                )
+                .on_press(|a: &mut App| {
+                    a.lock.previous = !a.lock.previous;
+                    a.lock.clear_factor();
+                    a.lock.error = None;
+                }),
+            );
+        }
+        fields
     } else {
-        unlock_button(tk, l.submitting, &t("chrome:lock.openBooks"), blocked)
+        unlock_button(tk, l, &t("chrome:lock.openBooks"), blocked)
             .autofocus()
             .on_press(unlock)
     });
@@ -244,7 +332,9 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
                 }),
             );
         }
-        form = touch_id_notes(app, tk, form);
+        if !l.security_key && !l.recovery {
+            form = touch_id_notes(app, tk, form);
+        }
     }
 
     let word = super::wordmark::animated(
@@ -376,8 +466,8 @@ fn version_label(app: &App) -> Option<String> {
 
 /// The full-width primary button that unlocks (or opens a plaintext book), its glyph a spinner
 /// while the unlock runs.
-fn unlock_button(tk: &Tk, submitting: bool, label: &str, busy: bool) -> El {
-    let b = if submitting {
+fn unlock_button(tk: &Tk, lock: &LockUi, label: &str, busy: bool) -> El {
+    let b = if lock.submitting {
         button::button_busy(
             tk,
             "sh-lock-open",
@@ -385,7 +475,13 @@ fn unlock_button(tk: &Tk, submitting: bool, label: &str, busy: bool) -> El {
             Size::Lg,
             true,
             None,
-            &t("chrome:lock.unlocking"),
+            &t(if cfg!(windows) && lock.security_key && !lock.recovery {
+                "settings:fido.windowsWait"
+            } else if lock.security_key && !lock.recovery {
+                "settings:fido.wait"
+            } else {
+                "chrome:lock.unlocking"
+            }),
             // Busy, not greyed out; a second press is ignored (`App::submit_unlock`).
             true,
         )

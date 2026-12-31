@@ -1220,6 +1220,9 @@ fn canonical(root: &str) -> std::path::PathBuf {
 }
 
 fn lock_offer(app: &App) -> Offer {
+    if app.lock.security_key || app.lock.recovery || crate::settings::security::protected(app) {
+        return Offer::Nothing;
+    }
     if !(touch_id_supported() && app.passphrase_required()) {
         return Offer::Nothing;
     }
@@ -1316,9 +1319,24 @@ pub fn lock_note(app: &App) -> Option<String> {
     }
 }
 
+/// Avoid saving a recovery code or a combined credential in the Keychain.
+/// An ordinary passphrase that happens to start with the prefix is eligible.
+fn contains_key_credential(input: &str) -> bool {
+    let code = input.split_once(':').map_or(input, |(code, _)| code);
+    code.strip_prefix("KSK1-")
+        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// The passphrase submit, just before `App::submit_unlock`: keeps the passphrase for Touch ID
 /// when the unlock should also save it (`shouldStoreTouchIdPassphrase`).
 pub fn before_passphrase_unlock(app: &mut App) {
+    if app.lock.security_key
+        || app.lock.recovery
+        || contains_key_credential(&app.lock.passphrase.text)
+    {
+        app.secrets.remember = None;
+        return;
+    }
     // A second submit while one is out (two Enter presses in a frame) keeps the first one's
     // answer and passphrase: clearing them here would turn "on" into "declined".
     if app.lock.submitting
@@ -1811,6 +1829,14 @@ pub const SCENES: &[crate::app::Scene] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_unlock_excludes_codes_but_not_ordinary_prefixed_passphrases() {
+        let code = format!("KSK1-{}", "a".repeat(64));
+        assert!(contains_key_credential(&code));
+        assert!(contains_key_credential(&format!("{code}:passphrase")));
+        assert!(!contains_key_credential("KSK1-example-passphrase"));
+    }
 
     fn status(available: bool, configured: bool) -> TouchIdPassphraseStatus {
         TouchIdPassphraseStatus {

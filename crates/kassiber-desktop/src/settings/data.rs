@@ -26,6 +26,7 @@ pub struct Backup {
     pub mode: Option<&'static str>,
     pub pass: TextEdit,
     pub second: TextEdit,
+    pub recovery: TextEdit,
     pub confirm: TextEdit,
     pub preview: Option<Value>,
     pub error: Option<String>,
@@ -77,6 +78,7 @@ fn reset(app: &mut App) {
     b.point = None;
     b.pass = TextEdit::new("");
     b.second = TextEdit::new("");
+    b.recovery = TextEdit::new("");
     b.confirm = TextEdit::new("");
     b.mode = None;
     b.error = None;
@@ -173,6 +175,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             }
         }
         "settings.backup_preview" => {
+            app.settings.backup.recovery = TextEdit::new("");
             app.settings.backup.pass = TextEdit::new("");
             app.settings.backup.second = TextEdit::new("");
             if r.error.is_some() {
@@ -201,6 +204,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 }
                 super::close(app);
                 crate::shell::overlays::lock(app);
+                // The verified restore can replace a plaintext book with an encrypted one.
+                app.encrypted = r.data["database_encrypted"] == true;
+                app.lock.security_key = app.encrypted && r.data["security_key"] == true;
+                app.lock.sets = Default::default();
             }
         }
         _ => {}
@@ -241,7 +248,7 @@ fn preview(app: &mut App, tx: &mut Tx) {
     .filter("Kassiber", &["kassiber"]);
     tx.open_file(opts, |a: &mut App, r: rune::FileDialogResult, _: &mut Tx| {
         if let Ok(Some(p)) = r {
-            let args = json!({"path": p.to_string_lossy(), "backup_passphrase_secret": a.settings.backup.pass.text, "database_passphrase_secret": a.settings.backup.second.text});
+            let args = json!({"path": p.to_string_lossy(), "backup_passphrase_secret": a.settings.backup.pass.text, "database_passphrase_secret": a.settings.backup.second.text,"recovery_secret":a.settings.backup.recovery.text});
             send(a, "ui.backup.preview", args, "settings.backup_preview");
         }
     });
@@ -581,6 +588,30 @@ fn backup(app: &App, tk: &Tk) -> El {
                     ],
                 ));
             }
+            if !plain && mode != "export" {
+                let label = t("settings:fido.recovery");
+                g = g.row(srow(
+                    app,
+                    tk,
+                    label.clone(),
+                    desc(tk, t("settings:fido.backup")),
+                    vec![
+                        input(
+                            tk,
+                            &b.recovery,
+                            "set-backup-recovery",
+                            &label,
+                            "",
+                            true,
+                            !busy,
+                            tk.r(2.0),
+                            false,
+                            |a| &mut a.settings.backup.recovery,
+                        )
+                        .w(tk.r(12.0)),
+                    ],
+                ));
+            }
             let ok = !busy
                 && (mode == "checkpoint" || !b.pass.text.is_empty())
                 && (plain || !b.second.text.is_empty())
@@ -613,6 +644,7 @@ fn backup(app: &App, tk: &Tk) -> El {
                         let mut args = json!({"checkpoint_id": b.point});
                         if !plain {
                             args["database_passphrase_secret"] = json!(b.second.text);
+                            args["recovery_secret"] = json!(b.recovery.text);
                         }
                         send(a, "ui.backup.preview", args, "settings.backup_preview");
                     } else {
@@ -1067,6 +1099,28 @@ pub const ADVANCED: &str = "set-adv-data";
 mod tests {
     use super::*;
     use crate::app::tests::quiet_app;
+
+    #[test]
+    fn restored_encryption_replaces_the_old_books_lock_state() {
+        for (encrypted, keyed) in [(true, true), (true, false), (false, false)] {
+            let mut app = quiet_app();
+            app.locked = false;
+            app.encrypted = !encrypted;
+            app.daemon_auth_required = false;
+            app.onboarding.identity = Some(Default::default());
+            let reply = Reply {
+                kind: "ui.backup.apply".into(),
+                data: json!({"database_encrypted": encrypted, "security_key": keyed}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            };
+            on_reply(&mut app, "settings.backup_apply", &reply);
+            assert!(app.locked);
+            assert_eq!(app.passphrase_required(), encrypted);
+            assert_eq!(app.lock.security_key, keyed);
+        }
+    }
 
     #[test]
     fn plain_points_label_the_risk_and_skip_the_password_form() {

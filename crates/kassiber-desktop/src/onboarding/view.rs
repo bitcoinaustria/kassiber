@@ -1787,7 +1787,33 @@ fn kept_storage_step(app: &App, tk: &Tk) -> El {
         );
         p.secure = true;
         p.revealed = ui.reveal.contains("database-passphrase");
+        p.disabled = ui.submitting;
         parts.push(p.build(tk));
+        if cfg!(windows) && ui.import_key && !ui.import_recovery {
+            parts.push(crate::settings::controls::muted(
+                tk,
+                t("settings:fido.windowsPrompt"),
+            ));
+        } else if ui.import_key || ui.import_recovery {
+            let mut factor = Text::new(
+                "folder-factor",
+                t(if ui.import_recovery {
+                    "settings:fido.recovery"
+                } else {
+                    "settings:fido.pin"
+                }),
+                &ui.import_factor,
+                String::new(),
+                |a| &mut a.onboarding.import_factor,
+            );
+            factor.secure = true;
+            factor.revealed = ui.reveal.contains("folder-factor");
+            factor.disabled = ui.submitting;
+            parts.push(factor.build(tk));
+        }
+        if ui.import_key || ui.import_recovery || ui.key_interrupted || ui.finish_error.is_some() {
+            parts.push(row().child(factor_switch(tk, ui, "onb-folder-method", ui.submitting)));
+        }
     }
 
     f::step_page(
@@ -1796,6 +1822,43 @@ fn kept_storage_step(app: &App, tk: &Tk) -> El {
         None,
         form_body(parts, tk),
     )
+}
+
+fn factor_switch(tk: &Tk, ui: &super::Ui, id: &'static str, busy: bool) -> El {
+    let (label, key, recovery) =
+        crate::app::next_factor(ui.import_key, ui.import_recovery, ui.key_interrupted);
+    let switch = button(tk, id, Variant::Link, Size::Sm, None, &t(label), !busy).on_press(
+        move |a: &mut App| {
+            a.onboarding.import_key = key;
+            a.onboarding.import_recovery = recovery;
+            a.onboarding.clear_import_factor();
+            a.onboarding.finish_error = None;
+            a.onboarding.import_error = None;
+        },
+    );
+    if ui.rotating && ui.import_key && !ui.import_recovery {
+        col().child(switch).child(
+            button(
+                tk,
+                "on-key-previous",
+                Variant::Link,
+                Size::Sm,
+                None,
+                &t(if ui.previous_registration {
+                    "settings:fido.proposed"
+                } else {
+                    "settings:fido.previous"
+                }),
+                !busy,
+            )
+            .on_press(|a: &mut App| {
+                a.onboarding.previous_registration = !a.onboarding.previous_registration;
+                a.onboarding.clear_import_factor();
+            }),
+        )
+    } else {
+        switch
+    }
 }
 
 // ---- Review ------------------------------------------------------------------------------------
@@ -2351,7 +2414,39 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
             .on_submit(|a: &mut App, _tx: &mut rune::Tx| super::submit_import_pass(a))
             .build(&k)
             .key("import-passphrase");
-        let can = !ui.import_pass.text.is_empty() && !busy;
+        let mut fields = col()
+            .key("onb-import-credentials")
+            .transition(rune::Transition::none())
+            .mount_whole()
+            .w_full()
+            .gap(tk.r(0.75))
+            .child(field(tk, input).w_full());
+        if cfg!(windows) && ui.import_key && !ui.import_recovery {
+            fields = fields.child(crate::settings::controls::muted(
+                tk,
+                t("settings:fido.windowsPrompt"),
+            ));
+        } else if ui.import_key || ui.import_recovery {
+            let label = t(if ui.import_recovery {
+                "settings:fido.recovery"
+            } else {
+                "settings:fido.pin"
+            });
+            let factor = TextInput::new(&ui.import_factor)
+                .label(label.clone())
+                .placeholder(label)
+                .width(None)
+                .height(tk.r(2.75))
+                .text_style(tk.tsm(400.0))
+                .secure()
+                .disabled(busy)
+                .on_edit(|a: &mut App| &mut a.onboarding.import_factor)
+                .on_submit(|a: &mut App, _tx: &mut rune::Tx| super::submit_import_pass(a))
+                .build(&k)
+                .key("import-key-factor");
+            fields = fields.child(field(tk, factor).w_full());
+        }
+        let can = !ui.import_pass.text.is_empty() && !busy && !ui.missing_factor();
         let mut unlock = button_trailing(
             tk,
             "onb-import-unlock",
@@ -2366,13 +2461,11 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
         if can {
             unlock = unlock.on_press(super::submit_import_pass);
         }
-        content = content.child(
-            col()
-                .w_full()
-                .gap(tk.r(0.75))
-                .child(field(tk, input).w_full())
-                .child(unlock),
-        );
+        fields = fields.child(unlock);
+        if ui.import_key || ui.import_recovery || ui.key_interrupted || ui.import_error.is_some() {
+            fields = fields.child(factor_switch(tk, ui, "onb-import-method", busy));
+        }
+        content = content.child(fields);
     } else {
         content = content.child(profile_list(app, tk, count));
     }

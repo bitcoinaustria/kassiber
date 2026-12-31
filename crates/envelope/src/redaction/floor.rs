@@ -64,7 +64,8 @@ pub fn redact_secret_text(value: &str) -> String {
 /// [`redact_secret_text`] over code points.
 pub fn redact_secret_chars(value: &[char]) -> Vec<char> {
     let mut text = redact_credential_chars(value);
-    let rules: [(Rule, &str); 11] = [
+    let rules: [(Rule, &str); 12] = [
+        (security_key, "[redacted-secret]"),
         (private_key, "[redacted-private-key]"),
         (nostr_secret, "[redacted-private-key]"),
         (wif, "[redacted-private-key]"),
@@ -377,6 +378,21 @@ fn bearer(text: &[char], pos: usize, _: &mut Runs) -> Option<usize> {
     Some(run(text, end, |c| c == '='))
 }
 
+/// A complete recovery code, including an optional appended SQLCipher passphrase.
+fn security_key(text: &[char], pos: usize, _: &mut Runs) -> Option<usize> {
+    let code = text.get(pos..pos + 69)?;
+    if code.starts_with(&['K', 'S', 'K', '1', '-']) && code[5..].iter().all(char::is_ascii_hexdigit)
+    {
+        let end = pos + 69;
+        return Some(if text.get(end) == Some(&':') {
+            run(text, end, |c| c != '\n' && c != '\r')
+        } else {
+            end
+        });
+    }
+    None
+}
+
 /// `sk-[A-Za-z0-9._~+/-]{6,}(?![A-Za-z0-9_])`: the greedy run backs off to
 /// its last position before a non-word character.
 fn sk_secret(text: &[char], pos: usize, runs: &mut Runs) -> Option<usize> {
@@ -403,6 +419,13 @@ fn sk_secret(text: &[char], pos: usize, runs: &mut Runs) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_code_and_compound_key_are_redacted() {
+        let code = format!("KSK1-{}", "a".repeat(64));
+        assert_eq!(redact_secret_text(&code), "[redacted-secret]");
+        assert!(!redact_secret_text(&format!("{code}:don’t show")).contains("show"));
+    }
 
     #[test]
     fn ecash_tokens_are_redacted_next_to_other_secrets() {

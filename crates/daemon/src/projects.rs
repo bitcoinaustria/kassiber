@@ -94,6 +94,14 @@ fn list(daemon: &mut Daemon) -> Result<Value, AppError> {
         .map(|mut entry| {
             let selected = daemon.project_id.as_deref() == Some(field(&entry, "id").as_str());
             set(&mut entry, "selected", Value::Bool(selected));
+            if let Some(Value::Str(root)) = get(&entry, "data_root") {
+                if root
+                    .as_str()
+                    .is_some_and(|p| kassiber_secrets::security_key::configured(p.as_ref()))
+                {
+                    set(&mut entry, "security_key", Value::Bool(true));
+                }
+            }
             entry
         })
         .collect();
@@ -250,7 +258,7 @@ fn select(daemon: &mut Daemon, args: &Value, request_id: &RequestId) -> Handled 
         let encrypted = daemon.store.database_is_encrypted(&target.data_root)?;
         let secret = if encrypted {
             let Some(supplied) = &supplied else {
-                let record = success(
+                let mut record = success(
                     "auth_required",
                     dict([
                         ("scope", s("unlock_project")),
@@ -264,24 +272,28 @@ fn select(daemon: &mut Daemon, args: &Value, request_id: &RequestId) -> Handled 
                         ("project", entry.clone()),
                     ]),
                 );
+                super::secrets::mark_challenge(&mut record, &target.data_root);
                 return Ok((Some(with_request_id(record, request_id)), false));
             };
-            let verified = match supplied.as_str() {
-                Some(text) => {
+            let secret = supplied
+                .as_str()
+                .map(|text| super::secrets::unlock_key(&target.data_root, text, args))
+                .transpose()?;
+            let verified = match secret.as_ref() {
+                Some(key) => {
                     let root = if switching {
                         target.data_root.clone()
                     } else {
                         daemon.data_root.clone()
                     };
-                    daemon.store.verify_passphrase(
-                        &root,
-                        "unlock_project",
-                        &Secret::new(text.to_owned()),
-                    )?
+                    daemon
+                        .store
+                        .verify_passphrase(&root, "unlock_project", key)?
                 }
                 None => false,
             };
             if !verified {
+                super::secrets::offer_pending_key(&target.data_root, args)?;
                 let record = error_envelope(
                     "local_auth_denied",
                     "passphrase verification failed",
@@ -292,7 +304,7 @@ fn select(daemon: &mut Daemon, args: &Value, request_id: &RequestId) -> Handled 
                 );
                 return Ok((Some(record), false));
             }
-            supplied.as_str().map(|text| Secret::new(text.to_owned()))
+            secret
         } else {
             None
         };
@@ -351,6 +363,7 @@ fn select(daemon: &mut Daemon, args: &Value, request_id: &RequestId) -> Handled 
                 daemon.owner = Some(owner);
             }
             daemon.book = target_book.take();
+            daemon.key_registration = None;
             daemon.unlocked_passphrase = secret;
             if old_book.is_some() || old_owner.is_some() {
                 daemon.retired.push(Retired {

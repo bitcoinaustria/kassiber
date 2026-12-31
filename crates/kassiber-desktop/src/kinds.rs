@@ -231,6 +231,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.backup.cancel",
     "ui.secrets.init",
     "ui.secrets.change_passphrase",
+    "ui.secrets.security_key",
     "ui.secrets.forget_cli_unlock",
     "ui.next_actions",
     "ui.review.badges",
