@@ -115,6 +115,18 @@ impl Golden {
         }
     }
 
+    /// Separate new table inserts for explicit assertions alongside a frozen
+    /// session. All updates, removals and other tables stay in the comparison.
+    pub fn expect_insertions(&mut self, table: &str, count: usize) {
+        let prefix = format!("+ {table} (");
+        let (added, session): (Vec<_>, Vec<_>) = self
+            .text
+            .split_inclusive('\n')
+            .partition(|line| line.starts_with(&prefix));
+        assert_eq!(added.len(), count, "{table}");
+        self.text = session.concat();
+    }
+
     /// Compare with the checked-in golden (or rewrite it, see the module).
     pub fn check(&self) {
         let path = self.path();
