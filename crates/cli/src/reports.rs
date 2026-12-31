@@ -231,11 +231,10 @@ pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<V
             | "reports.export-year-handoff"
     ) {
         let mut request = with_code(export_request(args), args);
-        if command == "reports.export-source-funds-pdf" {
-            for key in ["wallet_history", "signed_on", "signatures"] {
-                let given = args.get(key).cloned().unwrap_or(Value::Null);
-                kassiber_envelope::set(&mut request, key, given);
-            }
+        if let ("reports.export-source-funds-pdf", Some(history)) =
+            (command, args.get("wallet_history"))
+        {
+            kassiber_envelope::set(&mut request, "wallet_history", history.clone());
         }
         return book.reports(command, &request);
     }

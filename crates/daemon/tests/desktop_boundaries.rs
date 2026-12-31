@@ -121,10 +121,10 @@ fn message_checks_are_only_for_the_local_desktop() {
     assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
 }
 
-/// It names addresses, and only a person can sign with a hardware wallet.
 #[test]
-fn the_wallets_that_can_sign_are_only_for_the_local_desktop() {
-    let kind = kassiber_wallets::payment_path::SIGNERS;
+fn deposit_wallet_match_preview_is_only_for_the_local_desktop() {
+    assert!(!supported().contains("ui.source_funds.signers"));
+    let kind = kassiber_wallets::payment_path::WALLET_MATCHES;
     assert!(desktop_allowlist().contains(kind));
     assert!(supported().contains(kind));
     assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));

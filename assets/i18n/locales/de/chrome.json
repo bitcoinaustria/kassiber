@@ -735,7 +735,7 @@
       "proofBothEnds": "Für alle genutzten Ausgänge am Anfang des Zahlungswegs und alle Eingänge der Einzahlung liegen die nötigen Nachrichtensignaturen vor.",
       "proofSomeSigned": "Für mindestens eine Wallet liegen die nötigen Nachrichtensignaturen vor.",
       "proofPartialKeys": "Bei einer Multisig-Wallet reichen die gültigen Signaturen nicht aus.",
-      "proofMatchedOnly": "Ein ausgegebener Ausgang passt auch ohne Signatur zu einer Wallet.",
+      "proofMatchedOnly": "Ein ausgegebener Ausgang passt zu den öffentlichen Schlüsseln einer Wallet.",
       "proofMessageDay": "Die Nachricht nennt den {{day}}. Der Signaturzeitpunkt ist unbekannt.",
       "proofSourceExplanation": "Die Herkunft der Mittel erklärt der Absender.",
       "proofUnmatched": "Für einen ausgegebenen Ausgang fehlt die passende Wallet.",

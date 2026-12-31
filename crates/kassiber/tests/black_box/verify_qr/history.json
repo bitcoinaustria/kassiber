@@ -1,20 +1,5 @@
 {
   "genesis": "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a008f4d5fae77031e8ad22203",
-  "message": "Kassiber wallet history 2026-12-29, signet deposit 8244023dcb66bb8ee388db0571f459065fbc326366483c0a62a5af5d8a6a2aeb:1",
-  "signatures": [
-    {
-      "address": "mrh8GH4CpPBK7GQsDQxoubpnaa1vcavzoA",
-      "signature": "H0k+Z3BEPHtxnpFUqqzB+mUR0R9KAWwHDj8X58JdUVxFBDLNNX/XWGjarPKDym1zXVFo2WclopnurEFsjBeqxyU="
-    },
-    {
-      "address": "tb1qw4lsdsjam2g3qw5pcddc7zmsw52u6xhd3w8xjm",
-      "signature": "IIWJhBnScLpecA+6o0C/FkikP3gjE0cb1UkkCHejoZxZa58WZQItpGvgFYwFSZIWUEH1RI7B84I4wdu5/7sCX70="
-    },
-    {
-      "address": "tb1qws2cweu86gesava58xchrjurqkkpvqhdgw6rxu",
-      "signature": "IGAfYj0e1otuf1O0jtERDGeilDilnH3sWlQAgazgA/mZNdr9hR/fNL3CmeJ7F4iipGZ3hJcCTbeBMgjQTvGLS0c="
-    }
-  ],
   "transactions": [
     {
       "id": "18445a8a545af8c472645632c1b75a101cf4207fbcbb5f4f225c4474dcaefb63",

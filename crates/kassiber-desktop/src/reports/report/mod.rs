@@ -1712,10 +1712,10 @@ pub const SCENES: &[super::Scene] = &[
         super::compare::scene(
             a,
             json!({"kind": "continuity", "deposit": "5a".repeat(32), "vout": 1,
-                "chain": {"network": "mainnet"}, "on": "2026-12-29"}),
+                "chain": {"network": "mainnet"}}),
             json!({"sats": 12_500_000_u64, "transactions": 5, "origins": 1, "stated": 0, "open": 0,
-                "since": 2016, "wallet_evidence": {"signed": true, "derived_only": true,
-                    "partial_multisig": true, "unmatched": false, "endpoints_signed": true}}),
+                "since": 2016, "wallet_evidence": {"signed": false, "derived_only": true,
+                    "partial_multisig": false, "unmatched": false, "endpoints_signed": false}}),
         );
     }),
     ("reports-pdf-tax", |a| {

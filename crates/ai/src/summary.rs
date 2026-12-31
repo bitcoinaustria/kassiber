@@ -588,7 +588,7 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
                 .py(format)
                 .push(if crate::mutate::proven(arguments) {
                     if get(arguments, "wallet_history") == Some(&Value::Bool(true)) {
-                        " with a Kassiber Proof showing wallet matches and gaps without signatures. \
+                        " with a Kassiber Proof showing wallet matches and gaps. \
                          It names the deposit output and asks the wallets' servers for block evidence and missing transactions"
                     } else {
                         " with a Kassiber Proof. It names the deposit's transaction ID and asks \

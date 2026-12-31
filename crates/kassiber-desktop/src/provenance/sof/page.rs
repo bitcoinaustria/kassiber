@@ -467,13 +467,13 @@ pub(super) fn proof_choice(app: &App, tk: &Tk, c: &super::Case, layer: &mut Vec<
     if c.exporting.is_some() || !super::provable(app, c, false) {
         return None;
     }
-    let choice = crate::verify_qr::choice(tk, "sof-proof", c.proof, super::held::toggle_proof)?;
-    let held = super::held::option(app, tk, c, layer);
-    let controls = col().gap(tk.r(0.75)).child(choice).children(held);
+    let choice = crate::verify_qr::choice(tk, "sof-proof", c.proof, super::matches::toggle_proof)?;
+    let matches = super::matches::option(app, tk, c, layer);
+    let controls = col().gap(tk.r(0.75)).child(choice).children(matches);
     if !c.proof || !super::current(app) {
         return Some(controls);
     }
-    let Some(scope) = c.held.disclosure(&super::selected_tx_id(app)) else {
+    let Some(scope) = c.matches.disclosure(&super::selected_tx_id(app)) else {
         return Some(controls);
     };
     let preview = super::disclose::proof_preview(tk, c.edition, super::report(app)?, scope);
@@ -506,7 +506,7 @@ pub(super) fn save_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         if super::inline_pdf(app) {
             let done = super::completed(app).filter(|d| !d.bundle);
-            let ready = super::preview_ready(app) && !super::unsigned(app);
+            let ready = super::preview_ready(app) && !super::proof_waits(app);
             let enabled = ready && c.exporting.is_none();
             let label = match &c.exporting {
                 Some((_, _, None)) => "sourceFunds:export.savingCase",

@@ -2702,33 +2702,19 @@ formats are `unsupported`: they need a script interpreter. An address that
 cannot be read is refused with `invalid_address`. Kassiber creates no request
 to sign and never signs.
 
-## Wallets that can sign for a source of funds
+## Wallet matches for a deposit
 
-`ui.source_funds.signers` (admin, desktop only) takes `expected_scope` and a
-deposit `transaction` row or saved `case`. This is a local read. The top-level
-`wallets` array is empty unless the [strict cutoff](kassiber-proof.md#coins-held-since-before-a-day)
-is available. Each entry has `wallet_id`, `label`, `address` and `path` (null
-without a key origin). The reply includes `message`, its day `signed_on` and
-the cutoff `before` when available. This choice requires every wallet's
-`WALLET_ID=SIGNATURE` in `signatures`, plus `signed_on` and `proof: true`.
-
-The optional `history` object describes a separate
-[wallet history](kassiber-proof.md#wallet-history-with-optional-signatures)
-request. It contains its own `message`, `signed_on` and `wallets`. Each wallet
-has a local `label`, signing threshold `required`, position flags `first` and
-`last`, and `keys` with `key_id`, `address` and nullable `path`. The booleans
-`stated` and `unknown` flag potential gaps in the local preview. The final
-proof uses the path checked during export. No private signing instructions
-are included in the exported proof.
+`ui.source_funds.wallet_matches` (admin, desktop only) takes `expected_scope`
+and a deposit `transaction` row or saved `case`. This local read returns
+`history: null` when no supported match is available. Otherwise `history`
+contains only two booleans. `stated` flags links supplied by the sender and
+`unknown` flags missing evidence in the local preview.
 
 On `ui.source_funds.export_pdf`, set both `proof` and `wallet_history` to true
-for matches alone. For signatures also send the message day `signed_on` and
-a nonempty list of `KEY_ID=SIGNATURE` strings in `signatures`. Keys may be
-omitted. A day alone returns `proof_signature_missing` with the local
-instructions in `details`. Duplicate, unknown or invalid entries fail before
-network access. A bad signature returns `proof_signature_invalid`. Export
-checks the saved deposit against the current row and rechecks the payment
-path and wallet evidence before publication.
+to include [wallet matches](kassiber-proof.md#wallet-matches). The default
+proof covers the payment path alone. The export rejects `signed_on` and
+`signatures` before network access. It checks the saved deposit against the
+current row and rechecks the path and wallet evidence before publication.
 
 ## Raw transaction bytes
 

@@ -564,9 +564,9 @@ fn scenes_are_accessible_and_translated() {
             // outgoing payment from "cold". General demo books may lack it.
             if name == "provenance-sof-story-wallet-history" && only.is_some() {
                 for key in [
-                    "sof-history-keys",
-                    "sof-history-message",
-                    "sof-sel-history-key",
+                    "sof-sel-wallet-proof",
+                    "sof-wallet-matches",
+                    "sof-proof-disclosure",
                 ] {
                     assert!(
                         elements.iter().any(|e| e.key.as_deref() == Some(key)),
@@ -574,11 +574,12 @@ fn scenes_are_accessible_and_translated() {
                     );
                 }
                 assert!(
-                    elements.iter().any(|e| e
+                    !elements.iter().any(|e| e
                         .key
                         .as_deref()
-                        .is_some_and(|k| k.starts_with("sof-history-signature-"))),
-                    "{label}: missing signature field"
+                        .is_some_and(|k| k.starts_with("sof-history-signature-")
+                            || k.starts_with("sof-held-signature-"))),
+                    "{label}: unexpected deposit signing field"
                 );
             }
             if name == "reports-proof-history" {

@@ -311,7 +311,7 @@ const DAEMON_ADMIN_KINDS: &str = "
     ui.transactions.signatures.verify ui.wallets.signers.rename
     ui.wallets.read_public_export ui.wallets.output_descriptor ui.transactions.raw
     ui.wallets.live_updates
-    ui.wallets.verify_message ui.source_funds.signers
+    ui.wallets.verify_message ui.source_funds.wallet_matches
     ui.wallets.labels
     wallets.reveal_descriptor backends.reveal_token daemon.shutdown
 ";

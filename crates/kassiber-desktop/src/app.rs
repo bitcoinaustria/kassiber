@@ -1614,7 +1614,7 @@ impl App {
             && kind != "ui.wallets.addresses"
             && kind != "ui.wallets.live_updates"
             && kind != "ui.wallets.verify_message"
-            && kind != "ui.source_funds.signers"
+            && kind != "ui.source_funds.wallet_matches"
             && kind != "ui.wallets.labels"
             && !kind.starts_with("ui.transactions.signatures")
             && !kind.starts_with("ui.wallets.signers")

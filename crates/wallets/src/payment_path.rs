@@ -27,7 +27,7 @@ use kassiber_setup::backends::Config;
 use kassiber_store::rusqlite::{params, Connection};
 use kassiber_verify::{
     chain::{branch, double_sha, funds, nodes, Block, Step, GROUP, MAINNET},
-    proof::{deadline, hex, Chain, Programs, PROGRAMS},
+    proof::{hex, Chain, Programs, PROGRAMS},
 };
 use serde_json::{json, Value};
 use std::{
@@ -35,12 +35,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-mod held;
-#[cfg(test)]
-mod held_tests;
 mod history;
-pub use held::{held, Held, Holding, Signer, SIGNERS};
-pub use history::{history, HistoryReview, SigningGroup, WalletProof};
+#[cfg(test)]
+mod history_tests;
+pub use history::{history, HistoryReview};
+
+/// Desktop-only review of local matches and gaps.
+pub const WALLET_MATCHES: &str = "ui.source_funds.wallet_matches";
 
 type Result<T> = std::result::Result<T, AppError>;
 type Hash = [u8; 32];
@@ -78,8 +79,6 @@ fn check_stored(txid: Txid, tx: &Transaction) -> Result<()> {
 struct Known {
     raw: Option<Transaction>,
     height: Option<u32>,
-    /// Unix time of its block, where a wallet's own history has it.
-    time: Option<u32>,
     /// Name of the server a wallet with this transaction last synced from.
     server: Option<String>,
     /// A wallet of the book paid it, so it spends the user's own coins.
@@ -351,7 +350,6 @@ fn observed(
         for (anchor, txid) in &changes.tx_graph.anchors {
             if let Some(entry) = known.get_mut(txid) {
                 entry.height = Some(anchor.block_id.height);
-                entry.time = u32::try_from(anchor.confirmation_time).ok();
             }
         }
     }
@@ -607,11 +605,10 @@ impl<'a> Servers<'a> {
 }
 
 /// Follows the deposit back through the book and fetches what is missing.
-/// No question is asked once `stop` holds. The caller has already checked
-/// each supplied signature, before asking a wallet server anything.
+/// No question is asked once `stop` holds.
 pub fn gather(
     plan: Plan,
-    wallets: Option<&WalletProof>,
+    wallets: Option<&HistoryReview>,
     gate: &Gate,
     stop: &dyn Fn() -> bool,
 ) -> Result<Evidence> {
@@ -629,7 +626,7 @@ pub fn gather(
 
 fn collect<'a>(
     plan: Plan,
-    wallets: Option<&WalletProof>,
+    wallets: Option<&HistoryReview>,
     connect: &'a dyn Fn(&Value) -> Result<Ask<'a>>,
 ) -> Result<Evidence> {
     let Plan {
@@ -772,16 +769,6 @@ fn collect<'a>(
     };
     let times = blocks.iter().map(|(_, block, _)| time(block));
     let since = times.min().unwrap_or(0);
-    if let Some(WalletProof::Held(Holding { signed, .. })) = wallets {
-        let mut begun = path.iter().zip(&blocks).filter(|(found, _)| found.origin);
-        let before = signed.before.as_deref().map(deadline).transpose();
-        let before = before.map_err(refused)?.unwrap_or(u32::MAX);
-        if stated > 0 || open > 0 || begun.any(|(_, (_, block, _))| time(block) >= before) {
-            return Err(refused(
-                "The blockchain does not show that these wallets held every coin by then",
-            ));
-        }
-    }
     let mut steps = Vec::new();
     for (found, (height, mut block, group)) in path.into_iter().zip(blocks) {
         if let Some(group) = group {
@@ -792,13 +779,10 @@ fn collect<'a>(
     // The deposit was found first and comes last.
     steps.rotate_left(1);
     let (private, wallet_evidence) = match wallets {
-        Some(WalletProof::History { history, .. }) => {
+        Some(review) => {
             let (bytes, evidence) =
-                kassiber_verify::chain::continuity(steps, history).map_err(refused)?;
+                kassiber_verify::chain::continuity(steps, &review.history).map_err(refused)?;
             (bytes, Some(evidence))
-        }
-        Some(WalletProof::Held(holding)) => {
-            (funds(steps, Some(&holding.owners)).map_err(refused)?, None)
         }
         None => (funds(steps, None).map_err(refused)?, None),
     };

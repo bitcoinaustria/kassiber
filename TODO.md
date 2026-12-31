@@ -1224,14 +1224,12 @@ projections stay Python. Progress and remaining work for this slice:
 - [x] Start a local tax report proof on selection, keep it in memory during
   review and recheck the book on Save. Discard abandoned work.
 - [x] Keep the payment path as the default deposit proof. Offer
-  [wallet matches](docs/reference/kassiber-proof.md#wallet-history-with-optional-signatures)
-  for legacy, SegWit and sorted multisig wallets without requiring signatures.
-  Leave the [strict cutoff](docs/reference/kassiber-proof.md#coins-held-since-before-a-day)
-  as a separate choice for eligible single-key wallets.
+  [wallet matches](docs/reference/kassiber-proof.md#wallet-matches)
+  for legacy, SegWit and sorted multisig wallets using watch-only records.
 - [x] Preview what the deposit PDF and optional proof each reveal before Save.
 - [ ] Check which details users can leave out of a deposit report and still
   answer their question.
-- [ ] Assess Taproot and BIP 322 support for optional wallet evidence.
+- [ ] Assess Taproot support for watch-only wallet matches.
 - [ ] Prove the forms of other countries, and an E 1kv workbook or CSV export.
 - [ ] Add a Stop button to a running proof. Locking or quitting stops it.
 - [x] Give the tax program [binary input](docs/reference/kassiber-proof.md#private-ledger-input)

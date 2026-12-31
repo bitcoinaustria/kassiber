@@ -1,5 +1,5 @@
 //! Synthetic Signet history. Only public descriptors, transaction bytes
-//! and compact test signatures are in this fixture. No wallet secrets.
+//! and synthetic blocks are in this fixture. No wallet secrets.
 use super::*;
 use kassiber_net::test_support::FakeElectrum;
 use kassiber_store::rusqlite::params;
@@ -152,7 +152,7 @@ fn setup(book: &Sandbox, story: &Value, url: &str) -> String {
     saved["case"]["id"].as_str().unwrap().to_owned()
 }
 
-fn options<'a>(case: &'a str, pdf: &'a str) -> [&'a str; 10] {
+fn options<'a>(case: &'a str, pdf: &'a str) -> [&'a str; 8] {
     [
         "reports",
         "export-source-funds-pdf",
@@ -162,8 +162,6 @@ fn options<'a>(case: &'a str, pdf: &'a str) -> [&'a str; 10] {
         pdf,
         "--proof",
         "--wallet-history",
-        "--signed-on",
-        DAY,
     ]
 }
 
@@ -179,53 +177,40 @@ fn wallet_history_review_and_invalid_input_stay_local() {
     let case = setup(&book, &sample, "tcp://127.0.0.1:1");
     let mut desk = Live::start(&book);
     desk.write(
-        &json!({"kind":"ui.source_funds.signers", "request_id":"review",
+        &json!({"kind":"ui.source_funds.wallet_matches", "request_id":"review",
         "args":{"case":case,"expected_scope":report_scope(&book)}}),
     );
     let reply = response(&mut desk);
-    let history = &reply["data"]["history"];
     assert_eq!(
-        history["wallets"].as_array().map(Vec::len),
-        Some(3),
+        reply["data"],
+        json!({"history":{"unknown":false,"stated":false}}),
         "{reply}"
     );
-    assert_eq!(reply["data"]["wallets"], json!([]));
-    assert_eq!(history["unknown"], false);
-    assert_eq!(history["stated"], false);
-    assert!(!reply.to_string().contains("tpub"));
-    // The desktop must be able to reopen the rejected field without echoing
-    // the entered signature or discarding a good one from another key.
-    let signed = entries(history, &sample);
-    desk.write(
-        &json!({"kind":"ui.source_funds.export_pdf", "request_id":"invalid",
-        "args":{"case":case,"expected_scope":report_scope(&book), "proof":true,
-            "wallet_history":true, "signed_on":DAY, "signatures":[signed[1],"w0=wrong"]}}),
-    );
-    let rejected = response(&mut desk);
-    assert_eq!(
-        rejected["error"]["code"], "proof_signature_invalid",
-        "{rejected}"
-    );
-    assert_eq!(rejected["error"]["details"]["key_id"], "w0");
-    assert!(!rejected.to_string().contains("wrong"));
-    assert!(!rejected
-        .to_string()
-        .contains(signed[1].split_once('=').unwrap().1));
+    for (field, input) in [
+        ("signed_on", json!(DAY)),
+        ("signatures", json!(["w0=private"])),
+    ] {
+        for proof in [true, false] {
+            let mut args = json!({"case":case,"expected_scope":report_scope(&book), "proof":proof,
+                "wallet_history":proof});
+            args[field] = input.clone();
+            desk.write(
+                &json!({"kind":"ui.source_funds.export_pdf", "request_id":"invalid","args":args}),
+            );
+            let rejected = response(&mut desk);
+            assert_eq!(rejected["error"]["code"], "validation", "{rejected}");
+            assert!(!rejected.to_string().contains("w0=private"));
+        }
+    }
     assert!(!book.path("exports/reports").exists());
     drop(desk);
     let pdf = book.path("unpublished.pdf");
     let args = options(&case, pdf.to_str().unwrap());
-    let ask = book.machine(&args).json();
-    assert_eq!(ask["error"]["code"], "proof_signature_missing", "{ask}");
-    let form = &ask["error"]["details"];
-    assert_eq!(form["message"], sample["message"]);
-    assert_eq!(form["wallets"], history["wallets"]);
-    let bad = book
-        .machine(&[&args[..], &["--signature", "w0=wrong"]].concat())
-        .json();
-    assert_eq!(bad["error"]["code"], "proof_signature_invalid", "{bad}");
-    assert_eq!(bad["error"]["details"]["key_id"], "w0");
-    assert!(!bad.to_string().contains("w0=wrong"));
+    for flag in ["--signed-on", "--signature"] {
+        let rejected = book.machine(&[&args[..], &[flag, "removed"]].concat());
+        assert_ne!(rejected.code, 0);
+        assert!(rejected.text().contains(flag), "{}", rejected.text());
+    }
     // The row of the saved review may have been corrected in the meantime.
     // Refuse to prove a different deposit (even one with the same amount).
     for edit in [
@@ -253,32 +238,10 @@ fn wallet_history_review_and_invalid_input_stay_local() {
             .unwrap();
         });
     }
-    let restored = book.machine(&args).json();
-    assert_eq!(restored["error"]["code"], "proof_signature_missing");
+    book.sql("UPDATE wallets SET kind='address'");
+    let refused = book.machine(&args).json();
+    assert_eq!(refused["error"]["code"], "proof_input_refused", "{refused}");
     assert!(!pdf.exists());
-}
-
-fn entries(form: &Value, sample: &Value) -> Vec<String> {
-    let wallets = form["wallets"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{form}"));
-    sample["signatures"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|pair| {
-            let key = wallets
-                .iter()
-                .flat_map(|w| w["keys"].as_array().unwrap())
-                .find(|k| k["address"] == pair["address"])
-                .unwrap();
-            format!(
-                "{}={}",
-                key["key_id"].as_str().unwrap(),
-                pair["signature"].as_str().unwrap()
-            )
-        })
-        .collect()
 }
 
 #[test]
@@ -296,7 +259,7 @@ fn wallet_history_export_is_optional_and_cannot_start_during_offline_mode() {
     std::fs::write(&inert, []).unwrap();
     book.set("KASSIBER_PROOF_BIN", inert.to_str().unwrap());
     book.set("KASSIBER_NO_EGRESS", "1");
-    let refused = book.machine(&args[..8]).json();
+    let refused = book.machine(&args).json();
     assert_eq!(
         refused["error"]["code"], "network_egress_disabled",
         "{refused}"
@@ -305,9 +268,9 @@ fn wallet_history_export_is_optional_and_cannot_start_during_offline_mode() {
 }
 
 #[test]
-fn desktop_can_use_matches_alone_or_one_cosigner_below_threshold() {
-    let sample = story();
-    for partial in [false, true] {
+fn desktop_proof_includes_matches_only_on_request() {
+    for include_matches in [false, true] {
+        let sample = story();
         let mut book = sandbox("empty");
         if !prover(&mut book) {
             return;
@@ -315,12 +278,9 @@ fn desktop_can_use_matches_alone_or_one_cosigner_below_threshold() {
         book.set("KASSIBER_RUST_TEST_REPORT_TIME", format!("{DAY}T09:00:00Z"));
         let home = server(&sample);
         let case = setup(&book, &sample, home.url());
-        let mut args = json!({"expected_scope":report_scope(&book), "case":case,"proof":true,"wallet_history":true});
-        if partial {
-            let form = book.machine(&options(&case, "unused.pdf")).json();
-            let entries = entries(&form["error"]["details"], &sample);
-            args["signed_on"] = json!(DAY);
-            args["signatures"] = json!([entries[1]]);
+        let mut args = json!({"expected_scope":report_scope(&book), "case":case,"proof":true});
+        if include_matches {
+            args["wallet_history"] = json!(true);
         }
         assert!(home.requests().is_empty());
         book.set("KASSIBER_TEST_NO_EGRESS", "1");
@@ -334,31 +294,32 @@ fn desktop_can_use_matches_alone_or_one_cosigner_below_threshold() {
             .unwrap_or_else(|| panic!("{reply}"));
         let file = std::fs::read(book.path("exports/reports").join(name)).unwrap();
         let checked = open(&book, &[], &file);
+        assert_eq!(home.requests().len(), 12);
+        if !include_matches {
+            assert_eq!(checked["claim"]["kind"], "funds", "{checked}");
+            assert!(checked["claim"].get("signed").is_none());
+            assert!(checked["result"].get("wallet_evidence").is_none());
+            continue;
+        }
         assert_eq!(checked["claim"]["kind"], "continuity", "{checked}");
-        assert_eq!(checked["claim"].get("on").is_some(), partial);
+        assert!(checked["claim"].get("on").is_none());
         assert_eq!(
             checked["result"]["wallet_evidence"],
             json!({"signed":false,"derived_only":true,
-            "partial_multisig":partial,"unmatched":false,"endpoints_signed":false})
+            "partial_multisig":false,"unmatched":false,"endpoints_signed":false})
         );
         assert_eq!(
             checked["result"]["assessment"][0]["facts"],
             json!(["transactions_and_deposit"])
         );
-        assert_eq!(home.requests().len(), 12);
         if let Some(dir) = std::env::var_os("KASSIBER_PROOF_SAMPLE") {
-            let name = if partial {
-                "wallet-partial.pdf"
-            } else {
-                "wallet-matches.pdf"
-            };
-            std::fs::write(PathBuf::from(dir).join(name), &file).unwrap();
+            std::fs::write(PathBuf::from(dir).join("wallet-matches.pdf"), &file).unwrap();
         }
     }
 }
 
 #[test]
-fn wallet_history_proof_reopens_with_signed_ends_and_a_retired_wallet() {
+fn wallet_history_proof_reopens_with_a_retired_wallet() {
     let mut book = sandbox("empty");
     if !prover(&mut book) {
         return;
@@ -369,15 +330,9 @@ fn wallet_history_proof_reopens_with_signed_ends_and_a_retired_wallet() {
     let case = setup(&book, &sample, home.url());
     let pdf = book.path("history.pdf");
     let args = options(&case, pdf.to_str().unwrap());
-    let form = book.machine(&args).json();
-    let entries = entries(&form["error"]["details"], &sample);
     assert!(home.requests().is_empty());
     book.set("KASSIBER_TEST_NO_EGRESS", "1");
-    let mut export = args.to_vec();
-    for entry in &entries {
-        export.extend(["--signature", entry]);
-    }
-    let made = book.machine(&export);
+    let made = book.machine(&args);
     assert_eq!(made.code, 0, "{} {:?}", made.text(), home.requests());
     assert_eq!(home.requests().len(), 12);
     let mut file = std::fs::read(&pdf).unwrap();
@@ -387,12 +342,12 @@ fn wallet_history_proof_reopens_with_signed_ends_and_a_retired_wallet() {
     assert_eq!(checked["result"]["sats"], 10_000_000);
     assert_eq!(
         checked["result"]["assessment"][0]["facts"],
-        json!(["transactions_and_deposit", "endpoint_signatures"])
+        json!(["transactions_and_deposit"])
     );
     assert_eq!(
         checked["result"]["wallet_evidence"],
-        json!({"signed":true,"derived_only":true,
-        "partial_multisig":false,"unmatched":false,"endpoints_signed":true})
+        json!({"signed":false,"derived_only":true,
+        "partial_multisig":false,"unmatched":false,"endpoints_signed":false})
     );
     let private = ["tpub", "First wallet", "Retired wallet", "Shared vault"]
         .into_iter()
@@ -400,18 +355,6 @@ fn wallet_history_proof_reopens_with_signed_ends_and_a_retired_wallet() {
             sample["transactions"].as_array().unwrap()[..3]
                 .iter()
                 .map(|t| t["id"].as_str().unwrap()),
-        )
-        .chain(
-            sample["signatures"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .flat_map(|p| {
-                    [
-                        p["address"].as_str().unwrap(),
-                        p["signature"].as_str().unwrap(),
-                    ]
-                }),
         );
     for secret in private {
         assert!(!file.windows(secret.len()).any(|s| s == secret.as_bytes()));

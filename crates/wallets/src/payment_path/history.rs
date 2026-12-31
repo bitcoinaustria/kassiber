@@ -2,137 +2,17 @@
 //! custody decision or decides who owned a wallet. The proof checks the
 //! selected path again, including any steps found during explicit export.
 use super::*;
-use crate::message_proof;
-use kassiber_verify::{
-    chain::{History, HistoryKey, Policy},
-    proof::history_message,
-};
-
-/// Keep the strict, all-wallets claim separate from optional evidence.
-#[derive(PartialEq, Eq)]
-pub enum WalletProof {
-    Held(Holding),
-    History {
-        on: Option<String>,
-        history: History,
-    },
-}
-
-/// One local wallet, possibly with several cosigners. A wallet can occur
-/// more than once, including at both ends of a path.
-#[derive(PartialEq, Eq)]
-pub struct SigningGroup {
-    pub required: u8,
-    pub keys: Vec<Signer>,
-    pub first: bool,
-    pub last: bool,
-}
-
-impl SigningGroup {
-    /// Opaque request keys are local to the book. Never publish them.
-    pub fn id(&self, n: usize) -> String {
-        let wallet = &self.keys[n].wallet;
-        if self.keys.len() == 1 {
-            wallet.clone()
-        } else {
-            format!("{wallet}#{}", n + 1)
-        }
-    }
-}
+use crate::{addresses, network};
+use bitcoin::secp256k1::Secp256k1;
+use kassiber_verify::chain::{History, HistoryKey, Policy};
+use miniscript::{Descriptor, DescriptorPublicKey};
 
 #[derive(PartialEq, Eq)]
 pub struct HistoryReview {
-    pub wallets: Vec<SigningGroup>,
     /// Locally visible gaps. A server may supply more evidence during export.
     pub stated: bool,
     pub unknown: bool,
-    network: String,
-    deposit: Txid,
-    vout: u32,
-    scripts: BTreeMap<Vec<u8>, (u8, u32, u32)>,
-}
-
-impl HistoryReview {
-    pub fn message(&self, on: &str) -> Result<String> {
-        history_message(
-            &self.network,
-            &hex(self.deposit.as_byte_array()),
-            self.vout,
-            on,
-        )
-        .map_err(|_| {
-            AppError::new(
-                "validation",
-                "Give a valid signature day and Bitcoin network",
-            )
-        })
-    }
-
-    /// An absent key is allowed. Check every supplied entry, including
-    /// signatures beyond the quorum. A bad one must never become an omission.
-    pub fn check(
-        &self,
-        on: Option<&str>,
-        signatures: &BTreeMap<String, String>,
-    ) -> Result<WalletProof> {
-        let message = on.map(|day| self.message(day)).transpose()?;
-        if message.is_some() == signatures.is_empty() {
-            return Err(AppError::new(
-                "validation",
-                "Give a signature day together with signatures",
-            ));
-        }
-        let mut used = BTreeSet::new();
-        let mut policies = Vec::new();
-        for wallet in &self.wallets {
-            let mut keys = Vec::new();
-            for (n, signer) in wallet.keys.iter().enumerate() {
-                let id = wallet.id(n);
-                let signature = if let Some(text) = signatures.get(&id) {
-                    if !used.insert(id.clone()) {
-                        return Err(held::unrelated());
-                    }
-                    let signature = message
-                        .as_deref()
-                        .and_then(|message| message_proof::compact(&signer.address, message, text));
-                    Some(signature.ok_or_else(|| {
-                        AppError::new(
-                            "proof_signature_invalid",
-                            "The signature does not fit the key and wallet history message",
-                        )
-                        .with_details(kassiber_envelope::dict([(
-                            "key_id",
-                            kassiber_envelope::s(id),
-                        )]))
-                        .with_hint(
-                            "Use the individual key's Standard (Electrum) message signature.",
-                        )
-                    })?)
-                } else {
-                    None
-                };
-                keys.push(HistoryKey {
-                    point: signer.point,
-                    code: signer.code,
-                    signature,
-                });
-            }
-            policies.push(Policy {
-                required: wallet.required,
-                keys,
-            });
-        }
-        if used.len() != signatures.len() {
-            return Err(held::unrelated());
-        }
-        Ok(WalletProof::History {
-            on: on.map(str::to_owned),
-            history: History {
-                policies,
-                scripts: self.scripts.clone(),
-            },
-        })
-    }
+    pub(super) history: History,
 }
 
 /// Look only at actual outpoints that lead to this deposit. A stated link
@@ -141,9 +21,8 @@ pub fn history(conn: &Connection, profile: &str, plan: &Plan) -> Result<Option<H
     let Some(tx) = &plan.known[&plan.deposit].raw else {
         return Ok(None);
     };
-    let (vout, _) = output(tx, plan.amounts)?;
-    let mut inputs = Vec::new();
-    let mut origins = BTreeSet::new();
+    output(tx, plan.amounts)?;
+    let mut coins = BTreeSet::new();
     let mut waiting = vec![plan.deposit];
     let mut seen = BTreeSet::from([plan.deposit]);
     let (mut stated, mut unknown) = (false, false);
@@ -176,7 +55,6 @@ pub fn history(conn: &Connection, profile: &str, plan: &Plan) -> Result<Option<H
             .filter(|coin| entry.paid && plan.known.contains_key(&coin.txid))
             .collect();
         if known.is_empty() && !declared {
-            origins.insert(txid);
             continue;
         }
         unknown |= !declared && known.len() != tx.input.len();
@@ -189,57 +67,139 @@ pub fn history(conn: &Connection, profile: &str, plan: &Plan) -> Result<Option<H
                 continue;
             };
             let output = from.output.get(coin.vout as usize).ok_or_else(mismatch)?;
-            inputs.push((output.script_pubkey.to_bytes(), coin.txid, txid));
+            coins.insert(output.script_pubkey.to_bytes());
         }
     }
 
-    let coins = inputs
-        .iter()
-        .map(|(script, ..)| script.clone())
-        .collect::<BTreeSet<_>>();
     if coins.is_empty() {
         return Ok(None);
     }
-    let mut wallets = Vec::new();
+    let mut policies = Vec::new();
     let mut scripts = BTreeMap::new();
-    for account in held::accounts(conn, profile, true)? {
+    for account in accounts(conn, profile)? {
         if coins.len() == scripts.len() {
             break;
         }
-        let place = u8::try_from(wallets.len())
+        let place = u8::try_from(policies.len())
             .ok()
             .filter(|n| *n != u8::MAX)
-            .ok_or_else(|| refused("Too many wallets on this payment path"))?;
+            .ok_or_else(|| refused("Too many policies on this payment path"))?;
         if account.matches(&coins, &mut scripts, place)? {
-            wallets.push(SigningGroup {
-                required: account.required,
-                keys: account.signers,
-                first: false,
-                last: false,
-            });
+            policies.push(account.policy);
         }
     }
-    for (script, source, spending) in inputs {
-        if let Some(&(place, ..)) = scripts.get(&script) {
-            let wallet = &mut wallets[usize::from(place)];
-            wallet.first |= origins.contains(&source);
-            wallet.last |= spending == plan.deposit;
-        } else {
-            unknown = true;
-        }
-    }
-    let network = if plan.network == "main" {
-        "mainnet"
-    } else {
-        &plan.network
-    };
-    Ok((!wallets.is_empty()).then_some(HistoryReview {
-        wallets,
+    unknown |= coins.len() != scripts.len();
+    Ok((!policies.is_empty()).then_some(HistoryReview {
         stated,
         unknown,
-        network: network.to_owned(),
-        deposit: plan.deposit,
-        vout,
-        scripts,
+        history: History { policies, scripts },
     }))
+}
+
+/// A checked pair of receive and change descriptors.
+struct Account {
+    policy: Policy,
+    branches: [Descriptor<DescriptorPublicKey>; 2],
+    used: u32,
+}
+
+impl Account {
+    fn matches(
+        &self,
+        coins: &BTreeSet<Vec<u8>>,
+        scripts: &mut BTreeMap<Vec<u8>, (u8, u32, u32)>,
+        place: u8,
+    ) -> Result<bool> {
+        let secp = Secp256k1::verification_only();
+        let known = scripts.len();
+        for index in 0..=self.used {
+            if scripts.len() == coins.len() {
+                break;
+            }
+            for (branch, descriptor) in (0..).zip(&self.branches) {
+                let script = descriptor
+                    .derived_descriptor(&secp, index)
+                    .map_err(|_| mismatch())?
+                    .script_pubkey()
+                    .to_bytes();
+                if coins.contains(&script) {
+                    scripts.entry(script).or_insert((place, branch, index));
+                }
+            }
+        }
+        Ok(scripts.len() > known)
+    }
+}
+
+fn accounts(conn: &Connection, profile: &str) -> Result<Vec<Account>> {
+    let Some((network, instance)) = network::binding(conn, profile)? else {
+        return Ok(vec![]);
+    };
+    let mut statement = conn
+        .prepare(
+            "SELECT w.config_json,
+                    (SELECT o.state_json FROM chain_observer_instances o
+                     WHERE o.source_wallet_id=w.id AND o.profile_id=w.profile_id
+                       AND o.observer_kind='bdk' AND o.state_version=1 AND o.chain='bitcoin' AND o.network=?2
+                     ORDER BY o.updated_at DESC LIMIT 1)
+             FROM wallets w WHERE w.profile_id=?1 AND w.kind='descriptor' ORDER BY w.id",
+        )
+        .map_err(database_error)?;
+    let rows = statement
+        .query_map(params![profile, network], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })
+        .and_then(Iterator::collect::<std::result::Result<Vec<_>, _>>)
+        .map_err(database_error)?;
+    let mut found = Vec::new();
+    for (config, state) in rows {
+        let Ok(policy) =
+            addresses::historical_policy(conn, profile, &network, instance.as_deref(), &config)
+        else {
+            continue;
+        };
+        if !matches!(
+            policy.kind,
+            "pkh" | "wpkh" | "sh-wpkh" | "sh" | "sh-wsh" | "wsh"
+        ) {
+            continue;
+        }
+        let state: Value =
+            serde_json::from_str(state.as_deref().unwrap_or("{}")).unwrap_or_default();
+        let revealed = bdk_state::decode(&state["bdk_changeset"])
+            .ok()
+            .and_then(|changes| changes.indexer.last_revealed.values().max().copied());
+        let (Ok(receive), Ok(change)) = (policy.receive.parse(), policy.change.parse()) else {
+            continue;
+        };
+        let branches: [Descriptor<DescriptorPublicKey>; 2] = [receive, change];
+        let account_key = |key: &DescriptorPublicKey| {
+            let DescriptorPublicKey::XPub(key) = key else {
+                return None;
+            };
+            let point = key.xkey.public_key.serialize_uncompressed();
+            Some(HistoryKey {
+                signature: None,
+                point: point[1..].try_into().ok()?,
+                code: key.xkey.chain_code.to_bytes(),
+            })
+        };
+        let Some(keys) = policy
+            .keys
+            .iter()
+            .map(account_key)
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        found.push(Account {
+            policy: Policy {
+                keys,
+                required: policy.required as u8,
+            },
+            branches,
+            used: revealed.unwrap_or(0).saturating_add(policy.gap_limit),
+        });
+    }
+    Ok(found)
 }

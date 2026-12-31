@@ -19,8 +19,8 @@
 pub mod bank;
 pub mod disclose;
 pub mod graph;
-mod held;
 pub mod kit;
+mod matches;
 pub mod model;
 pub mod page;
 mod questions;
@@ -359,7 +359,7 @@ pub struct Case {
     /// The export running: (bundle?, recipe key it started from, saved case once saved).
     pub exporting: Option<(bool, String, Option<Value>)>,
     proof: bool,
-    held: held::Held,
+    matches: matches::Matches,
     pub graph: HashMap<&'static str, GraphView>,
     /// Transaction pages of the current filter key: rows and the next cursor.
     pub pages: Vec<Value>,
@@ -440,7 +440,7 @@ impl Case {
             export_failure: None,
             exporting: None,
             proof: false,
-            held: held::Held::default(),
+            matches: matches::Matches::default(),
             graph: HashMap::new(),
             pages: vec![],
             next_cursor: None,
@@ -570,8 +570,6 @@ pub struct Sof {
     /// For each case save of an export in flight: (bundle, recipe, arguments of a proof) as asked.
     /// The mounted case may be another one when the answer comes.
     pub saves: std::collections::VecDeque<(bool, String, Option<Value>)>,
-    /// The copy button pressed last, and until when it says so.
-    copied: Option<(String, f64)>,
     /// For each export render in flight: (bundle, recipe, the saved case) as asked.
     pub exports: std::collections::VecDeque<(bool, String, Value)>,
     /// The bank statements panel's reads.
@@ -824,11 +822,12 @@ fn provable(app: &App, c: &Case, bundle: bool) -> bool {
     !zip && report(app).is_some_and(|r| !model::s(&r["target"], "external_id").is_empty())
 }
 
-/// Whether the proof the user asked for still lacks a wallet's signature. An option that is not
-/// on screen holds nothing up.
-fn unsigned(app: &App) -> bool {
+/// A changed or stale match review blocks saving the selected proof.
+fn proof_waits(app: &App) -> bool {
     let case = app.provenance.sof.case.as_ref();
-    case.is_some_and(|c| c.proof && c.held.waits(&selected_tx_id(app)) && provable(app, c, false))
+    case.is_some_and(|c| {
+        c.proof && c.matches.waits(&selected_tx_id(app)) && provable(app, c, false)
+    })
 }
 
 pub fn fingerprint(app: &App) -> Option<String> {
@@ -1166,7 +1165,7 @@ fn step(app: &mut App) -> bool {
             return false;
         }
         c.path_load = PathLoad::Reading;
-        c.held.outdated();
+        c.matches.outdated();
         app.provenance.sof.preview.invalidate();
         app.provenance.sof.diagram.invalidate();
         if scope_value(app).as_ref() == Some(&app.expected_scope()) {
@@ -1183,7 +1182,7 @@ fn step(app: &mut App) -> bool {
             if let Some(c) = &mut sof.case {
                 c.path_load = PathLoad::Reading;
                 c.reviewed_fingerprint = None;
-                c.held.outdated();
+                c.matches.outdated();
             }
         }
         return app.pending.len() != before;
@@ -1264,7 +1263,7 @@ fn step(app: &mut App) -> bool {
     );
     // A proof asked for one deposit may go on with another.
     if app.provenance.sof.case.as_ref().is_some_and(|c| c.proof) {
-        held::ask(app);
+        matches::ask(app);
     }
     want(
         app,
@@ -1437,8 +1436,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         questions::reply(app, sub, r);
         return;
     }
-    if sub == "signers" {
-        held::reply(app, r);
+    if sub == "wallet_matches" {
+        matches::reply(app, r);
         return;
     }
     if sub == "txs" && !from_this_case(app, "txs") {
@@ -1608,7 +1607,7 @@ pub fn invalidate(app: &mut App) {
         q.invalidate();
     }
     if let Some(c) = s.case.as_mut() {
-        c.held.outdated();
+        c.matches.outdated();
     }
 }
 
@@ -2190,7 +2189,7 @@ pub(crate) fn confirm_pdf(app: &mut App, shown: &str) {
             .is_some_and(|c| c.exporting.is_some())
         || !inline_pdf(app)
         || !preview_ready(app)
-        || unsigned(app)
+        || proof_waits(app)
         || recipe_key(app) != shown
     {
         return;
@@ -2295,7 +2294,7 @@ pub fn load_more(app: &mut App) {
 /// the PDF or bundle from that frozen snapshot.
 pub fn export(app: &mut App, bundle: bool) {
     if !can_export(app)
-        || !bundle && unsigned(app)
+        || !bundle && proof_waits(app)
         || app
             .provenance
             .sof
@@ -2327,7 +2326,7 @@ pub fn export(app: &mut App, bundle: bool) {
     };
     let proof = (std::mem::take(&mut c.proof) && provable).then(|| {
         let mut args = json!({"proof": true});
-        c.held.sign(&deposit, &mut args);
+        c.matches.include(&deposit, &mut args);
         args
     });
     c.export_failure = None;
@@ -2345,15 +2344,17 @@ pub fn export(app: &mut App, bundle: bool) {
     }
 }
 
-/// Wallet disclosures belong to one export. Only a rejected signature can
-/// reopen the worksheet for correction on the same deposit.
-fn end_export(app: &mut App, recipe: &str) -> Option<held::Held> {
-    let c = app.provenance.sof.case.as_mut()?;
-    if c.exporting.as_ref()?.1 != recipe {
-        return None;
+/// Wallet disclosures belong to one export.
+fn end_export(app: &mut App, recipe: &str) -> bool {
+    let Some(c) = app.provenance.sof.case.as_mut() else {
+        return false;
+    };
+    if c.exporting.as_ref().is_none_or(|e| e.1 != recipe) {
+        return false;
     }
     c.exporting = None;
-    Some(std::mem::take(&mut c.held))
+    c.matches = matches::Matches::default();
+    true
 }
 
 /// Records that write `kind` was just sent from the case on screen.
@@ -2389,7 +2390,7 @@ fn on_saved(app: &mut App, r: &Reply) {
         return;
     };
     if r.error.is_some() {
-        if end_export(app, &recipe).is_some()
+        if end_export(app, &recipe)
             && let Some(c) = app.provenance.sof.case.as_mut()
         {
             c.export_failure = Some(recipe);
@@ -2425,25 +2426,15 @@ fn on_exported(app: &mut App, r: &Reply) {
     let Some((bundle, recipe, case)) = app.provenance.sof.exports.pop_front() else {
         return;
     };
-    let worksheet = end_export(app, &recipe);
+    let active = end_export(app, &recipe);
     if let Some(e) = &r.error {
-        let retry = !bundle && still_current(app, &recipe);
-        let deposit = selected_tx_id(app);
-        let mut message = e.clone();
-        if let Some(mut held) = worksheet
-            && let Some(c) = app.provenance.sof.case.as_mut()
-        {
-            if retry && held.correct_signature(&deposit, &r.error_detail) {
-                c.held = held;
-                c.proof = true;
-                message = t("sourceFunds:held.invalid");
-            }
+        if active && let Some(c) = app.provenance.sof.case.as_mut() {
             c.export_failure = Some(recipe);
         }
         app.toast(
             ToastTone::Error,
             &t("sourceFunds:case.exportError"),
-            Some(message),
+            Some(e.clone()),
             Some("sof-export"),
         );
         return;
@@ -2451,7 +2442,7 @@ fn on_exported(app: &mut App, r: &Reply) {
     if !still_current(app, &recipe) {
         return;
     }
-    if worksheet.is_some() && !bundle {
+    if active && !bundle {
         crate::reports::report::print::exported(app, "provenance.sof.export", r);
     }
     let filename = r.data["filename"].as_str().unwrap_or("").to_owned();
@@ -2939,21 +2930,20 @@ mod source_link_tests {
             actions: vec![],
         });
         assert!(completed(&app).is_some());
-        // A signature the user asked for is missing. Only the save waits for it, and only while
-        // the option is on screen.
+        // Changed matches block Save only while that proof is selected.
         let case = app.provenance.sof.case.as_mut().unwrap();
-        case.held = held::missing_signature();
-        assert!(preview_ready(&app) && unsigned(&app));
+        case.matches = matches::changed("");
+        assert!(preview_ready(&app) && proof_waits(&app));
         confirm_pdf(&mut app, &shown);
         assert!(app.provenance.sof.saves.is_empty());
         app.provenance.sof.case.as_mut().unwrap().proof = false;
-        assert!(!unsigned(&app));
+        assert!(!proof_waits(&app));
         // Nor does one that was asked for about another deposit.
         let case = app.provenance.sof.case.as_mut().unwrap();
-        (case.proof, case.held) = (true, held::missing_signature().about("another"));
-        assert!(!unsigned(&app));
+        (case.proof, case.matches) = (true, matches::changed("another"));
+        assert!(!proof_waits(&app));
         let case = app.provenance.sof.case.as_mut().unwrap();
-        (case.proof, case.held) = (true, held::Held::default());
+        (case.proof, case.matches) = (true, matches::Matches::default());
         confirm_pdf(&mut app, &shown);
         assert!(completed(&app).is_none());
         assert!(can_export(&app));

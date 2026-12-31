@@ -1685,7 +1685,7 @@ fn wallet_matches_need_a_pdf_proof_and_keep_signing_material_out_of_chat() {
         get(&fake.written[0], "wallet_history"),
         Some(&Value::Bool(true))
     );
-    assert!(get_tool("ui.source_funds.signers").is_none());
+    assert!(get_tool("ui.source_funds.wallet_matches").is_none());
     for (name, value) in [
         ("signatures", Value::List(vec![s("key=signature")])),
         ("signed_on", s("2026-12-29")),

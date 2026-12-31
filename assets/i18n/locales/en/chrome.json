@@ -735,7 +735,7 @@
       "proofBothEnds": "The message has the required signatures for every starting output used and every deposit input.",
       "proofSomeSigned": "At least one wallet supplied the required message signatures.",
       "proofPartialKeys": "A multisig wallet has some valid signatures, fewer than required.",
-      "proofMatchedOnly": "A spent output matched wallet keys without a signature.",
+      "proofMatchedOnly": "A spent output matched the public keys of a wallet.",
       "proofMessageDay": "The message says {{day}}. The signing time is unknown.",
       "proofSourceExplanation": "The sender explains how the funds were acquired.",
       "proofUnmatched": "A spent output has no wallet match in this proof.",

@@ -943,25 +943,14 @@ fn summary_amounts(app: &App, tk: &Tk, r: &Value) -> El {
 fn proof_scope(
     edition: Edition,
     report: &Value,
-    scope: super::held::Disclosure,
+    scope: super::matches::Disclosure,
 ) -> (String, String) {
-    use super::held::Disclosure;
+    use super::matches::Disclosure;
     let preview = &report["disclosure_preview"];
     let mut shared = vec![t("sourceFunds:sharing.deposit")];
-    match scope {
-        Disclosure::Cutoff => shared.push(t("sourceFunds:sharing.cutoff")),
-        Disclosure::Path | Disclosure::History { .. } => {
-            shared.push(t("sourceFunds:sharing.path"));
-            if let Disclosure::History { dated, partial } = scope {
-                shared.push(t("sourceFunds:sharing.matches"));
-                if dated {
-                    shared.push(t("sourceFunds:sharing.dated"));
-                }
-                if partial {
-                    shared.push(t("sourceFunds:held.partialDisclosure"));
-                }
-            }
-        }
+    shared.push(t("sourceFunds:sharing.path"));
+    if scope == Disclosure::History {
+        shared.push(t("sourceFunds:sharing.matches"));
     }
     let mut private = vec![t("sourceFunds:sharing.private")];
     if edition.compact() {
@@ -983,7 +972,7 @@ pub(super) fn proof_preview(
     tk: &Tk,
     edition: Edition,
     report: &Value,
-    scope: super::held::Disclosure,
+    scope: super::matches::Disclosure,
 ) -> El {
     let (shared, private) = proof_scope(edition, report, scope);
     let group = |icon, key, body: String| {
@@ -2078,7 +2067,7 @@ pub fn export(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         "sourceFunds:export.saveAndExport"
     });
     let can = exportable && running.is_none();
-    let can_pdf = can && !super::unsigned(app);
+    let can_pdf = can && !super::proof_waits(app);
     let pdf_btn = button(
         tk,
         "sof-export-pdf",
@@ -2263,7 +2252,7 @@ mod tests {
 
     #[test]
     fn a_payment_path_can_disclose_ids_that_the_proof_leaves_out() {
-        use super::super::held::Disclosure;
+        use super::super::matches::Disclosure;
         let mut r = serde_json::json!({"target":{"external_id":"dest"},
             "disclosure_preview":{"txids":["dest"]}});
         let omitted = t("sourceFunds:sharing.otherIds");
@@ -2272,16 +2261,8 @@ mod tests {
         assert!(!private(Edition::Technical, &r).contains(&omitted));
         r["disclosure_preview"]["txids"] = serde_json::json!(["prior", "dest"]);
         assert!(!private(Edition::PaymentPath, &r).contains(&omitted));
-        let (shared, _) = proof_scope(
-            Edition::PaymentPath,
-            &r,
-            Disclosure::History {
-                dated: true,
-                partial: true,
-            },
-        );
-        assert!(shared.contains(&t("sourceFunds:held.partialDisclosure")));
-        assert!(shared.contains(&t("sourceFunds:sharing.dated")));
+        let (shared, _) = proof_scope(Edition::PaymentPath, &r, Disclosure::History);
+        assert!(shared.contains(&t("sourceFunds:sharing.matches")));
         assert!(!shared.contains("prior"));
     }
 

@@ -253,7 +253,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.addresses",
     "ui.wallets.live_updates",
     "ui.wallets.verify_message",
-    "ui.source_funds.signers",
+    "ui.source_funds.wallet_matches",
     "ui.wallets.labels",
     "ui.wallets.checkpoints.list",
     "ui.wallets.checkpoints.activity",
@@ -576,7 +576,7 @@ pub fn is_book_mutation(kind: &str) -> bool {
         && !matches!(
             kind,
             "ui.reports.private_origins"
-                | "ui.source_funds.signers"
+                | "ui.source_funds.wallet_matches"
                 | "ui.transactions.raw"
                 | "ui.wallets.verify_message"
         )

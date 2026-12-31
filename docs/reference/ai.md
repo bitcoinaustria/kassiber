@@ -2398,10 +2398,9 @@ the model include the filename/format but not the managed local path.
 For a saved source-of-funds PDF, `proof: true` requests a proof and needs
 permission to contact the wallets' servers. With the user's explicit
 request, `wallet_history: true` also includes aggregate wallet matches and
-gaps without signatures. This option requires a PDF proof. The consent
-summary names the extra disclosure. Signing messages, key IDs, individual
-addresses and signatures stay outside this tool. Use the local desktop
-for a signed [wallet history](kassiber-proof.md#wallet-history-with-optional-signatures).
+gaps. This option requires a PDF proof. The consent summary names the extra
+disclosure. [Wallet matches](kassiber-proof.md#wallet-matches) use watch-only
+records. Never request keys, addresses or signatures for this export.
 
 On `ui_source_funds_preview` or `ui_source_funds_review_context`,
 `evidence_grades: true` requests per-link grades, amounts by weakest route

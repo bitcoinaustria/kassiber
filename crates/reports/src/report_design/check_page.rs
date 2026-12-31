@@ -65,13 +65,10 @@ pub(super) fn final_document(
         let claim = if gaps { "proof.gaps" } else { "proof.claim" };
         let history = facts.and_then(|facts| get(facts, "wallet_evidence"));
         let stated = facts.is_some_and(|facts| truthy(value(facts, "stated")));
-        let before = facts.and_then(|facts| get(facts, "before"));
-        let before = before.filter(|day| truthy(day)).map(py_str);
         let why = match (funds, stated) {
             (false, _) if doc.kind == FORM => "proof.form.why",
             (false, _) => "proof.report.why",
             (true, _) if history.is_some() => "proof.history.intro",
-            (true, false) if before.is_some() => "proof.funds.own",
             (true, false) => "proof.funds.why",
             // The blockchain does not show that these lead to the deposit.
             (true, true) => "proof.funds.partly",
@@ -82,9 +79,7 @@ pub(super) fn final_document(
             ("challenge", "proof.challenge"),
             ("verify", "proof.verify"),
         ] {
-            let day = before.as_deref().map(|day| doc.lang.date(day));
-            let text = doc.lang.t(key).replace("{date}", &day.unwrap_or_default());
-            replace(&mut copy, name, s(text));
+            replace(&mut copy, name, s(doc.lang.t(key)));
         }
         // A payment's own label may name a wallet. The page leaves it out.
         let below = if funds { "" } else { &doc.period };
@@ -119,26 +114,21 @@ pub(super) fn final_document(
     Ok(input)
 }
 
-/// State each kind of evidence that actually occurs. The page never receives
-/// the individual key requests or wallet labels.
+/// Only watch-only matches and gaps can appear in a new export.
 fn wallet_history(doc: &Document, facts: &Value, flags: &Value) -> Result<Value> {
     use kassiber_verify::proof::{EvidenceLevel, HistoryFact, WalletEvidence};
     let invalid = || AppError::new("proof_failed", "Inconsistent wallet history");
     let evidence: WalletEvidence =
         serde_json::from_value(kassiber_custody::codec::to_json(flags)).map_err(|_| invalid())?;
-    let day = get(facts, "signed_on").filter(|day| truthy(day));
     let count = |key| {
         py_str(value(facts, key))
             .parse::<u64>()
             .map_err(|_| invalid())
     };
     let (stated, open) = (count("stated")?, count("open")?);
-    if !evidence.consistent(day.is_some(), stated != 0 || open != 0)
-        || truthy(value(facts, "before"))
-    {
+    if !evidence.consistent(false, stated != 0 || open != 0) {
         return Err(invalid());
     }
-    let date = day.map(|d| doc.lang.date(&py_str(d))).unwrap_or_default();
     let mut rows = Vec::new();
     for row in evidence.assessment(stated, open) {
         let title = match row.level {
@@ -151,18 +141,18 @@ fn wallet_history(doc: &Document, facts: &Value, flags: &Value) -> Result<Value>
         for fact in row.facts {
             let key = match fact {
                 HistoryFact::TransactionsAndDeposit => "proof.history.transactions",
-                HistoryFact::EndpointSignatures => "proof.history.ends",
-                HistoryFact::WalletSignatures => "proof.history.signed",
-                HistoryFact::PartialMultisig => "proof.history.partial",
+                HistoryFact::EndpointSignatures
+                | HistoryFact::WalletSignatures
+                | HistoryFact::PartialMultisig
+                | HistoryFact::SigningTime => return Err(invalid()),
                 HistoryFact::UnsignedMatch => "proof.history.derived",
                 HistoryFact::SourceExplanation => "proof.history.source",
                 HistoryFact::StatedLinks => "proof.history.stated",
                 HistoryFact::UnmatchedOutput => "proof.history.unmatched",
                 HistoryFact::UntracedInputs => "proof.history.open",
-                HistoryFact::SigningTime => "proof.history.date",
                 HistoryFact::IdentityAndContinuity => "proof.history.limits",
             };
-            lines.push(doc.lang.t(key).replace("{date}", &date));
+            lines.push(doc.lang.t(key));
         }
         let space = if doc.country == "jp" { "" } else { " " };
         rows.push(obj([
@@ -187,19 +177,12 @@ fn path(doc: &Document, facts: &Value) -> Value {
         "proof.funds.deposit",
         format!("{} BTC", doc.lang.number(&btc, places as _)),
     )];
-    let day = |key| get(facts, key).filter(|day| truthy(day)).map(py_str);
-    let held = day("before").zip(day("signed_on"));
-    if let Some((before, on)) = &held {
-        out.push(fact("proof.funds.held", doc.lang.date(before)));
-        out.push(fact("proof.funds.signed", doc.lang.date(on)));
-    }
     out.push(fact(
         "proof.funds.transactions",
         number("transactions").to_string(),
     ));
     let since = kassiber_rates::time::epoch(number("since") as i64);
-    if let (None, Some(year)) = (held, since.as_deref().and_then(|time| time.get(..4))) {
-        // The oldest coin. With a day for all of them this would only confuse.
+    if let Some(year) = since.as_deref().and_then(|time| time.get(..4)) {
         let label = if get(facts, "wallet_evidence").is_some() {
             "proof.history.oldest"
         } else {
@@ -428,28 +411,6 @@ mod tests {
             (text(&check, "claim"), labels.collect::<Vec<_>>(), why)
         };
         let t = |key: &str| doc.lang.t(key).to_owned();
-        // A day for every coin takes the place of the oldest one's year.
-        let facts = dict([
-            ("sats", Value::Int(1.into())),
-            ("since", Value::Int(1_231_731_025.into())),
-            ("before", s("2021-03-01")),
-            ("signed_on", s("2026-12-25")),
-        ]);
-        let shown = path(&doc, &facts);
-        let Value::List(shown) = &shown else {
-            unreachable!()
-        };
-        let shown: Vec<_> = shown
-            .iter()
-            .map(|fact| (text(fact, "label"), text(fact, "value")))
-            .collect();
-        assert_eq!(
-            shown[1..3],
-            [
-                ("Alle Startausgänge vor dem".into(), "01.03.2021".into()),
-                ("Datum in der Nachricht".into(), "25.12.2026".into())
-            ]
-        );
         let (claim, labels, why) = page(0, 0, 1);
         assert_eq!((claim, labels.len()), (t("proof.claim"), 3));
         assert_eq!(why, t("proof.funds.why"));
@@ -464,7 +425,6 @@ mod tests {
         }
     }
 
-    /// Exercise both the strongest endpoints claim and a longer mixed case.
     /// The QR slot is fixed, even when translated evidence wraps.
     #[test]
     fn wallet_history_fits_the_proof_page_and_preserves_every_limit() {
@@ -479,17 +439,13 @@ mod tests {
             doc.lang = Lang::for_country(country);
             doc.country = country.to_owned();
             let count = pdf(&doc).unwrap().1 + 1;
-            for (name, gaps, signed) in [
-                ("mixed", true, true),
-                ("ends", false, true),
-                ("match", false, false),
-            ] {
+            for (name, gaps) in [("mixed", true), ("match", false)] {
                 let flags = dict([
-                    ("signed", Value::Bool(signed)),
+                    ("signed", Value::Bool(false)),
                     ("derived_only", Value::Bool(true)),
-                    ("partial_multisig", Value::Bool(signed)),
+                    ("partial_multisig", Value::Bool(false)),
                     ("unmatched", Value::Bool(gaps)),
-                    ("endpoints_signed", Value::Bool(signed && !gaps)),
+                    ("endpoints_signed", Value::Bool(false)),
                 ]);
                 let facts = dict([
                     ("wallet_evidence", flags),
@@ -502,10 +458,6 @@ mod tests {
                     ("origins", Value::Int(12.into())),
                     ("stated", Value::Int((if gaps { 5 } else { 0 }).into())),
                     ("open", Value::Int((if gaps { 23 } else { 0 }).into())),
-                    (
-                        "signed_on",
-                        if signed { s("2026-12-29") } else { Value::Null },
-                    ),
                 ]);
                 let args = dict([
                     ("_proof", Value::Bool(true)),
@@ -532,9 +484,6 @@ mod tests {
                 }
                 let lines: Vec<_> = rows.iter().map(|row| text(row, "text")).collect();
                 for (key, expected) in [
-                    ("proof.history.ends", signed && !gaps),
-                    ("proof.history.signed", signed && gaps),
-                    ("proof.history.partial", signed),
                     ("proof.history.unmatched", gaps),
                     ("proof.history.derived", true),
                     ("proof.history.source", true),
@@ -547,7 +496,6 @@ mod tests {
                         "{country} {name} {key}"
                     );
                 }
-                assert_eq!(lines.iter().any(|line| line.contains("2026")), signed);
                 assert!(lines[3].contains(doc.lang.t("proof.history.limits")));
                 let rendered = kassiber_pdf::engine::render(input).unwrap();
                 assert!(
