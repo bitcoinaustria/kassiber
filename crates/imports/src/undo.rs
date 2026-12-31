@@ -178,7 +178,17 @@ fn state(lock: &WriteLock<'_>, profile: &str, changes: &[Change]) -> Result<[u8;
     }
     // A later file was compared with these rows, and a later sync of a wallet
     // they are in may have skipped what they already said.
-    let files = "profile_id=? AND COALESCE(source_filename,'')<>''";
+    // API runs can omit movements represented by a tax tool or a mapped
+    // table in another wallet. A run with zero inserts still matters.
+    let files = "profile_id=? AND (COALESCE(source_filename,'')<>'' OR
+        (source_format='json' AND EXISTS (
+            SELECT 1 FROM transactions t JOIN temp._inbox_undo_ids i
+                ON i.parent='transactions' AND i.id=t.id
+            JOIN wallets w ON w.id=t.wallet_id
+            LEFT JOIN import_batch_transactions bt ON bt.transaction_id=t.id
+            LEFT JOIN import_batches b ON b.id=bt.batch_id
+            WHERE w.kind IN ('cointracking','blockpit') OR b.source_format='generic_ledger'
+               OR b.source_format GLOB 'history_*')))";
     bind_rows(lock, &mut scope, "import_batches", files, [profile])?;
     let configured: Vec<String> = lock
         .prepare(&format!(
@@ -264,7 +274,15 @@ fn apply(undos: &[Undo], conn: &Connection, profile: &str) -> Result<Value, AppE
             new.map(|change| change.rowid).collect()
         };
         let (rows, edits) = (wrote("transactions"), wrote("transaction_edit_events"));
-        kassiber_transactions::metadata::withdraw_answers(&lock, profile, &rows, &edits)?;
+        let withdrawn = kassiber_transactions::metadata::withdraw_answers(
+            &lock,
+            profile,
+            &rows,
+            &edits,
+            kassiber_wallets::COPY_REASON,
+        )?;
+        *counts.entry("restored").or_default() += withdrawn.restored;
+        *counts.entry("answers").or_default() += withdrawn.answered;
         purge(
             "INSERT OR IGNORE INTO custody_component_purge_authorizations(profile_id) VALUES(?)",
         )?;
@@ -289,11 +307,19 @@ fn apply(undos: &[Undo], conn: &Connection, profile: &str) -> Result<Value, AppE
     invalidate_journals(&lock, profile)?;
     lock.commit().map_err(|_| refused("changed_since"))?;
     let count = |key| Value::from(counts.get(key).copied().unwrap_or_default());
-    Ok(dict([
+    let mut result = dict([
         ("removed", count("removed")),
         ("restored", count("restored")),
         ("wallets_removed", count("wallets_removed")),
-    ]))
+    ]);
+    if counts.get("answers").is_some_and(|n| *n > 0) {
+        kassiber_envelope::set(
+            &mut result,
+            "also_removed",
+            dict([("review_answers", count("answers"))]),
+        );
+    }
+    Ok(result)
 }
 
 /// Removes the links the journals made by the user's own rule with these rows

@@ -148,6 +148,9 @@ impl Plan {
                 "kinds" | "statuses" => {
                     for (label, kind) in value.as_object().ok_or_else(|| invalid(key))? {
                         let answer = kind.as_str().ok_or_else(|| invalid(key))?;
+                        if ecash::without_tokens(label).is_some() {
+                            return Err(invalid("A mapping label contains an ecash token"));
+                        }
                         let normalized = ledger::key(label);
                         // Older plans put final in kinds. A skip in kinds alone
                         // cannot establish that an unknown status was reviewed.

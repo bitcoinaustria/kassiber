@@ -211,7 +211,7 @@ impl<'a> Planner<'a> {
         workspace: &'a str,
         profile: &'a str,
         choices: &'a BTreeMap<usize, Choice>,
-        native: Option<Format>,
+        native: Option<(Format, &str)>,
     ) -> Result<Self, AppError> {
         Ok(Self {
             conn: trial,
@@ -1289,7 +1289,7 @@ pub(in crate::file_import) fn direct(
             |row| row.get(0),
         )
         .map_err(database_error)?;
-    let planner = Planner::new(lock, &workspace, profile, &choices, Some(format))?;
+    let planner = Planner::new(lock, &workspace, profile, &choices, Some((format, wallet)))?;
     let normal: Vec<_> = std::mem::take(records)
         .into_iter()
         .enumerate()

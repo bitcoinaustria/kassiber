@@ -629,6 +629,8 @@ fn plan(conn: &Connection, profile: &str, reference: &str) -> Result<Value, AppE
     let row = batch(&lock, profile, reference)?;
     let version = input_version(&lock, profile)?;
     let result = with_staged(&lock, &row.id, |staged| {
+        use kassiber_transactions::metadata::{guard_replacements, Removal};
+        guard_replacements(&lock, profile, Removal::Batch(&row.id))?;
         let scope = rollback_scope(&lock, &row, staged, version)?;
         let payload = dict([
             ("batch", row.payload(&lock, profile, staged)?),
@@ -655,6 +657,8 @@ fn rollback(
         let conn = lock.conn();
         let row = batch(conn, profile, reference)?;
         let (staged, scope) = with_staged(conn, &row.id, |staged| {
+            use kassiber_transactions::metadata::{guard_replacements, Removal};
+            guard_replacements(&lock, profile, Removal::Batch(&row.id))?;
             let scope = rollback_scope(&lock, &row, staged, input_version(conn, profile)?)?;
             if scope.digest != expected {
                 return Err(AppError::new(

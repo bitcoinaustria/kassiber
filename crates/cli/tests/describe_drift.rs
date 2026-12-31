@@ -151,6 +151,10 @@ fn python_catalog() -> Value {
             ).unwrap());
         }
         let flags: &[(&str, &str)] = match get(command, "kind") {
+            Some(Value::Str(kind)) if kind.is("imports.list") => &[
+                ("history", "List whole file imports and reversals in this book"),
+                ("before", "With --history, list imports before this whole import ID"),
+            ],
             Some(Value::Str(kind)) if kind.is("loans.mark") => &[
                 ("interest_msat", "Interest included in a principal-repaid BTC payment, in whole msat excluding its network fee"),
             ],
@@ -292,6 +296,13 @@ fn python_catalog() -> Value {
             let Value::List(arguments) = field(command, "arguments") else {
                 panic!("arguments")
             };
+            let batch = arguments
+                .iter_mut()
+                .find(|arg| get(arg, "name") == Some(&kassiber_envelope::s("batch")))
+                .unwrap();
+            *field(batch, "help") = kassiber_envelope::s(
+                "Run ID from `imports list` or whole import ID from `imports list --history`",
+            );
             arguments.push(kassiber_pytext::loads(r#"{"name":"plan_digest","flags":["--plan-digest"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Use the plan_digest from the reviewed rollback preview with --confirm"}"#).unwrap());
         }
         if matches!(get(command, "kind"), Some(Value::Str(kind)) if matches!(kind.as_str(), Some("profiles.create" | "profiles.set")))

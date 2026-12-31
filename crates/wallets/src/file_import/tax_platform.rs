@@ -1358,14 +1358,18 @@ fn swap(
     }
     if let Some((code, amount)) = third {
         let fee_only = assets::fee_only(amount);
-        rows.push(shared.unpriced(
+        let mut charge = shared.unpriced(
             format,
             &format!("{reference}:fee"),
             "outbound",
             &code,
             (&fee_only.0, &fee_only.1),
             "fee",
-        ));
+        );
+        // History readers give the fee a stable ID of its own. Keep the
+        // relationship separate so filtering a swap also filters its fee.
+        charge.data["fee_for_swap"] = json!(reference);
+        rows.push(charge);
     }
     Ok(rows)
 }

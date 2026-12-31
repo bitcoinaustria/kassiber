@@ -17,13 +17,11 @@ pub const KINDS: &[&str] = &[
 ];
 
 /// The desktop kinds that open one local file, and the argument naming it.
-const FILE_KINDS: [(&str, &str); 7] = [
+const FILE_KINDS: [(&str, &str); 5] = [
     ("ui.wallets.create", "source_file"),
     ("ui.wallets.import_file", "source_file"),
     ("ui.wallets.import_preview", "source_file"),
     ("internal.document_import.stage", "source_file"),
-    ("ui.metadata.bip329.preview", "file"),
-    ("ui.metadata.bip329.import", "file"),
     ("ui.wallets.ledger_preview", "source_bytes_base64"),
 ];
 

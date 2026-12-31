@@ -837,7 +837,14 @@ pub(super) fn settle_swaps<T>(
             continue;
         }
         let id = string(fields, "external_id");
-        let swap = (id.rfind(":fee")).and_then(|end| stems.get(&id[..end]));
+        let reference = text(&rows[*at].data, "fee_for_swap");
+        let swap = if reference.is_empty() {
+            id.rfind(":fee")
+                .and_then(|end| stems.get(&id[..end]))
+                .map(String::as_str)
+        } else {
+            Some(reference.as_str())
+        };
         if let Some(legs) = swap.and_then(|swap| swaps.get_mut(swap)) {
             legs.push(*at);
         }

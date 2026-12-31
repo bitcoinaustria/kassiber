@@ -834,6 +834,10 @@ fn write(
             if count != 0 && !cascade {
                 return Err(AppError::new("conflict",format!("Wallet '{}' has {count} transaction(s); pass --cascade to delete them too",w.label)).with_hint("Use --cascade to remove the wallet and all associated transactions/journal entries.").with_details(dict([("transactions",Py::from(count))])));
             }
+            if count > 0 {
+                use kassiber_transactions::metadata::{guard_replacements, Removal};
+                guard_replacements(conn, &profile_id, Removal::Wallet(&w.id))?;
+            }
             conn.execute("DELETE FROM wallets WHERE id=?", [&w.id])
                 .map_err(database_error)?;
             for source in ["onchain_wallet", "btcpay_wallet", "btcpay_provenance"] {
