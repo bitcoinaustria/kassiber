@@ -478,6 +478,12 @@ fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
             book.query_strings("SELECT kind FROM wallets WHERE label='Everyday'"),
             ["wasabi"]
         );
+        // Removing the keys must also keep them out of saved Undo values.
+        let prior = book.query_strings(&format!(
+            "SELECT DISTINCT table_name || '.' || column_name FROM import_history_changes
+             WHERE instr(prior, '{SEGWIT}') OR instr(prior, '{TAPROOT}')"
+        ));
+        assert!(prior.is_empty(), "keys retained in {prior:?}");
         // Deleting the wallet leaves nothing behind.
         run(
             &book,

@@ -976,9 +976,11 @@ data with SQLCipher and may also retain superseded original file bytes.
 Plain books never save the original file for Undo.
 
 A whole-import reversal or full profile wipe removes the corresponding
-previous values from the live history. Deleting a connection or rolling
-back a single run leaves that history intact. Older backups can still
-contain these values. History listings show dates, opaque IDs and counts.
+previous values from the live history. Removing a connection or one of
+its public keys also clears that connection's saved configurations from
+Undo. The affected receipts keep their dates and counts. Rolling back a
+single run leaves the history intact. Older backups can still contain
+these values. History listings show dates, opaque IDs and counts.
 No interface returns the stored previous values or logs them.
 
 Confirmation scans the selection again and checks

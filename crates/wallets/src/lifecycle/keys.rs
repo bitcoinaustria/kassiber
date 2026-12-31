@@ -307,7 +307,7 @@ pub(super) fn complete(
 }
 
 pub(super) fn remove(
-    conn: &Connection,
+    conn: &kassiber_store::WriteLock<'_>,
     profile_id: &str,
     wallet: &str,
     id: Option<&str>,
@@ -315,6 +315,9 @@ pub(super) fn remove(
     let w = load(conn, profile_id, wallet)?;
     let mut keys = stored(&w.config);
     let Some(id) = id else {
+        if !keys.is_empty() {
+            forget_saved_config(conn, &w)?;
+        }
         return store_keys(conn, &w, vec![]);
     };
     let mut found = None;
@@ -341,6 +344,7 @@ pub(super) fn remove(
         );
     }
     keys.remove(found);
+    forget_saved_config(conn, &w)?;
     store_keys(conn, &w, keys)
 }
 
