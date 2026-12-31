@@ -12,7 +12,7 @@ permission for automatic checks. Downloading a desktop package and
 opening it each require a separate click. Outbound traffic is limited to
 the requests listed below.
 
-Kassiber is pre-release (`0.1.x`) — treat this as a description of
+Kassiber is pre-release — treat this as a description of
 current behavior, not a long-term contract.
 
 ## Kassiber Proof
