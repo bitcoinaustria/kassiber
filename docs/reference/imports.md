@@ -1368,8 +1368,12 @@ imports. It cannot reconstruct previous values for older runs.
 In **Imports → Import history**, select **Undo entire import** to see
 how many transactions and connections would be removed, which transaction
 values would be restored and how many saved originals would disappear.
-The history keeps dates and counts after a reversal. **Roll back file** in
-connection details still targets only that run. If a reviewed transaction
+If a duplicate supplies a price or classification to the counted copy,
+the receipt includes the previous values on that copy. If the journals
+only establish that link later, Kassiber blocks Undo to protect the
+dependent transaction. The history keeps dates and counts after a reversal.
+**Roll back file** in connection details still targets only that run.
+If a reviewed transaction
 replaced a previously counted one, Kassiber blocks rolling back just its
 file or deleting its wallet while the earlier transaction would stay
 excluded. Reverse the review decision first or undo the entire import.

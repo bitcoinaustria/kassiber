@@ -64,6 +64,39 @@ pub(super) fn count_once(
         .then(|| json!({"left_out": left_out, "restored": restored, "carried": carried})))
 }
 
+/// Record facts contributed by the import before its receipt is sealed.
+/// Only follow sources this write touched. Unrelated journal repairs and
+/// the journal rebuild itself still belong to the separate refresh.
+pub fn carry_import_facts(
+    lock: &kassiber_store::WriteLock<'_>,
+    profile: &str,
+    trace: &kassiber_wallets::inbox::trace::Trace,
+    sources: &impl kassiber_transfers::Sources,
+) -> Result<(), Refusal> {
+    let written = trace.transaction_rows().map_err(super::app)?;
+    if written.is_empty() {
+        return Ok(());
+    }
+    let counted = kassiber_wallets::counted(lock, profile).map_err(super::app)?;
+    for fact in &counted.carry {
+        let source: i64 = lock.query_row(
+            "SELECT rowid FROM transactions WHERE id=?",
+            [&fact.from],
+            |r| r.get(0),
+        )?;
+        if written.contains(&source) {
+            carry(
+                lock,
+                profile,
+                fact,
+                &mut || sources.now(lock).map_err(super::app),
+                &mut || sources.uuid(lock).map_err(super::app),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Puts what the owner or a file stated on a copy on the row that counts.
 fn carry(
     conn: &Connection,

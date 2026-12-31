@@ -261,6 +261,21 @@ fn private_copy(conn: &Connection) -> Result<Connection, AppError> {
     .map_err(kassiber_journals::service::application_error)
 }
 
+fn record_import(
+    lock: &kassiber_store::WriteLock<'_>,
+    profile: &str,
+    trace: &Trace,
+    before: &Connection,
+) -> Result<Option<String>, AppError> {
+    #[cfg(feature = "test-harness")]
+    let sources = journals::Sources;
+    #[cfg(not(feature = "test-harness"))]
+    let sources = kassiber_transfers::SystemSources;
+    kassiber_journals::prebuild::carry_import_facts(lock, profile, trace, &sources)
+        .map_err(kassiber_journals::service::application_error)?;
+    history::record(lock, profile, trace, before)
+}
+
 impl BookStore for RealStore {
     fn restore_maintenance(&self, data_root: &str) -> Result<Box<dyn Send>, AppError> {
         Ok(Box::new(
@@ -1953,7 +1968,7 @@ impl RealBook {
             let lock = kassiber_store::WriteLock::begin(conn, "file_with_history")
                 .map_err(kassiber_wallets::database_error)?;
             let result = import(&lock, &copy)?;
-            history::record(&lock, profile, &trace, &copy)?;
+            record_import(&lock, profile, &trace, &copy)?;
             lock.commit().map_err(kassiber_wallets::database_error)?;
             Ok(result)
         })();
@@ -4133,7 +4148,7 @@ impl Book for RealBook {
                 args,
                 true,
                 |lock, before| {
-                    id = history::record(lock, &profile, &trace, before)?;
+                    id = record_import(lock, &profile, &trace, before)?;
                     Ok(())
                 },
             )

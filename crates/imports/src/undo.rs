@@ -176,6 +176,18 @@ fn state(lock: &WriteLock<'_>, profile: &str, changes: &[Change]) -> Result<[u8;
             bind_rows(lock, &mut scope, &table, &of, [])?;
         }
     }
+    // A later journal refresh may find a new connection to an imported
+    // transaction. The edit points to the source only through copy_of.
+    bind_rows(
+        lock,
+        &mut scope,
+        "transaction_edit_fields",
+        "event_id IN (SELECT id FROM transaction_edit_events
+                      WHERE profile_id=? AND reason IN (?,?))
+         AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(diff_json) THEN diff_json END,'$.copy_of') j
+                     JOIN temp._inbox_undo_ids i ON i.parent='transactions' AND i.id=j.value)",
+        [profile, kassiber_wallets::CARRY_REASON, kassiber_wallets::KIND_REASON],
+    )?;
     // A later file was compared with these rows, and a later sync of a wallet
     // they are in may have skipped what they already said.
     // API runs can omit movements represented by a tax tool or a mapped

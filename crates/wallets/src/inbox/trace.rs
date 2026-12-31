@@ -53,6 +53,19 @@ impl Trace {
             .map_err(database_error)
     }
 
+    /// Transaction rows written by this import before journal reconciliation.
+    pub fn transaction_rows(&self) -> Result<BTreeSet<i64>, AppError> {
+        let rows = self
+            .rows
+            .lock()
+            .map_err(|_| AppError::new("internal_error", "Could not record import changes."))?;
+        Ok(rows
+            .iter()
+            .filter(|(table, _)| table == "transactions")
+            .map(|(_, row)| *row)
+            .collect())
+    }
+
     /// The changes so far. `None` when another connection wrote since the
     /// snapshot, which then says nothing certain about the rows as they were.
     pub fn changes(

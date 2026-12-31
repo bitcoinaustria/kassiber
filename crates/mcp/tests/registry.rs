@@ -283,6 +283,16 @@ fn frozen_residuals(definition: &mut Value) {
         Some(Value::Str(name)) => name.as_str().unwrap_or_default().to_owned(),
         _ => return,
     };
+    if name == "imports_list" {
+        // Whole-import history and its cursor were added after Python froze.
+        let Some(Value::Str(description)) = at(definition, "description") else {
+            panic!("missing import list description");
+        };
+        let original = description.as_str().unwrap().strip_suffix(
+            " Use history without wallet for whole imports and reversals. Pass the last whole import ID as before for older entries.",
+        ).unwrap();
+        *description = original.into();
+    }
     if name == "read_skill_reference" {
         // The new guide must be discoverable even in tools-only clients.
         let Some(Value::Str(description)) = at(definition, "description") else {
@@ -479,6 +489,20 @@ fn frozen_residuals(definition: &mut Value) {
                         .iter()
                         .any(|name| *key == Key::from(*name))
                 });
+            }
+        }
+        "imports_list" => {
+            assert_eq!(
+                field(properties, "history"),
+                &dict([("type", s("boolean"))])
+            );
+            assert_eq!(
+                field(properties, "before"),
+                &dict([("type", s("string")), ("minLength", Value::Int(1.into()))])
+            );
+            if let Value::Dict(fields) = properties {
+                fields
+                    .retain(|(key, _)| *key != Key::from("history") && *key != Key::from("before"));
             }
         }
         "transactions_list" => {
