@@ -64,9 +64,9 @@ pub(super) fn count_once(
         .then(|| json!({"left_out": left_out, "restored": restored, "carried": carried})))
 }
 
-/// Record facts contributed by the import before its receipt is sealed.
-/// Only follow sources this write touched. Unrelated journal repairs and
-/// the journal rebuild itself still belong to the separate refresh.
+/// Carry facts to or from a transaction this import wrote before sealing
+/// the receipt. A longer imported history can become the counted copy.
+/// Leave unrelated repairs to the separate journal refresh.
 pub fn carry_import_facts(
     lock: &kassiber_store::WriteLock<'_>,
     profile: &str,
@@ -78,13 +78,11 @@ pub fn carry_import_facts(
         return Ok(());
     }
     let counted = kassiber_wallets::counted(lock, profile).map_err(super::app)?;
+    let mut row = lock.prepare_cached("SELECT rowid FROM transactions WHERE id=?")?;
+    let mut touched =
+        |id: &str| row.query_row([id], |r| Ok(written.contains(&r.get::<_, i64>(0)?)));
     for fact in &counted.carry {
-        let source: i64 = lock.query_row(
-            "SELECT rowid FROM transactions WHERE id=?",
-            [&fact.from],
-            |r| r.get(0),
-        )?;
-        if written.contains(&source) {
+        if touched(&fact.from)? || touched(&fact.to)? {
             carry(
                 lock,
                 profile,

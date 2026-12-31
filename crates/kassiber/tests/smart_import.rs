@@ -5596,6 +5596,104 @@ fn check_journal_facts(later: bool) {
 }
 
 #[test]
+fn journal_facts_carried_onto_a_longer_import_do_not_block_undo() {
+    use kassiber_wallets::inbox::trace::Trace;
+
+    let desk = fresh_book();
+    for id in ["original", "longer"] {
+        add_wallet(&desk, id, id, "custom");
+    }
+    received(
+        &desk,
+        &"a".repeat(64),
+        "original",
+        "2021-01-02T10:00:00Z",
+        500,
+    );
+    moved(
+        &desk,
+        &"b".repeat(64),
+        "original",
+        "outbound",
+        "2021-01-03T10:00:00Z",
+        100,
+    );
+    // Keep the archived wallet separate when the journals reconcile the two.
+    desk.change(
+        r#"UPDATE wallets SET config_json='{"deprecated":true}' WHERE id='original';
+        UPDATE transactions SET kind='income',fiat_currency='EUR',fiat_rate_exact='40000',
+            fiat_price_source='import' WHERE direction='inbound';"#,
+    );
+
+    let mut conn = desk.connection();
+    let trace = Trace::start(&mut conn).unwrap();
+    let before =
+        kassiber_journals::pipeline::memory_snapshot(&conn, || Ok("fixture".into())).unwrap();
+    let lock = kassiber_store::WriteLock::begin(&conn, "test_import").unwrap();
+    lock.execute_batch(
+        "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,direction,asset,amount,fee,kind,raw_json,created_at)
+         SELECT 'new-'||id,workspace_id,profile_id,'longer',external_id,'new-'||fingerprint,occurred_at,direction,asset,amount,fee,
+                CASE WHEN direction='inbound' THEN 'deposit' ELSE kind END,raw_json,created_at
+         FROM transactions WHERE wallet_id='original';
+         INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,direction,asset,amount,fee,kind,raw_json,created_at)
+         VALUES('extra','w','p','longer',lower(hex(zeroblob(32))),'extra','2021-01-04T10:00:00Z','inbound','BTC',50,0,'deposit','{}','2025');"
+    ).unwrap();
+    kassiber_journals::prebuild::carry_import_facts(
+        &lock,
+        "p",
+        &trace,
+        &kassiber_transfers::SystemSources,
+    )
+    .unwrap();
+    let id = kassiber_imports::undo::history::record(&lock, "p", &trace, &before)
+        .unwrap()
+        .unwrap();
+    lock.commit().unwrap();
+    Trace::stop(&mut conn).unwrap();
+
+    let lock = kassiber_store::WriteLock::begin(&conn, "refresh").unwrap();
+    kassiber_journals::prebuild::repair_journal_inputs(
+        &lock,
+        &json!({"id":"p","workspace_id":"w"}),
+        &mut || Ok("2026".into()),
+        &mut || Ok(lock.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?),
+    )
+    .unwrap();
+    lock.commit().unwrap();
+    assert_eq!(counted(&desk), (3, 650));
+    let priced_income = |wallet: &str| {
+        conn.query_row(
+            "SELECT count(*) FROM transactions WHERE wallet_id=? AND excluded=0
+             AND coalesce(kind_override,kind)='income' AND fiat_rate_exact='40000'",
+            [wallet],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(priced_income("longer"), 1);
+
+    let batch = format!("whole:{id}");
+    let plan = import_cli(&desk, &["imports", "rollback", "--batch", &batch]);
+    assert_eq!(plan["data"]["transactions_to_delete"], 3, "{plan}");
+    let digest = plan["data"]["plan_digest"].as_str().unwrap();
+    let done = import_cli(
+        &desk,
+        &[
+            "imports",
+            "rollback",
+            "--batch",
+            &batch,
+            "--confirm",
+            "--plan-digest",
+            digest,
+        ],
+    );
+    assert_eq!(done["data"]["removed"], 3, "{done}");
+    assert_eq!(counted(&desk), (2, 600));
+    assert_eq!(priced_income("original"), 1);
+}
+
+#[test]
 fn journal_copy_exclusion_of_an_imported_row_does_not_block_undo() {
     let desk = fresh_book();
     add_wallet(&desk, "older", "Older", "custom");
