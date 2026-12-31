@@ -10,6 +10,13 @@ mod matching;
 pub use matching::{register as register_ownership, OwnedMatch, Ownership};
 
 pub enum Bip329 {
+    /// An inbox selection has already been opened and verified. Its path
+    /// is for display only. None previews, Some imports with that ambiguity policy.
+    Reviewed {
+        file: String,
+        bytes: Vec<u8>,
+        apply: Option<bool>,
+    },
     DesktopExport {
         wallets: Option<Vec<String>>,
         mode: String,
@@ -195,23 +202,25 @@ fn normalized(raw: Value) -> Result<Value> {
         ("data", data),
     ]))
 }
-fn load(file: &str) -> Result<Vec<Value>> {
-    let bytes = std::fs::read(file).map_err(|e| io(e, Path::new(file)))?;
-    let source = String::from_utf8(bytes).map_err(|error| {
-        let error_info = error.utf8_error();
+fn load(file: &str, reviewed: Option<&[u8]>) -> Result<Vec<Value>> {
+    let read;
+    let bytes = if let Some(bytes) = reviewed {
+        bytes
+    } else {
+        read = std::fs::read(file).map_err(|e| io(e, Path::new(file)))?;
+        &read
+    };
+    let source = std::str::from_utf8(bytes).map_err(|error_info| {
         let start = error_info.valid_up_to();
-        let end = start
-            + error_info
-                .error_len()
-                .unwrap_or(error.as_bytes().len() - start);
+        let end = start + error_info.error_len().unwrap_or(bytes.len() - start);
         let what = if end == start + 1 {
-            format!("byte 0x{:02x} in position {start}", error.as_bytes()[start])
+            format!("byte 0x{:02x} in position {start}", bytes[start])
         } else {
             format!("bytes in position {start}-{}", end - 1)
         };
         let reason = if error_info.error_len().is_none() {
             "unexpected end of data"
-        } else if matches!(error.as_bytes()[start], 0xc2..=0xf4) {
+        } else if matches!(bytes[start], 0xc2..=0xf4) {
             "invalid continuation byte"
         } else {
             "invalid start byte"
@@ -369,9 +378,10 @@ fn plan(
     conn: &Connection,
     scope: &Scope<'_>,
     file: &str,
+    reviewed: Option<&[u8]>,
     ambiguous: bool,
 ) -> Result<(Value, Vec<Planned>)> {
-    let records = load(file)?;
+    let records = load(file, reviewed)?;
     let index = matching::Index::build(conn, scope.profile_id)?;
     let mut keys = BTreeMap::<(String, String), (usize, usize)>::new();
     for (i, record) in records.iter().enumerate() {
@@ -572,10 +582,11 @@ fn import(
     conn: &Connection,
     scope: &Scope<'_>,
     file: &str,
+    reviewed: Option<&[u8]>,
     ambiguous: bool,
     source: &str,
 ) -> Result<Value> {
-    let (mut preview, planned) = plan(conn, scope, file, ambiguous)?;
+    let (mut preview, planned) = plan(conn, scope, file, reviewed, ambiguous)?;
     if let Value::Dict(fields) = &mut preview {
         fields.retain(|(k, _)| *k != Key::from("rows"));
     }
@@ -1009,12 +1020,16 @@ pub(super) fn execute(conn: &Connection, scope: &Scope<'_>, command: &Bip329) ->
             "not_implemented",
             "managed BIP329 export requires the book paths adapter",
         )),
-        Bip329::Preview { file } => plan(conn, scope, file, false).map(|v| v.0),
+        Bip329::Reviewed { file, bytes, apply } => match apply {
+            None => plan(conn, scope, file, Some(bytes), false).map(|v| v.0),
+            Some(ambiguous) => import(conn, scope, file, Some(bytes), *ambiguous, "gui"),
+        },
+        Bip329::Preview { file } => plan(conn, scope, file, None, false).map(|v| v.0),
         Bip329::Import {
             file,
             apply_ambiguous,
             source,
-        } => import(conn, scope, file, *apply_ambiguous, source),
+        } => import(conn, scope, file, None, *apply_ambiguous, source),
         Bip329::List { cursor, limit } => list(conn, scope, cursor.as_deref(), *limit),
         Bip329::Export {
             file,

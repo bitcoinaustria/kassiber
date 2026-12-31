@@ -3499,6 +3499,36 @@ fn direct_file(desk: &Desk, command: &str, wallet: &str, csv: &str) -> Value {
 }
 
 #[test]
+fn a_full_order_import_keeps_the_evidence_of_an_existing_purchase() {
+    let desk = fresh_book();
+    let tool = cointracking(&["Trade,0.002,BTC,100,EUR,,,Coinfinity,,,2025-01-02T10:00:00Z,match"]);
+    one_by_one(&desk, &[&tool]);
+    add_wallet(&desk, "orders", "Orders", "coinfinity");
+    let path = desk.base_path().join("orders.csv");
+    fs::write(&path, COINFINITY).unwrap();
+    let receipt = import_cli(
+        &desk,
+        &[
+            "wallets",
+            "import-coinfinity",
+            "--mode",
+            "full",
+            "--wallet",
+            "orders",
+            "--file",
+            path.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(receipt["data"]["imported"], 1, "{receipt}");
+    assert_eq!(counted(&desk), (1, 200_000_000));
+    let orders: i64 = desk.connection().query_row(
+        "SELECT count(*) FROM transactions t JOIN transaction_tags tt ON t.id=tt.transaction_id
+         JOIN tags g ON g.id=tt.tag_id WHERE t.wallet_id='orders' AND t.excluded=1 AND g.code LIKE 'coinfinity-%'",
+        [],|r|r.get(0)).unwrap();
+    assert_eq!(orders, 1, "{receipt}");
+}
+
+#[test]
 fn direct_strike_purchase_in_two_wallets_counts_once() {
     let desk = fresh_book();
     for id in ["first", "second"] {
@@ -3736,6 +3766,12 @@ fn counting_a_held_row_sets_the_one_it_repeats_aside() {
     let other = done["data"]["set_aside"].as_str().unwrap().to_owned();
     assert!(excluded(&other) && !excluded(&held[0]), "{done}");
     assert_eq!(sheet(&desk), [("BTC".into(), 0.02, 600.0)]);
+    let refused = import_cli(
+        &desk,
+        &["wallets", "delete", "--wallet", "Bitstamp", "--cascade"],
+    );
+    assert_eq!(refused["error"]["code"], "conflict", "{refused}");
+    assert!(excluded(&other) && !excluded(&held[0]));
     // Neither file brings the other version back.
     one_by_one(&desk, &[&tool, BITSTAMP]);
     assert_eq!(balance(&desk), 2_000_000_000);
@@ -4058,8 +4094,25 @@ fn undo_takes_the_answers_about_held_rows_back_too() {
     answer(&mut session, &held[2], false);
     answer(&mut session, &held[2], true);
     assert_eq!(balance(&desk), 6_000_000_000);
+    let item = &receipt["items"][0];
+    let partial = session.ask(
+        "ui.imports.rollback",
+        &json!({"batch":item["batch_id"],"dry_run":true}),
+    );
+    assert_eq!(partial["error"]["code"], "conflict", "{partial}");
+    let preview = session.ask(
+        "ui.imports.rollback",
+        &json!({"batch":format!("whole:{}",receipt["undo"].as_str().unwrap()),"dry_run":true}),
+    );
+    assert_eq!(preview["data"]["restored"], 1, "{preview}");
+    assert_eq!(
+        preview["data"]["also_removed"]["review_answers"], 3,
+        "{preview}"
+    );
     let done = session.undo(&receipt["undo"]);
     assert_eq!(done["data"]["removed"], 3, "{done}");
+    assert_eq!(done["data"]["restored"], 1, "{done}");
+    assert_eq!(done["data"]["also_removed"]["review_answers"], 3, "{done}");
     assert_review_undo(&desk, &before, 2);
     assert_eq!(books(&desk), said);
 
@@ -5390,6 +5443,84 @@ fn import_cli(desk: &Desk, args: &[&str]) -> Value {
         .output()
         .unwrap();
     serde_json::from_slice(&result.stdout).unwrap()
+}
+
+#[test]
+fn a_later_exchange_sync_can_depend_on_a_tax_export_in_another_wallet() {
+    let desk = fresh_book();
+    add_wallet(&desk, "stamp", "Bitstamp", "bitstamp");
+    add_wallet(&desk, "ct", "Tool", "cointracking");
+    let file =
+        cointracking(&["Withdrawal,,,0.0201,BTC,0.0001,BTC,Bitstamp,,,2024-01-02T10:00:00Z,"]);
+    direct_file(&desk, "import-cointracking", "ct", &file);
+    let history = import_cli(&desk, &["imports", "list", "--history"]);
+    let id = history["data"]["history"][0]["id"].as_str().unwrap();
+    let plan = || import_cli(&desk, &["imports", "rollback", "--batch", id]);
+    assert_eq!(plan()["data"]["transactions_to_delete"], 1);
+    // A sync records a JSON run even if every withdrawal was accounted for.
+    desk.change("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at) VALUES('sync','w','p','stamp','json','','2030')");
+    let refused = plan();
+    assert_eq!(
+        refused["error"]["code"], "inbox_undo_unavailable",
+        "{refused}"
+    );
+    assert_eq!(balance(&desk), -2_010_000_000);
+}
+
+#[test]
+fn an_import_survives_encryption_with_gaps_in_the_books_row_numbers() {
+    let mut desk = fresh_book();
+    add_wallet(&desk, "stamp", "Bitstamp", "bitstamp");
+    add_wallet(&desk, "older", "Older", "custom");
+    received(&desk, "previous", "older", "2020-01-03T10:00:00Z", 50);
+    desk.change("UPDATE transactions SET rowid=50 WHERE id='previous';
+        INSERT INTO import_batches(rowid,id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at)
+        VALUES(70,'existing','w','p','older','generic_ledger','older.csv','2020')");
+    direct_file(&desk, "import-bitstamp", "stamp", BITSTAMP);
+    let list = import_cli(&desk, &["imports", "list", "--history"]);
+    let id = list["data"]["history"][0]["id"].as_str().unwrap();
+    let owners =
+        kassiber_ownership::OwnerNamespace::isolated(desk.base_path().join("encrypt-owners"));
+    kassiber_store::encryption::encrypt_plaintext(&owners, &desk.root, "new passphrase", None)
+        .unwrap();
+    desk.passphrase = Some("new passphrase".into());
+    let plan = import_cli(&desk, &["imports", "rollback", "--batch", id]);
+    assert_eq!(plan["data"]["transactions_to_delete"], 1, "{plan}");
+    let digest = plan["data"]["plan_digest"].as_str().unwrap();
+    let done = import_cli(
+        &desk,
+        &[
+            "imports",
+            "rollback",
+            "--batch",
+            id,
+            "--confirm",
+            "--plan-digest",
+            digest,
+        ],
+    );
+    assert_eq!(done["data"]["removed"], 1, "{done}");
+    assert_eq!(counted(&desk), (1, 50));
+}
+
+#[test]
+fn journal_copy_exclusion_of_an_imported_row_does_not_block_undo() {
+    let desk = fresh_book();
+    add_wallet(&desk, "older", "Older", "custom");
+    received(&desk, "original", "older", "2020-02-01T10:00:00Z", 500);
+    let mut session = Session::new(&desk);
+    let receipt = drop_in(&desk, &mut session, "own.csv", BITSTAMP);
+    // The automatic edit written by prebuild::same_wallet::count_once.
+    desk.change(&format!(r#"INSERT INTO transaction_edit_events(id,workspace_id,profile_id,transaction_id,wallet_id,
+        transaction_external_id,transaction_occurred_at,source,reason,changed_at,journal_input_version,journal_input_version_after)
+        SELECT 'repair','w','p',id,wallet_id,external_id,occurred_at,'cli','{}','2026',1,2 FROM transactions WHERE id!='original';
+        INSERT INTO transaction_edit_fields(id,event_id,field,before_value,after_value,diff_json)
+        VALUES('copy','repair','excluded','false','true','{{"copy_of":["original"]}}');
+        UPDATE transactions SET excluded=1 WHERE id!='original';"#,kassiber_wallets::COPY_REASON));
+    let done = session.undo(&receipt["undo"]);
+    assert_eq!(done["data"]["removed"], 1, "{done}");
+    assert_eq!(counted(&desk), (1, 500));
+    session.daemon.exit_cleanly();
 }
 
 #[test]

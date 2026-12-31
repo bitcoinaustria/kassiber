@@ -85,6 +85,60 @@ fn again(id: &str) -> String {
     format!("{AGAIN}{id} was taken back")
 }
 
+// Only the latest exclusion edit can still be active. A manual exclusion
+// after an earlier answer must stand independently of that answer.
+const ACTIVE_EXCLUSIONS: &str =
+    "SELECT t.id FROM transaction_edit_events e JOIN transactions t ON t.id=e.transaction_id
+         JOIN transaction_edit_fields f ON f.event_id=e.id AND f.field='excluded'
+         WHERE e.profile_id=?1 AND t.profile_id=?1
+           AND t.excluded<>0 AND f.before_value='false'
+           AND NOT EXISTS (
+               SELECT 1 FROM transaction_edit_events newer
+               JOIN transaction_edit_fields changed ON changed.event_id=newer.id
+               WHERE newer.transaction_id=t.id AND newer.rowid>e.rowid AND changed.field='excluded'
+           )";
+
+/// Reject a partial removal that would leave a previously counted movement
+/// excluded solely because its replacement was deleted.
+pub fn guard_replacements(
+    conn: &kassiber_store::WriteLock<'_>,
+    profile: &str,
+    removal: Removal<'_>,
+) -> Result<()> {
+    let (source, key) = match removal {
+        Removal::Wallet(id) => ("SELECT id FROM transactions WHERE wallet_id=?2", id),
+        Removal::Batch(id) => (
+            "SELECT transaction_id AS id FROM import_batch_transactions WHERE batch_id=?2",
+            id,
+        ),
+    };
+    let blocked: bool = conn
+        .query_row(
+            &format!(
+                "WITH removing AS ({source})
+         SELECT EXISTS ({ACTIVE_EXCLUSIONS}
+           AND t.id NOT IN (SELECT id FROM removing)
+           AND e.reason IN (SELECT ?3||id||' counts instead' FROM removing))"
+            ),
+            [profile, key, ASIDE],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    if blocked {
+        return Err(AppError::new(
+            "conflict",
+            "Another transaction was set aside for a transaction being removed.",
+        )
+        .with_hint("Reverse the import review decision first or undo the entire import."));
+    }
+    Ok(())
+}
+
+pub enum Removal<'a> {
+    Wallet(&'a str),
+    Batch(&'a str),
+}
+
 /// Takes back what the user answered about held rows, before the import that
 /// brought `new` rows is undone: its held rows wait again and a row one of them
 /// set aside counts again. A row of the import that was itself set aside goes,
@@ -95,16 +149,21 @@ pub fn withdraw_answers(
     profile: &str,
     new: &BTreeSet<i64>,
     kept: &BTreeSet<i64>,
-) -> Result<()> {
+    copy_reason: &str,
+) -> Result<Withdrawn> {
+    let mut withdrawn = Withdrawn::default();
     let edits = rows(
         conn,
         "SELECT t.rowid AS at,t.id,t.workspace_id,e.rowid AS edit,e.reason,f.field,f.before_value,
+                CASE WHEN e.reason=?3 AND e.source='cli' AND f.field='excluded'
+                       AND f.before_value='false' AND f.after_value='true' AND json_valid(f.diff_json)
+                     THEN coalesce(json_array_length(f.diff_json,'$.copy_of'),0)>0 ELSE 0 END AS journal_copy,
                 EXISTS (SELECT 1 FROM transaction_tags tt JOIN tags g ON g.id=tt.tag_id
                         WHERE tt.transaction_id=t.id AND g.code=?2) AS held
          FROM transaction_edit_events e JOIN transactions t ON t.id=e.transaction_id
          JOIN transaction_edit_fields f ON f.event_id=e.id
          WHERE e.profile_id=?1 ORDER BY t.rowid,e.rowid",
-        [profile, HELD_TAG],
+        [profile, HELD_TAG, copy_reason],
     )?;
     let edits: Vec<&Value> = (edits.iter())
         .filter(|edit| new.contains(&int(edit, "at")) && !kept.contains(&int(edit, "edit")))
@@ -120,10 +179,18 @@ pub fn withdraw_answers(
                 reason.starts_with(ASIDE) || reason.starts_with(AGAIN)
             }
         };
+        // The post-import journal can exclude a duplicate after the receipt
+        // has settled. Only discard its audited copy marker on a row being
+        // removed. An independent edit still blocks the entire reversal.
+        if edits.iter().all(|edit| int(edit, "journal_copy") != 0) {
+            reset_removed_row(conn, id, edits)?;
+            continue;
+        }
         if !edits.iter().all(answer) {
             continue;
         }
         reset_removed_row(conn, id, edits)?;
+        withdrawn.answered += 1;
         let scope = Scope {
             workspace_id: text(edits[0], "workspace_id"),
             profile_id: profile,
@@ -133,10 +200,17 @@ pub fn withdraw_answers(
         for other in aside_for(conn, profile, id)? {
             if !removing.contains(other.as_str()) {
                 count(conn, &scope, &other, true, "gui", &again(id))?;
+                withdrawn.restored += 1;
             }
         }
     }
-    Ok(())
+    Ok(withdrawn)
+}
+
+#[derive(Default)]
+pub struct Withdrawn {
+    pub answered: i64,
+    pub restored: i64,
 }
 
 /// Restore the import snapshot only for a row this undo will delete.
@@ -251,20 +325,9 @@ fn counts(conn: &Connection, profile: &str, id: &str) -> Result<Option<bool>> {
 
 /// The rows that count nothing only because `id` counts.
 fn aside_for(conn: &Connection, profile: &str, id: &str) -> Result<Vec<String>> {
-    // The same pair can be reviewed repeatedly. Check the reason and the
-    // previous value on the very same, most recent exclusion edit. A user
-    // may have excluded the row independently between two answers.
     let found = rows(
         conn,
-        "SELECT t.id FROM transaction_edit_events e JOIN transactions t ON t.id=e.transaction_id
-         JOIN transaction_edit_fields f ON f.event_id=e.id AND f.field='excluded'
-         WHERE e.profile_id=?1 AND t.profile_id=?1 AND e.reason=?2
-           AND t.excluded<>0 AND f.before_value='false'
-           AND NOT EXISTS (
-               SELECT 1 FROM transaction_edit_events newer
-               JOIN transaction_edit_fields changed ON changed.event_id=newer.id
-               WHERE newer.transaction_id=t.id AND newer.rowid>e.rowid AND changed.field='excluded'
-           )",
+        &format!("{ACTIVE_EXCLUSIONS} AND e.reason=?2"),
         [profile, &aside(id)],
     )?;
     Ok(found.iter().map(|row| text(row, "id").to_owned()).collect())

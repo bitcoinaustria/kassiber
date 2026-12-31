@@ -13,7 +13,8 @@ an AI provider, fetches prices or starts a sync.
 
 When an import adds or updates transactions, the desktop automatically
 loads [missing prices from Kraken](price-history.md) for the open book.
-Counting a held row also checks for gaps. Kraken sees your IP address and
+Counting a held row also checks for gaps. Both checks cover the whole book,
+including pairs unrelated to the latest file. Kraken sees your IP address and
 the requested currency pairs. It receives no files, transaction dates,
 amounts or identifiers. In offline mode, the import completes locally.
 You can load prices later in Review.
@@ -189,7 +190,8 @@ To correct a currency, open the **Total** or **Price** column menu and
 choose **More** for the full list of supported currencies.
 You can change a remembered type such as Income to Salary, Mining or
 Staking by reopening the answered questions. Check the updated preview
-before importing.
+before importing. Kassiber rejects type and status mappings whose labels
+contain ecash tokens, even if you choose to use a mapping only once.
 
 For a file containing just one coin with no ticker, click the amount column
 and choose **Other coin…**. Enter the ticker and check the resulting asset and
@@ -383,8 +385,11 @@ a tag or another decision on one of its transactions (but not your answer to a
 held row, or a transfer your own rule made of it since: both go with it), a
 link you made, an attachment or
 a checkpoint, another transaction in a new wallet, a later file import that
-brought something, or a later sync of a wallet it wrote to. A new name for a
-source, prices the rates cache filled in and rebuilt journals are no reason.
+brought something, or a later sync of a wallet it wrote to. For a tax export,
+matched table or exchange history, even a sync of another exchange wallet
+in the book can block Undo. A sync may have skipped a movement the file
+already supplied, even if the sync added no rows. Renaming a source, filling
+prices from the rates cache and rebuilding journals do not block Undo.
 
 All books keep [whole-import history](imports.md#whole-import-history)
 across locks and restarts. Quick Undo expires when the session ends.

@@ -25,7 +25,8 @@ pub use cursor::{bind as cursor_bind, decode as decode_cursor, encode as encode_
 pub use grouped::{priced_msat, GroupedUpdate, PricingUpdate};
 pub use history::HistoryOptions;
 pub use holds::{
-    remember as remember_holds, settings_key as holds_key, withdraw_answers, HELD_TAG,
+    guard_replacements, remember as remember_holds, settings_key as holds_key, withdraw_answers,
+    Removal, Withdrawn, HELD_TAG,
 };
 pub use records::RecordOptions;
 pub use time::{predicate as timestamp_predicate, timestamp as timestamp_bound};

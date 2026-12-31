@@ -1665,7 +1665,8 @@ review or setup without a path:
 `ui.metadata.bip329.import` and the shell's document staging accept `inbox`
 with the preview's `paths` and the file's `index` and `digest` in place of
 their file argument. The selection is read again and other bytes are refused
-with `import_preview_stale`. Only direct desktop requests resolve `inbox`.
+with `import_preview_stale`. BIP329 preview and import parse the verified
+bytes directly. Only direct desktop requests resolve `inbox`.
 
 Planning and importing require `expected_scope`, the same `paths` and `files`
 containing the reviewed `{index, digest}` pairs, ready or not. Both take
@@ -1732,8 +1733,11 @@ a `whole_import` reference. Supply that `whole:` ID as `batch` to
 `ui.imports.rollback` for the whole action. Preview with `dry_run: true`,
 then confirm with the active scope, `confirm: "DELETE"` and the returned
 `plan_digest`. The preview includes `runs`, `transactions_to_delete`,
-`restored`, `wallets_removed` and `import_originals_removed`. The writer
-rechecks the book and its dependencies before changing anything.
+`restored`, `wallets_removed` and `import_originals_removed`. For both
+whole-import rollback and quick Undo, `restored` includes transactions
+that count again. When a reversal withdraws answers about held rows,
+`also_removed.review_answers` gives the number of affected rows. The
+writer rechecks the book and its dependencies before changing anything.
 
 An edit that includes or excludes a row
 [held by an import](smart-import.md#rows-the-book-already-has) can change a

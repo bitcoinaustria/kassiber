@@ -2347,8 +2347,9 @@ answers in the desktop or CLI ([re-importing](imports.md#re-importing-a-newer-ex
 and exchange wallets, or a new `custom` wallet, are targets. Applied imports
 are ordinary import runs. `ui_imports_list` with `history: true` returns the
 active book's whole-import receipts, with dates and counts only. A
-`whole:` ID can be previewed as the batch. Removing a connection or
-restoring earlier transaction values also requires local review. The
+`whole:` ID can be previewed as the batch. Removing a connection, reversing
+answers about held rows or restoring earlier transaction values requires
+local review. This includes counting a previously excluded row again. The
 assistant never receives the previous values stored for Undo.
 The list and rollback plan can flag
 [older imports](imports.md#checking-older-files) with an `import_review`

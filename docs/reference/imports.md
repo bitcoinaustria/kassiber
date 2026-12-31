@@ -1369,7 +1369,10 @@ In **Imports → Import history**, select **Undo entire import** to see
 how many transactions and connections would be removed, which transaction
 values would be restored and how many saved originals would disappear.
 The history keeps dates and counts after a reversal. **Roll back file** in
-connection details still targets only that run.
+connection details still targets only that run. If a reviewed transaction
+replaced a previously counted one, Kassiber blocks rolling back just its
+file or deleting its wallet while the earlier transaction would stay
+excluded. Reverse the review decision first or undo the entire import.
 
 ```sh
 kassiber imports list --history
