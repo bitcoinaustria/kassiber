@@ -8,11 +8,13 @@ use crate::gpu::Frost;
 use rune::{Color, El, Shadow, col, row, text};
 use serde_json::{Value, json};
 
-use crate::app::{App, Reply};
+use crate::app::{App, Reply, Ticket};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Size, Variant, button, icon_button, spinner};
+
+mod inventory;
 
 pub const LIMIT: u64 = 20;
 pub const TAG: &str = "reports.ledger.verify";
@@ -20,46 +22,46 @@ pub const TAG: &str = "reports.ledger.verify";
 #[derive(Default)]
 pub struct Verify {
     pub open: bool,
-    /// Requests sent and not yet answered: only the newest opening's answer is shown.
-    inflight: u32,
+    shown: usize,
+    ticket: Option<Ticket>,
     pub report: Option<Value>,
     pub error: Option<String>,
 }
 
 impl Verify {
     pub fn pending(&self) -> bool {
-        self.open && self.inflight > 0
+        self.open && self.ticket.is_some()
     }
 }
 
 /// Opening the dialog runs the check (the web's `useEffect` on `open`).
 pub fn open(app: &mut App) {
-    let v = &mut app.reports.ledger.journals.verify;
-    v.open = true;
-    v.report = None;
-    v.error = None;
-    if app
-        .send("ui.journals.verify", json!({"limit": LIMIT}), TAG)
-        .is_some()
-    {
-        app.reports.ledger.journals.verify.inflight += 1;
-    }
+    app.reports.ledger.journals.verify = Verify {
+        open: true,
+        shown: 10,
+        ticket: Some(app.send_ticket("ui.journals.verify", json!({"limit":LIMIT}), TAG)),
+        ..Default::default()
+    };
 }
 
-/// Closing resets the mutation; a late answer is dropped.
 pub fn close(app: &mut App) {
-    let v = &mut app.reports.ledger.journals.verify;
-    v.open = false;
-    v.report = None;
-    v.error = None;
+    app.reports.ledger.journals.verify = Verify::default();
 }
 
 pub fn on_reply(app: &mut App, r: &Reply) {
-    let v = &mut app.reports.ledger.journals.verify;
-    v.inflight = v.inflight.saturating_sub(1);
-    if !v.open || v.inflight > 0 {
+    if !app
+        .reports
+        .ledger
+        .journals
+        .verify
+        .ticket
+        .as_ref()
+        .is_some_and(|ticket| ticket.answers(app))
+    {
         return;
     }
+    let v = &mut app.reports.ledger.journals.verify;
+    v.ticket = None;
     match &r.error {
         Some(e) => v.error = Some(e.clone()),
         None => v.report = Some(r.data.clone()),
@@ -304,6 +306,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     }
     if let Some(r) = &v.report {
         status = status.children(report_view(tk, r));
+        status = status.children(inventory::view(app, tk, &r["inventory"]));
     }
     let status = col()
         .key(format!("{key}-body"))
@@ -379,7 +382,8 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
 pub fn scene_report(app: &mut App, report: Value) {
     let v = &mut app.reports.ledger.journals.verify;
     v.open = true;
-    v.inflight = 0;
+    v.shown = 10;
+    v.ticket = None;
     v.error = None;
     v.report = Some(report);
 }

@@ -28,7 +28,7 @@ pub struct State {
     options: Option<Option<Vec<Value>>>,
     /// What the list was last asked for: only that answer is shown.
     query: String,
-    busy: bool,
+    pub(super) busy: bool,
     error: Option<String>,
 }
 

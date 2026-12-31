@@ -268,7 +268,8 @@ fn build_in_transaction<'a>(
     let loaded = loader::load(conn, codec::from_json(&profile)?, &clock).map_err(load_error)?;
     let snapshot = loaded.into_custody().map_err(load_error)?;
     drop(span);
-    let committed = render_loaded(&profile, &snapshot, |state| {
+    let committed = with_ledger(&profile, &snapshot, |state, _, _, operands| {
+        writes.inspect(state, operands)?;
         progress("storing");
         writes.check()?;
         let span = crate::timing::span("persistence_commit");

@@ -108,6 +108,17 @@ pub(super) fn execute(
             )?;
             let priced = crate::metadata::priced_msat(&amounts[0]).map_or(Value::Null, render::sat);
             set(&mut payload, "pricedAmountSat", priced);
+            if text(&row, "asset") == "BTC" && text(&row, "direction") == "outbound" {
+                let r = &amounts[0];
+                let payment = kassiber_pydecimal::RowAmounts::from_row(
+                    text(r, "direction"),
+                    i128::from(num(r, "amount")),
+                    i128::from(num(r, "fee")),
+                    truthy(&val(r, "amount_includes_fee")),
+                )
+                .principal;
+                set(&mut payload, "paymentMsat", s(payment.to_string()));
+            }
         }
         if let Some(pair) = pair {
             let focused = lower(text(&row, "id")) == lower(query);

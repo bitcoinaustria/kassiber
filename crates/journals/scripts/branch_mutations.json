@@ -552,7 +552,7 @@
   {
     "id": "JRB-balance-loan-id",
     "file": "crates/journals/src/boundary/joins.rs",
-    "find": "if !leg[\"transaction_id\"].is_null() {",
+    "find": "if !leg[\"transaction_id\"].is_null() && leg[\"role\"] != \"loan_interest_paid\" {",
     "replace": "if false {",
     "expect_failing": [
       "balance_explanations_match_python"

@@ -32,7 +32,9 @@ nothing here imports another system's colours or components.
 - Cards side by side have the same height, and their headers the same height
   (`card_head`, `card_header`).
 - No card inside a card. Use a rule or space.
-- Dialogs have a 1 rem corner, inner boxes 0.5, fields 0.375.
+- Dialogs have a 1 rem corner. Inner boxes and shared form fields use 0.5 rem.
+  Use `txdetail::widgets::frame` for custom select triggers in forms to match
+  text inputs in both themes.
 
 ## Type
 
@@ -46,6 +48,32 @@ nothing here imports another system's colours or components.
 
 Numbers in columns are right-aligned with tabular figures. Arrows between names are `→`
 (`route::arrows` for daemon text).
+
+## Motion
+
+The moves live in `src/ui/motion.rs`. Use one of those before writing another.
+
+| Move | Where |
+| --- | --- |
+| `give` | anything pressable sinks a little while held |
+| `lit`, `ui::segmented` | the highlight glides to the option just picked (nav, ranges, segments) |
+| `glyph`, `check`, `ui::check_box` | an icon swaps for another; a check writes itself |
+| `figure` | a main figure's digits roll to the new value |
+| `trace`, `arrive` | a chart line draws itself for another range; its dots land as it passes |
+| `outlast`, `late` | figures asked again stand while a quick answer is on its way; the skeleton only shows for a slow one |
+| `rise`, `unfold`, `turned` | a toast, a section, a menu's chevron |
+
+- Motion answers a press or shows what changed. A page that opens or fills in is simply there.
+- An answer nobody pressed for lands at once, unless its read is in `FIGURES` (`src/app.rs`): then the
+  figures on screen move to it. Add a page's read there when its figures should roll. When more
+  than two book refreshes land within ten seconds, the rest land at once.
+- A hidden amount is gone in the same frame. Nothing private fades out.
+- Give the renderer a target and keep no per-frame state: an idle window draws no frames, and
+  Reduce Motion works by itself.
+- Keys are unique per window: derive a moving part's key from its owner's.
+- In setup, let the underline and selection highlight carry the change. Use
+  `Transition::none()` and `mount_whole()` when replacing forms so old fields
+  disappear immediately. Use `motion::disclose` for options opened within a step.
 
 ## Before calling a screen done
 

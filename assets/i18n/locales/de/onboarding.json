@@ -450,17 +450,12 @@
     "searchScope": "Durchsucht Setnamen und Bücher im geöffneten Set."
   },
   "frame": {
-    "setup": "Setup",
     "setupConnects": "Während der Einrichtung geht nichts online, außer du testest oder startest einen Node.",
     "return": "Zurück zur Übersicht",
-    "later": "Später einrichten",
     "name": "Gib deinen Büchern einen Namen.",
     "days": "Gib ganze Tage ein.",
-    "choose": "Wähle eine Verbindung oder arbeite offline.",
     "endpoint": "Gib eine gültige Serveradresse ein.",
     "start": "Starte Core oder wähle eine andere Verbindung.",
-    "optional": "Den Assistenten kannst du später einrichten. „Ohne AI“ blendet ihn aus.",
-    "provider": "Vervollständige die Angaben und prüfe den Zugriff.",
     "recovery": "Bestätige, dass du die Passphrase gesichert hast.",
     "serverName": "Gib einen Anzeigenamen für diesen Server ein.",
     "address": "Gib die URL deines Servers ein, um fortzufahren.",
@@ -473,35 +468,28 @@
     "summary": {
       "offline": "Offline",
       "publicBackends": "Öffentliche Server",
-      "aiOff": "Aus",
-      "aiLocal": "Lokal · {{name}}",
-      "aiRemote": "Remote · {{name}}",
       "encrypted": "Verschlüsselt",
       "plaintext": "Unverschlüsselt",
-      "aiLater": "Später",
       "keptBackends": "Bisherige Server",
-      "keptAssistant": "Bisherige Einrichtung",
-      "localNode": "Bitcoin Core"
+      "localNode": "Bitcoin Core · Intern"
     }
   },
   "steps": {
     "essentials": "Deine Bücher",
-    "sync": "Sync",
-    "ai": "AI",
+    "sync": "Verbindungen",
     "security": "Sicherheit",
     "review": "Prüfen"
   },
   "start": {
     "language": "Sprache",
-    "headline": "Deine Bitcoin-Bücher, auf deinem Rechner.",
+    "headline": "Deine Bitcoin-Bücher, lokal gespeichert.",
     "createNew": {
-      "title": "Neue Bücher erstellen"
+      "title": "Bücher erstellen"
     },
     "openExisting": {
       "titleOpening": "Bücher werden geöffnet…",
-      "title": "Bestehende Bücher öffnen",
+      "title": "Bücher öffnen",
       "desktopOnly": "nur Desktop-App",
-      "tooltipAvailable": "Bestehende lokale Kassiber-Bücher öffnen",
       "tooltipUnavailable": "Das Öffnen bestehender Bücher ist nur in der Desktop-App verfügbar."
     },
     "regtest": {
@@ -558,10 +546,10 @@
     "wallets_other": "{{count}} Wallets"
   },
   "node": {
-    "title": "Einen neuen Node auf diesem Computer betreiben",
-    "description": "Installiert Bitcoin Core hier. Die erste Synchronisierung kann Tage dauern; du kannst weiterarbeiten.",
-    "core": "Bitcoin Core  ·  Mainnet",
-    "coreVersion": "Bitcoin Core {{version}}  ·  Mainnet",
+    "title": "Bitcoin Core lokal betreiben",
+    "description": "Installiert Bitcoin Core hier. Der erste Sync kann Tage dauern.",
+    "core": "Bitcoin Core · Intern · Mainnet",
+    "coreVersion": "Bitcoin Core · Intern · {{version}} · Mainnet",
     "installHelp": "Kassiber lädt Bitcoin Core von bitcoincore.org und prüft es vor dem Start. Die erste Synchronisierung dauert Tage; du kannst inzwischen weiterarbeiten.",
     "restartHelp": "Bitcoin Core ist bereits installiert. Seine Daten bleiben im Ordner unten.",
     "prune": "Alte Blöcke löschen, um Speicherplatz zu sparen",
@@ -572,6 +560,7 @@
     "download": "Herunterladen, prüfen und starten",
     "start": "Bitcoin Core starten",
     "stop": "Stoppen",
+    "stopCore": "Bitcoin Core stoppen",
     "attach": "Zu diesem Buch hinzufügen",
     "back": "Andere Verbindungen",
     "free": "{{gb}} GB frei auf diesem Laufwerk",
@@ -579,18 +568,12 @@
     "lowPruned": "Auf diesem Laufwerk ist zu wenig Platz. Wähle einen Ordner auf einem größeren Laufwerk.",
     "startAnyway": "Risiko akzeptieren und starten",
     "hide": "Steuerung ausblenden",
-    "find": "Bitcoin Core auf diesem Computer suchen",
-    "finding": "Lokale Nodes werden geprüft …",
-    "use": "Mit {{url}} verbinden",
+    "use": "{{url}} übernehmen",
     "detected": "Kassiber verwendet für diese Adresse die gefundenen Core-Zugangsdaten.",
-    "empty": "Kein Mainnet-Node hat geantwortet. Prüfe, ob Core mit aktivierter RPC-Schnittstelle läuft.",
-    "pickData": "Datenordner von Core wählen …",
-    "pickDataTitle": "Ordner mit „blocks“ und „chainstate“ wählen",
-    "detectFailed": "Lokale Nodes konnten nicht geprüft werden. Prüfe den Offline-Modus und die RPC-Einstellungen von Core.",
     "ready": "Bereit zur Installation",
     "downloading": "Bitcoin Core wird heruntergeladen · {{percent}} %",
     "verifying": "Bitcoin Core wird geprüft …",
-    "starting": "Auf Antwort der lokalen Node warten …",
+    "starting": "Warte auf Antwort des lokalen Nodes…",
     "initialSync": "Bitcoin Core · Die Synchronisierung startet. Während Core Peers sucht und Blockheader prüft, bleibt der Fortschritt unter 1 %.",
     "syncing": "Bitcoin Core · Blockprüfung · {{percent}} %",
     "synced": "Bitcoin Core ist aktuell",
@@ -609,27 +592,24 @@
     "resume": "Starte Core zur Wallet-Synchronisierung. Deine Bücher bleiben verfügbar.",
     "idle": "Bitcoin Core ist gestoppt",
     "controls": "Node verwalten",
-    "pruned": "Bitcoin Core · Pruning",
-    "archive": "Bitcoin Core · Vollarchiv",
+    "pruned": "Bitcoin Core · Intern · Platzsparend",
+    "archive": "Bitcoin Core · Intern · Vollarchiv",
     "peers": "Verbindet sich direkt mit dem Bitcoin-Netzwerk",
-    "stopChange": "Zum Wechseln stoppen",
+    "stopChange": "Für Verbindungswechsel stoppen",
     "refresh": "Status erneut abfragen",
     "finishPending": "Du kannst jetzt abschließen und es unter Einstellungen → Bitcoin erneut versuchen.",
     "reviewScope": "Synchronisiere deine Wallets, sobald Core aufgeholt hat.",
-    "keptDefault": "Der Standardserver dieses Ordners bleibt unverändert. Wähle direkt beim Node „Wallet hinzufügen“, um Core zu verwenden.",
+    "keptDefault": "Der Standardserver dieses Ordners bleibt unverändert. Wähle beim Hinzufügen einer Wallet „Bitcoin Core · Intern“ als Server.",
     "unknown": "Status von Core unbekannt. Der Node läuft möglicherweise noch.",
     "checkStatus": "Prüfe den Status erneut oder stoppe Core in der Node-Verwaltung.",
-    "import": "Dateien importieren",
-    "override": "Speicherbedarf für Pruning prüfen",
+    "override": "Speicherbedarf für platzsparenden Betrieb prüfen",
     "checkLater": "Du kannst jetzt abschließen und Core unter Einstellungen → Bitcoin prüfen.",
     "diskRisk": "Der Start kann das Laufwerk füllen und die Prüfung unterbrechen. Gib Speicher frei oder wähle einen anderen Node.",
-    "addWallet": "Wallet hinzufügen",
     "addHint": "Füge eine Watch-only-Wallet hinzu, um ihren Verlauf zu prüfen.",
-    "wallets": "Zu den Wallets",
     "firstWallet": "Erste Schritte",
     "rpcAction": "RPC-Zugangsdaten hinzufügen",
     "rpcNext": "Verbindung mit Bitcoin Core abschließen",
-    "rpcDetail": "Hinterlege vor der Wallet-Synchronisierung deinen RPC-Benutzernamen und dein Passwort.",
+    "rpcDetail": "Wähle für einen lokalen Node die Cookie-Datei oder gib deinen RPC-Benutzernamen und dein Passwort ein.",
     "finishImport": "Schließe die Einrichtung ab, um während der Prüfung der Blockchain Dateien zu importieren.",
     "rpcOptions": "Alle Verbindungseinstellungen anzeigen",
     "archiveRequirements": "Archivanforderungen prüfen",
@@ -678,11 +658,15 @@
     "loginError": "Autostart konnte nicht geändert werden. Prüfe die Anmeldeobjekte im System.",
     "afterQuit": "Core läuft nach dem Beenden weiter. Stoppe Core unter Einstellungen → Bitcoin.",
     "untilQuit": "Core stoppt beim Beenden von Kassiber.",
+    "keepsRunning": "Core läuft nach dem Beenden von Kassiber weiter.",
+    "notAttached": "Dieses Buch verwendet den Node noch nicht",
+    "viaDirect": "Direkt, ohne Tor",
+    "viaTor": "Über Tor",
     "inBackground": "Läuft im Hintergrund",
     "risk": "Das Laufwerk könnte volllaufen. Trotzdem starten?",
     "local": "Bitcoin Core auf diesem Computer",
     "shortArchive": "Vollständiges Archiv",
-    "shortPruned": "Pruning aktiv",
+    "shortPruned": "Platzsparend",
     "reconnect": "Schließe das ursprüngliche Laufwerk wieder an.",
     "missing": "Core fehlt. Installiere Core erneut, um weiter zu synchronisieren.",
     "modeHeading": "Speicherplatz",
@@ -694,22 +678,21 @@
   "connections": {
     "default": {
       "title": "Öffentliche Server",
-      "tradeoff": "Schnellster Start. Der Betreiber sieht, welche Adressen du abfragst.",
-      "liquidLabel": "Auch Liquid-Server hinzufügen",
-      "liquidDescription": "Nur für Liquid-Wallets (L-BTC) nötig.",
+      "tradeoff": "Beim Sync oder Öffnen einer Transaktion kann der Betreiber deine Adressen sehen.",
       "serverLabel": "Server",
       "choose": "Öffentlichen Server auswählen",
-      "pairOption": "Bitcoin Austria (Electrum + Esplora)"
+      "pairOption": "Bitcoin Austria · Electrum + Esplora"
     },
     "custom": {
-      "title": "Eigenen Node oder eigenen Server nutzen",
-      "description": "Bitcoin Core oder dein eigener Electrum-Server. Nur dieser Server sieht deine Adressen.",
+      "title": "Eigener Node oder Server",
+      "description": "Nur dein eigener Server sieht deine Adressen.",
       "tradeoff": "Nur dieser Server sieht deine Adressen."
     },
     "skip": {
-      "title": "Offline",
-      "description": "Aktiviert den Offline-Modus für alle Bücher und die CLI. Blendet den Assistenten aus und schaltet die Update-Prüfung ab. Importe und Berichte funktionieren weiterhin.",
-      "descriptionExisting": "Aktiviert den Offline-Modus für alle Bücher und die CLI und schaltet die Update-Prüfung ab. Server und Assistenteinstellungen bleiben erhalten."
+      "title": "Offline bleiben",
+      "description": "Alle Bücher und die CLI bleiben offline. Kein Assistent, keine Update-Prüfung.",
+      "descriptionExisting": "Aktiviert den Offline-Modus für alle Bücher und die CLI und schaltet die Update-Prüfung ab. Server und Assistenteinstellungen bleiben erhalten.",
+      "offlineHint": "Du kannst weiterhin Dateien importieren und Berichte erstellen."
     },
     "protocolLabel": "Serverprotokoll",
     "displayName": "Anzeigename",
@@ -732,7 +715,7 @@
     "testAfterSetup": "Deine andere Datei bleibt gesperrt. Du kannst diese Verbindung nach der Einrichtung in den Einstellungen testen.",
     "testConnection": "Verbindung testen",
     "testing": "Wird getestet",
-    "testHint": "Optional. Verbindet jetzt mit diesem Server.",
+    "testHint": "Kontaktiert diesen Server jetzt.",
     "testLogLabel": "Protokoll des Electrum-Verbindungstests",
     "endpointRequired": "Endpunkt ist erforderlich.",
     "testFailed": "Electrum-Test fehlgeschlagen.",
@@ -747,35 +730,30 @@
     "rpcHint": "Keine Zugangsdaten in der URL. Nutze HTTP nur auf localhost oder über einen vertrauenswürdigen Tunnel.",
     "noCredentials": "Entferne Benutzername und Passwort aus der Adresse.",
     "caHint": "Gib einen CA-Pfad ein oder verwende die Systemzertifikate.",
-    "manual": "Für Core auf einem anderen Computer wähle Bitcoin Core RPC und gib die Adresse ein.",
     "advanced": "TLS und Proxy",
     "proxyOptions": "Proxy-Einstellungen",
-    "rpcCredentials": "Wähle vor dem ersten Sync auf der Übersicht „RPC-Zugangsdaten hinzufügen“.",
+    "testContinue": "Testen und weiter",
+    "rpcRequired": "Gib deinen RPC-Benutzernamen und dein Passwort ein.",
+    "cookieRequired": "Gib den vollständigen Pfad zum Datenordner oder zur Datei .cookie an.",
+    "rpcFailed": "Verbindung fehlgeschlagen. Prüfe, ob Bitcoin Core unter dieser RPC-Adresse läuft.",
+    "cookieFailed": "Die Cookie-Datei fehlt, ist ungültig oder nicht lesbar. Läuft Bitcoin Core mit diesem Datenordner?",
+    "rpcVerified": "Verbindung mit Bitcoin Core geprüft.",
+    "rpcOffline": "Im Offline-Modus kannst du die Verbindung erst später in den Einstellungen testen.",
     "rpcExample": "z. B. http://127.0.0.1:8332"
   },
-  "ai": {
-    "disabled": {
-      "title": "Ohne AI",
-      "description": "Blendet den Assistenten und den Chat aus."
-    },
-    "offlineNote": "Du kannst den Assistenten in den Einstellungen wieder einschalten.",
-    "existingFolder": "Assistent und Chat für alle Bücher in dieser App anzeigen. Bestehende Provider verwaltest du unter Einstellungen → Assistent."
-  },
   "essentials": {
-    "title": "Richte deine Bücher ein",
+    "title": "Gib deinen Büchern einen Namen",
     "fileName": "Name des Buchsets",
     "fileDescription": "Dieses Set bekommt eine eigene Datenbank. Der Name ist auch auf dem Sperrbildschirm und im lokalen Ordner sichtbar.",
     "fileTaken": "Dieses Buchset gibt es bereits.",
     "fileInvalid": "Der Name des Buchsets muss mindestens einen Buchstaben von A bis Z oder eine Ziffer enthalten.",
     "booksName": "Gruppenname",
     "booksNamePlaceholder": "Meine Bücher",
-    "booksNameDescription": "In dieser Gruppe kannst du später weitere Bücher anlegen.",
-    "taxHeading": "Steuern",
-    "taxJurisdiction": "Land",
+    "booksNameDescription": "Eine Gruppe kann mehrere Bücher mit jeweils eigenen Steuereinstellungen enthalten.",
+    "taxJurisdiction": "Steuerland",
     "jurisdictionAustria": "Österreich",
     "jurisdictionGeneric": "Andere / generisch",
     "fiatCurrency": "Währung",
-    "fiatSample": "Anzeige: {{sample}}",
     "accountingMethod": "Bewertungsmethode",
     "lotSelection": "Tranchen-Auswahl",
     "longTermDays": "Langfristige Behaltedauer (Tage)",
@@ -785,21 +763,24 @@
     "booksNameDefault": "Meine Bücher",
     "booksNamePlaceholderExisting": "z. B. Firma, Familie",
     "booksNameRequired": "Gib diesen Büchern einen Namen.",
-    "firstBook": "Erstes Buch"
+    "firstBook": "Erstes Buch",
+    "groupHelp": "Was ist eine Gruppe?"
   },
   "security": {
     "title": "Schütze deine Bücher",
+    "lead": "Wähle eine Passphrase, um deine Bücher auf diesem Computer zu verschlüsseln.",
     "encrypt": {
-      "title": "Verschlüsselt",
-      "description": "Mit einer Passphrase gesperrt."
+      "description": "Mindestens {{min}} Zeichen. Am besten mehrere zufällige Wörter."
     },
     "plaintext": {
-      "title": "Unverschlüsselt",
-      "description": "Alle mit Zugriff auf diesen Computer können sie lesen. Nur zum Testen."
+      "title": "Ohne Verschlüsselung fortfahren?",
+      "description": "Wer Zugriff auf die Datenbankdatei hat, kann deine Salden, Adressen und Labels ohne Passphrase lesen.",
+      "continue": "Unverschlüsselt fortfahren",
+      "protect": "Passphrase festlegen"
     },
     "passphrase": "Passphrase",
     "newPassphrase": "Neue Passphrase für dieses Buchset",
-    "passphrasePlaceholder": "Mindestens 12 Zeichen",
+    "passphrasePlaceholder": "Passphrase eingeben",
     "confirmPassphrase": "Passphrase bestätigen",
     "confirmPassphrasePlaceholder": "Passphrase wiederholen",
     "hint": {
@@ -809,47 +790,42 @@
       "mismatch": "Die Passphrasen stimmen nicht überein."
     },
     "strength": {
-      "weak": "Leicht zu erraten. Mehrere zufällige Wörter ergeben eine stärkere Passphrase.",
-      "fair": "Geht noch stärker. Füge ein paar Zeichen oder ein weiteres Wort hinzu."
+      "weak": "Leicht zu erraten. Verwende mehrere zufällige Wörter.",
+      "fair": "Ein weiteres Wort macht die Passphrase stärker."
     },
-    "recoveryAck": "Ich habe diese Passphrase sicher aufbewahrt, zum Beispiel in einem Passwort-Manager.",
-    "recoveryAckDescription": "Kassiber kann sie nicht zurücksetzen. Ohne sie lassen sich diese Bücher nicht öffnen.",
+    "recoveryAck": "Ich habe meine Passphrase sicher aufbewahrt.",
+    "recoveryAckDescription": "Ohne sie kann Kassiber deine Bücher nicht wiederherstellen.",
     "touchId": "Mit Touch ID entsperren",
     "touchIdDescription": "Dein Mac bewahrt die Passphrase auf und entsperrt die Bücher mit Touch ID.",
     "existingCredentials": "Gespeicherte Server-Passwörter",
     "migrateCredentials": "Gespeicherte Server-Passwörter in die verschlüsselten Bücher übernehmen",
     "migrateCredentialsDescription": "Kassiber behält eine unverschlüsselte Sicherung der alten Passwortdatei.",
-    "plaintextAck": "Mir ist klar, dass das nicht für echte Wallet-Daten gedacht ist.",
-    "plaintextAckDescription": "Alle mit Zugriff auf diesen Computer können Salden, Adressen und Labels lesen.",
+    "plaintextAck": "Ich verstehe das Risiko und verwende nur Testdaten.",
+    "plaintextAckDescription": "Verwende echte Wallet-Daten nur mit Verschlüsselung.",
     "existing": {
       "encrypted": "Die Bücher in diesem Datenordner sind bereits verschlüsselt. Die neuen Bücher werden mit derselben Passphrase bei ihnen gespeichert.",
       "plaintext": "Dieser Datenordner enthält bereits unverschlüsselte Bücher. Die neuen Bücher werden unverschlüsselt bei ihnen gespeichert.",
       "locked": "Die Bücher in diesem Datenordner sind verschlüsselt. Gib ihre Passphrase ein, um die neuen Bücher hinzuzufügen."
-    }
+    },
+    "keepSafe": "Bewahre deine Passphrase sicher auf"
   },
   "sync": {
-    "title": "Wie Kassiber deine Wallets prüft",
+    "title": "Verbindung wählen",
     "updateChecksHeading": "App-Updates",
     "updateChecks": "Nach Updates suchen",
     "updateChecksDescription": "Fragt beim Start und einmal täglich bei GitHub nach. GitHub sieht deine IP-Adresse.",
     "existingFolder": "Dieser Ordner enthält bereits Bücher. Ihre Server bleiben, wie sie sind; ein Server, den du hier hinzufügst, gilt für alle."
   },
-  "aiStep": {
-    "title": "Assistenten einrichten",
-    "restrictHint": "Begrenzt Tools und schwärzt Ergebnisse. Sonst kann der Provider auch Beträge, Adressen und Inhalte von Anhängen erhalten.",
-    "remoteWarning": "Auch über eine lokale App können Nachrichten und Buchdaten an externe Dienste gehen. Gib keine Zugangsdaten, Wallet-Exporte oder privaten Deskriptoren ein."
-  },
   "review": {
-    "title": "Setup prüfen",
+    "title": "Prüfe deine Auswahl",
     "change": "Ändern",
     "changeArea": "{{area}} ändern",
     "creatingBooks": "Bücher werden erstellt…",
-    "createLocalBooks": "Lokale Bücher erstellen",
+    "createLocalBooks": "Bücher erstellen",
     "area": {
       "books": "Bücher",
       "tax": "Steuern",
       "sync": "Sync",
-      "ai": "AI",
       "updates": "Updates",
       "storage": "Sicherheit",
       "secrets": "Passwörter",
@@ -865,23 +841,12 @@
     },
     "sync": {
       "valueManual": "Offline",
-      "valueDefault": "Öffentliche Server · {{server}}",
       "customFallbackName": "Dein Server",
       "noteDefaultLoading": "Serverliste wird geladen…",
       "noteCustomProxy": "Über deinen Proxy geleitet.",
       "valueKept": "Bisherige Server, unverändert",
       "noteAdded": "Kommt zu den bisherigen Servern hinzu.",
-      "noteDefault": "Der Betreiber sieht, welche Adressen du abfragst.",
-      "noteLiquid": "Liquid-Server kommen dazu."
-    },
-    "ai": {
-      "valueEnabled": "Ein",
-      "valueDisabled": "Aus",
-      "value": "{{kind}}: {{name}}",
-      "noteRemote": "Mit vollem Zugriff kann der Provider beim Chatten Beträge, Adressen und Notizen aus Tool-Ergebnissen erhalten.",
-      "noteRestricted": "Mit eingeschränktem Zugriff erhält der Provider deine Nachrichten und geschwärzte Tool-Ergebnisse.",
-      "valueLater": "Später",
-      "valueKept": "Bisherige Einrichtung, unverändert"
+      "noteDefault": "Der Betreiber sieht, welche Adressen du abfragst."
     },
     "updates": {
       "valueEnabled": "An",
@@ -890,11 +855,11 @@
     },
     "storage": {
       "valueEncrypted": "Verschlüsselt",
-      "valuePlaintext": "Nicht verschlüsselt",
+      "valuePlaintext": "Unverschlüsselt",
       "noteEncrypted": "Touch ID {{touchId}}",
       "touchIdEnabled": "an",
       "touchIdNotEnabled": "aus",
-      "notePlaintext": "Alle mit Zugriff auf diesen Computer können sie lesen.",
+      "notePlaintext": "Nur zum Testen. Wer die Datei hat, kann deine Daten lesen.",
       "noteExisting": "Wie bei den Büchern, die schon in diesem Ordner liegen."
     },
     "secrets": {
@@ -904,7 +869,8 @@
     },
     "others": {
       "value": "Live-Kurse, Börsen-Importe, BTCPay, Lightning"
-    }
+    },
+    "createPlaintext": "Bücher unverschlüsselt erstellen"
   },
   "network": {
     "label": "{{reach}} · {{when}}",
@@ -915,6 +881,7 @@
     },
     "when": {
       "sync": "beim Sync und beim Öffnen einer Transaktion",
+      "core": "beim Sync, beim Öffnen einer Transaktion und für den Node-Status",
       "assistant": "wenn du den Assistenten nutzt",
       "updates": "beim Start, dann täglich"
     },

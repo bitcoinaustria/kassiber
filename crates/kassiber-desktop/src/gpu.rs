@@ -141,11 +141,14 @@ pub trait Frost {
 
 impl Frost for El {
     fn frost(self, fill: Color, sigma: f32) -> El {
+        if crate::theme::opaque() {
+            return self.fill(fill.alpha(1.));
+        }
         glass(self, fill, sigma, cpu_safe())
     }
 
     fn scrim_blur(self, sigma: f32) -> El {
-        if cpu_safe() {
+        if cpu_safe() || crate::theme::opaque() {
             self
         } else {
             self.backdrop_blur(sigma)

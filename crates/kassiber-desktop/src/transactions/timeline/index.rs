@@ -126,6 +126,8 @@ impl Activity {
 }
 
 pub(super) struct Column {
+    /// Filtered loan ids beyond the single representative per remote cell.
+    pub collateral: Vec<String>,
     pub slot: Slot,
     pub lanes: BTreeMap<usize, Activity>,
     // Paired events occur once in counts and jump targets even across wallet lanes.
@@ -279,6 +281,7 @@ impl Index {
                     }
                 }
                 Column {
+                    collateral: Vec::new(),
                     slot,
                     lanes,
                     through_events: events,

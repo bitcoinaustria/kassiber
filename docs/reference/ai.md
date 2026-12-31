@@ -488,10 +488,10 @@ Completions work through the detected or chosen format.
 ### Setting up the assistant in the desktop
 
 One setup, **Set up the assistant**, chooses how Kassiber reaches a model. It
-is drawn the same in three places, sized to its host: the Assistant page and
-side panel while no model is chosen (in place of the composer, which only
-appears once a model is chosen), Settings → Assistant → **Add provider**
-(with Cancel and Add or Save in the page footer), and onboarding's AI step.
+appears on the Assistant page and in the side panel while no model is
+chosen, in place of the composer. Settings → Assistant → **Add provider**
+uses the same form with Cancel and Add or Save in the page footer.
+First-run book setup leaves provider configuration to these screens.
 Drawing it contacts nothing.
 
 It offers three ways, each a card with its posture badge (Local or Remote),
@@ -546,11 +546,8 @@ once it lists models they appear as choices, and on the Assistant page
 **Use** *model* saves the provider, makes it the default and the chat's model.
 In Settings the footer saves without a test. Editing a saved provider opens
 its fields in one column (name, address, key, privacy, model and test).
-Onboarding never tests or checks a provider. The restriction is optional
-and does not replace the off-device acknowledgement. Review shows the
-chosen access level before setup saves it, including for a subscription
-already listed in a new book. Select the open subscription or API card's
-heading again to return to all choices. The desktop test
+Restricting access is optional. Off-device providers still require
+acknowledgement. The desktop test
 `assistant::setup::tests::showing_and_choosing_contacts_no_provider` draws the
 setup in every host, opens each way and chooses a preset, and fails on any
 request that would reach a provider.
@@ -1593,7 +1590,8 @@ out that earlier `sync_failed` or establish that the sources are current.
 
 `ui_journals_verify` is a read tool over the [reproducibility check](replay-bundle.md):
 it recomputes the journals in a private in-memory copy and returns statuses,
-counts per table, wallet and year, and each listed difference as its table,
+the inventory verdict and issue counts without individual balances, counts
+per table, wallet and year, and each listed difference as its table,
 change kind and changed column names (`journal_verify_for_ai`): no cell values,
 amounts, row keys, transaction ids, labels or refusal messages. Lists and the
 wallet and year count maps are capped at 50 entries (the largest counts, keys
@@ -1704,6 +1702,15 @@ providers may reuse a call id across turns), and nothing is undone into another
 book than the conversation's. A hint that names a plan tool (component, custody gap and
 import rollback inverses), carries its own `expected_scope`, or names a kind
 outside the allowlist gets no button; the assistant can still take it back.
+
+An explicit agent `status` read on an open project can include
+`upgrade_restore_points`. This advisory list gives times, encryption,
+capture and recorded versions, reason, scope and presence flags for
+attachments and configuration. It excludes paths, IDs, hashes, names,
+contents and credentials. It grants no ability to open, restore or delete
+copies. Guide the owner through [recovery](privacy-and-security.md#upgrade-restore-points).
+If the live database is unavailable, the owner can still inspect the
+local recovery metadata offline.
 
 On encrypted projects, **Review restore point** opens the pre-write snapshot
 for this turn. A saved answer keeps the local point ID and an ordered list
@@ -2477,9 +2484,18 @@ daemon emits
 preview, then waits for:
 
 Loan review writes (`ui_loans_mark`, `ui_loans_link`, `ui_loans_unmark`) are
-also consent-gated and invalidate journals. Link returns to the corresponding
+also consent-gated and invalidate journals. For a mixed BTC repayment, pass
+the owner's exact `interest_msat` string with `as: "principal-repaid"`. The
+consent summary shows that amount. Use `as: "interest-paid"` for a standalone
+interest payment. Never infer the split. Link returns to the corresponding
 pledges before final reporting. Desktop collateral suggestions never create
-marks automatically or add graph addresses to the AI loan tools.
+marks automatically or add graph addresses or desktop loan names to the AI
+loan tools. Use `openCollateral: true` on `ui_transactions_list` to find
+postings with outstanding or unresolved balances. An existing collateral
+assignment cannot be moved with mark or link. Review corrections in the
+transaction's Classify tab, where the user can reassign multiple payments
+and dependent returns with one confirmation. This desktop preview and its
+loan names remain outside the AI loan tools. Removing a pledge cannot leave a return unfunded.
 For `loan_return_unresolved`, a direct call to `ui_report_blockers` includes
 the number of unresolved groups and the first affected transaction's internal
 ID so the assistant can look up the entry. Automatic context reads of the

@@ -9,7 +9,6 @@ use super::model::{BackendKind, BackendMode, DbMode};
 use super::projects;
 use crate::app::{App, ThemeMode};
 use crate::i18n::Lang;
-use crate::settings::aiform::{self as af, Slot};
 
 /// Welcome, freshly mounted, without the regtest probe (a scene shows the page itself).
 fn welcome(a: &mut App) {
@@ -38,7 +37,7 @@ fn custom_electrum(a: &mut App) {
 }
 
 fn security_filled(a: &mut App) {
-    setup_at(a, 3);
+    setup_at(a, super::SECURITY_STEP);
     let f = &mut a.onboarding.form;
     f.passphrase = TextEdit::new("aaaaaaaaaaaa");
     f.confirm = TextEdit::new("aaaaaaaaaaab");
@@ -46,7 +45,7 @@ fn security_filled(a: &mut App) {
 }
 
 fn review(a: &mut App) {
-    setup_at(a, 4);
+    setup_at(a, super::REVIEW_STEP);
     let f = &mut a.onboarding.form;
     f.backend_mode = Some(BackendMode::Default);
     f.public_server = Some(super::model::AUSTRIA_PAIR);
@@ -57,7 +56,7 @@ fn review(a: &mut App) {
 
 /// Review after the plaintext path (what the parity recipe can type: no passphrase).
 fn review_plain(a: &mut App) {
-    setup_at(a, 4);
+    setup_at(a, super::REVIEW_STEP);
     let f = &mut a.onboarding.form;
     f.backend_mode = Some(BackendMode::Default);
     f.public_server = Some(super::model::AUSTRIA_PAIR);
@@ -181,6 +180,12 @@ fn node_overview(a: &mut App, stage: &str) {
     );
     super::node::preview(a, stage);
     a.onboarding.node.setup = false;
+    a.reads.insert(
+        "ui.network.offline".into(),
+        crate::scene_reply(json!({"offline":false,"environment_blocked":false}), None),
+    );
+    a.shell.toggle(crate::shell::Popup::Network);
+    a.shell.net_line = Some("sh-net-row-kassiber-core".into());
 }
 
 fn rpc_overview(a: &mut App) {
@@ -203,11 +208,22 @@ pub static SCENES: &[crate::app::Scene] = &[
         rpc_overview(a);
         super::node::add_credentials(a);
     }),
+    ("onboarding-core-connected", |a| {
+        rpc_overview(a);
+        crate::core_status::preview(a, false);
+    }),
+    ("onboarding-rpc-live", |a| {
+        rpc_overview(a);
+        crate::core_status::preview(a, false);
+        a.shell.toggle(crate::shell::Popup::Network);
+        a.shell.net_line = Some("sh-net-row-Heimserver".into());
+    }),
     ("onboarding-rpc-review", |a| {
         review(a);
         super::choose_existing(a);
         super::choose_protocol(a, BackendKind::BitcoinRpc);
-        a.onboarding.form.backend_url = TextEdit::new("http://127.0.0.1:8332");
+        a.onboarding.test = super::Test::Ok;
+        a.onboarding.core_health = Some(crate::core_status::sample(false));
     }),
     ("onboarding-node-existing", |a| {
         setup_at(a, 1);
@@ -240,7 +256,7 @@ pub static SCENES: &[crate::app::Scene] = &[
         setup_at(a, 1);
         super::choose_existing(a);
         super::choose_protocol(a, BackendKind::BitcoinRpc);
-        super::node::no_node_found(a);
+        a.onboarding.node.clear_detection();
     }),
     ("onboarding-node-overview", |a| node_overview(a, "syncing")),
     ("onboarding-node-ready", |a| node_overview(a, "synced")),
@@ -296,6 +312,20 @@ pub static SCENES: &[crate::app::Scene] = &[
         a.onboarding.select = Some("onb-tax-country".into());
     }),
     ("onboarding-sync", |a| setup_at(a, 1)),
+    ("onboarding-sync-first", |a| {
+        setup_at(a, 1);
+        a.onboarding.form.folder = super::model::Folder::Known {
+            books: false,
+            encrypted: false,
+        };
+        a.onboarding.form.books_before = Some(false);
+    }),
+    ("onboarding-electrum-failed", |a| {
+        custom_electrum(a);
+        a.onboarding.form.backend_host = TextEdit::new("localhost");
+        a.onboarding.test = super::Test::Fail;
+        a.onboarding.test_log = "Connection failed: timeout".into();
+    }),
     ("onboarding-node", |a| {
         setup_at(a, 1);
         a.onboarding.node.setup = true;
@@ -407,7 +437,6 @@ pub static SCENES: &[crate::app::Scene] = &[
         let f = &mut a.onboarding.form;
         f.backend_mode = Some(BackendMode::Default);
         f.public_server = Some("electrum-blockstream");
-        f.include_liquid = true;
     }),
     ("onboarding-sync-public-server-list", |a| {
         setup_at(a, 1);
@@ -429,6 +458,22 @@ pub static SCENES: &[crate::app::Scene] = &[
         custom_electrum(a);
         super::choose_protocol(a, BackendKind::BitcoinRpc);
     }),
+    ("onboarding-sync-rpc-path", |a| {
+        custom_electrum(a);
+        super::choose_protocol(a, BackendKind::BitcoinRpc);
+        a.onboarding.select = Some("onb-core-cookie".into());
+    }),
+    ("onboarding-sync-rpc-failed", |a| {
+        custom_electrum(a);
+        super::choose_protocol(a, BackendKind::BitcoinRpc);
+        a.onboarding.test = super::Test::Fail;
+        a.onboarding.test_log = crate::i18n::t("onboarding:connections.cookieFailed");
+    }),
+    ("onboarding-sync-rpc-basic", |a| {
+        custom_electrum(a);
+        super::choose_protocol(a, BackendKind::BitcoinRpc);
+        super::rpc::set_mode(a, "basic");
+    }),
     ("onboarding-sync-advanced", |a| {
         custom_electrum(a);
         a.onboarding.advanced_connection = true;
@@ -443,81 +488,26 @@ pub static SCENES: &[crate::app::Scene] = &[
         setup_at(a, 1);
         a.onboarding.form.backend_mode = Some(BackendMode::Skip);
     }),
-    ("onboarding-ai", |a| {
-        setup_at(a, 2);
-        a.onboarding.form.backend_mode = Some(BackendMode::Default);
-    }),
-    ("onboarding-ai-light", |a| {
-        light(a);
-        setup_at(a, 2);
-        a.onboarding.form.backend_mode = Some(BackendMode::Default);
-    }),
-    ("onboarding-ai-de", |a| {
-        de(a);
-        setup_at(a, 2);
-        a.onboarding.form.backend_mode = Some(BackendMode::Default);
-    }),
-    // Each way opened in place (nothing is contacted: onboarding saves the choice at the end).
-    ("onboarding-ai-remote", |a| {
-        setup_at(a, 2);
-        a.onboarding.form.backend_mode = Some(BackendMode::Default);
-        af::scene_pick(a, Slot::Onboarding, "api", "openai");
-    }),
-    ("onboarding-ai-local", |a| {
-        setup_at(a, 2);
-        a.onboarding.form.backend_mode = Some(BackendMode::Default);
-        af::scene_pick(a, Slot::Onboarding, "local", "ollama");
-    }),
-    ("onboarding-ai-local-de", |a| {
-        de(a);
-        setup_at(a, 2);
-        a.onboarding.form.backend_mode = Some(BackendMode::Default);
-        af::scene_pick(a, Slot::Onboarding, "local", "ollama");
-    }),
-    ("onboarding-ai-subscription", |a| {
-        setup_at(a, 2);
-        a.onboarding.form.backend_mode = Some(BackendMode::Default);
-        af::choose_route(a, Slot::Onboarding, "app");
-        let f = &mut a.onboarding.form.ai;
-        f.agent = Some("claude");
-        f.kind = "remote".into();
-        f.name = TextEdit::new("Claude");
-        f.base_url = TextEdit::new("claude-cli://default");
-    }),
-    ("onboarding-ai-off", |a| {
-        setup_at(a, 2);
-        a.onboarding.form.backend_mode = Some(BackendMode::Default);
-        a.onboarding.form.ai_off = true;
-    }),
-    ("onboarding-ai-off-light", |a| {
-        light(a);
-        setup_at(a, 2);
-        a.onboarding.form.backend_mode = Some(BackendMode::Default);
-        a.onboarding.form.ai_off = true;
-    }),
-    ("onboarding-ai-offline", |a| {
-        setup_at(a, 2);
-        a.onboarding.form.backend_mode = Some(BackendMode::Skip);
-    }),
     ("onboarding-security", |a| {
-        setup_at(a, 3);
+        setup_at(a, super::SECURITY_STEP);
         a.onboarding.form.passphrase.focused = true;
     }),
     ("onboarding-security-light", |a| {
         light(a);
-        setup_at(a, 3);
+        setup_at(a, super::SECURITY_STEP);
     }),
     ("onboarding-security-de", |a| {
         de(a);
-        setup_at(a, 3);
+        setup_at(a, super::SECURITY_STEP);
     }),
     ("onboarding-security-filled", security_filled),
     ("onboarding-security-plaintext", |a| {
-        setup_at(a, 3);
-        a.onboarding.form.db_mode = DbMode::Plaintext;
+        setup_at(a, super::SECURITY_STEP);
+        super::submit(a);
     }),
     ("onboarding-security-credentials", |a| {
-        setup_at(a, 3);
+        setup_at(a, super::SECURITY_STEP);
+        a.onboarding.form.passphrase = TextEdit::new("disposable test passphrase");
         a.onboarding.can_migrate_credentials = true;
         a.onboarding.form.migrate_credentials = true;
     }),
@@ -544,11 +534,8 @@ pub static SCENES: &[crate::app::Scene] = &[
         review_plain(a);
     }),
     ("onboarding-review-offline", |a| {
-        review(a);
-        let f = &mut a.onboarding.form;
-        f.backend_mode = Some(BackendMode::Skip);
-        f.db_mode = DbMode::Plaintext;
-        f.plaintext_ack = true;
+        review_plain(a);
+        a.onboarding.form.backend_mode = Some(BackendMode::Skip);
     }),
     ("onboarding-finish-error", |a| {
         review(a);
@@ -557,10 +544,12 @@ pub static SCENES: &[crate::app::Scene] = &[
     // Worst-case names, hosts and paths: each cuts or wraps inside its box.
     ("onboarding-essentials-long", |a| long_values(a, 0)),
     ("onboarding-sync-long", |a| long_values(a, 1)),
-    ("onboarding-review-long", |a| long_values(a, 4)),
+    ("onboarding-review-long", |a| {
+        long_values(a, super::REVIEW_STEP)
+    }),
     ("onboarding-review-long-de", |a| {
         de(a);
-        long_values(a, 4);
+        long_values(a, super::REVIEW_STEP);
     }),
     ("onboarding-import-long", import_long),
     ("onboarding-import-many", |a| {
@@ -632,6 +621,66 @@ fn click(rt: &mut rune::Runtime<App>, key: &str) {
 
 #[cfg(all(test, feature = "tooling"))]
 #[test]
+fn setup_moves_the_selection_and_retires_private_fields_immediately() {
+    for reduced in [false, true] {
+        let mut rt = setup_runtime((1440., 900.));
+        rt.set_system_reduced_motion(reduced);
+        rt.state.onboarding.step = super::SECURITY_STEP;
+        rt.state.onboarding.form.passphrase = TextEdit::new("synthetic setup draft");
+        rt.state.onboarding.form.backend_mode = Some(BackendMode::Skip);
+        click(&mut rt, "database-passphrase-reveal");
+        assert!(rt.state.onboarding.reveal.contains("database-passphrase"));
+        let before = rt.presented("onb-underline").unwrap().0[0];
+        click(&mut rt, "onb-back");
+        assert!(rt.presented("database-passphrase").is_none());
+        assert!(rt.state.onboarding.reveal.is_empty());
+        assert!(
+            !rt.accessibility_json()
+                .to_string()
+                .contains("synthetic setup draft")
+        );
+        rt.frame(0.06);
+        let during = rt.presented("onb-underline").unwrap().0[0];
+        for _ in 0..60 {
+            rt.frame(1. / 60.);
+        }
+        let after = rt.presented("onb-underline").unwrap().0[0];
+        assert!(after < before);
+        if reduced {
+            assert!((during - after).abs() < 0.5);
+        } else {
+            assert!(
+                after < during && during < before,
+                "{before} → {during} → {after}"
+            );
+        }
+
+        let start = rt.presented("onb-connection-lit").unwrap().0[1];
+        click(&mut rt, "onb-sync-default");
+        rt.frame(0.06);
+        let on_way = rt.presented("onb-connection-lit").unwrap().0[1];
+        let target = rt.presented("onb-sync-default").unwrap().0[1];
+        if reduced {
+            assert!((on_way - target).abs() < 0.5);
+        } else {
+            assert!(
+                target < on_way && on_way < start,
+                "{start} → {on_way} → {target}"
+            );
+        }
+        // Change course while the server picker is still opening.
+        click(&mut rt, "onb-sync-skip");
+        assert!(rt.presented("onb-public-server").is_none());
+        for _ in 0..60 {
+            rt.frame(1. / 60.);
+        }
+        let landed = rt.presented("onb-connection-lit").unwrap().0[1];
+        assert!((landed - rt.presented("onb-sync-skip").unwrap().0[1]).abs() < 0.5);
+    }
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
 fn managed_node_tor_checkbox_is_independent_of_pruning() {
     let mut rt = setup_runtime((1280., 1000.));
     rt.state.onboarding.step = 1;
@@ -683,23 +732,24 @@ fn disconnected_drive_offers_a_check_without_an_install_or_start() {
 
 #[cfg(all(test, feature = "tooling"))]
 #[test]
-fn welcome_create_requires_a_public_operator_and_offers_assistant_choices() {
+fn welcome_create_requires_a_public_operator_then_opens_security() {
     let mut rt = setup_runtime((1280., 1000.));
     rt.state.onboarding.flow = super::Flow::Start;
     click(&mut rt, "onb-create");
-    super::folder_tests::deliver(
-        &mut rt.state,
-        super::TAG_FOLDER,
-        json!({"workspaces":0}),
-        None,
-    );
-    super::folder_tests::deliver(
-        &mut rt.state,
-        super::TAG_DEFAULTS,
-        json!({"backends":[]}),
-        None,
-    );
+    assert_eq!(rt.state.onboarding.flow, super::Flow::Setup);
+    // Deliver through Rune so the disabled Continue button is rebuilt even
+    // when the form's layout and validation message stay the same.
+    rt.update(|a, _| {
+        super::folder_tests::deliver(a, super::TAG_FOLDER, json!({"workspaces":0}), None);
+        super::folder_tests::deliver(a, super::TAG_DEFAULTS, json!({"backends":[]}), None);
+    });
+    assert!(!rt.state.onboarding.checking_folder());
+    assert!(rt.state.onboarding.form.essentials_complete());
+    click(&mut rt, "onb-group-info");
+    assert!(rt.state.onboarding.group_help);
+    assert!(rt.presented("onb-group-explanation").is_some());
     click(&mut rt, "onb-continue");
+    assert!(!rt.state.onboarding.group_help);
     assert_eq!(rt.state.onboarding.step, 1);
     assert!(rt.state.onboarding.form.backend_mode.is_none());
     assert!(rt.find("onb-sync-skip").is_some());
@@ -709,18 +759,17 @@ fn welcome_create_requires_a_public_operator_and_offers_assistant_choices() {
     assert!(rt.state.onboarding.form.public_server.is_none());
     assert!(rt.find("onb-public-server").is_some());
     click(&mut rt, "onb-public-server");
+    let choices = rt.accessibility_json().to_string();
+    assert!(choices.contains("Blockstream · Electrum"));
+    assert!(choices.contains("Blockstream · Esplora"));
     click(&mut rt, "onb-public-server-opt-bitcoin-austria");
     assert_eq!(
         rt.state.onboarding.form.public_server,
         Some(super::model::AUSTRIA_PAIR)
     );
     click(&mut rt, "onb-continue");
-    assert_eq!(rt.state.onboarding.step, 2);
-    for way in ["onb-ai-way-app", "onb-ai-way-api", "onb-ai-way-local"] {
-        assert!(rt.find(way).is_some(), "missing {way}");
-    }
-    click(&mut rt, "onb-ai-way-off");
-    assert!(rt.state.onboarding.form.ai_off);
+    assert_eq!(rt.state.onboarding.step, super::SECURITY_STEP);
+    assert!(rt.find("database-passphrase").is_some());
     click(&mut rt, "onb-back");
     rt.update(|a, _| {
         a.onboarding.form.books_before = Some(true);
@@ -732,8 +781,7 @@ fn welcome_create_requires_a_public_operator_and_offers_assistant_choices() {
         a.prefs.ai_features = true;
     });
     click(&mut rt, "onb-continue");
-    click(&mut rt, "onb-ai-features");
-    assert_eq!(rt.state.onboarding.form.existing_ai_features, Some(false));
+    assert_eq!(rt.state.onboarding.step, super::SECURITY_STEP);
     assert!(rt.state.prefs.ai_features);
     assert!(rt.state.sent.iter().all(|(k, _)| !k.starts_with("ai.")
         && k != "ui.backends.electrum.test"
@@ -742,23 +790,77 @@ fn welcome_create_requires_a_public_operator_and_offers_assistant_choices() {
 
 #[cfg(all(test, feature = "tooling"))]
 #[test]
-fn onboarding_keeps_restriction_but_requires_acknowledgement_for_each_agent() {
+fn narrow_setup_offers_every_custom_protocol_without_contacting_a_server() {
+    let mut rt = setup_runtime((580., 900.));
+    rt.state.onboarding.step = 1;
+    click(&mut rt, "onb-sync-custom");
+    let before = rt.state.sent.len();
+    for kind in [
+        BackendKind::Esplora,
+        BackendKind::BitcoinRpc,
+        BackendKind::Electrum,
+    ] {
+        click(&mut rt, "onb-backend-kind");
+        click(&mut rt, &format!("onb-backend-kind-opt-{}", kind.id()));
+        assert_eq!(rt.state.onboarding.form.backend_kind, kind);
+        // Core may look for local login files. Choosing a protocol never tests a server.
+        assert!(
+            rt.state.sent[before..]
+                .iter()
+                .all(|(k, _)| k == crate::core_rpc::FILES)
+        );
+    }
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn switching_core_login_retires_revealed_fields_without_testing() {
     let mut rt = setup_runtime((1280., 1000.));
-    rt.state.onboarding.step = 2;
-    rt.state.onboarding.form.backend_mode = Some(BackendMode::Default);
-    rt.click("onb-ai-way-app");
-    rt.click("onb-ai-agent-claude");
-    rt.click("onb-ai-restrict");
-    assert!(rt.state.onboarding.form.ai.restrict);
-    assert!(!rt.state.onboarding.form.ai_complete());
-    rt.click("onb-ai-ack");
-    assert!(rt.state.onboarding.form.ai_complete());
-    rt.click("onb-ai-agent-codex");
-    assert!(rt.state.onboarding.form.ai.restrict);
-    assert!(!rt.state.onboarding.form.ai_complete());
-    rt.click("onb-ai-way-app");
-    assert!(rt.find("onb-ai-way-off").is_some());
-    assert!(rt.state.sent.iter().all(|(k, _)| !k.starts_with("ai.")));
+    rt.state.onboarding.step = 1;
+    click(&mut rt, "onb-sync-custom");
+    click(&mut rt, "onb-protocol-bitcoinrpc");
+    click(&mut rt, "onb-core-auth");
+    click(&mut rt, "onb-core-auth-opt-basic");
+    assert!(rt.presented("coreCookie").is_none());
+    click(&mut rt, "corePassword-reveal");
+    assert!(rt.state.onboarding.reveal.contains("corePassword"));
+    click(&mut rt, "onb-core-auth");
+    click(&mut rt, "onb-core-auth-opt-cookiefile");
+    assert!(!rt.state.onboarding.reveal.contains("corePassword"));
+    assert!(rt.presented("corePassword").is_none());
+    assert!(rt.presented("coreCookie").is_some());
+    assert!(
+        rt.state
+            .sent
+            .iter()
+            .all(|(k, _)| k != "ui.backends.bitcoinrpc.test")
+    );
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn core_path_menu_groups_folder_and_file_without_probing() {
+    let mut rt = setup_runtime((1280., 1000.));
+    rt.state.onboarding.step = 1;
+    click(&mut rt, "onb-sync-custom");
+    click(&mut rt, "onb-protocol-bitcoinrpc");
+    assert!(rt.find("onb-core-folder").is_none());
+    assert!(rt.find("onb-detect-core").is_none());
+    assert_eq!(
+        rt.state
+            .sent
+            .iter()
+            .filter(|(k, _)| k == crate::core_rpc::FILES)
+            .count(),
+        1
+    );
+    click(&mut rt, "onb-core-cookie");
+    assert!(rt.find("onb-core-cookie-item0").is_some());
+    assert!(rt.find("onb-core-cookie-item1").is_some());
+    assert!(rt.state.sent.iter().all(|(k, _)| !matches!(
+        k.as_str(),
+        "ui.backends.detect_core" | "ui.backends.bitcoinrpc.test"
+    )));
 }
 
 #[cfg(all(test, feature = "tooling"))]
@@ -772,17 +874,24 @@ fn existing_node_can_change_protocol_and_return_to_offline_setup() {
         Some(BackendMode::Custom)
     );
     assert!(rt.state.onboarding.form.backend_host.text.is_empty());
+    assert!(rt.find("onb-protocol-liquid-esplora").is_none());
+    assert!(BackendKind::from_id("liquid-esplora").is_none());
+
     click(&mut rt, "onb-protocol-bitcoinrpc");
+    assert!(rt.presented("onb-electrum-host").is_none());
+    assert!(rt.presented("onb-form-url").is_some());
     let f = &mut rt.state.onboarding.form;
     assert_eq!(f.backend_kind, BackendKind::BitcoinRpc);
-    assert!(f.backend_url.text.is_empty());
-    f.backend_url = TextEdit::new("http://127.0.0.1:8332");
+    assert_eq!(f.backend_url.text, "http://127.0.0.1:8332");
+    assert_eq!(f.rpc.cookie.text, crate::core_rpc::default_cookie("main"));
     f.core_ref = Some((f.backend_url.text.clone(), "local".into()));
     click(&mut rt, "onb-protocol-esplora");
     let f = &rt.state.onboarding.form;
     assert_eq!(f.backend_kind, BackendKind::Esplora);
     assert!(f.backend_url.text.is_empty() && f.core_ref.is_none());
     click(&mut rt, "onb-protocol-electrum");
+    assert!(rt.presented("onb-form-url").is_none());
+    assert!(rt.presented("onb-electrum-host").is_some());
     click(&mut rt, "onb-advanced");
     assert!(rt.state.onboarding.advanced_connection);
     click(&mut rt, "onb-back");
@@ -793,6 +902,69 @@ fn existing_node_can_change_protocol_and_return_to_offline_setup() {
     click(&mut rt, "onb-sync-skip");
     click(&mut rt, "onb-continue");
     assert_eq!(rt.state.onboarding.step, super::SECURITY_STEP);
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn completed_steps_reopen_from_review_and_keep_the_security_choice() {
+    let mut rt = setup_runtime((1024., 768.));
+    rt.state.onboarding.step = super::REVIEW_STEP;
+    let form = &mut rt.state.onboarding.form;
+    form.backend_mode = Some(BackendMode::Default);
+    form.public_server = Some(super::model::AUSTRIA_PAIR);
+    form.passphrase = TextEdit::new("disposable test passphrase");
+    form.confirm = TextEdit::new("disposable test passphrase");
+    form.recovery_ack = true;
+    click(&mut rt, "onb-step-1");
+    assert_eq!(rt.state.onboarding.step, 1);
+    click(&mut rt, "onb-sync-skip");
+    click(&mut rt, "onb-continue");
+    assert_eq!(rt.state.onboarding.step, super::REVIEW_STEP);
+    assert_eq!(
+        rt.state.onboarding.form.backend_mode,
+        Some(BackendMode::Skip)
+    );
+    assert!(rt.state.onboarding.form.security_complete());
+    click(&mut rt, "onb-change-storage");
+    assert_eq!(rt.state.onboarding.step, super::SECURITY_STEP);
+    click(&mut rt, "onb-continue");
+    assert_eq!(rt.state.onboarding.step, super::REVIEW_STEP);
+    assert!(rt.state.sent.iter().all(|(k, _)| !k.starts_with("ai.")
+        && k != "ui.onboarding.complete"
+        && k != "ui.network.offline.set"));
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn zoomed_connection_choices_leave_the_update_switch_above_navigation() {
+    for lang in [Lang::En, Lang::De] {
+        for public in [false, true] {
+            let mut rt = setup_runtime((1024., 768.));
+            rt.state.prefs.lang = lang;
+            rt.state.prefs.scale = 1.2;
+            rt.state.onboarding.step = 1;
+            if public {
+                let form = &mut rt.state.onboarding.form;
+                form.backend_mode = Some(BackendMode::Default);
+                form.public_server = Some("electrum-blockstream");
+            }
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            let elements = rt.elements();
+            let bounds = |key| {
+                elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .expect("setup control")
+                    .rect
+            };
+            let [_, y, _, h] = bounds("allow-update-checks");
+            assert!(h > 0. && y > 0. && y + h <= bounds("onb-foot")[1]);
+            click(&mut rt, "allow-update-checks");
+            assert!(!rt.state.onboarding.form.update_checks);
+        }
+    }
 }
 
 #[cfg(all(test, feature = "tooling"))]
@@ -860,8 +1032,9 @@ fn manual_rpc_handoff_targets_only_the_unconfigured_default() {
     let form = &a.settings.backend;
     assert!(a.shell.settings_open && form.open);
     assert_eq!(form.initial.as_ref().unwrap().id, "home-node");
-    assert_eq!(form.auth, "basic");
-    assert!(form.auth_val.text.is_empty() && form.auth_val2.text.is_empty());
+    assert_eq!(form.auth, "cookiefile");
+    assert_eq!(form.auth_val.text, crate::core_rpc::default_cookie("main"));
+    assert!(form.auth_val2.text.is_empty());
     assert_eq!(form.test, "idle");
     for (flag, value) in [
         ("has_cookiefile", true),
@@ -1111,4 +1284,169 @@ fn reviewing_low_storage_is_local_and_changes_invalidate_the_warning() {
     click(&mut rt, "node-tor-only");
     assert!(rt.state.onboarding.node.direct && !rt.state.onboarding.node.warned);
     assert!(!super::node::in_progress(&rt.state.onboarding));
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn standard_steps_share_title_and_navigation_positions() {
+    for lang in [Lang::En, Lang::De] {
+        let mut rt = setup_runtime((1440., 900.));
+        rt.state.prefs.lang = lang;
+        let mut first = None;
+        for step in 0..super::STEPS.len() {
+            rt.update(|a, _| a.onboarding.step = step);
+            for _ in 0..24 {
+                rt.frame(1. / 60.);
+            }
+            let elements = rt.elements();
+            let positions = ["onb-title", "onb-back", "onb-continue"].map(|key| {
+                elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .expect("step control")
+                    .rect[1]
+            });
+            assert_eq!(positions, *first.get_or_insert(positions), "step {step}");
+        }
+    }
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn passphrase_errors_wait_for_blur_and_keep_the_checkbox_in_place() {
+    let mut rt = setup_runtime((1440., 900.));
+    rt.state.onboarding.step = super::SECURITY_STEP;
+    let mut checkbox = None;
+    for (pass, repeat, editing, expected) in [
+        ("short", "", true, None),
+        ("short", "", false, Some("database-passphrase-hint")),
+        ("disposable passphrase", "dis", true, None),
+        (
+            "disposable passphrase",
+            "dis",
+            false,
+            Some("database-passphrase-confirm-hint"),
+        ),
+    ] {
+        rt.update(|a, _| {
+            let form = &mut a.onboarding.form;
+            form.passphrase = TextEdit::new(pass);
+            form.confirm = TextEdit::new(repeat);
+            form.passphrase.focused = editing && repeat.is_empty();
+            form.confirm.focused = editing && !repeat.is_empty();
+            form.recovery_ack = true;
+            assert!(!form.security_complete());
+        });
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        let elements = rt.elements();
+        let hint = elements
+            .iter()
+            .filter_map(|e| e.key.as_deref())
+            .find(|k| k.starts_with("database-passphrase") && k.ends_with("-hint"));
+        assert_eq!(hint, expected);
+        let y = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("recovery-ack"))
+            .unwrap()
+            .rect[1];
+        assert_eq!(y, *checkbox.get_or_insert(y));
+    }
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn blank_security_fields_require_a_separate_plaintext_opt_in() {
+    for lang in [Lang::En, Lang::De] {
+        let mut rt = setup_runtime((1024., 768.));
+        rt.state.prefs.lang = lang;
+        rt.state.prefs.scale = 1.2;
+        rt.state.onboarding.step = super::SECURITY_STEP;
+        rt.state.onboarding.form.backend_mode = Some(BackendMode::Skip);
+        click(&mut rt, "onb-continue");
+        assert!(rt.state.onboarding.plaintext_prompt);
+        assert!(rt.find("recovery-ack").is_none());
+        assert_eq!(rt.state.onboarding.form.db_mode, DbMode::Sqlcipher);
+        assert!(!rt.state.onboarding.form.security_complete());
+        super::confirm_plaintext(&mut rt.state);
+        assert_eq!(rt.state.onboarding.step, super::SECURITY_STEP);
+        let key = |rt: &mut rune::Runtime<App>, key| {
+            rt.key(rune::KeyEvent {
+                key,
+                mods: Default::default(),
+            });
+            rt.frame(1. / 60.);
+        };
+        key(&mut rt, rune::Key::Enter);
+        assert!(!rt.state.onboarding.plaintext_prompt);
+        assert_eq!(rt.state.onboarding.step, super::SECURITY_STEP);
+        click(&mut rt, "onb-continue");
+        click(&mut rt, "plaintext-ack");
+        assert!(rt.state.onboarding.form.plaintext_ack);
+        super::submit(&mut rt.state);
+        assert_eq!(rt.state.onboarding.step, super::SECURITY_STEP);
+        key(&mut rt, rune::Key::Escape);
+        assert!(!rt.state.onboarding.plaintext_prompt);
+        assert!(!rt.state.onboarding.form.plaintext_ack);
+        click(&mut rt, "onb-continue");
+        click(&mut rt, "plaintext-ack");
+        click(&mut rt, "onb-confirm-plaintext");
+        assert_eq!(rt.state.onboarding.step, super::REVIEW_STEP);
+        assert_eq!(rt.state.onboarding.form.db_mode, DbMode::Plaintext);
+        assert!(rt.state.onboarding.form.security_complete());
+        assert!(!rt.state.onboarding.submitting);
+        for _ in 0..24 {
+            rt.frame(1. / 60.);
+        }
+        let focus = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key);
+        // The modal returns keyboard focus to Back, never the creation button.
+        assert_eq!(focus.as_deref(), Some("onb-back"));
+        key(&mut rt, rune::Key::Enter);
+        assert!(!rt.state.onboarding.submitting);
+        assert_eq!(rt.state.onboarding.step, super::SECURITY_STEP);
+        assert!(!rt.state.onboarding.form.plaintext_ack);
+        click(&mut rt, "onb-continue");
+        click(&mut rt, "plaintext-ack");
+        click(&mut rt, "onb-confirm-plaintext");
+        click(&mut rt, "onb-change-storage");
+        assert_eq!(rt.state.onboarding.form.db_mode, DbMode::Sqlcipher);
+        assert!(!rt.state.onboarding.form.plaintext_ack);
+        assert!(!rt.state.onboarding.form.security_complete());
+        assert!(rt.state.sent.iter().all(|(kind, _)| !matches!(
+            kind.as_str(),
+            "ui.onboarding.complete"
+                | "ui.projects.create"
+                | "ui.secrets.init"
+                | "ui.network.offline.set"
+        )));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn partial_or_mismatched_passphrases_can_never_be_plaintext_consent() {
+    for (pass, repeat) in [
+        (" ", ""),
+        ("", "value"),
+        ("short", "short"),
+        ("test passphrase", "different passphrase"),
+    ] {
+        let mut app = crate::app::tests::quiet_app();
+        app.onboarding.step = super::SECURITY_STEP;
+        let f = &mut app.onboarding.form;
+        f.passphrase = TextEdit::new(pass);
+        f.confirm = TextEdit::new(repeat);
+        f.recovery_ack = true;
+        super::submit(&mut app);
+        assert_eq!(app.onboarding.step, super::SECURITY_STEP);
+        assert!(!app.onboarding.plaintext_prompt);
+        app.onboarding.form.db_mode = DbMode::Plaintext;
+        app.onboarding.form.plaintext_ack = true;
+        assert!(!app.onboarding.form.security_complete());
+    }
 }

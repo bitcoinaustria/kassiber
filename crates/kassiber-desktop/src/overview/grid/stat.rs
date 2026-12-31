@@ -14,7 +14,10 @@ use super::frame;
 use crate::app::App;
 use crate::theme::Tk;
 use crate::ui::oneline::{Cut, revealed_sensitive};
-use crate::ui::{ic, sensitive};
+use crate::ui::{ic, motion};
+
+/// Builds a figure in the row's figure style and the tile's inner width.
+type Build = Box<dyn FnOnce(&Tk, TextStyle, f32) -> El>;
 
 /// A tile's figure: text (masked by the caller where needed, blurred while amounts are hidden
 /// when `sensitive`), or an element built in the row's figure style (a toggle, say).
@@ -25,10 +28,7 @@ pub enum Figure {
         sensitive: bool,
     },
     /// Built in the row's figure style; `shown` is measured in the row’s font.
-    Custom {
-        shown: String,
-        build: Box<dyn FnOnce(TextStyle) -> El>,
-    },
+    Custom { shown: String, build: Build },
 }
 
 /// A tile's muted line: its text, colour, whether it blurs while amounts are hidden, and where it
@@ -85,13 +85,13 @@ impl Stat {
         }
     }
 
-    /// A tile whose figure is built in the row's figure style; `shown` is the text it shows.
+    /// A tile whose figure is built in the row's figure style and the tile's width; `shown` is the text it shows.
     pub fn custom(
         key: impl Into<String>,
         glyph: &'static Icon,
         label: impl Into<String>,
         shown: &str,
-        f: impl FnOnce(TextStyle) -> El + 'static,
+        f: impl FnOnce(&Tk, TextStyle, f32) -> El + 'static,
     ) -> Stat {
         let mut s = Stat::new(key, glyph, label, "");
         s.figure = Figure::Custom {
@@ -431,11 +431,20 @@ fn tile(app: &App, tk: &Tk, s: Stat, style: TextStyle, inner_w: f32, room_for_sp
             text: t,
             ink,
             sensitive: sens,
-        } => sensitive(t, style, ink.unwrap_or(tk.fg), hide && sens)
-            .single_line()
-            .truncate()
-            .min_w(0.0),
-        Figure::Custom { build, .. } => build(style),
+        } => {
+            // Rune can flatten a button's text children. Expose its figure on
+            // the control itself, with the same masking as the painted text.
+            let masked = hide && sens;
+            if s.action.is_some() {
+                c = c.a11y_value(if masked {
+                    crate::ui::masked_name(&t)
+                } else {
+                    t.clone()
+                });
+            }
+            motion::figure(tk, &s.key, t, style, ink.unwrap_or(tk.fg), masked, inner_w)
+        }
+        Figure::Custom { build, .. } => build(tk, style, inner_w),
     };
     let mut body = col()
         .w_full()

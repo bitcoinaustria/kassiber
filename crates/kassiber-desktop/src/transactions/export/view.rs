@@ -786,25 +786,6 @@ fn wallets_section(tk: &Tk, e: &ExportUi) -> El {
         .child(body)
 }
 
-/// shadcn `Checkbox` (visual; the row is the control).
-fn checkbox(tk: &Tk, on: bool) -> El {
-    let b = row()
-        .size(tk.r(1.0), tk.r(1.0))
-        .center()
-        .radius(tk.r(0.25))
-        .a11y_hidden();
-    if on {
-        b.fill(tk.primary)
-            .child(ic(&I::CHECK, tk.r(0.875), tk.primary_fg))
-    } else {
-        b.border(1.0, tk.input).fill(if tk.dark {
-            tk.input.alpha(tk.input.a * 0.3)
-        } else {
-            Color::TRANSPARENT
-        })
-    }
-}
-
 /// The open wallet list: it takes the whole column (a filter past six wallets, All · None, one
 /// row per wallet with its logo, plain name and count), Done closes it.
 fn wallet_editor(app: &App, tk: &Tk) -> El {
@@ -962,7 +943,7 @@ fn wallet_editor(app: &App, tk: &Tk) -> El {
                     a.txs.export.excluded.insert(id.clone());
                 }
             })
-            .child(checkbox(tk, on))
+            .child(crate::ui::check_box(tk, on).a11y_hidden())
             .child(wallet_badge(app, tk, wl))
             .child(
                 text(wl.label.clone())

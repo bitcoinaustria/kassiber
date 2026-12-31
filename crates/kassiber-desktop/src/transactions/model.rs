@@ -1170,6 +1170,7 @@ pub struct Filters {
     pub flow: Option<Flow>,
     pub payment: Option<String>,
     pub with_fees: bool,
+    pub open_collateral: bool,
     pub sort: Option<(SortKey, Dir)>,
 }
 
@@ -1184,6 +1185,7 @@ impl Filters {
             self.flow.is_some(),
             self.payment.is_some(),
             self.with_fees,
+            self.open_collateral,
         ]
         .iter()
         .filter(|b| **b)
@@ -1202,6 +1204,7 @@ impl Filters {
         self.flow = None;
         self.payment = None;
         self.with_fees = false;
+        self.open_collateral = false;
         self.sort = None;
     }
     pub fn leg_wallet(&self) -> Option<&str> {
@@ -1338,6 +1341,9 @@ pub fn list_args(
     }
     if let Some(p) = &f.payment {
         m.insert("payment_method".into(), json!(p));
+    }
+    if f.open_collateral {
+        m.insert("openCollateral".into(), json!(true));
     }
     if f.with_fees {
         m.insert("withFees".into(), json!(true));

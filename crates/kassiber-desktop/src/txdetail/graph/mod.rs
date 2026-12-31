@@ -21,6 +21,10 @@ mod dev;
 mod flat;
 mod geometry;
 mod glass;
+pub(crate) fn reclaim() {
+    glass::reclaim();
+    gpu::reclaim();
+}
 pub mod gpu;
 mod list;
 mod model;

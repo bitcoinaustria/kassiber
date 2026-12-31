@@ -26,6 +26,7 @@ pub mod stored_errors;
 mod stored_values;
 pub mod transaction_order;
 mod unreleased;
+pub mod upgrade;
 pub mod version;
 mod write_lock;
 pub use schema::table_names;
@@ -605,6 +606,7 @@ impl Book {
                 ));
             }
         }
+        let mut upgrade = None;
         if migrate {
             let clock = sources.map_or_else(custody_hooks::MigrationClock::system, |s| {
                 custody_hooks::MigrationClock::pinned(s.1)
@@ -619,6 +621,7 @@ impl Book {
                 .map_err(map_sqlite_error)?;
             if has_schema && stored_values::layout_pending(&connection)? {
                 stored_values::rehearse(&connection, encrypted, clock)?;
+                upgrade = upgrade::prepare(&connection, &effective, options.passphrase)?;
             }
             configure_pragmas(&connection, encrypted)?;
             if let Some((_, timestamp)) = sources {
@@ -675,6 +678,7 @@ impl Book {
             options.expected_project.or(child_project.as_ref()),
         )?;
         configure_pragmas(&connection, encrypted)?;
+        upgrade::finish(&connection, &effective, migrate, upgrade)?;
         Ok(Self {
             connection,
             database,

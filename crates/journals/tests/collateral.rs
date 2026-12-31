@@ -51,6 +51,8 @@ fn mark(db: &Connection, id: &str, mark_as: &str, loan: Option<&str>) {
         db,
         &SCOPE,
         &kassiber_transactions::loans::Command::Mark {
+            expected_payment_msat: None,
+            interest_msat: None,
             txid: id.into(),
             mark_as: mark_as.into(),
             note: kassiber_pyjson::Value::Null,
@@ -167,6 +169,17 @@ fn an_excluded_pledge_opens_the_invalid_entry_even_after_a_return() {
         .unwrap()
         .unwrap();
     assert_eq!(group.review_transaction(), Some("post"));
+    let data = review(&db, "post");
+    assert_eq!(data["history"].as_array().unwrap().len(), 2);
+    assert_eq!(data["review"], true);
+    assert!(data["remaining_msat"].is_null());
+    assert_eq!(data["changes"], json!([]));
+    assert_eq!(
+        execute(&db, &SCOPE, "post", Some("stale"))
+            .unwrap_err()
+            .code,
+        "loan_plan_stale"
+    );
 }
 
 #[test]
@@ -472,4 +485,462 @@ fn a_borrowed_mark_can_be_rebooked_as_collateral_without_joining_its_old_loan() 
         .as_array()
         .unwrap()
         .is_empty());
+}
+
+fn action(plan: &Value, kind: &str, target: Option<&str>) -> Value {
+    plan["choices"]
+        .as_array()
+        .into_iter()
+        .chain(plan["changes"].as_array())
+        .flatten()
+        .find(|v| v["action"] == kind && target.is_none_or(|id| v["source"] == id))
+        .unwrap_or_else(|| panic!("no {kind} for {target:?} in {plan}"))
+        .clone()
+}
+
+fn apply(db: &Connection, id: &str, choice: &Value, name: Option<&str>) {
+    let digest = choice["plan_digest"].as_str().unwrap();
+    kassiber_journals::collateral::execute_named(db, &SCOPE, id, Some(digest), name).unwrap();
+    assert_eq!(
+        execute(db, &SCOPE, id, Some(digest)).unwrap_err().code,
+        "loan_plan_stale"
+    );
+}
+
+#[test]
+fn named_loans_and_many_topups_move_only_the_confirmed_payment() {
+    let db = fixture();
+    for (id, month) in [("jan", 1), ("feb", 2), ("post", 3)] {
+        if id != "post" {
+            insert_tx(
+                &db,
+                id,
+                "wal",
+                id,
+                false,
+                &format!("2026-{month:02}-01T00:00:00Z"),
+                "outbound",
+                BTC,
+                0,
+                "withdrawal",
+                "{}",
+            );
+        }
+        let choice = action(&review(&db, id), "new", None);
+        apply(
+            &db,
+            id,
+            &choice,
+            Some(if month == 3 { "March" } else { "Same name" }),
+        );
+    }
+    for i in 1..=8 {
+        let id = format!("add{i}");
+        insert_tx(
+            &db,
+            &id,
+            "wal",
+            &id,
+            false,
+            &format!("2026-03-01T{i:02}:00:00Z"),
+            "outbound",
+            1001,
+            1,
+            "withdrawal",
+            "{}",
+        );
+        db.execute(
+            "UPDATE transactions SET amount_includes_fee=1 WHERE id=?",
+            [&id],
+        )
+        .unwrap();
+        let plan = review(&db, &id);
+        assert_eq!(plan["choices"].as_array().unwrap().len(), 4);
+        apply(&db, &id, &action(&plan, "topup", Some("post")), None);
+    }
+    let old = review(&db, "add8");
+    assert_eq!(old["history"].as_array().unwrap().len(), 9);
+    assert_eq!(old["history"][8]["amount_msat"], "1000");
+    assert_eq!(old["remaining_msat"], "100000008000");
+    assert_eq!(old["without_msat"], "100000007000");
+    let other = action(&old, "topup", Some("feb"));
+    assert_eq!(other["name"], "Same name");
+    assert_eq!(other["after_msat"], "100000001000");
+    assert!(old["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|v| v["action"] != "topup" || v["source"] != "post"));
+    db.execute(
+        "UPDATE loan_legs SET note='preserved' WHERE transaction_id='add8'",
+        [],
+    )
+    .unwrap();
+    apply(&db, "add8", &other, None);
+    assert_eq!(review(&db, "jan")["remaining_msat"], "100000000000");
+    assert_eq!(review(&db, "post")["name"], "March");
+    assert_eq!(review(&db, "post")["remaining_msat"], old["without_msat"]);
+    assert_eq!(review(&db, "add8")["remaining_msat"], other["after_msat"]);
+    assert_eq!(
+        db.query_row(
+            "SELECT note FROM loan_legs WHERE transaction_id='add8' AND deleted_at IS NULL",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "preserved"
+    );
+    apply(
+        &db,
+        "add8",
+        &action(&review(&db, "add8"), "new", None),
+        Some("Split"),
+    );
+    assert_eq!(review(&db, "add8")["name"], "Split");
+    assert_eq!(review(&db, "feb")["name"], "Same name");
+    apply(
+        &db,
+        "add8",
+        &action(&review(&db, "add8"), "remove", None),
+        None,
+    );
+    assert!(review(&db, "add8")["history"].is_null());
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM settings WHERE value='Split'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn corrections_protect_dependent_returns_and_recheck_report_holds() {
+    let db = fixture();
+    book_choice(&db, "post", 0);
+    book_choice(&db, "extra", 1);
+    book_choice(&db, "back", 0);
+    assert!(review(&db, "post")["review"] == true);
+    let old = action(&review(&db, "extra"), "remove", None);
+    book_choice(&db, "rest", 0);
+    assert_eq!(
+        execute(&db, &SCOPE, "extra", old["plan_digest"].as_str())
+            .unwrap_err()
+            .code,
+        "loan_plan_stale"
+    );
+    let blocked = review(&db, "extra");
+    assert_eq!(blocked["dependent_returns"], true);
+    assert!(blocked["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|v| v["action"] == "rename"));
+    let release = review(&db, "rest");
+    assert_eq!(release["without_review"], true);
+    apply(&db, "rest", &action(&release, "remove", None), None);
+    assert!(needs_review(&db, "p").unwrap());
+    apply(
+        &db,
+        "extra",
+        &action(&review(&db, "extra"), "remove", None),
+        None,
+    );
+    assert!(!needs_review(&db, "p").unwrap());
+    assert_eq!(review(&db, "post")["remaining_msat"], "0");
+}
+
+#[test]
+fn invalid_name_rolls_back_and_a_rename_does_not_replace_a_mark() {
+    use kassiber_journals::collateral::execute_named;
+    let db = fixture();
+    let plan = review(&db, "post");
+    for name in ["two\nlines", &"x".repeat(81)] {
+        assert_eq!(
+            execute_named(
+                &db,
+                &SCOPE,
+                "post",
+                plan["choices"][0]["plan_digest"].as_str(),
+                Some(name)
+            )
+            .unwrap_err()
+            .code,
+            "validation"
+        );
+        assert_eq!(review(&db, "post"), plan);
+    }
+    book_choice(&db, "post", 0);
+    let rename = action(&review(&db, "post"), "rename", None);
+    apply(&db, "post", &rename, Some("  März 2025  "));
+    assert_eq!(review(&db, "post")["name"], "März 2025");
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM loan_legs", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    apply(
+        &db,
+        "post",
+        &action(&review(&db, "post"), "rename", None),
+        Some(""),
+    );
+    assert!(review(&db, "post")["name"].is_null());
+}
+
+#[test]
+fn shared_writes_cannot_replace_or_remove_a_required_top_up() {
+    use kassiber_transactions::loans::{self, Command};
+    let db = fixture();
+    book_choice(&db, "post", 0);
+    book_choice(&db, "extra", 1);
+    book_choice(&db, "back", 0);
+    book_choice(&db, "rest", 0);
+    let before = review(&db, "extra");
+    for cmd in [
+        Command::Mark {
+            expected_payment_msat: None,
+            interest_msat: None,
+            txid: "extra".into(),
+            mark_as: "principal-repaid".into(),
+            note: kassiber_pyjson::Value::Null,
+            loan_id: None,
+        },
+        Command::Unmark {
+            txid: "extra".into(),
+        },
+    ] {
+        assert_eq!(
+            loans::execute(&db, &SCOPE, &cmd).unwrap_err().code,
+            "loan_review_required"
+        );
+        assert_eq!(review(&db, "extra"), before);
+    }
+}
+
+#[test]
+fn excessive_returns_can_be_repaired_one_by_one_without_lifting_the_hold_early() {
+    let db = fixture();
+    mark(&db, "post", "collateral", Some("a"));
+    db.execute(
+        "UPDATE transactions SET amount=amount*2 WHERE direction='inbound'",
+        [],
+    )
+    .unwrap();
+    for id in ["back", "rest"] {
+        mark(&db, id, "returned", Some("a"));
+    }
+    for id in ["back", "rest"] {
+        assert!(needs_review(&db, "p").unwrap());
+        let plan = review(&db, id);
+        assert_eq!(plan["without_review"], id == "back");
+        apply(&db, id, &action(&plan, "remove", None), None);
+    }
+    assert!(!needs_review(&db, "p").unwrap());
+}
+
+mod joint {
+    use super::*;
+    use kassiber_custody::codec::from_json;
+    use kassiber_journals::collateral::{apply_correction, review_correction};
+    use kassiber_store::WriteLock;
+
+    fn paid() -> Connection {
+        let db = fixture();
+        for (id, kind) in [
+            ("post", "collateral"),
+            ("extra", "collateral"),
+            ("back", "returned"),
+            ("rest", "returned"),
+        ] {
+            mark(&db, id, kind, Some("one"));
+        }
+        db.execute_batch("UPDATE loan_legs SET note='keep me' WHERE transaction_id='extra'")
+            .unwrap();
+        db
+    }
+    fn preview(db: &Connection, edits: Value) -> Value {
+        to_json(&review_correction(db, &SCOPE, "extra", &from_json(&edits).unwrap()).unwrap())
+    }
+    fn save(db: &Connection, edits: Value, digest: &str) -> bool {
+        let lock = WriteLock::begin(db, "test_correction").unwrap();
+        let ok =
+            apply_correction(&lock, &SCOPE, "extra", &from_json(&edits).unwrap(), digest).is_ok();
+        lock.commit().unwrap();
+        ok
+    }
+    #[test]
+    fn moves_topup_and_later_return_together_without_touching_other_legs() {
+        let db = paid();
+        let partial = preview(&db, json!({"extra":"new"}));
+        assert!(partial["plan_digest"].is_null());
+        assert_eq!(partial["effects"][0]["short"]["transaction"], "rest");
+        assert_eq!(partial["effects"][0]["short"]["msat"], BTC.to_string());
+        assert!(!save(&db, json!({"extra":"new"}), "fake"));
+        let changes = json!({"extra":"new","rest":"new"});
+        let plan = preview(&db, changes.clone());
+        assert_eq!(plan["effects"][1]["after_msat"], "0");
+        assert_eq!(
+            plan["effects"][0]["posted_before_msat"],
+            (2 * BTC).to_string()
+        );
+        assert_eq!(plan["effects"][0]["posted_after_msat"], BTC.to_string());
+        assert_eq!(plan["effects"][1]["posted_after_msat"], BTC.to_string());
+        assert_eq!(review(&db, "extra")["history"].as_array().unwrap().len(), 4);
+        let token = plan["plan_digest"].as_str().unwrap();
+        assert!(!save(&db, json!({"extra":"new","back":"new"}), token));
+        assert!(save(&db, changes.clone(), token));
+        assert!(!save(&db, changes, token));
+        assert_eq!(review(&db, "post")["history"][1]["transaction"], "back");
+        assert_eq!(review(&db, "extra")["history"][1]["transaction"], "rest");
+        assert_eq!(review(&db, "extra")["history"][0]["kind"], "initial");
+        assert!(!needs_review(&db, "p").unwrap());
+        assert_eq!(
+            db.query_row(
+                "SELECT note FROM loan_legs WHERE transaction_id='extra' AND deleted_at IS NULL",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            "keep me"
+        );
+    }
+
+    #[test]
+    fn invalid_order_stays_blocked_even_if_the_final_sum_is_zero() {
+        let db = paid();
+        db.execute_batch(
+            "UPDATE transactions SET occurred_at='2026-03-03T00:00:00Z' WHERE id='extra'",
+        )
+        .unwrap();
+        let p = preview(&db, json!({"extra":"new","back":"new"}));
+        assert!(p["plan_digest"].is_null());
+        assert_eq!(p["effects"][1]["short"]["transaction"], "back");
+        assert!(preview(&db, json!({"extra":"new","rest":"new"}))["plan_digest"].is_string());
+    }
+
+    #[test]
+    fn only_source_payments_and_reviewed_destinations_are_accepted() {
+        let db = paid();
+        for edits in [
+            json!({"unknown":"remove"}),
+            json!({"extra":{"existing":"post"}}),
+            json!({"extra":{"existing":"unknown"}}),
+            json!({"extra":{"amount":1}}),
+        ] {
+            assert!(review_correction(&db, &SCOPE, "extra", &from_json(&edits).unwrap()).is_err());
+        }
+        assert!(preview(&db, json!({}))["plan_digest"].is_null());
+        let edits = json!({"extra":"new","rest":"remove"});
+        let p = preview(&db, edits.clone());
+        let token = p["plan_digest"].as_str().unwrap();
+        db.execute_batch("UPDATE profiles SET journal_input_version=journal_input_version+1")
+            .unwrap();
+        assert!(!save(&db, edits.clone(), token));
+        let p = preview(&db, edits.clone());
+        assert!(save(&db, edits, p["plan_digest"].as_str().unwrap()));
+        assert_eq!(review(&db, "extra")["remaining_msat"], BTC.to_string());
+        assert!(review(&db, "rest")["history"].is_null());
+    }
+
+    #[test]
+    fn late_failure_rolls_back_notes_links_and_version_even_if_outer_writer_commits() {
+        let db = paid();
+        let edits = json!({"extra":"new","rest":"new"});
+        let p = preview(&db, edits.clone());
+        db.execute_batch(
+            "CREATE TRIGGER reject_last BEFORE INSERT ON loan_legs WHEN NEW.transaction_id='rest'
+             BEGIN SELECT RAISE(ABORT,'test failure'); END;",
+        )
+        .unwrap();
+        let token = p["plan_digest"].as_str().unwrap();
+        assert!(!save(&db, edits.clone(), token));
+        assert_eq!(preview(&db, edits.clone())["plan_digest"], token);
+        assert_eq!(
+            db.query_row("SELECT COUNT(*) FROM loan_legs", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            4
+        );
+        db.execute_batch("DROP TRIGGER reject_last").unwrap();
+        assert!(save(&db, edits, token));
+    }
+
+    #[test]
+    fn earlier_topup_repairs_a_short_destination() {
+        let db = fixture();
+        mark(&db, "post", "collateral", Some("source"));
+        mark(&db, "extra", "collateral", Some("source"));
+        insert_tx(
+            &db,
+            "target",
+            "wal",
+            "target",
+            false,
+            "2026-03-01T10:00:00Z",
+            "outbound",
+            BTC,
+            0,
+            "withdrawal",
+            "{}",
+        );
+        mark(&db, "target", "collateral", Some("target"));
+        mark(&db, "back", "returned", Some("target"));
+        mark(&db, "rest", "returned", Some("target"));
+        assert!(needs_review(&db, "p").unwrap());
+        let edits = json!({"extra":{"existing":"target"}});
+        let plan = preview(&db, edits.clone());
+        assert_eq!(plan["effects"][1]["after_msat"], "0");
+        assert!(save(&db, edits, plan["plan_digest"].as_str().unwrap()));
+        assert!(!needs_review(&db, "p").unwrap());
+    }
+
+    #[test]
+    fn a_valid_open_payment_does_not_authorize_an_ineligible_sibling() {
+        for field in [
+            "review_status='failed'",
+            "review_status='error'",
+            "kind='channel_open'",
+            "excluded=1",
+        ] {
+            let db = paid();
+            let edits = json!({"post":"new","back":"new"});
+            let token = preview(&db, edits.clone())["plan_digest"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            db.execute_batch(&format!("UPDATE transactions SET {field} WHERE id='post'"))
+                .unwrap();
+            assert!(review_correction(&db, &SCOPE, "extra", &from_json(&edits).unwrap()).is_err());
+            assert!(!save(&db, edits, &token));
+        }
+    }
+
+    #[test]
+    fn one_return_can_move_to_another_pledge_while_the_topup_becomes_independent() {
+        let db = paid();
+        insert_tx(
+            &db,
+            "second",
+            "wal",
+            "second",
+            false,
+            "2026-03-01T08:00:00Z",
+            "outbound",
+            BTC,
+            0,
+            "withdrawal",
+            "{}",
+        );
+        mark(&db, "second", "collateral", None);
+        let edits = json!({"extra":"new","rest":{"existing":"second"}});
+        let p = preview(&db, edits.clone());
+        assert_eq!(p["effects"].as_array().unwrap().len(), 3);
+        assert!(save(&db, edits, p["plan_digest"].as_str().unwrap()));
+        assert_eq!(review(&db, "second")["remaining_msat"], "0");
+        assert_eq!(review(&db, "rest")["history"][0]["transaction"], "second");
+        assert_eq!(review(&db, "post")["history"][1]["transaction"], "back");
+        assert_eq!(review(&db, "extra")["history"].as_array().unwrap().len(), 1);
+    }
 }

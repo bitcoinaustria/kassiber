@@ -14,10 +14,14 @@
 //! the `rune::App`, [`setup`], [`poll`], [`overlay`] and [`on_key`] in the app's hooks.
 
 pub mod cli;
+pub mod commands;
 pub mod deeplink;
 pub mod instance;
 pub mod intent;
+pub mod lifecycle;
 pub mod menu;
+#[cfg(feature = "tooling")]
+pub mod metrics;
 pub mod notify;
 pub mod terminal;
 pub mod update;
@@ -36,13 +40,20 @@ use intent::Intent;
 /// RAM-only state (`app.native`).
 #[derive(Default)]
 pub struct Ui {
+    pub find: Option<crate::shell::find::Find>,
+    pub commands: Option<commands::Panel>,
+    taskbar: rune::TaskbarProgress,
+    pub failed_in_background: bool,
+    pub hidden: bool,
+    deferred_quit: bool,
+    pub prompt: Option<lifecycle::Prompt>,
     /// The menu state last handed to Rune.
     pub menu: Option<menu::MenuState>,
     /// Intents from links that arrived before the app knew whether a book is open (a launch
     /// link arrives before the first reads settle), with the app clock of the first.
     pub pending: Vec<Intent>,
     pub pending_since: Option<f64>,
-    pub update: update::State,
+    pub update: Box<update::State>,
     pub verify: verify::State,
 }
 
@@ -93,6 +104,8 @@ pub fn claim_instance() -> bool {
 /// The menu items, the link hook, and Rune's labels on the app.
 pub fn install(app: rune::App<App>) -> rune::App<App> {
     let _ = HANDLE.set(app.handle());
+    let lang = crate::persist::launch_language();
+    LABELS_LANG.store(encode_lang(lang), Ordering::Relaxed);
     rune::set_labels(|label| {
         menu::rune_label(label, decode_lang(LABELS_LANG.load(Ordering::Relaxed)))
     });
@@ -103,7 +116,7 @@ pub fn install(app: rune::App<App>) -> rune::App<App> {
         has_workspace: true,
         locked: false,
         in_settings: false,
-        lang: Lang::En,
+        lang,
         wallet: Default::default(),
     };
     let mut app = app.on_open_url(on_open_url);
@@ -116,6 +129,8 @@ pub fn install(app: rune::App<App>) -> rune::App<App> {
 /// Shows, restores and focuses the window (Tauri's `show` + `unminimize` + `set_focus`).
 pub fn bring_to_front() {
     if let Some(h) = HANDLE.get() {
+        #[cfg(target_os = "macos")]
+        lifecycle::reopen_hidden();
         h.open();
     }
 }
@@ -147,6 +162,11 @@ pub fn relaunched(args: Vec<String>) {
 pub fn receive(app: &mut App, url: &str) {
     match deeplink::intent_for(url) {
         Some(i) => {
+            if i == Intent::Action("process-journals")
+                && (app.locked || app.switching() || app.native.pending.contains(&i))
+            {
+                return;
+            }
             app.native.pending.push(i);
             app.native.pending_since.get_or_insert(app.clock);
         }
@@ -196,13 +216,8 @@ fn flush_pending(app: &mut App) -> bool {
     }
     app.native.pending_since = None;
     for i in std::mem::take(&mut app.native.pending) {
-        // A public journal link leaves Settings through its draft guard. The
-        // deferred action rechecks the workspace gate in the main window.
-        if i == Intent::Action("process-journals")
-            && crate::settings::showing(app)
-            && menu::MenuState::of(app).enabled(menu::Gate::Workspace)
-        {
-            crate::settings::subpage::leave(app, crate::settings::subpage::After::Native(i));
+        if i == Intent::Action("process-journals") {
+            lifecycle::ask_journal(app);
         } else {
             intent::dispatch(app, &i);
         }
@@ -223,6 +238,8 @@ fn journal_link_waits_for_book_submission_and_runs_once() {
     app.reports.books.submitting = true;
     receive(&mut app, "kassiber://workflow/process-journals");
     assert!(flush_pending(&mut app));
+    assert!(!app.busy.processing);
+    lifecycle::confirm(&mut app, &mut Tx::default());
     let mut tx = Tx::default();
     crate::settings::subpage::poll(&mut app, &mut tx);
     assert!(crate::settings::showing(&app));
@@ -257,6 +274,8 @@ fn navigation_waits_for_the_same_book_and_journal_availability() {
             },
         );
         assert!(flush_pending(&mut app));
+        assert!(!app.busy.processing);
+        lifecycle::confirm(&mut app, &mut Tx::default());
         assert!(crate::settings::showing(&app));
         app.reports.books.submitting = false;
         let mut tx = Tx::default();
@@ -300,6 +319,8 @@ fn busy_journal_link_cannot_close_settings_or_discard_a_draft() {
         app.busy.syncing = busy_before_link;
         receive(&mut app, "kassiber://workflow/process-journals");
         assert!(flush_pending(&mut app));
+        assert!(!app.busy.processing);
+        lifecycle::confirm(&mut app, &mut Tx::default());
         if !busy_before_link {
             assert!(app.settings.discard.is_some());
             app.busy.processing = true;
@@ -343,6 +364,8 @@ fn journal_link_respects_settings_drafts_and_runs_in_the_main_window() {
         }
         receive(&mut app, "kassiber://workflow/process-journals");
         assert!(flush_pending(&mut app));
+        assert!(!app.busy.processing);
+        lifecycle::confirm(&mut app, &mut Tx::default());
         if choice != "clean" {
             assert!(crate::settings::showing(&app));
             assert!(!app.busy.processing);
@@ -363,6 +386,26 @@ fn journal_link_respects_settings_drafts_and_runs_in_the_main_window() {
 /// Every frame: the menu's state, waiting links, update checks.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = flush_pending(app);
+    changed |= lifecycle::poll(app);
+    // Cancel Rune's deferred handoff on every dismissal, including backdrop, lock
+    // and book reset. Confirming quit consumes the handoff in the same transaction.
+    if app.native.deferred_quit && app.native.prompt != Some(lifecycle::Prompt::Quit) {
+        app.native.deferred_quit = false;
+        tx.cancel_quit();
+    }
+    if !app.settings.prefs.desktop_notifications
+        || app.locked
+        || app.settings.fx.window_focused == Some(true)
+    {
+        app.native.failed_in_background = false;
+    }
+    let progress = lifecycle::taskbar(app);
+    if progress != app.native.taskbar
+        && let Some(h) = crate::persist::window::handle()
+    {
+        h.set_taskbar(rune::Taskbar::new().progress(progress));
+        app.native.taskbar = progress;
+    }
     if !app.native.pending.is_empty() {
         tx.wake_after(std::time::Duration::from_millis(100));
     }
@@ -384,8 +427,35 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 
 /// Overlays: the update dialog and Verify download.
 pub fn overlay(app: &App, tk: &Tk, layer: &mut Vec<El>) {
+    if app.daemon_error.is_some()
+        && app.daemon.is_some()
+        && !app.daemon.running()
+        && !app.switching()
+    {
+        let bar = rune::row()
+            .center_y()
+            .gap(tk.r(0.75))
+            .padding(tk.r(0.75))
+            .child(
+                rune::text(crate::i18n::t("chrome:desktop.unavailable"))
+                    .font(tk.tsm(500.))
+                    .color(tk.fg),
+            )
+            .child(
+                crate::ui::outline_button(
+                    tk,
+                    "service-reconnect",
+                    None,
+                    &crate::i18n::t("chrome:desktop.retry"),
+                )
+                .on_press(App::retry_service),
+            );
+        layer.push(crate::shell::glass(tk, bar).pin(Some(tk.r(1.)), None, None, Some(tk.r(1.))));
+    }
     update::dialog(app, tk, layer);
     verify::dialog(app, tk, layer);
+    commands::overlay(app, tk, layer);
+    lifecycle::overlay(app, tk, layer);
 }
 
 /// The end of the key chain: menu accelerators nothing else took.
@@ -402,12 +472,49 @@ pub static SCENES: &[crate::app::Scene] = &[
     }),
     ("native-update-dialog", |a| {
         consent_scene(a);
-        a.native.update.update = Some(synthetic_update());
-        a.native.update.dialog = Some(update::Dialog::Available {
-            current: "0.22.78".into(),
-            latest: "0.99.0".into(),
-            url: "https://github.com/bitcoinaustria/kassiber/releases/tag/v0.99.0".into(),
-        });
+        let u = synthetic_update();
+        a.native.update.dialog = Some(update::Dialog::available(
+            &u,
+            u.latest_version.as_deref().unwrap(),
+            u.release_url.as_deref().unwrap(),
+            Some(verify::scene_installer()),
+        ));
+        a.native.update.update = Some(u);
+    }),
+    ("native-update-plain", |a| {
+        scene(a, "native-update-dialog");
+        a.reads.insert(
+            "status".into(),
+            crate::scene_reply(serde_json::json!({"database_encrypted": false}), None),
+        );
+    }),
+    ("native-update-changelog", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "changelog");
+    }),
+    ("native-update-choose", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "choose");
+    }),
+    ("native-update-progress", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "progress");
+    }),
+    ("native-update-background", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "background");
+    }),
+    ("native-update-ready", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "ready");
+    }),
+    ("native-update-mismatch", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "mismatch");
+    }),
+    ("native-update-interrupted", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "interrupted");
     }),
     ("native-update-unverified", |a| {
         consent_scene(a);
@@ -457,7 +564,7 @@ pub static SCENES: &[crate::app::Scene] = &[
             file: verify::scene_installer().replace('.', " (1)."),
             sha256: "b46be99a55a9c9d0c6d21acf2cf81ea20e819e4ca0fcafa57f75d8009abe1786".into(),
             version: "0.99.0".into(),
-            signer_fingerprint: verify::RELEASE_FINGERPRINT.into(),
+            signer_fingerprint: verify::signers()[0].fingerprint.clone(),
             built_in_key: true,
             manifest_source: "update_check".into(),
             newer_than_running: true,
@@ -538,9 +645,23 @@ fn synthetic_download() -> std::path::PathBuf {
 
 fn synthetic_update() -> update::AppUpdate {
     update::AppUpdate {
-        current_version: "0.22.78".into(),
-        latest_version: Some("0.99.0".into()),
-        release_url: Some("https://github.com/bitcoinaustria/kassiber/releases/tag/v0.99.0".into()),
+        offer_id: "a".repeat(64),
+        warning: Some(update::UpgradeWarning::Backup),
+        changelog: [
+            (update::Section::Added, "chrome:shell.changes.sampleWallet"),
+            (update::Section::Added, "chrome:shell.changes.sampleImport"),
+            (update::Section::Fixed, "chrome:shell.changes.samplePrice"),
+        ]
+        .map(|(section, key)| update::Change {
+            section,
+            text: crate::i18n::t(key),
+        })
+        .into(),
+        current_version: "1.0.0-alpha.8".into(),
+        latest_version: Some("1.0.0-alpha.9".into()),
+        release_url: Some(
+            "https://github.com/bitcoinaustria/kassiber/releases/tag/v1.0.0-alpha.9".into(),
+        ),
         update_available: true,
         prerelease: false,
         checked_at: 0,

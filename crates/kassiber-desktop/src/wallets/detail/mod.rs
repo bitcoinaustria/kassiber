@@ -648,6 +648,33 @@ pub(crate) fn open_exposure(a: &mut App, id: &str) {
     }
 }
 
+/// Follow a journal discrepancy to the same balance walk the wallet offers.
+pub(crate) fn open_balance(app: &mut App, wallet: &str) {
+    if app.locked || switching_book(app) || wallet.is_empty() || wallet.contains(['/', '?', '#']) {
+        return;
+    }
+    let Some(c) = super::conn::find(app, wallet) else {
+        app.toast(
+            crate::app::ToastTone::Error,
+            &t("connections:manage.changed"),
+            None,
+            None,
+        );
+        return;
+    };
+    app.navigate(&format!("/connections/{wallet}?balance=running"));
+    if super::route_id(app).as_deref() != Some(wallet) {
+        return;
+    }
+    if c.is_node() {
+        super::node::switch(app, wallet, super::node::Tab::Details);
+    } else {
+        load(app, &c);
+        select_tab(app, Tab::Details);
+    }
+    super::checks::poll(app, &c);
+}
+
 /// Open a wallet on the address with this index (a label found in the search). Without one,
 /// or in a wallet without an address list, its coins show the label.
 pub(crate) fn open_address(a: &mut App, id: &str, index: Option<u32>) {
@@ -1902,6 +1929,14 @@ pub fn notices_enc(s: &str) -> String {
             _ => format!("%{c:02X}"),
         })
         .collect()
+}
+
+/// Close both reveal flows and cancel any unpublished clipboard write.
+/// Keep outstanding request serials so late replies cannot satisfy a new dialog.
+pub(crate) fn conceal(app: &mut App) {
+    app.wallets.detail.output = None;
+    app.wallets.detail.reveal = None;
+    forget_pending_copy();
 }
 
 /// Drops revealed wallet material still waiting for the clipboard (lock, book switch).

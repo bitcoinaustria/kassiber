@@ -103,7 +103,9 @@ admission.
 
 `ui.journals.verify` (read) runs the [reproducibility check](replay-bundle.md) on
 the open book; it accepts only `limit` (1-200, default 20) and returns the
-check's report. It does not contact the network.
+check's report. An identical recomputation includes the per-wallet `inventory`
+comparison, including exact signed adjustments per asset. It does not contact
+the network.
 
 `ui.diagnostics.replay_bundle.export` (operator) needs `confirm: true` and
 `passphrase` (at least 8 characters), refuses `file`, `workspace` and
@@ -283,7 +285,7 @@ configuration. Process overrides alone never enable migration. The flag
 adds no credential names, paths or values and is omitted for ordinary reads.
 
 The desktop manages [a single local Core session](backends.md#managed-bitcoin-core)
-with five Rust-only machine operations. `ui.node.status` (read) takes no
+with six Rust-only machine operations. `ui.node.status` (read) takes no
 fields. It reads cached progress and local installation and storage metadata
 without probing. Before first start, `ui.node.location` (operator) accepts
 only `folder`, an existing absolute local directory from the native picker or
@@ -322,6 +324,15 @@ mismatched data folder yields `drive`. Rechecking never starts a job. An
 existing folder can also yield `in_use` (another Core holds its lock; nothing
 was written) or `wrong_chain` (it follows the other side of the
 [2026 split](backends.md#the-2026-chain-split); Core was stopped).
+For an eligible foreground archive, cached status includes `txindex`
+(null, `absent`, `busy`, `restarting`, `building`, `ready` or `failed`),
+`txindex_min_gb` and a `txindex_offer` only when available. Each offer
+expires 15 seconds after issuance. Status updates never extend that deadline.
+`ui.node.enable_txindex` (operator) accepts exactly `confirm: true` and
+`token` from that offer. The owning worker rechecks the installation,
+archive, storage, chain and RPC activity before restarting its own child.
+A busy child stays up. A new offer requires a new confirmation. Acceptance
+of the request does not establish that the index is built. Check status.
 `ui.node.stop` (operator) takes no fields and requests cancellation
 or shutdown for the current foreground or background session. Daemon
 shutdown cancels only its own foreground worker. Responses contain stage, integer percent, installed flag,
@@ -353,6 +364,10 @@ answers, and is refused offline and under `KASSIBER_NO_EGRESS`. See
 
 ### Filtered transaction timeline
 
+On `ui.transactions.list`, `openCollateral: true` selects posting rows for
+groups with outstanding or invalid collateral using the same reconciliation
+as `open_locks`. It applies before counts and pagination and binds the cursor.
+
 The optional `timeline` object on `ui.transactions.list` uses the list's
 filters and chronological UTC periods. Omit it for ordinary list results.
 Retained offsets are normalized before grouping and filtering a window.
@@ -370,6 +385,10 @@ List and timeline rows keep the original `occurredAt`. When present,
   `timeline.snapshot` and request up to 20 keys in `timeline.slots`.
   Each wallet-period cell in `cells` references one preview in `txs`.
   A movement can appear in both lanes. Use bucket totals for overall counts.
+  The desktop can request `timeline.collateral: true` on these windows.
+  Each cell then includes the filtered collateral transaction IDs in
+  `collateral`, including payments beyond the preview. Only the principal
+  lane lists them. The option binds the window cursor and adds no names.
 - With one slot and its exact `timeline.wallet` lane label, `events` links
   chronological positions to `txs`. Use a zero-based `timeline.offset` to
   jump directly. `nextGap` and `nextReview` locate subsequent affected
@@ -428,7 +447,8 @@ qualified `<txid>:<wallet id or label>`, `<txid>:in|out`, or both, which
 selects one row or fails with `ambiguous_reference`. It does not create a
 browser-side search index. With `include_priced_amount: true` the row also
 carries `pricedAmountSat`, the quantity a typed price applies to
-([tax](tax.md#quarantines)).
+([tax](tax.md#quarantines)). An outgoing BTC row also includes `paymentMsat`,
+the exact payment excluding the network fee, as a decimal integer string.
 
 `ui.transactions.graph` is the read-only transaction-detail graph model. It
 returns one transaction's safe metadata, public input/output references, fee
@@ -1059,7 +1079,9 @@ other sensitive local-data changes, encrypted databases require
 
 `ui.backends.options` returns safe backend setup choices for desktop forms. It
 lists configured backend names, kinds, chain/network metadata, presence flags,
-and default state, but does not expose exact endpoint URLs or tokens.
+and default state, but does not expose exact endpoint URLs or tokens. The
+reserved Bitcoin Core name and supervisor endpoint together yield a
+`managed_core` flag so wallet pickers can identify the internal node.
 `ui.backends.create` / `ui.backends.update` can mark a backend with
 `silent_payments=true` and store either `silent_payment_scan_file` for a local
 scanner result or `silent_payment_scan_path` for an explicitly selected
@@ -1067,22 +1089,50 @@ server-assisted scanner API. The file/path values are backend config, not
 normal safe output fields. Desktop forms may send replacement values, but
 `ui.backends.list` / `ui.backends.options` expose only the safe capability bit
 and presence-style metadata, never the saved scanner path itself.
-`ui.backends.detect_core` probes common local Bitcoin Core RPC endpoints with
+`ui.backends.core_files` is a desktop-only local read for Core setup.
+It checks the default directories or the optional `core_folder` and returns
+unverified `candidates` with a loopback URL, network, authentication source,
+and an editable cookie path or opaque Basic login reference. It never opens
+the cookie file or connects to a server. Selecting Core uses this request.
+The desktop tests the chosen configuration only on explicit confirmation.
+
+The separate `ui.backends.detect_core` action probes common local Bitcoin Core RPC endpoints with
 default cookie-file locations plus local `bitcoin.conf` RPC settings and
 returns candidate URL/network/auth-source metadata without cookie contents.
 When `bitcoin.conf` contains `rpcuser`/`rpcpassword`, the daemon may use those
 credentials internally to prove reachability, but the response does not include
 the username or password. Basic-auth and cookie-file candidates include an opaque
-`credential_ref` for local probing or explicit backend creation. Creation
-re-resolves current local configuration, binds the candidate's endpoint/network,
-and removes conflicting authentication fields. References exclude passwords
-and are not a session credential cache. Renderer-supplied cookiefile
-probes and desktop-created Bitcoin Core cookiefile backends are constrained to
-default `~/.bitcoin/**/.cookie` paths and loopback RPC URLs. Basic auth can also
-be entered explicitly. `ui.backends.bitcoinrpc.test` probes
+`credential_ref` for local probing, creation, update or onboarding. An
+optional `core_folder` restricts discovery to a selected data folder. Saving
+re-resolves the current configuration, checks the endpoint and network and
+removes conflicting authentication fields. For a custom Bitcoin Core backend,
+`ui.onboarding.complete` also accepts `backend.cookiefile` or both
+`backend.username` and `backend.password`. The three login modes are mutually
+exclusive. Older clients may omit the login and complete it in Settings.
+A Bitcoin Core name conflict reports `details.field = backend_name` and may
+include an unused `details.suggestion`. The client must still submit the
+new name for validation.
+References exclude passwords
+and are not a session credential cache. Renderer-supplied `config.cookiefile`
+paths for tests and desktop-created Bitcoin Core backends require a direct
+loopback RPC URL without a proxy and a `.cookie` file in a [Core data folder](backends.md). Outside the
+platform defaults the file must sit beside `blocks` and `chainstate`. Settings
+receives only `has_cookiefile` for a saved path. Basic auth can also be
+entered explicitly. `ui.backends.bitcoinrpc.test` probes
 a saved or inline Core RPC backend with `getblockchaininfo`, `getnetworkinfo`,
-wallet RPC, and `getblockfilter`; it reports reachability, peer/sync state,
-pruning/IBD, wallet-RPC availability, and BIP158 filter-index availability. A
+wallet RPC, `getblockfilter` and `getindexinfo`. It reports `tip_ready`,
+`verification_progress` (fraction), `best_block_time`, peer count, pruning,
+wallet RPC access and individual index states. Optional measurements may
+be null. For an explicitly connected or selected node, a client can request
+`status_only: true` with the saved name in `status_backend`, bound to
+`expected_url`, `expected_proxy` (empty for direct) and its book scope.
+Omit `backend`, `url` and `credential_ref` so older daemons cannot run a full
+probe. Status requests reject overrides and skip wallet, filter and
+prune-date reads. It retains the applicable mainnet split check. Route
+comparison normalizes host case, preserves RPC path case and masks proxy
+credentials. An endpoint with hidden URL components cannot use status reads.
+Core login failures use `bitcoinrpc_auth` for HTTP 401/403 and
+`bitcoinrpc_cookie` for an unreadable or malformed cookie. A
 saved backend can be probed with an unsaved `url` so an edited endpoint is
 testable before saving, but credentials stored for the saved endpoint are
 dropped when that URL addresses a different scheme/host/port: the caller
@@ -1718,12 +1768,57 @@ boolean derived from the report used to write the file. The desktop
 uses that value for the confirmation even if the earlier preview
 used different market data.
 
+The desktop requests `ui.loans.list` with `overview: true` and a required
+`expected_scope` for the Transactions page. The store verifies that scope
+again in the read snapshot. It reads transaction IDs and roles (`marks`, with
+`has_interest: true` only for payments containing interest) and reconciled
+BTC collateral (`groups`) in one snapshot. Groups carry a local display name,
+first date, payment count, exact `remaining_msat` string (null for invalid
+histories), status (`open`, `returned`, `review`) and the transaction to open.
+The chronological `history` identifies each `transaction` and its `kind`
+(`initial`, `topup` or `return`). The review target can differ from the
+first payment.
+The default list for the detail panel, review and AI omits groups and names.
+
+`ui.loans.mark` accepts `as: "principal-repaid"` and optionally `interest_msat`,
+an unsigned integer string excluding the network fee. Omission means principal
+only. The desktop also supplies `expected_payment_msat` with the split. The writer
+rejects a changed payment before saving. For the entire payment as interest, use `as: "interest-paid"` without
+an amount. The mark and default list return `interest_msat` and `principal_msat`
+as exact strings on payments with interest. Full interest uses the role
+`loan_interest_paid`, partial interest keeps `loan_principal_repaid`.
+
 `ui.loans.review` reads one local BTC transaction by internal `transaction` id.
 It returns available choices with exact msat strings and a `plan_digest` per
 choice. The desktop sends `expected_scope` with both the review and the confirmed
 `ui.loans.apply`. Apply rebuilds the choices under the writer lock, checks the
 digest against the book, journal input version, transaction and proposed effect,
 then marks and links atomically. A stale selection requires a new review.
+A booked payment has `history`, `remaining_msat` and reviewed `changes`
+instead of new booking choices. Invalid histories have a null balance.
+An excluded payment retains read-only history with no edit digests.
+`without_msat` and `without_review` describe
+the previous group after removal. Each destination supplies its own balance
+and report hold. Apply accepts an optional `name` for a new pledge or a name
+edit. An empty name clears the label. Names are local to the book, single
+line, up to 80 characters and independent of mark notes. They are never
+used for matching. Generic mark and link requests cannot move assigned
+collateral to another loan. Unmark refuses to leave a return unfunded.
+
+For a booked group with `can_correct`, the desktop passes `correction` to
+`ui.loans.review`. An empty object opens the editor. Each changed payment ID
+maps to `"new"` (one shared new pledge), `"remove"` or
+`{"existing":"<first posting transaction ID>"}`. Unlisted payments stay
+with their original loan. Only whole payments from the selected BTC group
+can move. The result includes `history`, `destinations` and `effects`.
+Each effect shows total collateral posted before and after the edit, the
+previous and proposed outstanding balances, any report hold and
+the first shortfall with its transaction, date and missing msat.
+Only a nonempty proposal with all returns funded chronologically gets a
+`plan_digest`. Send the same correction and digest to `ui.loans.apply`.
+Both calls require `expected_scope`. Apply checks the active book and
+rebuilds the proposal under the writer lock, keeping notes on reassigned
+payments. A failed operation rolls back all edits, including invalidations.
 
 For a new desktop-invoked kind, keep these declarations in lockstep:
 
@@ -2656,17 +2751,29 @@ size-limited plus redacted before they become `error.details.body`.
 
 The unlocked desktop can list `ui.backup.checkpoints` and remove one with
 `ui.backup.checkpoint_remove` using its `checkpoint_id` and `confirm: "DELETE"`.
-Removal fails while a chat holds the point and invalidates any pending
+Removal fails while a chat or upgrade holds the point and invalidates any pending
 preview as soon as the archive is deleted. If the directory sync then fails,
 the reply includes `removed: true` and `warning: checkpoint_directory_sync_failed`.
 These admin operations and restore
 are unavailable to the model and MCP. Inventory includes managed file,
 export and checkpoint sizes plus migration and recovery warnings.
+The inventory reports `database_encrypted` for the open project and
+groups upgrade points first. Their IDs end in `-upgrade`
+and their `upgrade` field is true. The fields `upgrade_bytes`,
+`upgrade_limit` and `upgrade_retention_pending` describe these copies.
+The `checkpoint_bytes` and `limit` fields remain specific to AI points.
+Each row reports `encrypted`. Per-point and category sizes include the
+full attachment payload. `restore_bytes` totals the two groups with shared
+attachment objects counted once. Both groups use the same confirmation
+and deletion paths.
 
-To preview an [automatic restore point](privacy-and-security.md#automatic-ai-restore-points),
-send `ui.backup.preview` with `checkpoint_id` and `database_passphrase_secret`
-from capture time. The daemon resolves the identifier in the local project
-and verifies the encrypted manifest against the directory and identifier.
+To preview an [upgrade](privacy-and-security.md#upgrade-restore-points)
+or [AI restore point](privacy-and-security.md#automatic-ai-restore-points),
+send `ui.backup.preview` with `checkpoint_id`. Encrypted points also require
+`database_passphrase_secret` from capture time. Only project-local
+`-plain-upgrade` points can skip this password and they require a plaintext
+target. The daemon checks the manifest against the directory and identifier
+and verifies the companion files before exposing the preview.
 The preview includes current and incoming counts of wallets, transactions,
 attachment records and journal quarantines across all books. Counts alone
 cannot show edited fields, ownership changes or tax effects. The normal

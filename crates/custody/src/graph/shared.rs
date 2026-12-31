@@ -629,7 +629,11 @@ pub(crate) fn zero_rows<R: Row>(
     snapshot: &Snapshot,
 ) -> Result<BTreeSet<String>, String> {
     let mut ids = BTreeSet::new();
-    for judged in judge(rows, snapshot)?.into_values() {
+    let mut judged = judge(rows, snapshot)?;
+    for (id, round) in crate::interpretation::wasabi::rounds(snapshot) {
+        judged.entry(id).or_insert(Ok(round));
+    }
+    for judged in judged.into_values() {
         let Ok(shared) = judged else {
             continue;
         };

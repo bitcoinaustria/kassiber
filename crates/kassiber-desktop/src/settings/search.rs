@@ -69,6 +69,17 @@ pub const ENTRIES: &[(usize, &str, &str)] = &[
     (super::PRIVACY, "offlineMode", "privacy.offlineLabel"),
     (super::PRIVACY, "privacyMode", "privacy.modeLabel"),
     (super::PRIVACY, "hideOnUnlock", "privacy.unlockLabel"),
+    (
+        super::PRIVACY,
+        "hideInBackground",
+        "privacy.backgroundLabel",
+    ),
+    #[cfg(target_os = "windows")]
+    (
+        super::PRIVACY,
+        "excludeCaptureWindows",
+        "privacy.excludeCaptureLabel",
+    ),
     (super::PRIVACY, "clearClipboard", "privacy.clipboardLabel"),
     (
         super::PRIVACY,
@@ -109,6 +120,7 @@ pub const ENTRIES: &[(usize, &str, &str)] = &[
         "security.requireOnLaunchLabel",
     ),
     (super::SECURITY, "lockOnClose", "security.lockOnCloseLabel"),
+    (super::SECURITY, "lockOnSleep", "security.lockOnSleepLabel"),
     (
         super::SECURITY,
         "biometricUnlock",

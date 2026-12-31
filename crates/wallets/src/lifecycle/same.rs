@@ -198,8 +198,18 @@ struct Stated {
 }
 fn statements(conn: &Connection, profile: &str) -> Result<Stated, AppError> {
     let mut marks = BTreeMap::<String, String>::new();
+    let sql = if kassiber_store::optional::present(conn, kassiber_store::optional::LOAN_REPAYMENTS)
+        .map_err(|e| AppError::new(e.code, e.message))?
+    {
+        "SELECT l.transaction_id,l.role || coalesce(':' || r.payment_msat || ':' || r.interest_msat,'')
+         FROM loan_legs l LEFT JOIN loan_repayments r ON r.leg_id=l.id
+            AND r.profile_id=l.profile_id AND r.transaction_id=l.transaction_id
+         WHERE l.profile_id=? AND l.deleted_at IS NULL ORDER BY 1,2"
+    } else {
+        "SELECT transaction_id,role FROM loan_legs WHERE profile_id=? AND deleted_at IS NULL ORDER BY 1,2"
+    };
     let rows = conn
-        .prepare("SELECT transaction_id,role FROM loan_legs WHERE profile_id=? AND deleted_at IS NULL ORDER BY 1,2")
+        .prepare(sql)
         .map_err(database_error)?
         .query_map([profile], |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(database_error)?

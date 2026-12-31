@@ -1,4 +1,4 @@
-//! The Journals route (routes/Journals.tsx): the State / Ledger entries tabs, the page actions,
+//! The Journals route: the State, Ledger entries and Price check tabs, the page actions,
 //! the four status metrics, the entry mix (a filter over the latest rows) and the latest rows
 //! table, whose rows open the transaction.
 
@@ -20,6 +20,7 @@ pub enum Tab {
     #[default]
     State,
     Reportable,
+    Prices,
 }
 
 #[derive(Default)]
@@ -30,6 +31,7 @@ pub struct JournalsUi {
     pub filter: Option<String>,
     pub events: Load<Value>,
     pub table: TableUi,
+    pub prices: super::prices::Prices,
     /// The reproducibility check dialog.
     pub verify: super::verify::Verify,
     /// The page's "⋯" menu (Reports, Check reproducibility) is open.
@@ -66,8 +68,10 @@ impl JournalsUi {
     /// A refresh: what is shown stays up while it is re-read; the reads already out answer for
     /// the book before it, so their answers are dropped and the reads asked again.
     pub fn invalidate(&mut self) {
+        self.prices.reset();
         self.snapshot_asked.iter_mut().for_each(|c| *c = false);
         self.events_asked.iter_mut().for_each(|c| *c = false);
+        self.verify = Default::default();
         // Keep showing what we have while the re-read runs, as React Query does.
         if !matches!(self.snapshot, Load::Ready(_)) {
             self.snapshot = Load::Idle;
@@ -369,6 +373,9 @@ pub fn step(app: &mut App) -> bool {
     }
     // The Ledger entries tab mounts (and reads) only while selected, as Radix unmounts it.
     let ui = &app.reports.ledger.journals;
+    if ui.tab == Tab::Prices {
+        return super::prices::step(app) || changed;
+    }
     if ui.tab == Tab::Reportable
         && (matches!(ui.events, Load::Idle) || ui.stale_events)
         && !ui.events_inflight()
@@ -424,7 +431,7 @@ pub fn prime(app: &mut App) {
     step(app);
     crate::reports::pump_until(app, |a| {
         let j = &a.reports.ledger.journals;
-        j.snapshot_asked.is_empty() && j.events_asked.is_empty()
+        j.snapshot_asked.is_empty() && j.events_asked.is_empty() && !j.prices.pending()
     });
 }
 
@@ -501,6 +508,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .child(metrics(app, cx, tk, snap))
             .child(body(app, cx, tk, snap)),
         Tab::Reportable => reportable::view(app, cx, tk, layer),
+        Tab::Prices => super::prices::view(app, cx, tk),
     };
     super::verify::mount(app, tk, layer);
     c::shell(tk)
@@ -530,6 +538,7 @@ fn page_header(app: &App, tk: &Tk, layer: &mut Vec<El>, snap: &Snapshot) -> El {
                 t("journals:ledger.tabs.reportable"),
                 Tab::Reportable,
             ),
+            tab("lg-tabs-2", t("journals:prices.title"), Tab::Prices),
         ],
     )
     .key("lg-tabs")

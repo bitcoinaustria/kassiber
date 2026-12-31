@@ -800,7 +800,7 @@ privacy, native audits and authored exclusions retain their existing authority.
 Pending channel/loan observations still block; a non-event id never clears a
 quarantine or proves a custody target.
 
-All four persisted loan roles contribute non-event ids exactly as Python does:
+The four original loan roles without interest contribute non-event ids as in Python.
 `collateral_lock` and `loan_principal_repaid` are authored for outbound rows;
 `collateral_release` and `loan_principal_received` for inbound rows. Python's
 mark-authoring API enforces those directions with `validation` errors. The
@@ -808,6 +808,13 @@ interpretation stage does not revalidate persisted role/direction or invent a
 virtual lender/location. Explicit wrong-direction, unknown-role and empty-id
 controls pin that distinction, rather than silently changing legacy marks.
 The storage/authoring API itself is outside this pure R2 port.
+
+Rust also supports [explicit interest payments](../plan/12-collateralized-loans.md#payments-with-interest).
+A `loan_interest_paid` mark or a `loan_principal_repaid` mark with positive
+interest reserves the transaction for the loan while keeping it out of the
+whole-row non-event set. Only an eligible, external BTC payment matching the
+saved net amount can project its interest as spending. Principal retains its
+original treatment and the network fee is charged once.
 
 Integer conversion reuses the existing Python-compatible stored scalar parser,
 including its digit limit and error families; no raw `codec::wide()` call is

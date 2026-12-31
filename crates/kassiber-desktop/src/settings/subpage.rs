@@ -60,17 +60,24 @@ pub enum After {
     Link(String),
     /// Recheck native navigation guards when the user confirms.
     Native(crate::native::intent::Intent),
+    Journal(u64, serde_json::Value),
 }
 
 impl After {
     fn journal_link(&self) -> bool {
         matches!(
             self,
-            Self::Native(crate::native::intent::Intent::Action("process-journals"))
+            Self::Journal(..)
+                | Self::Native(crate::native::intent::Intent::Action("process-journals"))
         )
     }
 
     fn in_scope(&self, app: &App) -> bool {
+        if let Self::Journal(session, scope) = self
+            && (*session != app.session || *scope != app.expected_scope() || app.locked)
+        {
+            return false;
+        }
         !self.journal_link()
             || (super::showing(app)
                 && crate::native::intent::has_workspace(app)
@@ -122,6 +129,7 @@ fn fingerprint(app: &App, kind: Kind) -> Vec<u64> {
                 h(&f.name.text),
                 h(&f.url.text),
                 h(&f.auth),
+                h(&f.rpc.selected),
                 h(&f.auth_val.text),
                 h(&f.auth_val2.text),
                 h(&f.e_host.text),
@@ -268,6 +276,7 @@ pub fn close_page(app: &mut App) {
     }
     let s = &mut app.settings;
     s.backend.open = false;
+    s.backend.rpc = Default::default();
     s.backend.save_after_test = false;
     s.backend.saving = false;
     s.backend.test_run = None;
@@ -291,7 +300,10 @@ pub(super) fn guard_book(app: &mut App, after: After) -> bool {
         return false;
     }
     if app.reports.books.submitting {
-        if matches!(after, After::Native(_) | After::Link(_) | After::Section(_)) {
+        if matches!(
+            after,
+            After::Native(_) | After::Journal(..) | After::Link(_) | After::Section(_)
+        ) {
             defer(app, after);
         }
         return true;
@@ -301,6 +313,18 @@ pub(super) fn guard_book(app: &mut App, after: After) -> bool {
         return true;
     }
     false
+}
+
+pub(crate) fn cancel_journal(app: &mut App) {
+    if matches!(app.settings.discard, Some(After::Journal(..))) {
+        app.settings.discard = None;
+    }
+    if matches!(
+        app.settings.pending_navigation,
+        Some((After::Journal(..), _))
+    ) {
+        app.settings.pending_navigation = None;
+    }
 }
 
 fn defer(app: &mut App, after: After) {
@@ -314,7 +338,9 @@ pub fn leave(app: &mut App, after: After) {
     }
     app.settings.pending_navigation = None;
     if active(app).is_none() {
-        if matches!(after, After::Close | After::Native(_)) && guard_book(app, after.clone()) {
+        if matches!(after, After::Close | After::Native(_) | After::Journal(..))
+            && guard_book(app, after.clone())
+        {
             return;
         }
         finish(app, after);
@@ -323,7 +349,13 @@ pub fn leave(app: &mut App, after: After) {
     let backend = &app.settings.backend;
     // Wait through both the test and the write. Only an explicit exit
     // should offer to discard a draft while its save is still pending.
-    if backend.open && backend.saving && matches!(after, After::Native(_) | After::Link(_)) {
+    if backend.open
+        && backend.saving
+        && matches!(
+            after,
+            After::Native(_) | After::Journal(..) | After::Link(_)
+        )
+    {
         defer(app, after);
         return;
     }
@@ -379,6 +411,13 @@ fn finish(app: &mut App, after: After) {
         }
         After::Close => super::close(app),
         After::Link(slug) => super::open_section(app, &slug),
+        After::Journal(..) => {
+            super::close(app);
+            crate::native::intent::dispatch(
+                app,
+                &crate::native::intent::Intent::Action("process-journals"),
+            );
+        }
         After::Native(intent) => {
             super::close(app);
             crate::native::intent::dispatch(app, &intent);
@@ -390,7 +429,11 @@ fn finish(app: &mut App, after: After) {
 /// a page just opened takes focus.
 pub fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
     if let Some((after, scope)) = &app.settings.pending_navigation {
-        if !super::showing(app) || app.switching() || *scope != app.expected_scope() {
+        if !after.in_scope(app)
+            || !super::showing(app)
+            || app.switching()
+            || *scope != app.expected_scope()
+        {
             app.settings.pending_navigation = None;
         } else if !app.reports.books.submitting
             && !app.settings.backend.saving
@@ -427,8 +470,8 @@ pub fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
     {
         sub.focus_pending = false;
         let target = first_focus(app, k);
-        if target == "set-be-user" {
-            tx.scroll_into_view("set-be-user");
+        if matches!(target.as_str(), "set-be-user" | "set-be-cookie") {
+            tx.scroll_into_view(target.clone());
         }
         tx.focus(target, false);
     }
@@ -450,7 +493,14 @@ pub fn settle(app: &mut App) {
 fn first_focus(app: &App, kind: Kind) -> String {
     let enc = super::security::encrypted(app);
     match kind {
-        Kind::Backend if app.settings.backend.credentials_only => "set-be-user".into(),
+        Kind::Backend if app.settings.backend.credentials_only => {
+            if app.settings.backend.auth == "cookiefile" {
+                "set-be-cookie"
+            } else {
+                "set-be-user"
+            }
+            .into()
+        }
         Kind::ResetBook => if enc {
             "set-reset-pass"
         } else {
@@ -549,7 +599,7 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
         tk,
         parts.title.clone(),
         parts.description,
-        Some(crumb(tk, super::current(app))),
+        Some(parent_link(tk, super::current(app))),
     );
     let metrics = super::layout(app, tk);
     let two = metrics.width >= tk.r(TWO_COLUMNS_FROM)
@@ -754,30 +804,26 @@ pub fn discard_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
 }
 
 /// Return to the parent section.
-pub fn crumb(tk: &Tk, parent: usize) -> El {
+fn parent_link(tk: &Tk, parent: usize) -> El {
     let label = section_label(parent);
     row()
+        .key("set-page-back")
+        .h(tk.r(2.))
         .center_y()
-        .gap(tk.r(0.5))
+        .gap(tk.r(0.375))
+        .role("link")
+        .label(label.clone())
+        .focusable(true)
+        .hover_group()
+        .cursor(rune::Cursor::Pointer)
+        .child(crate::ui::ic(&crate::icons::ARROW_LEFT, tk.r(0.875), tk.muted_fg).a11y_hidden())
         .child(
-            row()
-                .key("set-page-back")
-                .h(tk.r(2.))
-                .center_y()
-                .role("link")
-                .label(label.clone())
-                .focusable(true)
-                .hover_group()
-                .cursor(rune::Cursor::Pointer)
-                .child(
-                    text(label)
-                        .font(tk.tsm(500.))
-                        .color(tk.muted_fg)
-                        .group_color(tk.fg),
-                )
-                .on_press(|a: &mut App| leave(a, After::Back)),
+            text(label)
+                .font(tk.tsm(500.))
+                .color(tk.muted_fg)
+                .group_color(tk.fg),
         )
-        .child(crate::ui::ic(&crate::icons::CHEVRON_RIGHT, tk.r(0.875), tk.muted_fg).a11y_hidden())
+        .on_press(|a: &mut App| leave(a, After::Back))
 }
 
 /// Page anchors a deep link may name (`/settings/<slug>#<anchor>`): the section they belong to.

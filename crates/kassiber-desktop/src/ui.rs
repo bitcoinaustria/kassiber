@@ -1,6 +1,6 @@
 //! Shared building blocks: the card surface, icon buttons, pills, chips and the privacy blur.
 
-use rune::{Color, El, Icon, Shadow, TextStyle, col, el, icon, row, text};
+use rune::{Color, El, Icon, LineCap, Shadow, Shape, TextStyle, canvas, col, el, icon, row, text};
 
 use crate::gpu::Privacy;
 use crate::theme::{Tk, Tone};
@@ -12,6 +12,7 @@ pub mod feedback;
 pub mod kit_menu;
 mod loading;
 pub mod more;
+pub mod motion;
 pub mod navigator;
 pub mod oneline;
 pub mod pairing;
@@ -363,19 +364,40 @@ pub fn icon_button(tk: &Tk, key: &str, glyph: &'static Icon, label: &str) -> El 
 /// A toggle chip: a 1.5 rem pill, the chosen one in the soft button fill with foreground ink,
 /// the others muted text that gets the fill under the pointer.
 pub fn chip(tk: &Tk, key: &str, label: &str, active: bool) -> El {
+    chip_with(
+        tk,
+        key,
+        label,
+        active,
+        if active {
+            button::soft_fill(tk)
+        } else {
+            Color::TRANSPARENT
+        },
+    )
+}
+
+/// One chip of a set where one is chosen (a range, a scale): the fill glides to the chip that
+/// takes it. `group` names the set, once per window.
+pub fn chip_of(tk: &Tk, group: &str, key: &str, label: &str, active: bool) -> El {
+    let c = chip_with(tk, key, label, active, Color::TRANSPARENT);
+    motion::lit(c, group, active, button::soft_fill(tk), tk.r(0.75))
+}
+
+fn chip_with(tk: &Tk, key: &str, label: &str, active: bool, fill: Color) -> El {
     let h = tk.r(1.5);
-    row()
+    motion::give(row())
         .key(key.to_owned())
         .h(h)
         .px(tk.r(0.625))
         .center()
         .radius(h / 2.0)
-        .fill(if active {
-            button::soft_fill(tk)
-        } else {
+        .fill(fill)
+        .hover(if active {
             Color::TRANSPARENT
+        } else {
+            button::soft_fill(tk)
         })
-        .hover(button::soft_fill(tk))
         .role("button")
         .checked(active)
         .label(label.to_owned())
@@ -388,13 +410,26 @@ pub fn chip(tk: &Tk, key: &str, label: &str, active: bool) -> El {
 }
 
 /// Year menu at the end of the range chips in Overview and Transactions.
-pub fn year_chip(tk: &Tk, key: &str, year: Option<i32>, selected: bool, open: bool) -> El {
+/// `group` is the range chips' own (`chip_of`).
+pub fn year_chip(
+    tk: &Tk,
+    group: &str,
+    key: &str,
+    year: Option<i32>,
+    selected: bool,
+    open: bool,
+) -> El {
     let name = year.map_or_else(|| crate::i18n::t("common:period.year"), |y| y.to_string());
     let help = crate::i18n::t("common:period.yearMenuAria");
     let active = selected || open;
     let ink = if active { tk.fg } else { tk.muted_fg };
-    chip(tk, key, &name, active)
-        .checked(selected)
+    let c = chip_of(tk, group, key, &name, selected);
+    let c = if open && !selected {
+        c.fill(button::soft_fill(tk))
+    } else {
+        c
+    };
+    c.checked(selected)
         .pr(tk.r(0.5))
         .gap(tk.r(0.25))
         .label(format!("{name} · {help}"))
@@ -485,17 +520,75 @@ pub fn tag(tk: &Tk, ink: Color, glyph: Option<&'static Icon>, label: impl Into<S
 
 /// A segmented control: options side by side in one soft pill track, the chosen one raised.
 /// `items` come from `segment`. The track is 1.75 rem tall, the height of an `Xs` button.
-pub fn segmented(tk: &Tk, items: Vec<El>) -> El {
+///
+/// The raised piece lies in the track, under every label, and glides to the option just picked.
+/// It takes that option's place from the layout; until the track has been laid out once, the
+/// chosen segment draws it itself.
+pub fn segmented(tk: &Tk, mut items: Vec<El>) -> El {
     let h = tk.r(1.75);
-    row()
+    let track = row()
         .h(h)
-        .padding(2.0)
-        .gap(2.0)
+        .padding(SEGMENT_PAD)
+        .gap(SEGMENT_PAD)
         .center_y()
         .radius(h / 2.0)
         .fill(button::soft_fill(tk))
-        .role("group")
+        .role("group");
+    let widths: Option<Vec<f32>> = items
+        .iter()
+        .map(|i| rune::memo::layout_size(i.key.as_deref()?).map(|[w, _]| w))
+        .collect();
+    let on = items.iter().position(|i| i.vis.fill.a > 0.0);
+    let Some(on) = on else {
+        return track.children(items);
+    };
+    let Some(widths) = widths else {
+        // Rune runs the view again after this first layout. Install the
+        // moving piece before the first press, even in a quiet scroll area.
+        // Once measured, the track needs no listener while scrolling.
+        return track.on_layout_any(|_, _| {}).children(items);
+    };
+    let track_key = items[0].key.as_deref().unwrap_or_default().to_owned();
+    items[on].vis.fill = Color::TRANSPARENT;
+    let x = SEGMENT_PAD + widths[..on].iter().map(|w| w + SEGMENT_PAD).sum::<f32>();
+    track
+        .child(
+            raised(
+                tk,
+                el().key(format!("{track_key}-raised"))
+                    .absolute(x, SEGMENT_PAD)
+                    .size(widths[on], h - 2.0 * SEGMENT_PAD)
+                    .radius(h / 2.0 - SEGMENT_PAD),
+            )
+            .motion(motion::GLIDE)
+            .animated_changes()
+            .transition(rune::Transition::none())
+            .inert()
+            .a11y_hidden(),
+        )
         .children(items)
+}
+
+/// The space around and between a track's segments.
+const SEGMENT_PAD: f32 = 2.0;
+
+/// Lighter than the track in both themes, so its glide can be followed.
+fn raised_fill(tk: &Tk) -> Color {
+    if tk.dark {
+        tk.muted.mix(tk.fg, 0.09)
+    } else {
+        tk.card
+    }
+}
+
+/// The chosen segment's raised piece.
+fn raised(tk: &Tk, e: El) -> El {
+    e.fill(raised_fill(tk)).box_shadow(Shadow {
+        y: 1.0,
+        blur: 2.0,
+        color: Color::BLACK.alpha(if tk.dark { 0.3 } else { 0.08 }),
+        ..Shadow::default()
+    })
 }
 
 /// One option of `segmented` (attach its `on_press`).
@@ -512,7 +605,7 @@ pub fn segment_with_icon(
     glyph: Option<&'static Icon>,
 ) -> El {
     let h = tk.r(1.75) - 4.0;
-    let mut r = row()
+    let mut r = motion::give(row())
         .key(key.to_owned())
         .h(h)
         .px(tk.r(0.625))
@@ -523,13 +616,8 @@ pub fn segment_with_icon(
         .label(label.clone())
         .focusable(true);
     r = if on {
-        r.fill(if tk.dark { tk.muted } else { tk.card })
-            .box_shadow(Shadow {
-                y: 1.0,
-                blur: 2.0,
-                color: Color::BLACK.alpha(if tk.dark { 0.3 } else { 0.08 }),
-                ..Shadow::default()
-            })
+        // `segmented` moves this to the track.
+        r.fill(raised_fill(tk))
     } else {
         r.hover(tk.fg.alpha(0.05))
     };
@@ -645,46 +733,90 @@ pub fn typo_page(tk: &Tk) -> El {
     page
 }
 
-/// shadcn `Switch` (ui/switch.tsx): `h-[1.15rem] w-8 rounded-full border border-transparent`,
-/// checked `bg-primary`, unchecked `bg-foreground/20` (dark `bg-input/80`); the `size-4` thumb is
-/// `bg-card` (dark: `bg-foreground` off, `bg-primary-foreground` on), moved `100% - 2px` when on.
-/// It has no visible label: `label` names it for assistive technology only.
-pub fn switch(tk: &Tk, key: &str, checked: bool, label: &str) -> El {
-    let track = if checked {
-        tk.primary
-    } else if tk.dark {
-        tk.input.alpha(tk.input.a * 0.8)
-    } else {
-        tk.fg.alpha(0.2)
-    };
-    let thumb_fill = match (tk.dark, checked) {
-        (false, _) => tk.card,
-        (true, false) => tk.fg,
-        (true, true) => tk.primary_fg,
-    };
-    let thumb = tk.r(1.0);
-    let mut knob = el()
-        .size(thumb, thumb)
-        .radius(thumb / 2.0)
-        .fill(thumb_fill)
-        .offset(if checked { thumb - 2.0 } else { 0.0 }, 0.0);
-    if !tk.dark {
-        knob = knob.box_shadow(Shadow {
+/// The one checkbox: a 1 rem box, filled with a check that writes itself when `on`. It only
+/// draws; the row around it, or the caller, makes it a control.
+pub fn check_box(tk: &Tk, on: bool) -> El {
+    let b = row()
+        .size(tk.r(1.0), tk.r(1.0))
+        .center()
+        .radius(tk.r(0.25))
+        .border(1.0, if on { tk.primary } else { tk.fg.alpha(0.32) })
+        .fill(if on {
+            tk.primary
+        } else if tk.dark {
+            tk.input.alpha(tk.input.a * 0.3)
+        } else {
+            Color::TRANSPARENT
+        })
+        .box_shadow(Shadow {
             y: 1.0,
-            blur: 3.0,
-            color: Color::BLACK.alpha(0.1),
+            blur: 2.0,
+            color: Color::BLACK.alpha(0.05),
             ..Shadow::default()
         });
+    if on {
+        b.child(motion::check(tk.r(0.875), tk.primary_fg))
+    } else {
+        b
     }
+}
+
+/// `check_box` as a control of its own, named `label`. Attach its `on_press`.
+pub fn checkbox(tk: &Tk, key: impl Into<String>, on: bool, enabled: bool, label: String) -> El {
+    let b = check_box(tk, on)
+        .key(key.into())
+        .role("checkbox")
+        .checked(on)
+        .label(label)
+        .focusable(enabled)
+        .disabled(!enabled);
+    if enabled {
+        motion::give(b)
+            .focus_ring(2., 2., tk.ring)
+            .cursor(rune::Cursor::Pointer)
+    } else {
+        b.opacity(0.5)
+    }
+}
+
+/// The thumb keeps an even two-point inset at every scale. The opposite
+/// track and thumb tones distinguish on and off in light and dark themes.
+pub fn switch(tk: &Tk, key: &str, checked: bool, label: &str) -> El {
+    let width = tk.r(2.125);
+    let height = tk.r(1.25);
+    let inset = tk.r(0.125);
+    let thumb = height - 2. * inset;
+    let track = if checked {
+        tk.primary
+    } else {
+        tk.fg.alpha(if tk.dark { 0.20 } else { 0.24 })
+    };
+    let knob = el()
+        .size(thumb, thumb)
+        .radius(thumb / 2.)
+        .fill(if checked { tk.primary_fg } else { Color::WHITE })
+        .offset(
+            if checked {
+                width - thumb - inset
+            } else {
+                inset
+            },
+            0.,
+        )
+        .offset_motion(motion::LAND)
+        .box_shadow(Shadow {
+            y: 1.,
+            blur: 2.,
+            color: Color::BLACK.alpha(0.15),
+            ..Shadow::default()
+        });
     row()
         .key(key.to_owned())
-        .h(tk.r(1.15))
-        .w(tk.r(2.0))
+        .size(width, height)
         .center_y()
-        .radius(tk.r(0.575))
+        .radius(height / 2.)
         .fill(track)
-        .border(1.0, Color::TRANSPARENT)
-        .border_layout()
+        .focus_ring(2., 2., tk.ring)
         .role("switch")
         .checked(checked)
         .label(label.to_owned())
@@ -856,4 +988,39 @@ pub fn button_gallery(app: &crate::app::App) -> El {
             )
     };
     row().w_full().child(half(false)).child(half(true))
+}
+
+/// A progress ring, `d` across: the track, the arc from twelve o'clock (`None`: no arc, the
+/// proportion hidden).
+pub(crate) fn progress_ring(tk: &Tk, d: f32, progress: Option<f64>, ink: Color) -> El {
+    let w = (d * 0.11).clamp(2.0, 9.0);
+    let r = (d - w) / 2.0;
+    let c = d / 2.0;
+    let arc = |from: f32, to: f32| -> Vec<[f32; 2]> {
+        let n = ((to - from).abs() / std::f32::consts::TAU * 96.0)
+            .ceil()
+            .max(2.0) as usize;
+        (0..=n)
+            .map(|i| from + (to - from) * i as f32 / n as f32)
+            .map(|a| [c + r * a.cos(), c + r * a.sin()])
+            .collect()
+    };
+    let top = -std::f32::consts::FRAC_PI_2;
+    let mut shape = Shape::new().stroke_with(
+        arc(top, top + std::f32::consts::TAU),
+        true,
+        w,
+        LineCap::Round,
+        tk.fg.alpha(if tk.dark { 0.12 } else { 0.09 }),
+    );
+    if let Some(p) = progress.filter(|p| *p > 0.0) {
+        shape = shape.stroke_with(
+            arc(top, top + std::f32::consts::TAU * p.min(1.0) as f32),
+            false,
+            w,
+            LineCap::Round,
+            ink,
+        );
+    }
+    canvas(shape).size(d, d).inert().a11y_hidden()
 }

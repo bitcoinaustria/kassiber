@@ -1,5 +1,5 @@
 //! Full-window Settings keeps the calling route and history. The rail and the
-//! active section scroll independently. Section reads are local. Connection
+//! active section scroll independently. Selected Core nodes refresh through core_status. Connection
 //! tests, provider checks and rate rebuilds run only from their buttons.
 
 pub mod ai;
@@ -178,6 +178,8 @@ pub struct LocalPrefs {
     pub desktop_notifications: bool,
     /// Privacy: hide amounts while the screen is shared (`crate::osleaks::screen`).
     pub hide_on_screen_share: bool,
+    pub hide_in_background: bool,
+    pub exclude_capture: bool,
     /// Data: keep unencrypted books out of Time Machine (`crate::osleaks::backup`).
     pub exclude_unencrypted_backups: bool,
     pub update_checks: bool,
@@ -185,6 +187,7 @@ pub struct LocalPrefs {
     pub idle_minutes: u32,
     pub require_on_launch: bool,
     pub lock_on_close: bool,
+    pub lock_on_sleep: bool,
     pub closed_bar: &'static str,
     pub dock_position: &'static str,
     pub permission_mode: &'static str,
@@ -201,12 +204,15 @@ impl Default for LocalPrefs {
             clear_clipboard: true,
             desktop_notifications: false,
             hide_on_screen_share: true,
+            hide_in_background: false,
+            exclude_capture: false,
             exclude_unencrypted_backups: true,
             update_checks: false,
             auto_lock: false,
             idle_minutes: 5,
             require_on_launch: false,
             lock_on_close: false,
+            lock_on_sleep: false,
             closed_bar: "hidden",
             dock_position: "right",
             permission_mode: "auto",
@@ -566,12 +572,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             let name = app.settings.setting_default.take().unwrap_or_default();
             match &r.error {
                 None => {
+                    crate::core_status::choose_saved(app, &name);
                     // The list may read the same: only now is the seeded default a choice.
                     crate::txdetail::graph::auto::servers_changed(app);
                     let display = model::backends(app.read("ui.backends.settings.list"), None)
                         .into_iter()
                         .find(|b| b.id == name)
-                        .map(|b| b.name)
+                        .map(|b| b.label())
                         .unwrap_or(name);
                     app.toast(
                         ToastTone::Success,
@@ -846,7 +853,7 @@ fn layout(app: &App, tk: &Tk) -> Layout {
     }
 }
 
-/// A nested form shares its heading row with a link to its parent section.
+/// Use the space above a nested form's title for the way back to its section.
 fn heading(app: &App, tk: &Tk, title: String, description: Option<String>, back: Option<El>) -> El {
     let top = tk.r(if crate::shell::window_h(app) >= 900. {
         3.75
@@ -858,24 +865,24 @@ fn heading(app: &App, tk: &Tk, title: String, description: Option<String>, back:
     } else {
         "set-heading"
     };
-    let mut head = col().w_full().mb(tk.r(2.)).pt(top).child(
-        row()
+    let mut head = col().w_full().mb(tk.r(2.));
+    if let Some(link) = back {
+        head = head
+            .pt((top - tk.r(2.5)).max(tk.r(1.)))
+            .child(row().w_full().mb(tk.r(0.5)).child(link));
+    } else {
+        head = head.pt(top);
+    }
+    head = head.child(
+        text(title)
+            .key(key)
             .w_full()
             .min_h(tk.r(2.))
-            .center_y()
-            .gap(tk.r(0.5))
-            .children(back)
-            .child(
-                text(title)
-                    .key(key)
-                    .grow(1.)
-                    .min_w(0.)
-                    .font(tk.px(tk.r(1.5), 500.))
-                    .color(tk.fg)
-                    .role("heading")
-                    .level(1)
-                    .wrap(),
-            ),
+            .font(tk.px(tk.r(1.5), 500.))
+            .color(tk.fg)
+            .role("heading")
+            .level(1)
+            .wrap_anywhere(),
     );
     if let Some(d) = description {
         head = head.child(
@@ -971,7 +978,7 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             el().key("titlebar")
                 .absolute(0., 0.)
                 .w_full()
-                .h(40.)
+                .h(40_f32.max(tk.r(2.5)))
                 .window_drag(),
         )
 }
@@ -1023,9 +1030,15 @@ fn navigation(app: &App, tk: &Tk, active: usize) -> El {
                 .key(format!("set-nav-{}", SECTIONS[i].slug))
                 .on_press(move |a: &mut App| subpage::leave(a, subpage::After::Section(i)));
             if on {
-                item = item.fill(tk.row_active).checked(true);
+                item = item.checked(true);
             }
-            list = list.child(item);
+            list = list.child(crate::ui::motion::lit(
+                item,
+                "set-rail-current",
+                on,
+                tk.row_active,
+                tk.r(0.5),
+            ));
         }
         groups = groups.child(list);
     }
@@ -1483,6 +1496,87 @@ pub const SCENES: &[crate::app::Scene] = &[
         subpage::rebase(a);
     }),
     // Nested forms replace the section pane.
+    ("settings-core-sync", |a| {
+        open_scene(a, BITCOIN);
+        crate::core_status::preview(a, false);
+    }),
+    ("settings-core-ready", |a| {
+        open_scene(a, BITCOIN);
+        crate::core_status::preview(a, true);
+    }),
+    ("settings-core-filters", |a| {
+        open_scene(a, BITCOIN);
+        crate::core_status::preview_filters(a);
+    }),
+    ("settings-core-index", |a| {
+        open_scene(a, BITCOIN);
+        crate::core_status::preview_index(a, "absent");
+    }),
+    ("settings-core-restart", |a| {
+        open_scene(a, BITCOIN);
+        crate::core_status::preview_index(a, "restarting");
+    }),
+    ("settings-core-building", |a| {
+        open_scene(a, BITCOIN);
+        crate::core_status::preview_index(a, "building");
+    }),
+    ("settings-core-indexed", |a| {
+        open_scene(a, BITCOIN);
+        crate::core_status::preview_index(a, "ready");
+    }),
+    ("settings-core-menu", |a| {
+        open_scene(a, BITCOIN);
+        crate::core_status::preview_index(a, "ready");
+        a.settings.select = Some("node-menu".into());
+    }),
+    ("settings-core-detached", |a| {
+        open_scene(a, BITCOIN);
+        crate::core_status::preview_index(a, "absent");
+        if let Some(list) = a.reads.get_mut("ui.backends.settings.list") {
+            list.data["backends"] = json!([]);
+        }
+    }),
+    ("settings-core-managed-sync", |a| {
+        open_scene(a, BITCOIN);
+        crate::core_status::preview_index(a, "absent");
+        let status = &mut a.onboarding.node.status;
+        status["stage"] = json!("syncing");
+        status["percent"] = json!(37);
+    }),
+    ("settings-core-stopped", |a| {
+        open_scene(a, BITCOIN);
+        crate::core_status::preview_index(a, "absent");
+        let status = &mut a.onboarding.node.status;
+        status["stage"] = json!("stopped");
+        status["data_dir"] = json!("/Volumes/Bitcoin/Kassiber Bitcoin Core");
+    }),
+    ("settings-core-start-options", |a| {
+        open_scene(a, BITCOIN);
+        crate::core_status::preview_index(a, "absent");
+        let node = &mut a.onboarding.node;
+        node.status["stage"] = json!("stopped");
+        node.status["data_dir"] = json!("/Volumes/Bitcoin/Kassiber Bitcoin Core");
+        node.more = true;
+    }),
+    ("settings-rpc-add", |a| {
+        open_scene(a, BITCOIN);
+        backend::open_add_own(a, "bitcoin");
+        prime(a);
+        a.settings.backend.preset = "core".into();
+        backend::apply_preset(a);
+        subpage::rebase(a);
+    }),
+    ("settings-rpc-edit", |a| {
+        open_scene(a, BITCOIN);
+        backend::open_edit(
+            a,
+            &model::backend_from_row(&json!({
+                "name":"Bitcoin Core","url":"http://127.0.0.1:8332","kind":"bitcoinrpc",
+                "chain":"bitcoin","network":"main","has_cookiefile":true
+            })),
+        );
+        prime(a);
+    }),
     ("settings-page-backend-add", |a| {
         open_scene(a, BITCOIN);
         backend::open_add(a, Some("bitcoin"));
@@ -1633,7 +1727,7 @@ pub const SCENES: &[crate::app::Scene] = &[
             backend::open_edit(a, &b);
             dialogs::confirm(
                 a,
-                controls::Ask::tr("settings:deleteBackend.confirm", &[("name", &b.name)]),
+                controls::Ask::tr("settings:deleteBackend.confirm", &[("name", &b.label())]),
                 dialogs::Confirmed::DeleteBackend(b.id.clone()),
             );
         }
@@ -1997,7 +2091,12 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("settings-bitcoin-connections", |a| {
         open_scene(a, BITCOIN);
+        a.settings.open.insert(network::ADVANCED.into(), true);
         a.settings.open.insert("set-bn-wallets".into(), true);
+    }),
+    ("settings-bitcoin-network-chosen", |a| {
+        open_scene(a, BITCOIN);
+        network::preview_choice(a, "main");
     }),
     // Outcome rows with their × (synthetic outcomes: nothing is imported or written).
     ("settings-market-imported", |a| {
@@ -2007,6 +2106,28 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.settings.market.import_result = Some(json!({
             "totals": {"pairs": 1, "samples": 1440, "skipped_rows": 0, "skipped_files": 0},
             "summary": [{"pair": "BTC-EUR", "first_timestamp": "2025-01-01T00:00:00Z", "last_timestamp": "2025-01-01T23:59:00Z", "samples": 1440, "granularity": "minute"}],
+        }));
+    }),
+    ("settings-data-plain-upgrades", |a| {
+        open_scene(a, DATA);
+        a.settings.backup.inventory_ticket = None;
+        a.settings.backup.inventory = Some(json!({
+            "database_encrypted": false,
+            "restore_bytes": 23330816,
+            "upgrade_bytes": 30932992, "checkpoint_bytes": 0,
+            "checkpoints": [
+                {"id":"1798239600000-00000000000000000000000000000001-plain-upgrade","size_bytes":15859712,"upgrade":true,"encrypted":false},
+                {"id":"1795215600000-00000000000000000000000000000002-plain-upgrade","size_bytes":15073280,"upgrade":true,"encrypted":false}
+            ]
+        }));
+    }),
+    ("settings-data-upgrades", |a| {
+        open_scene(a, DATA);
+        a.settings.backup.inventory_ticket = None;
+        a.settings.backup.inventory = Some(json!({
+            "database_encrypted": true,
+            "restore_bytes":15859712, "upgrade_bytes": 15859712, "checkpoint_bytes": 0,
+            "checkpoints": [{"id":"1798239600000-00000000000000000000000000000001-upgrade","size_bytes":15859712,"upgrade":true}]
         }));
     }),
     ("settings-data-backup-done", |a| {
@@ -2077,7 +2198,7 @@ mod tests {
     }
 
     #[test]
-    fn section_and_form_breadcrumbs_share_the_content_edge_and_guard_edits() {
+    fn parent_link_sits_above_the_aligned_form_title_and_guards_edits() {
         for size in [(980., 700.), (1440., 960.)] {
             let mut rt = settings_runtime(size);
             rt.state.prefs.developer_tools = true;
@@ -2085,13 +2206,11 @@ mod tests {
                 for _ in 0..3 {
                     rt.frame(1. / 60.);
                 }
-                let [x, y, w, _] = rt
-                    .elements()
+                rt.elements()
                     .iter()
                     .find(|e| e.key.as_deref() == Some(key))
                     .unwrap()
-                    .rect;
-                [x, y, w]
+                    .rect
             };
             rt.state.navigate("/settings/appearance");
             let reference = heading(&mut rt, "set-heading");
@@ -2114,8 +2233,9 @@ mod tests {
             let form = heading(&mut rt, "set-form-heading");
             let parent = heading(&mut rt, "set-page-back");
             assert_eq!(parent[0], reference[0]);
-            assert!(form[0] > parent[0] + parent[2]);
-            assert_eq!(form[1], reference[1]);
+            assert_eq!(form[0], reference[0]);
+            assert_eq!(form[2], reference[2]);
+            assert!(form[1] > parent[1] + parent[3]);
             rt.update(|a, _| a.settings.backend.name = rune::TextEdit::new("Draft"));
             rt.frame(1. / 60.);
             rt.click("set-page-back");
@@ -2355,7 +2475,10 @@ mod tests {
             subpage::poll(&mut a, &mut Tx::default());
             assert!(a.settings.backend.open && a.settings.backend.saving);
             assert!(a.settings.backend.test_log.is_empty());
-            assert_eq!(a.toasts.last().unwrap().body.as_deref(), error);
+            assert_eq!(
+                a.toasts.last().unwrap().body,
+                error.map(|_| crate::i18n::t("connections:add.core.saveFailed"))
+            );
             assert_eq!(
                 a.toasts.last().unwrap().tone,
                 if error.is_some() {

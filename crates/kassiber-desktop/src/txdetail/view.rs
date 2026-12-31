@@ -130,6 +130,68 @@ fn resize_handle(tk: &Tk) -> El {
         )
 }
 
+// Keep transaction data out of the drag payload and preview.
+struct TabDrag(u64);
+
+// Resolve both ends again at drop. A preview may have been replaced mid-drag.
+fn move_tab(a: &mut App, source: u64, target: u64, tx: &mut Tx) {
+    let locate = |serial| {
+        (0..a.detail.tabs.len()).find(|&i| slot_open(a, i).is_some_and(|o| o.serial == serial))
+    };
+    let (Some(from), Some(to)) = (locate(source), locate(target)) else {
+        return;
+    };
+    if from == to || a.locked {
+        return;
+    }
+    let d = &mut a.detail;
+    let item = d.tabs.remove(from);
+    d.tabs.insert(to, item);
+    // Only the active slot has no parked record.
+    d.active_tab = d
+        .tabs
+        .iter()
+        .position(|tab| tab.parked.is_none())
+        .expect("active slot");
+    d.tab_hover = None;
+    d.tab_menu = None;
+    let prefix = if crate::assistant::panel::in_front(a) {
+        "asst-dtab"
+    } else {
+        "txd-tab"
+    };
+    tx.focus_when_shown(format!("{prefix}-label-{to}"), false);
+}
+
+fn close_group(a: &mut App, keep: usize, right: bool, original: &[u64]) {
+    a.detail.tab_menu = None;
+    let mut skipped = false;
+    for i in (0..a.detail.tabs.len()).rev() {
+        if i == keep || (right && i < keep) {
+            continue;
+        }
+        let Some(o) = slot_open(a, i) else { continue };
+        if original.get(i) != Some(&o.serial)
+            || o.unsaved()
+            || o.saving()
+            || o.busy != super::Busy::default()
+            || (i == a.detail.active_tab && a.detail.active_inputs())
+        {
+            skipped = true;
+            continue;
+        }
+        super::close_tab(a, i);
+    }
+    if skipped {
+        a.toast(
+            crate::app::ToastTone::Info,
+            &t("assistant:panel.keptOpen"),
+            None,
+            Some("tabs-kept"),
+        );
+    }
+}
+
 /// One panel tab chip (`PanelTab`): `h-6 max-w-44 rounded-md pr-2 pl-1 text-xs`, filled while
 /// in front. Its icon turns into the close mark while the pointer is over the chip; a page's
 /// preview reads in italics and a double click keeps it open.
@@ -153,7 +215,7 @@ pub(crate) fn panel_tab(
     if let Some(target) = serial
         && app.detail.tab_menu == Some(target)
     {
-        tab_menu(tk, layer, &anchor, i, target, preview);
+        tab_menu(app, tk, layer, &anchor, i, target, preview);
     }
     let hover = app.detail.tab_hover == Some(i);
     let close_label = tr("assistant:panel.closeTab", &[("label", &label)]);
@@ -167,7 +229,7 @@ pub(crate) fn panel_tab(
         .role("button")
         .label(close_label.clone())
         .help(close_label)
-        .on_press(move |a: &mut App| super::close_tab(a, i))
+        .on_press(move |a: &mut App, tx: &mut Tx| close_from_bar(a, i, tx))
         .child(ic(
             glyph,
             tk.r(0.75),
@@ -192,7 +254,9 @@ pub(crate) fn panel_tab(
         .checked(active)
         .label(label.clone())
         .focusable(true)
-        .on_press(move |a: &mut App| {
+        .on_press(move |a: &mut App, tx: &mut Tx| {
+            // The outgoing swap route must never linger under the next amount.
+            tx.instant();
             if !details_front {
                 crate::assistant::set_front(a, crate::assistant::Front::Detail);
             }
@@ -203,9 +267,12 @@ pub(crate) fn panel_tab(
                 super::pin_tab(a, i);
             }
         })
-        .on_key(move |a: &mut App, ev: &KeyEvent, _: &mut Tx| {
+        .on_key(move |a: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+            if crate::assistant::panel::step_tab(a, ev, tx) {
+                return true;
+            }
             if matches!(ev.key, rune::Key::Delete | rune::Key::Backspace) {
-                super::close_tab(a, i);
+                close_from_bar(a, i, tx);
                 return true;
             }
             false
@@ -215,6 +282,16 @@ pub(crate) fn panel_tab(
         } else {
             tk.muted_fg
         }));
+    if let Some(target) = serial
+        && app.detail.tabs.len() > 1
+    {
+        name = name
+            .drag_payload(TabDrag(target))
+            .drag_preview_label(t("assistant:panel.moveTab"))
+            .on_payload_drop_as(move |a: &mut App, source: &TabDrag, _, tx: &mut Tx| {
+                move_tab(a, source.0, target, tx)
+            });
+    }
     if let Some(h) = title {
         name = name.help(h);
     }
@@ -251,12 +328,27 @@ pub(crate) fn panel_tab(
             a.detail.tab_menu = serial;
         })
         // A middle click closes the tab as its × does (`onAuxClick`), focus untouched.
-        .on_middle_press(move |a: &mut App, _: &mut Tx| super::close_tab(a, i))
+        .on_middle_press(move |a: &mut App, tx: &mut Tx| close_from_bar(a, i, tx))
         .child(close)
         .child(name)
 }
 
-fn tab_menu(tk: &Tk, layer: &mut Vec<El>, anchor: &str, i: usize, target: u64, preview: bool) {
+fn close_from_bar(a: &mut App, i: usize, tx: &mut Tx) {
+    if i == a.detail.active_tab && a.detail.tabs.len() > 1 {
+        tx.instant();
+    }
+    super::close_tab(a, i);
+}
+
+fn tab_menu(
+    app: &App,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    anchor: &str,
+    i: usize,
+    target: u64,
+    preview: bool,
+) {
     use crate::ui::kit_menu::{self, Entry, Item};
     // A previous frame can still deliver a press after a switch or preview replacement.
     let current = move |a: &App| {
@@ -278,12 +370,30 @@ fn tab_menu(tk: &Tk, layer: &mut Vec<El>, anchor: &str, i: usize, target: u64, p
     entries.push(Entry::Item(
         Item::new(t("assistant:panel.closeCurrentTab"))
             .icon(&I::X)
-            .on_select(move |a| {
+            .on_select_tx(move |a, tx| {
                 if current(a) {
-                    super::close_tab(a, i);
+                    close_from_bar(a, i, tx);
                 }
             }),
     ));
+    let n = app.detail.tabs.len();
+    for (right, key) in [
+        (false, "assistant:panel.closeOthers"),
+        (true, "assistant:panel.closeRight"),
+    ] {
+        if n < 2 || (right && i + 1 == n) {
+            continue;
+        }
+        let original: Vec<_> = (0..n)
+            .filter_map(|j| slot_open(app, j).map(|o| o.serial))
+            .collect();
+        entries.push(Entry::Item(Item::new(t(key)).on_select_tx(move |a, tx| {
+            if current(a) {
+                tx.instant();
+                close_group(a, i, right, &original);
+            }
+        })));
+    }
     kit_menu::mount(
         tk,
         layer,
@@ -291,7 +401,7 @@ fn tab_menu(tk: &Tk, layer: &mut Vec<El>, anchor: &str, i: usize, target: u64, p
         anchor,
         rune_kit::Placement::BottomStart,
         6.,
-        tk.r(10.),
+        tk.r(if n > 1 { 18. } else { 10. }),
         entries,
         std::rc::Rc::new(move |a| {
             if current(a) {
@@ -526,20 +636,28 @@ fn add_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
 fn tab_strip(cx: &mut Cx<App>, tk: &Tk, o: &Open, linked_count: usize) -> El {
     let d = o.dirty();
     // `flex-auto`: each trigger is its content plus an equal share of the free width.
-    let content: Vec<f32> = Tab::ALL
-        .iter()
-        .map(|tab| {
-            let label_w = rune::text::measure(&tab.label(), &[], tk.tsm(500.0), None).0;
-            let extra = if *tab == Tab::Linked && linked_count > 0 {
+    let inner = cx.layout_size("txd-tabs").map(|[w, _]| w - 6.0);
+    let measure = |font: rune::TextStyle, pad: f32| {
+        Tab::ALL.map(|tab| {
+            let label_w = rune::text::measure(&tab.label(), &[], font, None).0;
+            let extra = if tab == Tab::Linked && linked_count > 0 {
                 tk.r(0.375)
                     + rune::text::measure(&linked_count.to_string(), &[], tk.t2xs(400.0), None).0
             } else {
                 0.0
             };
-            label_w + extra + tk.r(1.0) + 2.0
+            label_w + extra + 2.0 * pad + 2.0
         })
-        .collect();
-    let inner = cx.layout_size("txd-tabs").map(|[w, _]| w - 6.0);
+    };
+    let mut font = tk.tsm(500.0);
+    let mut pad = tk.r(0.5);
+    let mut content = measure(font, pad);
+    // At higher zoom the German labels can push Linked past the edge of a narrow dock.
+    if inner.is_some_and(|w| w < content.iter().sum::<f32>()) {
+        font = tk.txs(500.0);
+        pad = tk.r(0.25);
+        content = measure(font, pad);
+    }
     let share = inner.map(|w| ((w - content.iter().sum::<f32>()) / content.len() as f32).max(0.0));
     let mut strip = row()
         .key("txd-tabs")
@@ -570,7 +688,7 @@ fn tab_strip(cx: &mut Cx<App>, tk: &Tk, o: &Open, linked_count: usize) -> El {
         let mut b = row()
             .key(format!("txd-tab-{}", tab.code()))
             .h_full()
-            .px(tk.r(0.5))
+            .px(pad)
             .center()
             .gap(tk.r(0.375))
             .radius((tk.r(2.25) - 6.0) / 2.0)
@@ -584,11 +702,11 @@ fn tab_strip(cx: &mut Cx<App>, tk: &Tk, o: &Open, linked_count: usize) -> El {
                     o.tab = tab;
                 }
             })
-            .child(text(tab.label()).font(tk.tsm(500.0)).color(if active {
-                tk.fg
-            } else {
-                tk.muted_fg
-            }));
+            .child(
+                text(tab.label())
+                    .font(font)
+                    .color(if active { tk.fg } else { tk.muted_fg }),
+            );
         b = match share {
             Some(sh) => b.w(content[idx] + sh),
             None => b.grow(1.0),
@@ -845,29 +963,10 @@ fn body(
     r: &Value,
     layer: &mut Vec<El>,
     dock_width: Option<f32>,
-) -> El {
-    // `(pair ? 1 : 0) + (loanMark ? 1 : 0) + linkedLoanMarks.length`; loan marks come only from the
-    // Transactions page's host.
-    let loan = super::tabs::loan_of(app, s(r, "id")).filter(|_| super::host_loans(app));
-    let linked_loans = loan.as_ref().map(|m| {
-        let lid = s(m, "loan_id");
-        app.detail
-            .loans
-            .as_ref()
-            .map(|all| {
-                all.iter()
-                    .filter(|x| {
-                        !lid.is_empty()
-                            && s(x, "loan_id") == lid
-                            && s(x, "transaction_id") != s(r, "id")
-                    })
-                    .count()
-            })
-            .unwrap_or(0)
-    });
-    let linked_count = usize::from(r.get("pair").is_some_and(|p| p.is_object()))
-        + usize::from(loan.is_some())
-        + linked_loans.unwrap_or(0);
+) -> (El, Option<El>) {
+    let mut loan_actions = None;
+    // Loan transactions are counted together under their loan in the Linked tab.
+    let linked_count = usize::from(r["pair"].is_object());
     // The tab panel's width as laid out last frame.
     let w = cx
         .layout_size(&format!("txd-tabpanel-{}", o.tab.code()))
@@ -875,7 +974,7 @@ fn body(
         .unwrap_or(0.0);
     let tab_body: El = match o.tab {
         Tab::Details => super::tabs::details(app, tk, o, r, w),
-        Tab::Classify => super::tabs::classify(app, tk, o, r, layer),
+        Tab::Classify => super::tabs::classify(app, tk, o, r, layer, &mut loan_actions),
         Tab::Pricing => super::tabs::pricing(app, tk, o, r, layer),
         Tab::Tax => super::tax::tax(app, tk, o, r, layer),
         Tab::Linked => super::linked::linked(app, tk, o, r),
@@ -967,7 +1066,7 @@ fn body(
             .children(section.swap)
             .child(grid),
     );
-    col()
+    let scroll = col()
         .key("txd-scroll")
         .w_full()
         .grow(1.0)
@@ -976,7 +1075,8 @@ fn body(
             stick_bottom: false,
         })
         .on_scroll_offset(|at: rune::ScrollPos| SCROLL_Y.with(|c| c.set(at.offset[1])))
-        .child(content)
+        .child(content);
+    (scroll, loan_actions)
 }
 
 /// The docked panel (or None while closed / shown as a sheet).
@@ -993,6 +1093,7 @@ pub fn dock(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
     let panel_layer = layer.len();
     let mut panel = col()
         .key("txd-panel")
+        .on_key_preview(crate::assistant::panel::cycle_key)
         .role("complementary")
         .label(t("assistant:panel.surfaceDetails"))
         .h_full()
@@ -1017,7 +1118,20 @@ pub fn dock(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
             if sheet {
                 panel = panel.child(super::header::header(app, tk, o, r, true, None, false));
             }
-            panel = panel.child(body(app, cx, tk, o, r, layer, width));
+            let (scroll, loan_actions) = body(app, cx, tk, o, r, layer, width);
+            panel = panel.child(scroll);
+            if let Some(actions) = loan_actions {
+                panel = panel.child(
+                    row()
+                        .key("txd-loan-footer")
+                        .w_full()
+                        .px(tk.r(1.))
+                        .py(tk.r(0.75))
+                        .border_sides([1., 0., 0., 0.], tk.border)
+                        .child(el().grow(1.))
+                        .child(actions.min_w(0.).shrink()),
+                );
+            }
             if o.dirty().count > 0 || o.saving || o.save_error.is_some() {
                 panel = panel.child(footer(app, tk, o));
             }
@@ -1120,6 +1234,352 @@ mod tests {
             mods,
         });
         rt.frame(1. / 60.);
+    }
+
+    #[test]
+    fn search_keeps_recommendations_and_ambiguous_names_with_the_right_loan() {
+        use crate::app::tests::{answer, inject_ticket};
+        use crate::txdetail::loan;
+        use serde_json::json;
+        let mut rt = editor_window();
+        rt.update(|a, _| {
+            a.onboarding.identity = Some(Default::default());
+            a.navigate("/transactions");
+            let mut o = Open::new("row", Tab::Classify, vec![]);
+            o.record = Some(json!({"id":"row","type":"Receive","asset":"BTC","amountSat":1000}));
+            o.loading = false;
+            o.generation = Some(a.book_generation);
+            o.scope = Some(a.expected_scope());
+            a.detail.open = Some(Box::new(o));
+            a.detail.loans_generation = a.book_generation;
+            a.detail.loans = Some(vec![json!({"transaction_id":"first","role":"collateral_lock","asset":"BTC"})]);
+            loan::choose(a, loan::COLLATERAL);
+            let mut choices: Vec<_> = (0..8).map(|i| json!({
+                "name":"Firefish","source":format!("source-{i}"),"date":"2025-03-02",
+                "plan_digest":format!("token-{i}"),"before_msat":"20000000000","after_msat":"19999000000"
+            })).collect();
+            choices[0]["match"] = json!("path");
+            choices[0]["name"] = json!("Other");
+            let (id, ticket) = inject_ticket(a, "ui.loans.review", "txd.collateral");
+            a.detail.open.as_mut().unwrap().collateral.ticket = Some(ticket);
+            answer(a,&id,"ui.loans.review",json!({"transaction":"row","send":false,"amount_msat":"1000000","choices":choices}));
+            a.pump();
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-loan-search").is_none());
+        rt.click("txd-loan-select");
+        rt.frame(1. / 60.);
+        let reason = t("transactions:collateral.path");
+        assert!(rt.accessibility_json().to_string().contains(&reason));
+        rt.click("txd-loan-search");
+        rt.paste("Firefish");
+        rt.frame(1. / 60.);
+        assert!(!rt.accessibility_json().to_string().contains(&reason));
+        assert!(rt.find("txd-move-existing-0").is_none());
+        rt.click("txd-move-existing-1");
+        rt.frame(1. / 60.);
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains("Firefish · source-1"));
+        assert!(!tree.contains("source-2"));
+        assert!(rt.find("txd-loan-footer").is_some());
+        rt.click("txd-collateral-back");
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-move-existing-0").is_none());
+        assert!(rt.find("txd-loan-footer").is_none());
+    }
+
+    #[test]
+    fn long_history_keeps_the_current_payment_and_filters_without_changing_the_target() {
+        use crate::app::tests::{answer, drop_answers};
+        use crate::txdetail::collateral;
+        use serde_json::json;
+        let mut rt = editor_window();
+        let mut history: Vec<_>=(0..19).map(|i|json!({"transaction":format!("old-{i}"),"kind":"topup","amount_msat":"100","date":"2025-01-01"})).collect();
+        history.push(
+            json!({"transaction":"row","kind":"topup","amount_msat":"100","date":"2025-04-04"}),
+        );
+        let reply = |rt: &mut rune::Runtime<App>, data| {
+            rt.update(|a, _| {
+                let id = a
+                    .pending
+                    .iter()
+                    .find(|(_, (tag, _, _))| *tag == "txd.collateral")
+                    .unwrap()
+                    .0
+                    .clone();
+                drop_answers(a);
+                answer(a, &id, "ui.loans.review", data);
+                a.pump();
+            });
+            rt.frame(1. / 60.);
+        };
+        rt.update(|a, _| {
+            a.onboarding.identity = Some(Default::default());
+            a.navigate("/transactions");
+            let mut o = Open::new("row", Tab::Classify, vec![]);
+            o.record = Some(json!({"id":"row","type":"Send","asset":"BTC","amountSat":-1000}));
+            o.loading = false;
+            o.generation = Some(a.book_generation);
+            o.scope = Some(a.expected_scope());
+            a.detail.open = Some(Box::new(o));
+            a.detail.loans_generation = a.book_generation;
+            a.detail.loans = Some(vec![
+                json!({"transaction_id":"row","role":"collateral_lock","asset":"BTC"}),
+            ]);
+            assert!(collateral::poll(a));
+        });
+        reply(
+            &mut rt,
+            json!({"transaction":"row","send":true,"history":history,"can_correct":true,
+            "changes":[{"action":"rename","plan_digest":"rename"},{"action":"remove","plan_digest":"remove"}]}),
+        );
+        assert!(rt.find("txd-loan-select").is_some());
+        assert!(rt.find("txd-loan-leg-row").is_none());
+        assert!(rt.find("txd-loan-actions").is_none());
+        assert!(rt.find("txd-loan-leg-old-0").is_none());
+        let click = |rt: &mut rune::Runtime<App>, key: &str| {
+            rt.click(key);
+            rt.frame(1. / 60.);
+        };
+        click(&mut rt, "txd-loan-history");
+        assert!(rt.find("txd-loan-leg-old-0").is_some());
+        click(&mut rt, "txd-loan-select");
+        let groups:Vec<_>=(0..100).map(|i|json!({"source":format!("pledge-{i}"),"name":format!("Loan {i}"),"date":"2025-01-03","remaining_msat":"5000000"})).collect();
+        reply(
+            &mut rt,
+            json!({"transaction":"row","history":history,"correction":{},"destinations":groups}),
+        );
+        assert!(rt.find("txd-payment-0").is_none());
+        assert!(rt.find("txd-loan-footer").is_none());
+        assert!(rt.find("txd-move-remove").is_none());
+        click(&mut rt, "txd-loan-search");
+        rt.paste("lOaN 98");
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Escape,
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-loan-search").is_none());
+        assert!(rt.find("txd-loan-footer").is_none());
+        click(&mut rt, "txd-loan-select");
+        reply(
+            &mut rt,
+            json!({"transaction":"row","history":history,"correction":{},"destinations":groups}),
+        );
+        assert!(rt.find("txd-move-existing-0").is_some());
+        click(&mut rt, "txd-loan-search");
+        rt.paste("lOaN 98");
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-move-existing-0").is_none());
+        click(&mut rt, "txd-move-existing-98");
+        let edits = json!({"row":{"existing":"pledge-98"}});
+        assert_eq!(rt.state.sent.last().unwrap().1["correction"], edits);
+        reply(
+            &mut rt,
+            json!({"transaction":"row","history":history,"correction":edits,"destinations":groups,
+            "effects":[{"original":true,"short":{"transaction":"old-17","date":"2025-01-01","msat":"100"}}]}),
+        );
+        let (_, y) = rt.find("txd-correction-cancel").unwrap();
+        assert!(y > 0. && y < rt.state.shell.window_h);
+        assert!(rt.find("txd-payment-17").is_some());
+        assert!(rt.find("txd-payment-0").is_none());
+        click(&mut rt, "txd-correction-cancel");
+        assert!(rt.find("txd-loan-footer").is_none());
+        assert!(
+            !rt.state
+                .sent
+                .iter()
+                .any(|(kind, _)| kind == "ui.loans.apply")
+        );
+    }
+
+    #[test]
+    fn dependent_return_and_pledge_share_one_confirmed_correction() {
+        use crate::app::tests::answer;
+        use crate::txdetail::collateral;
+        use serde_json::json;
+        let mut rt = editor_window();
+        rt.update(|a, tx| {
+            tx.instant();
+            a.onboarding.identity = Some(Default::default());
+            a.navigate("/transactions");
+            let mut o = Open::new("row", Tab::Classify, vec![]);
+            o.record = Some(json!({"id":"row","type":"Send","asset":"BTC","amountSat":-1000}));
+            o.loading = false;
+            o.generation = Some(a.book_generation);
+            o.scope = Some(a.expected_scope());
+            a.detail.open = Some(Box::new(o));
+            a.detail.loans_generation = a.book_generation;
+            a.detail.loans = Some(vec![json!({"transaction_id":"row","role":"collateral_lock","asset":"BTC"})]);
+            assert!(collateral::poll(a));
+            let id = a.pending.iter().find(|(_, (tag,_,_))| *tag=="txd.collateral").unwrap().0.clone();
+            crate::app::tests::drop_answers(a);
+            answer(a,&id,"ui.loans.review",json!({
+                "transaction":"row","send":true,"remaining_msat":"0","review":false,
+                "can_correct":true,"dependent_returns":true,"changes":[{"action":"rename","plan_digest":"rename"}],
+                "history":[{"transaction":"row","kind":"initial","date":"2025-03-02","amount_msat":"1000000"},
+                           {"transaction":"back","kind":"return","date":"2025-04-04","amount_msat":"1000000"}]
+            }));
+            a.pump();
+        });
+        rt.frame(1. / 60.);
+        assert!(
+            rt.find("txd-loan-returned").is_some(),
+            "{}",
+            rt.accessibility_json()
+        );
+        assert!(rt.find("txd-loan-remove").is_none());
+        assert!(rt.find("txd-loan-leg-back").is_none());
+        rt.click("txd-loan-history");
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-loan-leg-back").is_some());
+        let reason = t("transactions:collateral.dependent");
+        assert!(!rt.accessibility_json().to_string().contains(&reason));
+        let reply = |rt: &mut rune::Runtime<App>, edits: serde_json::Value, token: Option<&str>| {
+            rt.update(|a,_|{
+                let id = a.pending.iter().find(|(_, (tag,_,_))| *tag=="txd.collateral").unwrap().0.clone();
+                assert_eq!(a.sent.last().unwrap().1["correction"],edits);
+                crate::app::tests::drop_answers(a);
+                answer(a,&id,"ui.loans.review",json!({
+                    "transaction":"row","correction":edits,"plan_digest":token,
+                    "history":[{"transaction":"row","kind":"initial","date":"2025-03-02","amount_msat":"1000000"},
+                           {"transaction":"back","kind":"return","date":"2025-04-04","amount_msat":"1000000"}],
+                    "destinations":[],"effects":[{"original":true,"remaining_msat":"0","after_msat":"0",
+                    "short":if !edits["row"].is_null() && edits["back"].is_null() {json!({"transaction":"back","date":"2025-04-04","msat":"1000000"})} else {serde_json::Value::Null}}]
+                }));
+                a.pump();
+            });
+            rt.frame(1. / 60.);
+        };
+        let click = |rt: &mut rune::Runtime<App>, key: &str| {
+            rt.click(key);
+            rt.frame(1. / 60.);
+        };
+        // Changing the label also previews any dependent returns. Cancelling restores both fields.
+        click(&mut rt, "txd-label");
+        click(&mut rt, "txd-label-opt-Unlabeled");
+        rt.update(|a,_| {
+            let id = a.pending.iter().find(|(_, (tag,_,_))| *tag=="txd.collateral").unwrap().0.clone();
+            crate::app::tests::drop_answers(a);
+            answer(a,&id,"ui.loans.review",json!({
+                "transaction":"row","send":true,"remaining_msat":"0","review":false,
+                "can_correct":true,"dependent_returns":true,"changes":[{"action":"rename","plan_digest":"rename"}],
+                "history":[{"transaction":"row","kind":"initial"},{"transaction":"back","kind":"return"}]
+            }));
+            a.pump();
+        });
+        reply(&mut rt, json!({"row":"remove"}), None);
+        assert!(rt.find("txd-payment-1").is_some());
+        assert!(rt.find("txd-loan-select").is_none());
+        click(&mut rt, "txd-correction-cancel");
+        assert_eq!(rt.state.detail.open.as_ref().unwrap().loan_pick, None);
+        click(&mut rt, "txd-loan-select");
+        reply(&mut rt, json!({}), None);
+        click(&mut rt, "txd-move-new");
+        reply(&mut rt, json!({"row":"new"}), None);
+        click(&mut rt, "txd-correction-save");
+        click(&mut rt, "txd-correction-cancel");
+        assert!(rt.find("txd-loan-returned").is_some());
+        click(&mut rt, "txd-loan-select");
+        reply(&mut rt, json!({}), None);
+        click(&mut rt, "txd-move-new");
+        reply(&mut rt, json!({"row":"new"}), None);
+        click(&mut rt, "txd-payment-1");
+        click(&mut rt, "txd-move-new");
+        let edits = json!({"row":"new","back":"new"});
+        reply(&mut rt, edits.clone(), Some("joint"));
+        assert!(
+            !rt.state
+                .sent
+                .iter()
+                .any(|(method, _)| method == "ui.loans.apply")
+        );
+        click(&mut rt, "txd-correction-save");
+        let writes = rt
+            .state
+            .sent
+            .iter()
+            .filter(|(method, _)| method == "ui.loans.apply")
+            .collect::<Vec<_>>();
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].1["correction"], edits);
+        assert_eq!(writes[0].1["plan_digest"], "joint");
+        assert_eq!(writes[0].1["expected_scope"], rt.state.expected_scope());
+    }
+
+    #[test]
+    fn classify_keeps_new_collateral_and_top_up_distinct() {
+        use crate::app::tests::{answer, inject_ticket};
+        use crate::txdetail::loan;
+        use serde_json::json;
+
+        let mut rt = editor_window();
+        rt.update(|a, tx| {
+            tx.instant();
+            a.onboarding.identity = Some(Default::default());
+            a.navigate("/transactions");
+            let mut o = Open::new("row", Tab::Classify, vec![]);
+            o.record = Some(json!({"id":"row","type":"Send","asset":"BTC","amountSat":-1000}));
+            o.loading = false;
+            o.generation = Some(a.book_generation);
+            o.scope = Some(a.expected_scope());
+            a.detail.open = Some(Box::new(o));
+            a.detail.loans_generation = a.book_generation;
+            a.detail.loans = Some(vec![
+                json!({"transaction_id":"first","role":"collateral_lock",
+                "description":"First loan"}),
+            ]);
+            loan::choose(a, loan::COLLATERAL);
+            let (id, ticket) = inject_ticket(a, "ui.loans.review", "txd.collateral");
+            a.detail.open.as_mut().unwrap().collateral.ticket = Some(ticket);
+            answer(
+                a,
+                &id,
+                "ui.loans.review",
+                json!({
+                    "transaction":"row","send":true,"amount_msat":"1000000","choices":[
+                        {"plan_digest":"new","after_msat":"1000000"},
+                        {"plan_digest":"add","source":"first","date":"2025-03-02",
+                         "before_msat":"2000001","after_msat":"3000001"}
+                    ]
+                }),
+            );
+            a.pump();
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-move-new").is_none());
+        rt.click("txd-loan-select");
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-move-new").is_some());
+        assert!(rt.find("txd-loan-search").is_none());
+        rt.click("txd-move-existing-1");
+        rt.frame(1. / 60.);
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains(&t("transactions:collateral.confirmTopup")));
+        assert!(tree.contains("First loan") && tree.contains("₿0.00003000001"));
+        rt.click("txd-loan-select");
+        rt.frame(1. / 60.);
+        rt.click("txd-move-new");
+        rt.frame(1. / 60.);
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains(&t("transactions:collateral.confirmNew")));
+        assert!(!tree.contains("First loan"));
+        assert!(
+            !rt.state
+                .sent
+                .iter()
+                .any(|(kind, _)| kind == "ui.loans.apply")
+        );
+        rt.click("txd-collateral-apply");
+        let writes: Vec<_> = rt
+            .state
+            .sent
+            .iter()
+            .filter(|(kind, _)| kind == "ui.loans.apply")
+            .collect();
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].1["plan_digest"], "new");
     }
 
     #[test]
@@ -1312,6 +1772,84 @@ mod tests {
         rt.secondary_up(x, y);
         rt.frame(1. / 60.);
         assert!(rt.find("txd-tab-context-menu").is_some());
+    }
+
+    #[test]
+    fn reorder_and_bulk_close_preserve_active_and_parked_drafts() {
+        use crate::txdetail::{activate, open, pin};
+        let mut rt = detail_window();
+        rt.update(|a, tx| {
+            a.detail.open.as_mut().unwrap().draft.label = "unsaved".into();
+            pin(a);
+            open(a, "keep", "details");
+            pin(a);
+            open(a, "clean", "details");
+            let keys: Vec<_> = (0..3).map(|i| slot_open(a, i).unwrap().serial).collect();
+            move_tab(a, keys[0], keys[2], tx);
+            assert_eq!(a.detail.active_tab, 1);
+            assert_eq!(slot_open(a, 1).unwrap().serial, keys[2]);
+            assert_eq!(slot_open(a, 2).unwrap().draft.label, "unsaved");
+            activate(a, 0);
+        });
+        context_menu(&mut rt, "txd-tab-label-0");
+        rt.click_by_role("menuitem", &t("assistant:panel.closeRight"));
+        assert_eq!(rt.state.detail.tabs.len(), 2);
+        assert_eq!(slot_open(&rt.state, 1).unwrap().draft.label, "unsaved");
+        assert_eq!(rt.state.detail.active_tab, 0);
+        rt.update(|a, _| activate(a, 1));
+        context_menu(&mut rt, "txd-tab-label-0");
+        rt.click_by_role("menuitem", &t("assistant:panel.closeOthers"));
+        assert_eq!(rt.state.detail.tabs.len(), 2);
+        assert_eq!(
+            rt.state.detail.open.as_ref().unwrap().draft.label,
+            "unsaved"
+        );
+    }
+
+    #[test]
+    fn bulk_close_keeps_refund_writes_and_loan_edits_in_the_exit_guard() {
+        use crate::txdetail::{loan::Loan, open, pin};
+        let mut rt = detail_window();
+        rt.update(|a, _| {
+            pin(a);
+            open(a, "refund", "details");
+            a.detail.open.as_mut().unwrap().refund.busy = true;
+            pin(a);
+            open(a, "loan", "details");
+            a.detail.open.as_mut().unwrap().loan_pick = Some(Loan::Borrowed);
+            let serials: Vec<_> = (0..3).map(|i| slot_open(a, i).unwrap().serial).collect();
+            close_group(a, 0, false, &serials);
+            assert_eq!(a.detail.tabs.len(), 3);
+            assert!(a.detail.saving());
+            assert!(a.detail.unsaved());
+        });
+    }
+
+    #[test]
+    fn control_tab_and_arrow_keys_visit_each_transaction() {
+        let mut rt = detail_window();
+        rt.update(|a, tx| {
+            crate::txdetail::pin(a);
+            crate::txdetail::open(a, "second", "details");
+            tx.focus("txd-tab-label-1", true);
+        });
+        rt.frame(0.02);
+        for (key, ctrl, shift, expected) in [
+            (rune::Key::Tab, true, false, 0),
+            (rune::Key::Tab, true, true, 1),
+            (rune::Key::Left, false, false, 0),
+        ] {
+            rt.key(KeyEvent {
+                key,
+                mods: rune::Mods {
+                    ctrl,
+                    shift,
+                    ..Default::default()
+                },
+            });
+            rt.frame(0.02);
+            assert_eq!(rt.state.detail.active_tab, expected);
+        }
     }
 
     #[test]
@@ -1810,6 +2348,87 @@ mod tests {
             assert!(!graph::focus_shown(&rt.state));
             assert_eq!(rt.state.detail.maximized, maximized);
         }
+    }
+
+    #[test]
+    fn linked_never_offers_to_take_bitcoin_collateral_and_hides_loan_details() {
+        use serde_json::json;
+        let mut rt = editor_window();
+        rt.update(|a,tx|{
+            tx.instant();
+            a.onboarding.identity=Some(Default::default());
+            a.navigate("/transactions");
+            let mut o=Open::new("row",Tab::Linked,vec![]);
+            o.record=Some(json!({"id":"row","asset":"BTC","amountSat":-1000}));
+            o.loading=false;
+            o.generation=Some(a.book_generation);
+            o.scope=Some(a.expected_scope());
+            a.detail.open=Some(Box::new(o));
+            a.detail.loans_generation=a.book_generation;
+            a.detail.loans=Some(vec![
+                json!({"transaction_id":"row","role":"collateral_lock","asset":"BTC","loan_id":"private-id"}),
+                json!({"transaction_id":"top","role":"collateral_lock","asset":"BTC","loan_id":"private-id","description":"Private pledge"}),
+                json!({"transaction_id":"other","role":"collateral_release","asset":"BTC"}),
+            ]);
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-loan-link-other").is_none());
+        assert!(
+            rt.accessibility_json()
+                .to_string()
+                .contains("Private pledge")
+        );
+        rt.update(|a, _| a.prefs.privacy = crate::app::Privacy::HideAmounts);
+        rt.frame(1. / 60.);
+        let tree = rt.accessibility_json().to_string();
+        assert!(!tree.contains("Private pledge") && !tree.contains("private-id"));
+        rt.update(|a, _| {
+            a.prefs.privacy = crate::app::Privacy::Normal;
+            a.detail.open.as_mut().unwrap().record.as_mut().unwrap()["asset"] = json!("LBTC");
+            for mark in a.detail.loans.as_mut().unwrap() {
+                mark["asset"] = json!("LBTC");
+            }
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-loan-link-other").is_some());
+    }
+
+    #[test]
+    fn linked_loan_fits_the_narrow_german_dock_at_increased_zoom() {
+        use crate::i18n::{Lang, set_lang};
+        use serde_json::json;
+        let mut rt = detail_window_at((1024., 768.));
+        set_lang(Lang::De);
+        rt.update(|a, tx| {
+            tx.instant();
+            a.prefs.lang = Lang::De;
+            a.prefs.scale = 1.2;
+            a.onboarding.identity = Some(Default::default());
+            a.navigate("/transactions");
+            a.detail.width = MIN_WIDTH;
+            a.detail.open.as_mut().unwrap().tab = Tab::Linked;
+            a.detail.loans_generation = a.book_generation;
+            a.detail.loans = Some(
+                ["row", "topup"]
+                    .map(|id| {
+                        json!({
+                            "transaction_id":id, "role":"collateral_lock", "loan_id":"same-loan"
+                        })
+                    })
+                    .to_vec(),
+            );
+        });
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        assert!(right_edge(&rt, "txd-tab-linked") <= right_edge(&rt, "txd-tabs"));
+        assert!(rt.find("txd-open-pairing").is_none());
+        assert!(
+            rt.accessibility_json()
+                .to_string()
+                .contains(&crate::i18n::tc("transactions:linked.loanLegs", 2, &[]))
+        );
+        set_lang(Lang::En);
     }
 
     #[test]

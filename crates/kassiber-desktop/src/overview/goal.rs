@@ -8,7 +8,7 @@
 //! `portfolioSeries[].balanceBtc` for the pace: the balance now less the balance a year ago,
 //! i.e. the net acquisitions of the last twelve months). No other read, nothing on the network.
 
-use rune::{Color, El, LineCap, Shape, TextEdit, Tx, canvas, col, el, row, text};
+use rune::{Color, El, TextEdit, Tx, col, el, row, text};
 
 use super::age::{self, years_before};
 use super::grid::frame::{self, Slot};
@@ -288,40 +288,7 @@ pub(crate) fn percent(v: f64, decimals: usize) -> String {
 
 // ---- The widget ----------------------------------------------------------------------------------
 
-/// A progress ring, `d` across: the track, the arc from twelve o'clock (`None`: no arc, the
-/// proportion hidden).
-fn ring(tk: &Tk, d: f32, progress: Option<f64>, ink: Color) -> El {
-    let w = (d * 0.11).clamp(4.0, 9.0);
-    let r = (d - w) / 2.0;
-    let c = d / 2.0;
-    let arc = |from: f32, to: f32| -> Vec<[f32; 2]> {
-        let n = ((to - from).abs() / std::f32::consts::TAU * 96.0)
-            .ceil()
-            .max(2.0) as usize;
-        (0..=n)
-            .map(|i| from + (to - from) * i as f32 / n as f32)
-            .map(|a| [c + r * a.cos(), c + r * a.sin()])
-            .collect()
-    };
-    let top = -std::f32::consts::FRAC_PI_2;
-    let mut shape = Shape::new().stroke_with(
-        arc(top, top + std::f32::consts::TAU),
-        true,
-        w,
-        LineCap::Round,
-        tk.fg.alpha(if tk.dark { 0.12 } else { 0.09 }),
-    );
-    if let Some(p) = progress.filter(|p| *p > 0.0) {
-        shape = shape.stroke_with(
-            arc(top, top + std::f32::consts::TAU * p.min(1.0) as f32),
-            false,
-            w,
-            LineCap::Round,
-            ink,
-        );
-    }
-    canvas(shape).size(d, d).inert().a11y_hidden()
-}
+use crate::ui::progress_ring as ring;
 
 fn orange(tk: &Tk) -> Color {
     rune::color::hex("#f7931a").unwrap_or(tk.fg)

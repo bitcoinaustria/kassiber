@@ -304,28 +304,6 @@ pub fn textarea(tk: &Tk, key: &str, edit: &TextEdit, l: &str, access: EditFn) ->
 
 /// shadcn `Checkbox` with its label as one control (`flex items-center gap-2 text-sm`).
 pub fn checkbox(tk: &Tk, key: &str, on: bool, l: &str, toggle: impl Fn(&mut App) + 'static) -> El {
-    let b = row()
-        .size(tk.r(1.0), tk.r(1.0))
-        .center()
-        .radius(tk.r(0.25))
-        .border(1.0, if on { tk.primary } else { tk.input })
-        .border_layout();
-    let b = if on {
-        b.fill(tk.primary)
-            .child(ic(&I::CHECK, tk.r(0.875), tk.primary_fg))
-    } else {
-        b.fill(if tk.dark {
-            tk.input.alpha(tk.input.a * 0.3)
-        } else {
-            Color::TRANSPARENT
-        })
-        .box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(0.05),
-            ..Shadow::default()
-        })
-    };
     row()
         .key(key.to_owned())
         .gap(tk.r(0.5))
@@ -336,7 +314,7 @@ pub fn checkbox(tk: &Tk, key: &str, on: bool, l: &str, toggle: impl Fn(&mut App)
         .focusable(true)
         .cursor(rune::Cursor::Pointer)
         .on_press(toggle)
-        .child(b.a11y_hidden())
+        .child(crate::ui::check_box(tk, on).a11y_hidden())
         .child(
             text(l.to_owned())
                 .font(tk.tsm(400.0))

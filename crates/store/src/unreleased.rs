@@ -102,20 +102,29 @@ fn restore_chain_data_default(
     conn: &mut Connection,
     observer: &mut impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
-    let Some(current) = manifest_sql("table", LINKS) else {
-        return Ok(());
-    };
-    if !current.contains(CHAIN_DEFAULT_CURRENT) {
-        return Ok(());
+    match unreleased_chain_default(conn)? {
+        Some(current) => rebuild(conn, LINKS, current, observer),
+        None => Ok(()),
     }
+}
+
+/// The definition to rebuild the links table with, if it needs that.
+fn unreleased_chain_default(conn: &Connection) -> Result<Option<&'static str>> {
+    let Some(current) =
+        manifest_sql("table", LINKS).filter(|sql| sql.contains(CHAIN_DEFAULT_CURRENT))
+    else {
+        return Ok(None);
+    };
     let unreleased = current.replacen(CHAIN_DEFAULT_CURRENT, CHAIN_DEFAULT_UNRELEASED, 1);
-    let Some(actual) = stored_sql(conn, "table", LINKS)? else {
-        return Ok(());
-    };
-    if !crate::schema_structure::same_tokens(&actual, &unreleased) {
-        return Ok(());
-    }
-    rebuild(conn, LINKS, current, observer)
+    Ok(stored_sql(conn, "table", LINKS)?
+        .filter(|actual| crate::schema_structure::same_tokens(actual, &unreleased))
+        .map(|_| current))
+}
+
+/// A repair that leaves every name and column current. The pending-work check
+/// cannot see it otherwise; the other leftover is an object it does not know.
+pub(crate) fn work_pending(conn: &Connection) -> Result<bool> {
+    Ok(unreleased_chain_default(conn)?.is_some())
 }
 
 /// Replace `table` with its current definition, copying every row as stored,

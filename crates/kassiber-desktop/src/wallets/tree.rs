@@ -78,10 +78,10 @@ pub(super) fn poll(a: &mut App) {
         a.wallets.tree = State::default();
     } else if a.wallets.tree.popup_search
         && (a.shell.popup != Some(crate::shell::Popup::Wallets)
-            || !crate::shell::folded_for(a, crate::shell::narrow_now(a))
+            || !crate::shell::sidebar::rail_visible(a)
             || !can_switch(a))
     {
-        // A resize can replace the popup trigger with the inline wallet list.
+        // A resize or temporary expansion can replace the picker with the inline list.
         dismiss(a);
     }
 }

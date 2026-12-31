@@ -2,7 +2,7 @@
 use kassiber_envelope::{dict, get, s, type_name, AppError};
 use kassiber_pyjson::Value;
 use kassiber_pytext::strip;
-use kassiber_runtime::store::Book;
+use kassiber_runtime::store::{Book, BookContext};
 use kassiber_transactions::loans::Command;
 
 pub const KINDS: &[&str] = &[
@@ -13,6 +13,31 @@ pub const KINDS: &[&str] = &[
     "ui.loans.mark",
     "ui.loans.unmark",
 ];
+
+pub fn correction(
+    book: &mut dyn Book,
+    kind: &str,
+    args: &Value,
+    scope: &BookContext,
+) -> Result<Value, AppError> {
+    let invalid = || AppError::new("validation", "Invalid loan correction");
+    let field = |key: &str| match get(args, key) {
+        Some(Value::Str(v)) => v.as_str().filter(|s| !s.is_empty()).ok_or_else(invalid),
+        _ => Err(invalid()),
+    };
+    let Some(edits @ Value::Dict(_)) = get(args, "correction") else {
+        return Err(invalid());
+    };
+    if get(args, "name").is_some() {
+        return Err(invalid());
+    }
+    let digest = if kind == "ui.loans.apply" {
+        Some(field("plan_digest")?)
+    } else {
+        None
+    };
+    book.loan_correction(scope, field("transaction")?, edits, digest)
+}
 
 pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<Value, AppError> {
     let empty = dict::<&str>([]);
@@ -50,7 +75,15 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             } else {
                 None
             };
-            return book.collateral(&id, digest.as_deref());
+            let name = match get(args, "name") {
+                None | Some(Value::Null) => None,
+                Some(Value::Str(v)) => Some(
+                    v.as_str()
+                        .ok_or_else(|| AppError::new("validation", "Invalid name"))?,
+                ),
+                _ => return Err(AppError::new("validation", "Name must be text")),
+            };
+            return book.collateral(&id, digest.as_deref(), name);
         }
         "ui.loans.list" => Command::List {
             include_roles: true,
@@ -59,8 +92,14 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             txid: required("txid", "transaction id")?,
             mark_as: required(
                 "as",
-                "mark target (collateral|returned|principal-received|principal-repaid)",
+                "mark target (collateral|returned|principal-received|principal-repaid|interest-paid)",
             )?,
+            expected_payment_msat: optional("expected_payment_msat")?,
+            interest_msat: match get(args, "interest_msat") {
+                None => None,
+                Some(Value::Str(v)) => Some(v.as_str().ok_or_else(|| AppError::new("validation", "Invalid interest amount"))?.to_owned()),
+                _ => return Err(AppError::new("validation", "interest_msat must be an integer string")),
+            },
             note: get(args, "note").cloned().unwrap_or(Value::Null),
             loan_id: optional("loan_id")?,
         },

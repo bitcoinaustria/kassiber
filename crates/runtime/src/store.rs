@@ -686,8 +686,26 @@ pub trait Book: Send {
     ) -> Result<Value, AppError> {
         Err(not_implemented("attachments", "attachment services"))
     }
-    fn collateral(&mut self, _id: &str, _digest: Option<&str>) -> Result<Value, AppError> {
+    fn loan_correction(
+        &mut self,
+        _expected: &BookContext,
+        _id: &str,
+        _edits: &Value,
+        _digest: Option<&str>,
+    ) -> Result<Value, AppError> {
+        Err(not_implemented("loans", "collateral correction"))
+    }
+    fn collateral(
+        &mut self,
+        _id: &str,
+        _digest: Option<&str>,
+        _name: Option<&str>,
+    ) -> Result<Value, AppError> {
         Err(not_implemented("loans", "collateral review"))
+    }
+    /// Named pledges for the desktop, bound to the checked book.
+    fn loan_overview(&self, _scope: &BookContext) -> Result<Value, AppError> {
+        Err(not_implemented("loans", "loan overview"))
     }
     /// Local loan marks, shared by CLI and daemon transports.
     fn loans(

@@ -44,9 +44,16 @@
       <Component Id="ThirdPartyNotices" Guid="*" Win64="yes">
         <File Id="Notices" Source="$(var.Stage)\ThirdPartyNotices.txt" KeyPath="yes" />
       </Component>
+      <Component Id="ToastIcon" Guid="*" Win64="yes">
+        <File Id="ToastIconFile" Source="$(var.IconsDir)\icon.ico" Name="Kassiber.ico" KeyPath="yes" />
+      </Component>
       <Component Id="App" Guid="*" Win64="yes">
         <File Id="KassiberUi" Source="$(var.Stage)\kassiber-ui.exe" KeyPath="yes" />
         <!-- kassiber:// deep links (Tauri's deep-link plugin registered the same keys). -->
+        <RegistryKey Root="HKCR" Key="AppUserModelId\at.bitcoinaustria.kassiber">
+          <RegistryValue Name="DisplayName" Type="string" Value="Kassiber" />
+          <RegistryValue Name="IconUri" Type="string" Value="[INSTALLDIR]Kassiber.ico" />
+        </RegistryKey>
         <RegistryKey Root="HKCR" Key="kassiber">
           <RegistryValue Type="string" Value="URL:kassiber" />
           <RegistryValue Name="URL Protocol" Type="string" Value="" />
@@ -81,12 +88,15 @@
     </DirectoryRef>
     <DirectoryRef Id="ProgramMenuFolder">
       <Component Id="StartMenu" Guid="*" Win64="yes">
-        <Shortcut Id="KassiberShortcut" Name="Kassiber" Target="[INSTALLDIR]kassiber-ui.exe" WorkingDirectory="INSTALLDIR" />
+        <Shortcut Id="KassiberShortcut" Name="Kassiber" Target="[INSTALLDIR]kassiber-ui.exe" WorkingDirectory="INSTALLDIR">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="at.bitcoinaustria.kassiber" />
+        </Shortcut>
         <RegistryValue Root="HKCU" Key="Software\Bitcoin Austria\Kassiber" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </DirectoryRef>
 
     <Feature Id="Main" Title="Kassiber" Level="1">
+      <ComponentRef Id="ToastIcon" />
       <ComponentRef Id="App" />
       <ComponentRef Id="ThirdPartyNotices" />
       <ComponentRef Id="Sidecar" />

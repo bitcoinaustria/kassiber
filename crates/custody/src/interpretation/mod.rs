@@ -30,6 +30,7 @@ mod safety;
 mod samourai;
 pub mod shared_transaction;
 pub(crate) mod text;
+pub(crate) mod wasabi;
 use crate::evidence::canonical::{EventRef, LegRef};
 use crate::{
     codec::{text, truth},
@@ -109,7 +110,8 @@ pub fn confirmation_txid(row: &Value) -> Option<&str> {
 }
 
 pub fn has_shared_candidates(rows: &[crate::snapshot::Record]) -> bool {
-    rows.iter().any(privacy::may_be_shared)
+    rows.iter()
+        .any(|r| privacy::may_be_shared(r) || wasabi::keyed(r))
 }
 
 /// Retain only exclusions that overlap an active shared transaction.
@@ -119,7 +121,7 @@ pub fn excluded_receipt_txids<'a>(
 ) -> Vec<String> {
     let receipts: BTreeSet<String> = loaded
         .iter()
-        .filter(|row| privacy::may_be_shared(*row))
+        .filter(|row| privacy::may_be_shared(*row) || wasabi::keyed(*row))
         .flat_map(|row| {
             std::iter::once(privacy::receipt_txid(crate::fields::Fields::at(
                 row,

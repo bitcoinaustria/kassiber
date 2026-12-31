@@ -571,9 +571,17 @@ one movement of one wallet. There is no second or hidden wallet.
 `wallets add-key`, `wallets keys` and `wallets remove-key` (daemon:
 `ui.wallets.add_key`, `ui.wallets.keys`, `ui.wallets.remove_key`) work on
 on-chain Bitcoin wallets that fill from files or keys. A wallet filled from a
-file keeps its transactions, labels and tags when it gets its first key. From
-then on the chain states amounts, fees and dates, and a file only adds what the
-chain does not know. An export that states a send with the fee inside matches
+file keeps its transactions, labels, tags and Wasabi inventory when it gets
+its first key. Before the first chain refresh, a new Wasabi coin list can
+update the file inventory for [offline checks](custody-resolution.md#wasabi-wallet-legs).
+On a watch wallet without a backend, that inventory supplies no chain
+balance or chain checkpoint. Replacing the wallet policy, sync source,
+source file or format through `wallets update` clears the old inventory.
+Adding a key retains it even when the key replaces file sync.
+After a chain refresh replaces that inventory, changing sync settings clears
+the superseded file coins along with the old scan. The chain states amounts,
+fees and dates, and a file only adds what the chain does not know.
+An export that states a send with the fee inside matches
 the observed send with the fee apart.
 
 **A missing key never changes a history.** Wasabi knows every account of its
@@ -645,7 +653,7 @@ entry, so a receipt in one and its spend in the other would not meet.
   stands. A price from a file fills a blank as well, and so does a kind
   that decides the tax, such as `income` or `gift`. A contradiction, or a loan mark or custody review that only the copy has,
   blocks the reports (`wallet_twice_conflict`) until the owner states both
-  alike or clears one.
+  alike or clears one. Repayments must also agree on the payment and interest amounts.
 - Excluding the copy that counts excludes the transaction.
 - The choice is made again at every run, so a copy counts again when its
   counterpart goes away. Archiving an entry changes nothing.

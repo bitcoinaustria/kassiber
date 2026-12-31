@@ -67,6 +67,38 @@ fn supported() -> BTreeSet<String> {
 }
 
 #[test]
+fn core_file_hints_are_local_desktop_only() {
+    let kind = "ui.backends.core_files";
+    assert!(desktop_allowlist().contains(kind));
+    assert!(!desktop_allowlist().contains("ui.backends.detect_core"));
+    assert!(supported().contains(kind));
+    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+    assert!(kassiber_ai::get_tool(kind).is_none());
+    assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+}
+
+#[test]
+fn only_the_local_desktop_can_request_a_managed_archive_restart() {
+    let kind = "ui.node.enable_txindex";
+    assert!(desktop_allowlist().contains(kind));
+    assert!(supported().contains(kind));
+    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+    assert!(kassiber_ai::get_tool(kind).is_none());
+    assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+}
+
+#[test]
+fn desktop_balance_pages_keep_the_existing_agent_trace() {
+    let kind = "ui.wallets.checkpoints.activity";
+    assert!(desktop_allowlist().contains(kind));
+    assert!(supported().contains(kind));
+    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+    assert!(kassiber_ai::get_tool(kind).is_none());
+    assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+    assert!(kassiber_ai::get_tool("ui.wallets.balance_trace").is_some());
+}
+
+#[test]
 fn checked_wallet_sync_uses_the_desktop_stream_and_keeps_agent_consent() {
     let kind = "ui.wallets.sync_checked";
     assert!(desktop_allowlist().contains(kind));

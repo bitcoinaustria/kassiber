@@ -132,7 +132,9 @@ fn differences(c: &Value, holdings: &Value) -> Result<Value> {
     let mut reasons = BTreeMap::new();
     for leg in iterable(required(c, "loan_legs")?)? {
         let id = required(&leg, "transaction_id")?;
-        if !matches!(id, Value::Null) {
+        if !matches!(id, Value::Null)
+            && !matches!(field(&leg,"role"),Value::Str(s) if s.is("loan_interest_paid"))
+        {
             reasons.insert(
                 text(id),
                 join(&[

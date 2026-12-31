@@ -27,6 +27,7 @@ pub(super) struct Input<'a> {
     pub blocked_anchor_ids: Cow<'a, [Value]>,
     pub blocked_transaction_ids: Cow<'a, [Value]>,
     pub non_event_transaction_ids: Cow<'a, [Value]>,
+    pub repayments: Cow<'a, Value>,
     pub payouts: Cow<'a, Value>,
     pub reviewed: Cow<'a, [Value]>,
     /// Transactions whose privacy boundary custody resolved (a judged shared
@@ -70,6 +71,7 @@ impl<'a> Input<'a> {
             blocked_anchor_ids: Cow::Borrowed(array(&v["blocked_anchor_ids"])),
             blocked_transaction_ids: Cow::Borrowed(array(&v["blocked_transaction_ids"])),
             non_event_transaction_ids: Cow::Borrowed(array(&v["non_event_transaction_ids"])),
+            repayments: Cow::Borrowed(&v["repayments"]),
             payouts: Cow::Borrowed(&v["payouts"]),
             reviewed: Cow::Borrowed(array(&v["reviewed"])),
             privacy_resolved: Cow::Borrowed(array(&v["privacy_resolved_transaction_ids"])),
@@ -453,8 +455,15 @@ pub(super) fn evaluate_parts<'r>(
     let mut quarantines =
         super::quarantines::Quarantines::with_interpreter(v, &closure, diagnostics, rows)?;
     let mut fees = FeeAllocation::from_decisions(decisions.iter().copied())?;
+    let invalid_repayment = || Error {
+        code: "validation".into(),
+        message: "The loan payment changed. Review the interest amount.".into(),
+    };
     for d in &decisions {
         let source = source_observation(&observations, *d)?;
+        let repayment = v
+            .repayments
+            .get(&*string_ref(&source["anchor_transaction_id"]));
         let target = if d.at("target").is_null() {
             None
         } else {
@@ -480,6 +489,9 @@ pub(super) fn evaluate_parts<'r>(
             continue;
         }
         if internal(*d) {
+            if repayment.is_some() {
+                return Err(invalid_repayment());
+            }
             let target = target.expect("internal has target");
             let out = slice_row(
                 source,
@@ -526,6 +538,9 @@ pub(super) fn evaluate_parts<'r>(
             continue;
         }
         if non_events.contains(&*string_ref(&source["anchor_transaction_id"])) {
+            if repayment.is_some() {
+                return Err(invalid_repayment());
+            }
             let fee = fees.raw(source)?;
             if fee != BigInt::from(0) {
                 projected.push(fee_row(source, &fee, rows, "non-event-fee")?);
@@ -539,9 +554,41 @@ pub(super) fn evaluate_parts<'r>(
             continue;
         }
         if d.at("destination_kind") == "fee" {
+            if repayment.is_some() {
+                return Err(invalid_repayment());
+            }
             if let Some(amount) = fees.reviewed_fee(*d)? {
                 projected.push(fee_row(source, &amount, rows, "reviewed-fee")?);
             }
+            continue;
+        }
+        if let Some(split) = repayment {
+            // A mark describes one whole external payment. Do not spread an
+            // amount over a changed row, custody slices or an internal move.
+            let payment = split["payment"].as_i64().ok_or_else(invalid_repayment)?;
+            let interest = split["interest"].as_i64().ok_or_else(invalid_repayment)?;
+            let (hash, start, end) = source_key(*d)?;
+            if source["direction"] != "outbound"
+                || source["asset"] != "BTC"
+                || target.is_some()
+                || payouts
+                    .get(&*string_ref(&source["anchor_transaction_id"]))
+                    .is_some()
+                || start != Msat::Small(0)
+                || end != Msat::Small(payment)
+                || !(1..=payment).contains(&interest)
+            {
+                return Err(invalid_repayment());
+            }
+            let slice = super::principal::Slice::Bounds {
+                hash: &hash,
+                start: payment - interest,
+                end: payment,
+            };
+            let mut row = slice_row(source, slice, rows, "loan-interest", &fees.raw(source)?)?;
+            row.set("kind", json!("spend"));
+            row.set_static("kind_override", &NULL);
+            projected.push(row);
             continue;
         }
         let candidate = &payouts[string(&source["anchor_transaction_id"])];

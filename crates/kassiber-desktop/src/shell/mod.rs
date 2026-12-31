@@ -1,7 +1,7 @@
 //! The window frame around every screen: sidebar, title bar, page panel, overlays.
 //! (ui-tauri/src/components/kb/AppShell.tsx and friends.)
 //!
-//! Layout follows the web shell: a 40 pt title bar over a body row of the sidebar (16 rem, or a
+//! Layout follows the web shell: a scalable title bar over a body row of the sidebar (16 rem, or a
 //! 3 rem icon rail) and the page panel, a rounded card inset 0.375 rem from the right and
 //! bottom. Popups (menus, popovers, the search palette) are one at a time (`ShellUi::popup`)
 //! and mount into the overlay layer above everything.
@@ -11,6 +11,7 @@ pub(crate) mod books;
 mod connections;
 pub(crate) mod crash;
 mod exposure;
+pub mod find;
 mod keys;
 pub(crate) mod maint;
 pub(crate) mod message_check;
@@ -58,6 +59,7 @@ pub(crate) fn animation_delay(
 /// Which shell popup is open (only one at a time).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Popup {
+    History(bool),
     Wallets,
     Search,
     Books,
@@ -114,6 +116,7 @@ pub struct ShellUi {
     pub extras_open: bool,
     /// The narrow-window rail opened by the toggle (never rewrites `prefs.nav_collapsed`).
     pub nav_peek: bool,
+    pub sidebar: sidebar::Interaction,
     pub search: TextEdit,
     search_cache: std::cell::RefCell<search::Cache>,
     lookup: Option<search::Lookup>,
@@ -129,6 +132,7 @@ pub struct ShellUi {
     pub book: Option<String>,
     pub probes: Vec<(String, Probe)>,
     pub probing: bool,
+    pub core_watches: crate::core_status::Watches,
     /// The connections dropdown's line whose card is open.
     pub net_line: Option<String>,
     /// The window's size as last laid out (narrow-window rail, ⌘B, palette height).
@@ -160,6 +164,7 @@ impl Default for ShellUi {
             message_check: None,
             extras_open: false,
             nav_peek: false,
+            sidebar: Default::default(),
             search: TextEdit::new(""),
             search_cache: Default::default(),
             lookup: None,
@@ -172,6 +177,7 @@ impl Default for ShellUi {
             recent: vec![],
             book: None,
             probes: vec![],
+            core_watches: Default::default(),
             probing: false,
             net_line: None,
             window_w: 0.0,
@@ -255,6 +261,7 @@ impl ShellUi {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
+        "shell.core_status" => crate::core_status::reply(app, r),
         "shell.resolve" => search::on_resolve(app, r),
         "shell.switch_profile" => books::on_switched(app, r),
         "shell.select_project" => books::on_project_selected(app, r),
@@ -469,18 +476,13 @@ pub fn go(app: &mut App, href: &str) {
     app.navigate(href);
 }
 
-/// Whether the nav shows as the icon rail: the saved preference, or a window narrower than
-/// 1100 pt (plus a docked side panel) unless the toggle opened it for now.
+/// The page reserves just the rail width even when a temporary sidebar overlays it.
 pub fn nav_folded(app: &App, cx: &Cx<App>) -> bool {
     folded_for(app, narrow(app, cx))
 }
 
 pub(crate) fn folded_for(app: &App, narrow: bool) -> bool {
-    if narrow {
-        !app.shell.nav_peek
-    } else {
-        app.prefs.nav_collapsed
-    }
+    narrow || app.prefs.nav_collapsed
 }
 
 pub fn narrow(app: &App, cx: &Cx<App>) -> bool {
@@ -517,6 +519,7 @@ pub(crate) fn content_width(app: &App, cx: &Cx<App>, tk: &Tk) -> f32 {
 
 /// The toggle: in a narrow window it opens the rail only for now.
 pub fn toggle_nav(app: &mut App, narrow: bool) {
+    app.shell.sidebar = Default::default();
     if narrow {
         app.shell.nav_peek = !app.shell.nav_peek;
     } else {
@@ -542,15 +545,9 @@ pub(crate) fn glass(tk: &Tk, content: El) -> El {
 // card positioned inside the page), the wrapper takes `layer_root`: it lands at once and the
 // glass inside plays its own entrance.
 
-/// `--kb-window-top-inset`: on macOS the window's own 40 pt title bar (WINDOW_TITLEBAR_HEIGHT_PX,
-/// drawn over the content), elsewhere 0 (the native frame sits outside the page).
-pub(crate) fn window_top_inset() -> f32 {
-    if cfg!(target_os = "macos") { 40.0 } else { 0.0 }
-}
+pub(crate) use titlebar::overlay_inset as window_top_inset;
 
-/// A full-window overlay's wash under the title bar, as every web overlay sits
-/// (`fixed inset-x-0 top-[var(--kb-window-top-inset)] bottom-0`): on macOS the 40 pt bar and its
-/// traffic lights stay clear of the wash. Add the press handler / a11y role at the call site.
+/// Keep the wash below native controls. Add the press handler and role at the call site.
 pub(crate) fn window_backdrop(key: impl Into<String>, fill: Color) -> El {
     el().key(key.into())
         .pin(Some(0.0), Some(window_top_inset()), Some(0.0), Some(0.0))
@@ -1059,7 +1056,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     wordmark::observe(app, cx);
     let is_narrow = narrow(app, cx);
     let folded = folded_for(app, is_narrow);
-    let entry_height = || (cx.window_size().1 - titlebar::ENTRY_INSET).max(tk.r(30.));
+    let entry_height = || (cx.window_size().1 - titlebar::height()).max(tk.r(30.));
     let main_content = if app.onboarding.import_root_error.is_some() {
         overlays::import_root_screen(app, tk, entry_height())
     } else if app.locked {
@@ -1120,7 +1117,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
                 main
             };
             // A two-finger horizontal swipe over the page goes back or forward (`crate::nav`).
-            let main = crate::nav::swipe_area(main);
+            let y = app.nav.main.clone();
+            let main =
+                crate::nav::swipe_area(main.chain_scroll_offset(move |p| y.set(p.offset[1])));
             // The assistant's approval notice and closed bar sit under the page's scroll.
             let below = if app.locked || crate::txdetail::view::page_hidden(app) {
                 vec![]
@@ -1175,7 +1174,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     layer.extend(crate::art::sunrise_overlay(app, tk));
     let mut body = row().w_full().grow(1.0).min_h(0.0);
     if !app.locked {
-        body = body.child(sidebar::view(app, cx, tk, folded, layer));
+        body = body.child(sidebar::layout(app, cx, tk, folded, is_narrow, layer));
     }
     let column = col().grow(1.).min_w(0.).h_full();
     let column = if app.locked {
@@ -1191,7 +1190,15 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     {
         body = body.child(crate::assistant::right_panel(app, cx, tk));
     }
-    let bar = titlebar::view(app, tk, cx.chrome_insets(), folded, is_narrow, layer);
+    let bar = titlebar::view(
+        app,
+        tk,
+        cx.chrome_insets(),
+        cx.has_native_menubar(),
+        folded,
+        is_narrow,
+        layer,
+    );
     frame(app, cx, tk, body, Some(bar), layer)
 }
 
@@ -1211,6 +1218,7 @@ fn frame(
     );
     let mut root = col()
         .key("sh-root")
+        .on_key_preview(crate::assistant::panel::cycle_key)
         .w_full()
         .h_full()
         .fill(if app.locked { tk.background } else { tk.chrome })
@@ -1270,7 +1278,7 @@ fn skip_link(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             row()
                 .key("sh-skip-pill")
                 // Below the title bar, clear of the window controls, in the popovers' style.
-                .absolute(tk.r(0.75), 40.0 + tk.r(0.5))
+                .absolute(tk.r(0.75), titlebar::height() + tk.r(0.5))
                 .px(tk.r(0.625))
                 .py(tk.r(0.375))
                 .radius(tk.r(0.5))
@@ -1341,6 +1349,71 @@ mod tests {
     }
 
     #[test]
+    fn curtain_replaces_the_whole_view_without_changing_privacy_or_unlocking() {
+        let mut rt = overview((1440., 900.));
+        rt.window_focus(true);
+        rt.update(|a, _| {
+            a.settings.prefs.hide_in_background = true;
+            a.prefs.privacy = Privacy::Normal;
+        });
+        rt.frame(0.02);
+        assert!(rt.find("sh-sidebar").is_some());
+        rt.window_focus(false);
+        rt.frame(0.02);
+        assert!(rt.find("privacy-curtain").is_some());
+        assert!(rt.find("sh-sidebar").is_none());
+        assert!(rt.find("app-main").is_none());
+        assert_eq!(rt.state.prefs.privacy, Privacy::Normal);
+        rt.update(|a, _| a.locked = true);
+        rt.window_focus(true);
+        rt.frame(0.02);
+        assert!(rt.state.locked);
+        assert!(rt.find("privacy-curtain").is_none());
+    }
+
+    #[test]
+    fn sidebar_width_uses_logical_units_and_system_scale_does_not_change_zoom() {
+        let mut rt = overview((1600., 1000.));
+        rt.update(|a, tx| {
+            a.prefs.scale = 1.;
+            tx.focus("sh-rail", true);
+        });
+        rt.frame(0.02);
+        key(&mut rt, Key::Right);
+        assert_eq!(rt.state.prefs.sidebar_width, 264);
+        key(&mut rt, Key::Enter);
+        assert_eq!(rt.state.prefs.sidebar_width, 256);
+        let (x, y) = rt.find("sh-rail").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 60., y);
+        rt.pointer_up(x + 60., y);
+        rt.frame(0.02);
+        assert_eq!(rt.state.prefs.sidebar_width, 316);
+        rt.set_system_text_scale(1.25);
+        rt.frame(0.02);
+        assert_eq!(rt.state.prefs.scale, 1.);
+        assert_eq!(rt.presented("sh-sidebar").unwrap().0[2], 395.);
+        rt.set_system_text_scale(1.);
+        rt.frame(0.02);
+    }
+
+    #[test]
+    fn command_filter_activates_on_enter_with_focus_in_the_inner_editor() {
+        let mut rt = overview((800., 600.));
+        rt.update(|a, _| {
+            a.reads.insert(
+                "ui.profiles.snapshot".into(),
+                crate::scene_reply(serde_json::json!({"activeProfileId":"p"}), None),
+            );
+            crate::native::commands::open(a, false);
+        });
+        rt.frame(1. / 60.);
+        key(&mut rt, Key::Text("lock".into()));
+        key(&mut rt, Key::Enter);
+        assert!(rt.state.locked && rt.state.native.commands.is_none());
+    }
+
+    #[test]
     fn matches_and_transfer_tools_keep_distinct_titles_through_history_navigation() {
         use crate::i18n::Lang;
         for (lang, matches, tools) in [
@@ -1406,9 +1479,11 @@ mod tests {
         rt.update(|a, _| a.prefs.nav_collapsed = true);
         rt.frame(1. / 60.);
         let folded = rt.presented("sh-sidebar").unwrap().0[2];
+        let left_before = rt.presented("app-main").unwrap().0[0];
         rt.click("sh-toggle-nav");
         rt.frame(1. / 60.);
         assert!(rt.presented("sh-sidebar").unwrap().0[2] > folded);
+        assert_eq!(rt.presented("app-main").unwrap().0[0], left_before);
         assert!(rt.state.prefs.nav_collapsed);
         let [x, _, w, _] = rt.presented("sh-side-panel").unwrap().0;
         assert!(x + w <= 980. - caption);
@@ -1430,6 +1505,88 @@ mod tests {
         assert!(rt.find("set-search").is_some());
         assert!(rt.find("sh-sidebar").is_none());
         assert_eq!(rt.state.prefs.privacy, Privacy::HideAll);
+    }
+
+    #[test]
+    fn find_and_dialogs_follow_zoom_and_native_caption_changes() {
+        let mut rt = overview((1440., 900.));
+        rt.update(|a, tx| {
+            a.prefs.privacy = Privacy::Normal;
+            find::open(a, tx);
+        });
+        for (zoom, left, right, native, expected) in [
+            (1.2, 80., 0., 40., 48.),
+            (1.2, 0., 138., 52., 52.),
+            (1., 0., 138., 40., 40.),
+            (0.8, 0., 0., 0., 40.),
+        ] {
+            rt.set_chrome_insets(rune::ChromeInsets::new(left, right, native));
+            rt.update(|a, _| a.prefs.scale = zoom);
+            rt.frame(0.1);
+            let [_, _, _, bar] = rt.presented("titlebar").unwrap().0;
+            assert!((bar - expected).abs() <= 1.);
+            let [_, y, _, _] = rt.presented("find-bar").unwrap().0;
+            assert!((y - bar - rt.state.tk().r(0.5)).abs() <= 1.);
+            if left + right > 0. || cfg!(target_os = "macos") {
+                assert_eq!(window_top_inset(), expected);
+            } else {
+                assert_eq!(window_top_inset(), 0.);
+            }
+        }
+    }
+
+    #[test]
+    fn one_page_menu_keeps_workspace_actions_clear_of_window_controls() {
+        for width in [800., 1440.] {
+            let mut rt = overview((width, 800.));
+            let caption = 3. * rune::Titlebar::CAPTION_BUTTON_WIDTH;
+            rt.set_chrome_insets(rune::ChromeInsets::new(0., caption, 40.));
+            rt.frame(0.02);
+            assert!(rt.find("sh-app-menu").is_none());
+            let mut end = 0.;
+            for key in [
+                "sh-toggle-nav",
+                "sh-back",
+                "sh-forward",
+                "sh-page-title",
+                "sh-more",
+                "sh-refresh",
+                "sh-refresh-caret",
+                "sh-bell",
+                "sh-privacy",
+                "sh-network",
+                "sh-lock",
+                "sh-side-panel",
+            ] {
+                let [x, _, w, _] = rt.presented(key).unwrap_or_else(|| panic!("{key}")).0;
+                assert!(
+                    x >= end - 1. && w > 0.,
+                    "{key} at {x} after {end}, width {w}"
+                );
+                // The refresh button and its caret share a single hit area group.
+                if matches!(
+                    key,
+                    "sh-back"
+                        | "sh-forward"
+                        | "sh-bell"
+                        | "sh-privacy"
+                        | "sh-network"
+                        | "sh-lock"
+                        | "sh-side-panel"
+                ) {
+                    let gap = rt.state.tk().r(0.125);
+                    assert!((x - end - gap).abs() <= 1., "unexpected gap before {key}");
+                }
+                end = x + w;
+            }
+            assert!(end <= width - caption);
+            rt.click("sh-more");
+            rt.frame(0.02);
+            rt.click("sh-commands");
+            rt.frame(0.02);
+            assert!(rt.find("command-filter").is_some());
+            assert!(rt.state.shell.popup.is_none());
+        }
     }
 
     #[test]

@@ -367,6 +367,11 @@ and filed snapshots are unchanged until then.
 
 ## Loan collateral
 
+For [BTC repayments with interest](../plan/12-collateralized-loans.md#payments-with-interest),
+only the reviewed interest amount enters the ordinary BTC spending rules.
+The network fee is handled separately. Borrowed principal remains neutral.
+Kassiber makes no determination about deductibility.
+
 Confirmed [collateral marks](../plan/12-collateralized-loans.md) preserve
 the original basis and acquisition date. Reconciliation counts exact principal
 in msat by book, asset and explicit loan link. A separately identified miner

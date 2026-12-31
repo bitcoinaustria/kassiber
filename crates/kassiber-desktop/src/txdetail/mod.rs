@@ -93,12 +93,14 @@ pub enum Select {
     SplitPolicy,
     Export,
     More,
+    Loan,
+    Payment(usize),
     Attach,
     Exclusion,
     Reason,
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct Busy {
     pub attach: bool,
     pub links: usize,
@@ -162,6 +164,7 @@ pub struct Open {
     pub collateral: collateral::Review,
     /// The loan entry picked in the Label dropdown, until it is booked.
     pub loan_pick: Option<loan::Loan>,
+    pub loan_interest: TextEdit,
     /// The label that takes the mark's place with `Loan::Off`.
     pub loan_label: String,
     /// The label list shows every label, until it closes.
@@ -279,6 +282,7 @@ impl Open {
         Open {
             collateral: Default::default(),
             loan_pick: None,
+            loan_interest: TextEdit::default(),
             loan_label: String::new(),
             labels_all: false,
             generation: None,
@@ -358,6 +362,22 @@ impl Open {
         }
     }
 
+    fn saving(&self) -> bool {
+        self.saving || self.busy.split || self.refund.busy
+    }
+
+    fn unsaved(&self) -> bool {
+        self.dirty().count > 0
+            || self.loan_pick.is_some()
+            || self.pending_review()
+            || self.links_open
+            || self.split_asset != DEFAULT_SPLIT_ASSET
+            || self.split_policy != DEFAULT_SPLIT_POLICY
+            || self.rename.is_some()
+            || !self.tag_text.is_empty()
+            || self.split_text.iter().any(|s| !s.is_empty())
+    }
+
     pub fn dirty(&self) -> draft::Dirty {
         draft::diff(&self.draft, &self.base)
     }
@@ -409,7 +429,7 @@ pub struct DetailUi {
     pub confirmation_codes: Vec<crate::verify_qr::Pending>,
     /// The copy button showing its check, and until when.
     pub copied: Option<(String, f64)>,
-    /// The panel's detail tabs, in the order they opened; `active_tab` is the one shown.
+    /// The panel's detail tabs, in display order; `active_tab` is the one shown.
     pub tabs: Vec<TabSlot>,
     pub active_tab: usize,
     /// The tab whose icon shows the close mark (pointer over the tab chip).
@@ -459,6 +479,25 @@ pub struct DetailUi {
 }
 
 impl DetailUi {
+    fn panels(&self) -> impl Iterator<Item = &Open> {
+        self.open
+            .iter()
+            .map(Box::as_ref)
+            .chain(self.tabs.iter().filter_map(|s| s.parked.as_deref()))
+    }
+
+    pub(crate) fn saving(&self) -> bool {
+        self.panels().any(Open::saving)
+    }
+
+    fn active_inputs(&self) -> bool {
+        !self.tag.text.is_empty() || self.split_fields().iter().any(|s| !s.is_empty())
+    }
+
+    pub(crate) fn unsaved(&self) -> bool {
+        (self.open.is_some() && self.active_inputs()) || self.panels().any(Open::unsaved)
+    }
+
     fn split_fields(&self) -> [&str; 4] {
         [
             &self.split_out.text,
@@ -564,24 +603,13 @@ pub(crate) fn open_search_result(app: &mut App, id: &str) {
     // Protect edited previews even when switching to an existing tab. Otherwise
     // the next row click can reuse the parked preview. Attachment renames,
     // partial tags and split payouts are outside the metadata draft.
-    let active_inputs =
-        !d.tag.text.is_empty() || d.split_fields().iter().any(|text| !text.is_empty());
+    let active_inputs = d.active_inputs();
     for (i, slot) in d.tabs.iter_mut().enumerate() {
         let active = i == d.active_tab;
         let panel = if active { &d.open } else { &slot.parked };
         if !slot.pinned
             && panel.as_ref().is_some_and(|o| {
-                o.saving
-                    || o.dirty().count > 0
-                    || o.pending_review()
-                    || o.rename.is_some()
-                    || o.links_open
-                    || o.busy.split
-                    || o.split_asset != DEFAULT_SPLIT_ASSET
-                    || o.split_policy != DEFAULT_SPLIT_POLICY
-                    || (active && active_inputs)
-                    || !o.tag_text.is_empty()
-                    || o.split_text.iter().any(|text| !text.is_empty())
+                o.saving || o.busy.split || o.unsaved() || (active && active_inputs)
             })
         {
             slot.pinned = true;

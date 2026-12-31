@@ -26,6 +26,7 @@ use rune::Tx;
 use serde_json::{Map, Value, json};
 
 use crate::app::App;
+use crate::i18n::Lang;
 use model::{Sort, UiPrefs};
 use window::Frame;
 
@@ -65,6 +66,11 @@ fn loaded() -> &'static Loaded {
 /// The saved frame for the window factory (see `window::run`).
 pub fn launch_window() -> Option<Frame> {
     loaded().window
+}
+
+/// The native menu is installed before the first window. Both use the same launch choice.
+pub fn launch_language() -> Lang {
+    loaded().prefs.launch_language(rune::extra_args())
 }
 
 /// `app.persist`: the saver's state.
@@ -170,15 +176,21 @@ fn apply(app: &mut App, p: &UiPrefs) {
     app.secrets.asked = crate::secrets::BookSet::from_keys(p.touch_id_asked.clone());
     app.secrets.saved = crate::secrets::BookSet::from_keys(p.touch_id_saved.clone());
     let a = &mut app.prefs;
-    a.lang = p.lang;
+    a.language_choice = p.lang;
+    a.lang = p.launch_language(rune::extra_args());
     a.currency = p.currency;
     a.theme = p.theme;
     a.privacy = p.privacy;
     a.hide_on_unlock = p.hide_on_unlock;
     a.scale = p.scale;
     a.nav_collapsed = p.nav_collapsed;
+    a.sidebar_width = p.sidebar_width;
+    if let Some(section) = p.settings_section {
+        app.shell.settings_section = section;
+    }
     a.wallet_key_exposure = p.wallet_key_exposure;
     a.live_updates = p.live_updates.clone();
+    a.core_connections = p.core_connections.clone();
     a.developer_tools = p.developer_tools;
     a.ai_features = p.ai_features;
     a.alpha_visible = p.alpha_visible;
@@ -188,12 +200,15 @@ fn apply(app: &mut App, p: &UiPrefs) {
     s.clear_clipboard = p.clear_clipboard;
     s.desktop_notifications = p.desktop_notifications;
     s.hide_on_screen_share = p.hide_on_screen_share;
+    s.hide_in_background = p.hide_in_background;
+    s.exclude_capture = p.exclude_capture;
     s.exclude_unencrypted_backups = p.exclude_unencrypted_backups;
     s.explorer_fallbacks_allowed = p.explorer_fallbacks_allowed;
     s.auto_lock = p.lock.auto_lock;
     s.idle_minutes = p.lock.idle_minutes;
     s.require_on_launch = p.lock.require_on_launch;
     s.lock_on_close = p.lock.lock_on_close;
+    s.lock_on_sleep = p.lock.lock_on_sleep;
     s.closed_bar = p.closed_bar;
     s.dock_position = p.dock_position;
     s.permission_mode = p.permission_mode;
@@ -386,7 +401,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
     let table_sorts = capture_sorts(app);
     let selection = crate::demo::persisted_selection(app);
     UiPrefs {
-        lang: a.lang,
+        lang: a.language_choice,
         currency: a.currency,
         theme: a.theme,
         privacy: crate::osleaks::screen::saved_privacy(a.privacy),
@@ -402,13 +417,19 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
             idle_minutes: s.idle_minutes.clamp(1, 1440),
             require_on_launch: s.require_on_launch,
             lock_on_close: s.lock_on_close,
+            lock_on_sleep: s.lock_on_sleep,
         },
         ai_features: a.ai_features,
         developer_tools: a.developer_tools,
         alpha_visible: a.alpha_visible,
+        settings_section: Some(app.shell.settings_section),
         nav_collapsed: a.nav_collapsed,
+        sidebar_width: a.sidebar_width,
+        hide_in_background: s.hide_in_background,
+        exclude_capture: s.exclude_capture,
         wallet_key_exposure: a.wallet_key_exposure,
         live_updates: a.live_updates.clone(),
+        core_connections: a.core_connections.clone(),
         model_selection: selection.clone().map(|(p, m, _)| (p, m)),
         model_selection_row: selection.and_then(|(_, _, row)| {
             let r = row?;
@@ -497,6 +518,14 @@ fn document(app: &App, store: &mut Store, clock: Option<f64>) -> Document {
 }
 
 impl UiPrefs {
+    fn launch_language(&self, args: &[String]) -> Lang {
+        crate::app::flag(args, "--lang")
+            .as_deref()
+            .and_then(Lang::parse)
+            .or(self.lang)
+            .unwrap_or_else(Lang::system)
+    }
+
     /// An unexpected stop after a settled edit must not restore an older policy.
     fn policy_changed(&self, old: &Self) -> bool {
         self.lock != old.lock
@@ -505,8 +534,11 @@ impl UiPrefs {
             || self.tool_profiles != old.tool_profiles
             || self.explorer_fallbacks_allowed != old.explorer_fallbacks_allowed
             || self.live_updates != old.live_updates
+            || self.core_connections != old.core_connections
             || self.privacy != old.privacy
             || self.hide_on_unlock != old.hide_on_unlock
+            || self.hide_in_background != old.hide_in_background
+            || self.exclude_capture != old.exclude_capture
             || self.hide_on_screen_share != old.hide_on_screen_share
             || self.clear_clipboard != old.clear_clipboard
             || self.exclude_unencrypted_backups != old.exclude_unencrypted_backups
@@ -688,20 +720,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_language_chosen_in_the_ui_is_remembered() {
+        let mut app = crate::app::tests::quiet_app();
+        let mut store = Store::default();
+        let automatic = UiPrefs::read(&json!({}));
+        assert_eq!(automatic.lang, None);
+        assert_eq!(automatic.launch_language(&[]), Lang::system());
+        app.prefs.lang = automatic.launch_language(&["--lang".into(), "de-CH".into()]);
+        assert_eq!(app.prefs.lang, Lang::DeCh);
+        assert_eq!(capture(&app, &mut store).lang, None);
+
+        for choice in Lang::ALL {
+            app.prefs.choose_language(Some(choice));
+            let saved = capture(&app, &mut store);
+            assert_eq!(saved.launch_language(&[]), choice);
+            assert_eq!(
+                saved.launch_language(&["--lang".into(), "de-DE".into()]),
+                Lang::DeDe
+            );
+            assert_eq!(saved.lang, Some(choice));
+        }
+        app.prefs.choose_language(None);
+        assert_eq!(app.prefs.lang, Lang::system());
+        let mut doc = Map::new();
+        capture(&app, &mut store).write(&mut doc);
+        assert!(doc["ui"].get("lang").is_none());
+    }
+
+    #[test]
     fn frames_keep_only_the_latest_edit_while_disk_is_busy() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("prefs.json");
         let mut app = crate::app::tests::quiet_app();
         let mut store = Store::default();
         store.path = Some(path.clone());
-        app.prefs.lang = crate::i18n::Lang::En;
+        app.prefs.choose_language(Some(Lang::En));
         store.written = Some(Arc::new(document(&app, &mut store, None)));
         let (resume, wait) = std::sync::mpsc::channel();
         store.writing = Some(std::thread::spawn(move || {
             wait.recv_timeout(Duration::from_secs(5)).is_ok()
         }));
         app.persist = store;
-        app.prefs.lang = crate::i18n::Lang::De;
+        app.prefs.choose_language(Some(Lang::De));
         let mut tx = Tx::default();
         poll(&mut app, &mut tx);
         app.clock += DEBOUNCE + 1.0;
@@ -717,7 +777,7 @@ mod tests {
         assert!(app.persist.pending.is_none());
         app.persist.finish_write();
         let saved = UiPrefs::read(&file::read(&path).unwrap());
-        assert_eq!(saved.lang, crate::i18n::Lang::De);
+        assert_eq!(saved.lang, Some(Lang::De));
         assert_eq!(saved.nav_collapsed, app.prefs.nav_collapsed);
     }
 
@@ -728,21 +788,21 @@ mod tests {
         let mut app = crate::app::tests::quiet_app();
         let mut store = Store::default();
         store.path = Some(path.clone());
-        app.prefs.lang = crate::i18n::Lang::En;
+        app.prefs.choose_language(Some(Lang::En));
         let old = document(&app, &mut store, None);
         store.submit(old);
-        app.prefs.lang = crate::i18n::Lang::De;
+        app.prefs.choose_language(Some(Lang::De));
         let latest = document(&app, &mut store, None);
         store.flush_latest(latest);
-        app.prefs.lang = crate::i18n::Lang::En;
+        app.prefs.choose_language(Some(Lang::En));
         store.pending = Some((document(&app, &mut store, None), 10.0));
-        app.prefs.lang = crate::i18n::Lang::De;
+        app.prefs.choose_language(Some(Lang::De));
         app.persist = store;
         flush(&mut app);
         drop(app);
         assert_eq!(
             UiPrefs::read(&file::read(&path).unwrap()).lang,
-            crate::i18n::Lang::De
+            Some(Lang::De)
         );
     }
 
@@ -933,8 +993,10 @@ mod tests {
         };
         app.wallets.list.sort = None;
         app.settings.prefs.lock_on_close = true;
+        app.settings.prefs.lock_on_sleep = true;
         let saved = settle(&mut app);
         assert!(saved.lock.lock_on_close);
+        assert!(saved.lock.lock_on_sleep);
         assert_eq!(saved.table_sorts["wallets"], None);
         app.settings.prefs.permission_mode = "approval";
         assert_eq!(settle(&mut app).permission_mode, "approval");
@@ -947,7 +1009,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("prefs.json");
         let mut app = crate::app::tests::quiet_app();
-        app.prefs.lang = crate::i18n::Lang::De;
+        app.prefs.choose_language(Some(Lang::De));
         let mut store = Store::default();
         store.path = Some(path.clone());
         let doc = document(&app, &mut store, None);
@@ -962,7 +1024,7 @@ mod tests {
         );
         assert_eq!(
             UiPrefs::read(&file::read(&path).unwrap()).lang,
-            crate::i18n::Lang::De
+            Some(Lang::De)
         );
     }
 }

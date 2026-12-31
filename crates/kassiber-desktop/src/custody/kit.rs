@@ -869,7 +869,7 @@ pub fn page_w(app: &App, cx: &Cx<App>, tk: &Tk) -> f32 {
     let nav = if crate::shell::nav_folded(app, cx) {
         tk.r(3.0)
     } else {
-        tk.r(16.0)
+        tk.sidebar_width
     };
     let win = cx
         .layout_size("sh-root")

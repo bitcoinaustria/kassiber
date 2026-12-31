@@ -36,6 +36,7 @@
       "exchangeRecorded": "Börsenauszahlung oder -einzahlung passt zu einem deiner Einträge, den kein Wallet-Backend gesehen hat",
       "barkTxid": "Bark-Ausgang nennt diese Transaktion",
       "btcpayTxid": "Eine BTCPay-Wallet-Zahlung oder -Eingang nennt diese Transaktion, und die Chain-Daten belegen sie",
+      "wasabi": "Die Wallet-Schlüssel bestätigen, welche Ein- und Ausgänge dir gehören. Die Beträge stimmen mit dem Wasabi-Verlauf überein.",
       "reviewedTransfer": "Von dir verknüpft",
       "reviewedGapBridge": "Du hast einen Weg über eine fehlende Wallet bestätigt",
       "channelLifecycle": "Lightning-Kanal geöffnet oder geschlossen",

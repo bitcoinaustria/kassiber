@@ -9,7 +9,7 @@ use crate::app::App;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, field, form_kit};
+use crate::txdetail::widgets::{Size, Variant, field, form_kit, frame};
 use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed};
 
@@ -100,6 +100,8 @@ pub struct Group {
     pub actions: Vec<El>,
     pub footer: Option<El>,
     pub anchor: Option<&'static str>,
+    /// A card above the divided rows, under the heading.
+    pub lead: Option<El>,
     pub rows: Vec<El>,
 }
 
@@ -109,6 +111,7 @@ pub fn group() -> Group {
         actions: vec![],
         footer: None,
         anchor: None,
+        lead: None,
         rows: vec![],
     }
 }
@@ -132,6 +135,10 @@ impl Group {
     }
     pub fn anchor(mut self, a: &'static str) -> Self {
         self.anchor = Some(a);
+        self
+    }
+    pub fn lead(mut self, e: El) -> Self {
+        self.lead = Some(e);
         self
     }
     pub fn row(mut self, e: El) -> Self {
@@ -174,6 +181,7 @@ impl Group {
             }
             c = c.child(head);
         }
+        c = c.children(self.lead);
         let mut list = col().w_full();
         for r in self.rows {
             list = list.child(r.border_sides([1., 0., 0., 0.], tk.border).border_layout());
@@ -316,19 +324,11 @@ pub fn select(
         .find(|o| o.value == current)
         .map(|o| o.label.clone());
     let open = app.settings.select.as_deref() == Some(key);
-    let (fill, hover) = if tk.dark {
-        (
-            tk.input.alpha(tk.input.a * 0.3),
-            tk.input.alpha(tk.input.a * 0.5),
-        )
-    } else {
-        (Color::TRANSPARENT, tk.accent)
-    };
     let value_text = shown
         .clone()
         .unwrap_or_else(|| placeholder.unwrap_or("").to_owned());
     let k = key.to_owned();
-    let mut trigger = row()
+    let mut trigger = frame(tk, row())
         .key(key.to_owned())
         .min_w(tk.r(12.0))
         .max_w(tk.r(SELECT_MAX_REM))
@@ -337,10 +337,7 @@ pub fn select(
         .gap(tk.r(0.5))
         .center_y()
         .justify_between()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
         .border_layout()
-        .fill(fill)
         .role("combobox")
         .label(label.to_owned())
         .a11y_value(value_text.clone())
@@ -352,10 +349,10 @@ pub fn select(
                 .font(tk.tsm(400.0))
                 .color(if shown.is_some() { tk.fg } else { tk.muted_fg }),
         )
-        .child(ic(&I::CHEVRON_DOWN, tk.r(1.0), tk.muted_fg.alpha(0.5)));
+        .child(ic(&I::CHEVRON_DOWN, tk.r(0.875), tk.muted_fg));
     if enabled {
         trigger = crate::ui::popup::trigger(
-            trigger.hover(hover),
+            trigger,
             crate::ui::popup::Kind::Listbox,
             open,
             move |a: &mut App| {
@@ -611,6 +608,38 @@ pub fn input<F>(
 where
     F: for<'a> Fn(&'a mut App) -> &'a mut TextEdit + 'static,
 {
+    input_with_change(
+        tk,
+        edit,
+        key,
+        label,
+        placeholder,
+        secure,
+        enabled,
+        height,
+        mono,
+        on_edit,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn input_with_change<F>(
+    tk: &Tk,
+    edit: &TextEdit,
+    key: &str,
+    label: &str,
+    placeholder: &str,
+    secure: bool,
+    enabled: bool,
+    height: f32,
+    mono: bool,
+    on_edit: F,
+    on_change: Option<fn(&mut App)>,
+) -> El
+where
+    F: for<'a> Fn(&'a mut App) -> &'a mut TextEdit + 'static,
+{
     let mut k = form_kit(tk);
     if mono {
         k.ty.ui = tk.txs(400.0).mono();
@@ -628,6 +657,9 @@ where
         .text_style(style)
         .disabled(!enabled)
         .on_edit(on_edit);
+    if let Some(on_change) = on_change {
+        i = i.on_change(move |a: &mut App, _: &mut rune::Tx| on_change(a));
+    }
     if secure {
         i = i.secure();
     }
@@ -649,7 +681,7 @@ pub fn labelled(tk: &Tk, label: &str, field: El) -> El {
         .child(field)
 }
 
-/// A shadcn checkbox (`size-4 rounded-[4px] border`), checked = primary fill with a check.
+/// The shared checkbox (`ui::checkbox`), always on offer; `toggle` runs on press.
 pub fn checkbox(
     tk: &Tk,
     key: &str,
@@ -657,29 +689,7 @@ pub fn checkbox(
     label: &str,
     toggle: impl Fn(&mut App) + 'static,
 ) -> El {
-    let b = row()
-        .key(key.to_owned())
-        .size(tk.r(1.0), tk.r(1.0))
-        .center()
-        .radius(tk.r(0.25))
-        .border(1.0, if on { tk.primary } else { tk.input })
-        .fill(if on {
-            tk.primary
-        } else if tk.dark {
-            tk.input.alpha(tk.input.a * 0.3)
-        } else {
-            Color::TRANSPARENT
-        })
-        .role("checkbox")
-        .checked(on)
-        .label(label.to_owned())
-        .focusable(true)
-        .on_press(toggle);
-    if on {
-        b.child(ic(&I::CHECK, tk.r(0.875), tk.primary_fg))
-    } else {
-        b
-    }
+    crate::ui::checkbox(tk, key, on, true, label.to_owned()).on_press(toggle)
 }
 
 /// `DialogContent` (glass): the faint backdrop, `kb-glass-dialog` surface, top-anchored at
@@ -696,11 +706,15 @@ pub fn dialog(
     close: fn(&mut App),
     pad: bool,
 ) {
-    let win_w = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
+    // The root's measured width is available before the first window callback.
+    let win_w = rune::memo::layout_size("sh-root")
+        .map(|[w, _]| w)
+        .filter(|w| *w > 0.)
+        .unwrap_or(if app.shell.window_w > 0. {
+            app.shell.window_w
+        } else {
+            1440.
+        });
     // Never wider than the window less 1 rem each side.
     let width = width.min(win_w - tk.r(2.0));
     let wash = crate::shell::dialog_wash(tk);

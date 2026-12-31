@@ -500,6 +500,7 @@ pub fn header(
                 .as_ref()
                 .is_some_and(|s| s.starts_with("Swap ") && s.contains(" → ")));
     let mut desc = row()
+        .key("txd-header-description")
         .gaps(tk.r(0.25), tk.r(1.0))
         .center_y()
         .flex_wrap()
@@ -548,6 +549,7 @@ pub fn header(
         .pb(tk.r(1.0))
         .children(sheet.then(|| {
             row()
+                .key("txd-header-sheet-controls")
                 .w_full()
                 .center_y()
                 .gap(tk.r(0.5))
@@ -776,6 +778,20 @@ pub fn banner(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
                 .as_ref()
                 .map_or(q.cause == Cause::Basis, |e| e.why_quotes_amounts)
         });
+    if q.as_ref()
+        .is_some_and(|q| q.reason.eq_ignore_ascii_case("custody_basis_barrier"))
+    {
+        // This is a downstream valuation hold. Classification remains available.
+        return matches!(o.tab, Tab::Tax | Tab::Pricing).then(|| {
+            col()
+                .key("txd-basis-note")
+                .role("status")
+                .w_full()
+                .gap(tk.r(0.375))
+                .child(super::loan::hint(tk, t("journals:pendingBasis")))
+                .child(buttons)
+        });
+    }
     // One line: the title, then the reason and what would resolve it behind the info hint (a
     // reason that quotes amounts stays out of it while sensitive values are hidden); the screen
     // reader hears the reason with the title.
@@ -875,5 +891,15 @@ fn priced_header_masks_both_currency_button_names() {
         for value in ["0.03456789", "735,27"] {
             assert_eq!(tree.contains(value), privacy == Privacy::Normal);
         }
+    }
+}
+
+#[test]
+fn pending_basis_only_explains_the_valuation_hold() {
+    let a = crate::app::tests::quiet_app();
+    let r = serde_json::json!({"id":"row","quarantineReason":"custody_basis_barrier"});
+    for tab in [Tab::Classify, Tab::Pricing, Tab::Tax] {
+        let o = Open::new("row", tab, vec![]);
+        assert_eq!(banner(&a, &a.tk(), &o, &r).is_some(), tab != Tab::Classify);
     }
 }

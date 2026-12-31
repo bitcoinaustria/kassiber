@@ -1,5 +1,19 @@
 # Database compatibility fixture matrix
 
+The product registers the [upgrade restore point](privacy-and-security.md#upgrade-restore-points)
+service at startup. The migrating open checks project and database identity,
+unlocks if encrypted and uses the existing pending-work check (layout,
+required audits and data cleanup) and in-memory rehearsal. A pending
+migration requires a local point in the original encryption mode. The check
+includes the default-only repair of `source_funds_links` and the data checks
+of the opening gate, so converting only rows also needs a point. A version
+change alone needs no copy or version marker. The database copy must reopen
+and pass integrity checks before migration. The migrated database must pass
+schema, project binding and integrity checks before normal rotation. The file
+`upgrade-checkpoints/.unverified` marks a migration that has not passed them.
+Later opens repeat the integrity check while it exists. Recovery
+metadata records the pre-migration schema fingerprint. No new table is required.
+
 Journal calculation version 11 enforces the maximum cached rate age.
 Previously stamped journals require a rebuild, even if a version 10 writer
 processed the book after upgrade. The one-time `cached-rate-age-v1` check
@@ -13,6 +27,18 @@ columns. The age limit follows a same-country copy and network partition.
 Policy history and saved comparison revisions stay with the original book.
 A reset that keeps decisions preserves them. A full data wipe deletes
 them, while the active settings survive.
+
+The one-time
+`wasabi-owned-legs-v1` audit marks processed books with active Wasabi
+history on descriptor or xpub wallets stale for a rebuild. The check uses
+the existing coin inventory and adds no columns.
+
+If you may need to return to an earlier Rust build, back up the database
+before opening it with this version. Opening an affected database or
+processing a qualifying book can commit the Wasabi audit. Earlier builds
+that do not recognize it then refuse the entire database, including other
+books in it. Use a build that recognizes the audit to keep later edits.
+Restoring the pre-upgrade backup loses changes made after that backup.
 
 This matrix defines the database-upgrade stop state for the custody-lineage
 overhaul. “Tested” means an automated test opens the fixture with current code
@@ -64,6 +90,14 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Exchange sync error classes (`wallets.config_json.exchange_sync.error`) | Not applicable | Not applicable | `crates/store/src/exchange_sync_errors.rs` (a seeded pre-class book, in WAL or DELETE mode, holds no provider text in its database, WAL or journal bytes once `open_migrating` returns, with the book still open; a reader holding a snapshot leaves the cleanup pending until a later open) | Builds before classes stored the envelope error (code, message, hint). The ordered pass, after the import-run columns, rewrites such a record to `{"class": …}` from its code, with `PRAGMA secure_delete` on for that write and restored after, then runs `PRAGMA wal_checkpoint(TRUNCATE)` (three tries with a 250 ms busy wait). The same write sets `settings.exchange_sync_errors_cleanup`; a completed truncate deletes it, and while it stays, each migrating open retries the truncate (`exchange_sync_errors::cleanup_pending`). The book stays usable meanwhile. No audit row or input-version bump. A book without such records or the marker is only read, so fresh books and frozen dumps are unchanged. |
 | Esplora checkpoint hash order (`freshness_source_states.checkpoint_json.esplora_scripthash_order`) | Key absent | Key absent | Tested by the legacy Esplora discovery and acquisition checkpoint tests | On the next authorized sync, a missing or unrecognized marker forces fresh script statistics and histories. Legacy memberships cannot establish a retraction. Successful sync writes the current marker and forward-order keys. |
 | Wallet concurrency (`backends.config_json.parallel_wallets`) | Key absent | Key absent | No dedicated test | Existing backends use the per-host default. Only an explicit override stores the key. Earlier builds ignore it and preserve it when patching other backend settings. |
+
+The optional `loan_repayments` table is created atomically with the first BTC
+mark containing interest. Existing principal and collateral marks keep their
+original treatment. Each row belongs to a specific mark revision. Reset parks
+and rebinds it with the original transaction and mark. Book moves and network
+partitions carry the associated rows. Rust builds predating this optional group
+refuse the newer layout. The retired Python app ignores the split and is
+unsuitable for processing these books.
 
 Primary automated coverage:
 
