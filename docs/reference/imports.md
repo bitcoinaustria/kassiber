@@ -634,6 +634,11 @@ from the whole trade:
 scope on and importing it again, adds only the rows that were not there and
 authors each swap's pair once.
 
+If a later export updates a row and resolves an ambiguous wallet match,
+Kassiber closes the automatic import question. A confirmed match stays
+excluded as evidence. A row with no remaining match counts again. Your
+own inclusion decisions and review status take precedence.
+
 Command-line equivalents:
 
 ```bash

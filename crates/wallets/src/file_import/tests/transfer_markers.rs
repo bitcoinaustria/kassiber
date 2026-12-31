@@ -103,7 +103,14 @@ fn provider_rows_refuse_another_platforms_wallet() {
         [],
     )
     .unwrap();
-    import_into(&conn, TWENTYONE, Format::TwentyOne, "").unwrap();
+    let duplicate = import_into(&conn, TWENTYONE, Format::TwentyOne, "").unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&duplicate, "already_in_book"),
+        Some(&Py::from(1))
+    );
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
+    let fresh = TWENTYONE.replace("out,02.01.2022", "other,03.01.2022");
+    import_into(&conn, &fresh, Format::TwentyOne, "").unwrap();
     assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE w.kind='21bitcoin' AND w.label='21bitcoin'"), 1);
 }
 

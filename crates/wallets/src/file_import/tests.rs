@@ -3533,6 +3533,30 @@ fn cointracking_fixture(encrypted: bool) -> Connection {
     .unwrap();
     conn
 }
+
+fn assert_tax_questions(conn: &Connection, expected: i64) {
+    // Only ambiguous rows wait. A matched transaction stays excluded as evidence.
+    assert_eq!(
+        scalar(
+            conn,
+            "SELECT count(*) FROM transactions WHERE review_status='review'"
+        ),
+        expected
+    );
+    assert_eq!(scalar(conn, "SELECT count(*) FROM transaction_tags tt JOIN tags g ON g.id=tt.tag_id WHERE g.code='import-review'"), expected);
+    assert_eq!(
+        scalar(
+            conn,
+            "SELECT count(*) FROM transactions t
+        JOIN transaction_tags tt ON tt.transaction_id=t.id JOIN tags g ON g.id=tt.tag_id
+        WHERE t.excluded=1 AND t.review_status='review' AND g.code='import-review'
+        AND EXISTS (SELECT 1 FROM transaction_tags a JOIN tags b ON b.id=a.tag_id
+                    WHERE a.transaction_id=t.id AND b.code LIKE '%-ambiguous')"
+        ),
+        expected
+    );
+}
+
 #[test]
 fn cointracking_coordinator_reconciles_identity_economics_and_idless_collisions() {
     for encrypted in [false, true] {
@@ -3551,6 +3575,7 @@ fn cointracking_coordinator_reconciles_identity_economics_and_idless_collisions(
             ("excluded", 3),
             ("reconciliation_rows", 5),
             ("reconciliation_changed", 3),
+            ("held_for_review", 2),
         ] {
             assert_eq!(
                 kassiber_envelope::get(&result, key),
@@ -3565,7 +3590,8 @@ fn cointracking_coordinator_reconciles_identity_economics_and_idless_collisions(
             ),
             1
         );
-        assert_eq!(scalar(&conn, "SELECT count(*) FROM tags"), 2);
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM tags"), 3);
+        assert_tax_questions(&conn, 2);
         assert_eq!(
             scalar(&conn, "SELECT count(*) FROM import_batch_transactions"),
             5
@@ -3612,7 +3638,8 @@ fn cointracking_coordinator_reconciles_identity_economics_and_idless_collisions(
             2
         );
         // Of the two equal rows only the second still waits.
-        assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 1);
+        assert_tax_questions(&conn, 1);
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 2);
     }
 }
 #[test]
@@ -3705,6 +3732,64 @@ fn cointracking_authored_exclusions_survive_reconciliation_and_reactivation() {
 }
 
 #[test]
+fn a_unique_chain_match_retires_only_the_imports_own_question() {
+    for user_review in [false, true] {
+        let conn = cointracking_fixture(false);
+        let txid = "ab".repeat(32);
+        conn.execute(
+            "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at)
+            VALUES('chain','ws','p','Observed','descriptor','2025-01-01')",
+            [],
+        )
+        .unwrap();
+        for id in ["first", "second"] {
+            conn.execute("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,direction,asset,amount,fee,created_at)
+                VALUES(?1,'ws','p','chain',?2,?1,'2025-01-01','inbound','BTC',1,0,'2025-01-01')", [id, &txid]).unwrap();
+        }
+        let body = format!("{COINTRACKING_HEADER}Deposit,1,BTC,,,,,2025-01-02,{txid},one\n");
+        import_kind(&conn, &body, Format::CoinTracking).unwrap();
+        assert_tax_questions(&conn, 1);
+        if user_review {
+            conn.execute_batch("INSERT INTO transaction_edit_events(id,workspace_id,profile_id,transaction_id,wallet_id,source,changed_at,journal_input_version_after)
+                SELECT 'edit','ws','p',id,'wallet','test','2025-01-01',1 FROM transactions WHERE wallet_id='wallet';
+                INSERT INTO transaction_edit_fields(id,event_id,field,after_value) VALUES('field','edit','review_status','\"review\"');").unwrap();
+        }
+        conn.execute_batch(
+            "DELETE FROM transactions WHERE id='second';
+            UPDATE transactions SET description=NULL WHERE wallet_id='wallet';",
+        )
+        .unwrap();
+        let result = import_kind(&conn, &body, Format::CoinTracking).unwrap();
+        assert_eq!(
+            kassiber_envelope::get(&result, "matched"),
+            Some(&Py::from(1))
+        );
+        assert_eq!(
+            scalar(
+                &conn,
+                "SELECT excluded FROM transactions WHERE wallet_id='wallet'"
+            ),
+            1
+        );
+        assert_eq!(
+            scalar(
+                &conn,
+                "SELECT count(*) FROM transactions WHERE review_status='review'"
+            ),
+            i64::from(user_review)
+        );
+        assert_eq!(
+            scalar(
+                &conn,
+                "SELECT count(*) FROM transaction_tags tt
+            JOIN tags g ON g.id=tt.tag_id WHERE g.code='import-review'"
+            ),
+            0
+        );
+    }
+}
+
+#[test]
 fn cointracking_only_canonical_txids_establish_chain_identity() {
     for encrypted in [false, true] {
         for (external, copies, direction, asset, profile, matched, ambiguous) in [
@@ -3765,7 +3850,9 @@ fn equal_rows_an_older_build_held_stay_held_when_the_file_comes_again() {
     let held = || scalar(&conn, "SELECT sum(excluded) FROM transactions");
     assert_eq!(held(), 1);
     conn.execute_batch(
-        "UPDATE transactions SET excluded=1, description=NULL;
+        "UPDATE transactions SET excluded=1, description=NULL, review_status=NULL;
+         DELETE FROM tags WHERE code='import-review';
+         DELETE FROM settings WHERE key='import.holds.profile.p';
          INSERT OR IGNORE INTO transaction_tags(transaction_id,tag_id)
          SELECT t.id,g.id FROM transactions t JOIN tags g ON g.code='cointracking-ambiguous';",
     )
@@ -3868,6 +3955,7 @@ fn blockpit_coordinator_reconciles_identity_economics_and_idless_collisions() {
             ("excluded", 3),
             ("reconciliation_rows", 5),
             ("reconciliation_changed", 3),
+            ("held_for_review", 2),
         ] {
             assert_eq!(
                 kassiber_envelope::get(&result, key),
@@ -3882,7 +3970,8 @@ fn blockpit_coordinator_reconciles_identity_economics_and_idless_collisions() {
             ),
             1
         );
-        assert_eq!(scalar(&conn, "SELECT count(*) FROM tags"), 2);
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM tags"), 3);
+        assert_tax_questions(&conn, 2);
         assert_eq!(scalar(&conn, "SELECT count(*) FROM tags WHERE code='blockpit-matched' AND label='Blockpit matched'"), 1);
         assert_eq!(scalar(&conn, "SELECT count(*) FROM tags WHERE code='blockpit-ambiguous' AND label='Blockpit ambiguous'"), 1);
         assert_eq!(
@@ -3931,7 +4020,8 @@ fn blockpit_coordinator_reconciles_identity_economics_and_idless_collisions() {
             2
         );
         // Of the two equal rows only the second still waits.
-        assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 1);
+        assert_tax_questions(&conn, 1);
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 2);
     }
 }
 #[test]
@@ -4550,9 +4640,22 @@ fn ledger_coordinator_keeps_supplied_maps_scope_dedupe_and_atomic_batches() {
         );
         assert_eq!(run("missing").unwrap_err().code, "not_found");
         conn.execute("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('other','ws','p','Other','custom','2025-01-01')",[]).unwrap();
+        let duplicate = run("Other").unwrap();
         assert_eq!(
-            kassiber_envelope::get(&run("Other").unwrap(), "imported"),
+            kassiber_envelope::get(&duplicate, "imported"),
+            Some(&Py::from(0))
+        );
+        assert_eq!(
+            kassiber_envelope::get(&duplicate, "already_in_book"),
             Some(&Py::from(1))
+        );
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
+        assert_eq!(
+            scalar(
+                &conn,
+                "SELECT count(*) FROM transactions WHERE wallet_id='other'"
+            ),
+            0
         );
         let before = scalar(
             &conn,

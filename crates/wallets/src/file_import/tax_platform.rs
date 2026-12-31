@@ -1650,6 +1650,35 @@ pub(super) fn reconcile(
             _ => unmatched += 1,
         };
         let choice = authored.get(&id).copied().flatten();
+        // A later export can resolve an earlier ambiguity in either direction.
+        // Retire only the unanswered import question, never a user's review.
+        if status != "ambiguous"
+            && current.iter().any(|tag| tag["code"] == tag_args[2])
+            && choice.is_none()
+        {
+            let removed = conn
+                .execute(
+                    "DELETE FROM transaction_tags WHERE transaction_id=?1
+                     AND tag_id IN (SELECT id FROM tags WHERE profile_id=?2 AND code=?3)
+                     AND EXISTS (SELECT 1 FROM transactions WHERE id=?1 AND review_status='review')",
+                    params![
+                        id,
+                        request.profile_id,
+                        kassiber_transactions::metadata::HELD_TAG
+                    ],
+                )
+                .map_err(database_error)?;
+            if removed > 0 {
+                conn.execute(
+                    "UPDATE transactions SET review_status=NULL WHERE id=?1
+                     AND NOT EXISTS (SELECT 1 FROM transaction_edit_events e
+                         JOIN transaction_edit_fields f ON f.event_id=e.id
+                         WHERE e.transaction_id=?1 AND f.field='review_status')",
+                    [&id],
+                )
+                .map_err(database_error)?;
+            }
+        }
         if status == "unmatched" {
             if !current.is_empty() {
                 for tag in tag_ids.values() {
