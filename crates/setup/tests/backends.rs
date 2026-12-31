@@ -840,3 +840,44 @@ fn desktop_liquid_picker_recognizes_environment_network_aliases() {
         assert_eq!(text(liquid, "network"), expected);
     }
 }
+
+#[test]
+fn desktop_liquid_picker_resolves_the_network_after_a_saved_chain_change() {
+    let f = Fixture::new();
+    let mut c = config(&f);
+    for (network, expected) in [
+        ("main", "liquidv1"),
+        ("test", "liquidtestnet"),
+        ("regtest", "elementsregtest"),
+    ] {
+        let name = format!("custom-{network}");
+        run(
+            &f,
+            &mut c,
+            "backends.create",
+            dict([
+                ("name", s(name.as_str())),
+                ("kind", s("electrum")),
+                ("chain", s("bitcoin")),
+                ("network", s(network)),
+                ("url", s("ssl://bitcoin.example.test:50002")),
+            ]),
+        );
+        run(
+            &f,
+            &mut c,
+            "backends.update",
+            dict([
+                ("name", s(name.as_str())),
+                ("chain", s("liquid")),
+                ("url", s("ssl://liquid.example.test:50002")),
+            ]),
+        );
+        let options = run(&f, &mut c, "ui.backends.options", Value::Null);
+        let Some(Value::List(rows)) = get(&options, "backends") else {
+            panic!("missing backend options");
+        };
+        let backend = rows.iter().find(|r| text(r, "name") == name).unwrap();
+        assert_eq!(text(backend, "network"), expected);
+    }
+}
