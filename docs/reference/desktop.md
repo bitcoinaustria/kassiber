@@ -383,9 +383,11 @@ It is dimmed behind text and appears nowhere else, never behind book data. The
 lock shows the night side; a refused unlock dims it for a moment. When the books
 open, or setup finishes, the sun breaks over the limb behind the wordmark for
 0.6 s and the app fades in. A brief sweep lights the horizon on entry.
-Occasional meteors cross the edges of Welcome and the lock screen. Setup keeps
-the form clear while the horizon rises a little between steps. Reduced motion
-skips the sweep and meteors. Light mode uses muted orange. The light is drawn locally from no book data,
+Occasional meteors cross the edges of Welcome and the lock screen. During setup,
+the horizon rises slightly between steps in the space below the controls.
+Short windows and detailed server forms use that space for the form instead.
+Reduced motion skips the sweep and meteors. Light mode uses muted orange.
+The light is drawn locally from no book data,
 stays out of the accessibility tree, and redraws only while it moves. Under
 reduced motion the unlock is a short crossfade.
 
@@ -412,21 +414,24 @@ effects stop in hidden windows and show a static mark with reduced motion.
 The app icon keeps the K and Bitcoin-orange wedge on a pixel grid. Standalone
 light- and dark-background wordmarks live in `docs/assets/` for reuse.
 
-Setup has no card: the step sits open on the panel in one centred column, with
-Back and Continue in a frosted band along the panel's foot. In windows 1024 pt
-and wider a rail runs down the panel's left like the app's sidebar: the
-wordmark and the steps down a line, each completed one with what was chosen on
-one line under its name. Narrower windows put a
-small wordmark over the column, one thin segment per step, and "Step 3 of 5 ·
-AI" under it. The progress and the actions stay visible while the form scrolls. Completed steps can be revisited from
-either. A change from Review returns there as soon
-as the required answers are complete. The controls lock while creating books.
+First-run setup has four steps. Name the books and choose tax settings,
+choose how to check wallets, protect the books, then review the choices.
+The wordmark moves from Welcome to the upper left on wide screens. An
+orange underline tracks the current step. Select a completed step to revisit
+it, or hover for a summary. Connection options are grouped in rows with
+additional fields under the selected option. The four main steps
+share a title position and a fixed action row. Long forms scroll above
+the actions. Passphrase errors appear when you leave a field.
+Review shows the selected public Bitcoin host names and non-default ports.
+Changing an answer from Review returns there as soon as the required answers
+are complete. Reduced motion skips movement between steps.
 
-Sync recommends an existing node and waits for an explicit choice. For your
-own Bitcoin server, choose Bitcoin Core RPC, Electrum / Fulcrum or Esplora.
-Configure a custom Liquid server separately in **Settings → Liquid**.
-**Back** returns to the choices before a managed session starts.
-Switching protocols clears the previous endpoint and Core login.
+First-run setup configures Bitcoin only. Connections recommends an existing
+node and waits for an explicit choice. Choose Electrum / Fulcrum, Bitcoin
+Core RPC or Esplora for your own server.
+The public server list names each operator and protocol. **Back** returns
+to the choices before a managed session starts. Switching protocols clears
+the previous endpoint and Core login.
 
 For Bitcoin Core RPC, setup suggests the local mainnet address and cookie
 path. A bare loopback host and port such as `127.0.0.1:8332` get an HTTP
@@ -441,8 +446,8 @@ With no match, the defaults stay editable. You can also enter
 an RPC username and password. Remote nodes and proxies require this option.
 **Test and continue** checks the manual login, mainnet and wallet RPC.
 Offline mode and a locked previous project defer testing until after setup.
-Review shows the connection test snapshot, including limited block history,
-without credentials. Creating the books saves the chosen login. After a
+Review shows the protocol, endpoint and connection test snapshot, including
+limited block history, without credentials. Creating the books saves the chosen login. After a
 failed test you can retry or continue offline without saving that server.
 
 **Bitcoin Core · Internal** is the node Kassiber runs. **Bitcoin Core · External**
@@ -502,26 +507,29 @@ waiting. After validation, add a wallet under **Wallets** and choose the managed
 node as its server. Setup leaves the folder's default server unchanged. Wallet
 sync remains a separate action.
 
-**Public servers** requires an explicit operator choice. Choosing **Offline**
+**Public servers** requires an explicit operator choice. Choosing **Stay offline**
 turns off update checks and enables the shared [offline mode](privacy-and-security.md#offline-mode)
 for all books and the CLI before creating the books. Other choices leave
-that switch alone. In a new folder, Offline skips provider setup and hides
-the assistant. It can be enabled again in Settings → Assistant.
+that switch alone. In a new folder, Offline hides the assistant. You can
+enable it again in Settings → Assistant.
 
-Folders with books keep their servers, providers and storage settings. The
-assistant step offers the desktop-wide **Use the assistant** switch for these
-folders. Offline skips that step and preserves the existing switch.
-For a new folder, **Set up later** leaves the desktop preference unchanged
-and **No AI** hides the assistant. The shared
-[assistant setup](ai.md#setting-up-the-assistant-in-the-desktop) makes no
-provider requests during onboarding. For an off-device provider, acknowledge
-that prompts may leave the device and choose whether to restrict agent access.
-Review shows the access level before you create the books. A selected provider becomes the default
-on completion and makes the assistant visible. Its key goes to the daemon's keychain store.
+Folders with books keep their servers, providers and storage settings.
+Their desktop assistant preference stays unchanged, including when you choose
+Offline. Setup neither configures nor contacts a model provider. When you
+first open the assistant without a model, you can [set it up there](ai.md#setting-up-the-assistant-in-the-desktop)
+or in Settings → Assistant.
 
 If the folder locks during the initial checks, setup retries missing server
 presets after you unlock it on the Security step.
-Security defaults to encryption. Moving existing CLI credentials from
+For new books, Security asks for a passphrase. Once you start typing,
+both entries must match and you must confirm you saved the passphrase.
+For testing only, leave both fields empty and select **Continue**.
+A warning asks you to acknowledge the risk before **Continue unencrypted**
+becomes available. Review marks the books as **Unencrypted** and requires
+an explicit **Create unencrypted books** action. Returning to Security
+resets that choice. Existing folders with books keep their encryption settings.
+
+Moving existing CLI credentials from
 `backends.env` is opt-in and shown only when the file defines credential
 fields. It leaves a plaintext recovery copy as described in
 [privacy and security](privacy-and-security.md). Review lists every choice in
@@ -1445,6 +1453,12 @@ keys. Checking an export is local. Sync after saving is opt-in.
 A new Bitcoin or Liquid wallet starts on the server that most of the book's
 active wallets use, or on the default server. Choosing a server contacts none.
 
+If there is no compatible Liquid server, **Choose server** opens Settings →
+Liquid before asking for the wallet export. Pick BullBitcoin or Blockstream
+on Liquid mainnet, or add your own server. **Connect & save** tests the
+selected endpoint. After a successful save, the wallet form reopens. Saving
+the server and adding the wallet are separate actions.
+
 **More → Wallet icon** gives a wallet a picture and a color. It replaces the
 logo in the wallet list, in the sidebar and on the wallet's page. The choice
 stays on this device, in the desktop preferences: two numbers under a hash of
@@ -2254,8 +2268,7 @@ narrow `ai.providers.set_api_key` daemon kind and receives only redacted
 metadata back. A connection test sends a newly typed key for that one test
 only, else the daemon uses the stored key, and only on the stored base URL's
 origin (scheme, host and port).
-The assistant setup (one form for the Assistant page and panel, Settings and
-onboarding), its presets, posture and API format are described in
+The assistant setup (one form for the Assistant page, panel and Settings), its presets, posture and API format are described in
 [the AI reference](ai.md#setting-up-the-assistant-in-the-desktop). Settings can
 move an existing provider key between `sqlcipher_inline` and the native store
 with `ai.providers.move_api_key`. macOS production-signed builds may default to

@@ -18,13 +18,13 @@ This page records the rules, the decisions behind them and the inventory taken o
 | A toggle among options | `ui::segmented` + `ui::segment` | soft pill track, the chosen one raised |
 | A filter toggle | `ui::chip` | 1.5 rem pill, chosen = soft fill |
 | An applied, removable filter | `ui::filter_chip` | 1.5 rem soft pill with an X |
-| On/off | `ui::switch` | unchanged |
+| On/off | `ui::switch` | 2.125 × 1.25 rem track with a 0.125 rem thumb inset |
 
 - **Shape.** Every button is a pill (`radius` is half the height); a square icon button is a
   circle. Form fields (inputs, and select fields inside forms) keep rounded-rectangle corners, so a
   field never looks like an action.
 - **Sizes.** `Sm` 2 rem everywhere, dialog footers included; `Xs` 1.75 rem inside rows, cards and
-  tables; `Lg` 2.5 rem only for the first-run choices. Icon buttons are 2 or 1.75 rem.
+  tables; `Lg` 2.5 rem for Welcome choices and the main setup action. Icon buttons are 2 or 1.75 rem.
 - **Colour.** State colour (amber, emerald, red, the network tints) goes on an icon or a `tag`,
   never on a button's fill or border. No shadows on buttons.
 - **Busy.** A pending action uses `button_busy` (spinner in place of the leading glyph), never a

@@ -1,5 +1,5 @@
 //! Setup's building blocks (`fields.tsx`, `frame.tsx`, `network.tsx`, `stepper.tsx`): labelled
-//! text and select fields, option cards, check rows, settings-style groups and rows, the step
+//! text and select fields, radio groups, check rows, settings-style groups and rows, the step
 //! footer and the step track.
 
 use rune::{Color, El, TextEdit, TextStyle, col, el, row, text};
@@ -10,12 +10,12 @@ use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{field, form_kit};
+use crate::txdetail::widgets::{field, form_kit, frame};
 use crate::ui::button::{Size, Variant, button, button_busy, button_trailing};
-use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed};
+use crate::ui::{ic, motion};
 
-use super::model::{Network, Reach};
+use super::model::Reach;
 
 /// The web's own neutrals (`--color-ink*`, `--color-line*`, `--color-paper-2`).
 pub struct Ink {
@@ -23,7 +23,6 @@ pub struct Ink {
     pub ink2: Color,
     pub ink3: Color,
     pub line: Color,
-    pub line2: Color,
     pub paper2: Color,
 }
 
@@ -35,7 +34,6 @@ pub fn ink(tk: &Tk) -> Ink {
             ink2: h("#c7c7c9"),
             ink3: h("#a1a1aa"),
             line: h("#2a2a2d"),
-            line2: h("#424248"),
             paper2: h("#171717"),
         }
     } else {
@@ -44,7 +42,6 @@ pub fn ink(tk: &Tk) -> Ink {
             ink2: h("#3f3f46"),
             ink3: h("#71717a"),
             line: h("#e4e4e7"),
-            line2: h("#d4d4d8"),
             paper2: h("#fafafa"),
         }
     }
@@ -59,13 +56,12 @@ pub fn label(tk: &Tk, s: &str) -> El {
         .color(tk.fg)
 }
 
-/// The hint line (`font-mono text-2xs uppercase tracking-[0.08em] text-[var(--kb-accent)]`).
+/// Inline validation follows the field's label and keeps sentence case.
 fn hint_line(tk: &Tk, key: &str, s: &str) -> El {
-    let style = tk.t2xs(400.0).mono().tracking(tk.r(0.694) * 0.08);
-    text(s.to_uppercase())
+    text(s.to_owned())
         .key(format!("{key}-hint"))
-        .font(style)
-        .color(tk.kb_accent_text)
+        .font(tk.txs(500.0))
+        .color(tk.destructive)
         .wrap()
         .role("alert")
 }
@@ -119,13 +115,20 @@ impl<'a> Text<'a> {
     }
 
     pub fn build(self, tk: &Tk) -> El {
-        let show_hint = self.hint.is_some() && (self.touched || !self.edit.text.is_empty());
-        let mut k = form_kit(tk);
-        k.c.text_faint = tk.muted_fg;
+        self.build_with_action(tk, None)
+    }
+
+    pub fn build_with_action(self, tk: &Tk, action: Option<El>) -> El {
+        let hint = self
+            .hint
+            .as_deref()
+            .filter(|_| self.touched || !self.edit.text.is_empty());
+        let show_hint = hint.is_some();
+        let k = form_kit(tk);
         let mut input = TextInput::new(self.edit)
             .label(self.label.clone())
             .placeholder(self.placeholder.clone())
-            .height(tk.r(2.25))
+            .height(tk.r(if self.secure { 2.5 } else { 2.25 }))
             .width(None)
             .text_style(tk.tsm(400.0))
             .disabled(self.disabled)
@@ -159,29 +162,44 @@ impl<'a> Text<'a> {
             });
             input = input.trailing(row().pr(tk.r(0.125)).child(reveal));
         }
-        let mut f = field(tk, input.build(&k).key(self.key.to_owned())).border(
-            1.0,
-            if show_hint {
-                tk.destructive
-            } else {
-                ink(tk).line
-            },
-        );
+        let mut f = field(tk, input.build(&k).key(self.key.to_owned()));
+        if show_hint {
+            f = f.border(1., tk.destructive);
+        }
         if self.disabled {
             f = f.opacity(0.5);
+        }
+        // Use the label line for short passphrase errors so the confirmation
+        // field and recovery checkbox stay in place when focus moves.
+        let mut heading = label(tk, &self.label);
+        if let Some(action) = action {
+            heading = row()
+                .center_y()
+                .gap(tk.r(0.25))
+                .child(heading)
+                .child(action);
+        }
+        if self.secure {
+            heading = row()
+                .w_full()
+                .center_y()
+                .min_h(tk.r(1.))
+                .flex_wrap()
+                .justify_between()
+                .gaps(tk.r(0.25), tk.r(0.5))
+                .child(heading);
+            if let Some(message) = hint {
+                heading = heading.child(hint_line(tk, self.key, message));
+            }
         }
         let mut c = col()
             .w_full()
             .min_w(0.0)
             .gap(tk.r(0.5))
-            .child(label(tk, &self.label))
+            .child(heading)
             .child(f);
-        if show_hint {
-            c = c.child(hint_line(
-                tk,
-                self.key,
-                self.hint.as_deref().unwrap_or_default(),
-            ));
+        if let Some(message) = hint.filter(|_| !self.secure) {
+            c = c.child(hint_line(tk, self.key, message));
         } else if let Some(d) = self.description.as_deref() {
             c = c.child(description(tk, d));
         }
@@ -207,23 +225,22 @@ pub fn opt(value: impl Into<String>, label: impl Into<String>) -> Opt {
 }
 
 fn badge(tk: &Tk, s: &str) -> El {
-    // `Badge variant="outline"` + `ml-1.5`: rounded-md border px-2 py-0.5 text-xs font-medium.
+    // A compact secondary label, also used in the country picker.
     row()
         .ml(tk.r(0.375))
         .px(tk.r(0.5))
         .py(tk.r(0.125))
         .radius(tk.r(0.375))
-        .border(1.0, tk.border)
+        .fill(tk.fg.alpha(0.07))
         .child(text(s.to_owned()).font(tk.txs(500.0)).color(tk.fg))
 }
 
 /// The width `badge` takes beside its label.
 fn badge_w(tk: &Tk, s: &str) -> f32 {
-    tk.r(0.375) + 2.0 * tk.r(0.5) + 2.0 + rune::text::measure(s, &[], tk.txs(500.0), None).0
+    tk.r(0.375) + 2.0 * tk.r(0.5) + rune::text::measure(s, &[], tk.txs(500.0), None).0
 }
 
-/// A `SelectField`: the label, a full-width trigger (`h-9 rounded-md border-line`), the list in
-/// `layer` while open, then an optional description.
+/// A label and full-width trigger, with the list in `layer` while open.
 #[allow(clippy::too_many_arguments)]
 pub fn select(
     app: &App,
@@ -233,19 +250,31 @@ pub fn select(
     label_text: &str,
     current: &str,
     options: Vec<Opt>,
-    desc: Option<String>,
+    choose: impl Fn(&mut App, &str) + Clone + 'static,
+) -> El {
+    let trigger = select_trigger(app, tk, layer, key, label_text, current, options, choose);
+    col()
+        .w_full()
+        .min_w(0.0)
+        .gap(tk.r(0.5))
+        .child(label(tk, label_text))
+        .child(trigger)
+}
+
+/// A combobox with an accessible name, for use under an existing heading.
+#[allow(clippy::too_many_arguments)]
+pub fn select_trigger(
+    app: &App,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    key: &'static str,
+    label_text: &str,
+    current: &str,
+    options: Vec<Opt>,
     choose: impl Fn(&mut App, &str) + Clone + 'static,
 ) -> El {
     let open = app.onboarding.select.as_deref() == Some(key);
     let shown = options.iter().find(|o| o.value == current).cloned();
-    let (fill, hover) = if tk.dark {
-        (
-            tk.input.alpha(tk.input.a * 0.3),
-            tk.input.alpha(tk.input.a * 0.5),
-        )
-    } else {
-        (Color::TRANSPARENT, tk.accent)
-    };
     let value_text = shown
         .as_ref()
         .map(|o| o.label.clone())
@@ -260,7 +289,7 @@ pub fn select(
     if let Some(b) = shown.as_ref().and_then(|o| o.badge.as_deref()) {
         value = value.child(badge(tk, b));
     }
-    let trigger = row()
+    let trigger = frame(tk, row())
         .key(key.to_owned())
         .w_full()
         .h(tk.r(2.25))
@@ -268,17 +297,13 @@ pub fn select(
         .gap(tk.r(0.5))
         .center_y()
         .justify_between()
-        .radius(tk.r(0.375))
-        .border(1.0, ink(tk).line)
         .border_layout()
-        .fill(fill)
-        .hover(hover)
         .role("combobox")
         .label(label_text.to_owned())
         .a11y_value(value_text)
         .focusable(true)
         .child(value)
-        .child(ic(&I::CHEVRON_DOWN, tk.r(1.0), tk.muted_fg.alpha(0.5)));
+        .child(ic(&I::CHEVRON_DOWN, tk.r(0.875), tk.muted_fg));
     let trigger = crate::ui::popup::trigger(
         trigger,
         crate::ui::popup::Kind::Listbox,
@@ -302,16 +327,7 @@ pub fn select(
         let room = win_w - 2.0 * 8.0 - 2.0;
         menu(tk, layer, key, options, current, room, choose);
     }
-    let mut c = col()
-        .w_full()
-        .min_w(0.0)
-        .gap(tk.r(0.5))
-        .child(label(tk, label_text))
-        .child(trigger);
-    if let Some(d) = desc {
-        c = c.child(description(tk, &d));
-    }
-    c
+    trigger
 }
 
 fn menu(
@@ -420,30 +436,7 @@ pub fn check_row(
     toggle: fn(&mut App),
 ) -> El {
     let i = ink(tk);
-    let b = row()
-        .key(key.to_owned())
-        .size(tk.r(1.0), tk.r(1.0))
-        .mt(tk.r(0.125))
-        .center()
-        .radius(tk.r(0.25))
-        .border(1.0, if on { tk.primary } else { tk.input })
-        .fill(if on {
-            tk.primary
-        } else if tk.dark {
-            tk.input.alpha(tk.input.a * 0.3)
-        } else {
-            Color::TRANSPARENT
-        })
-        .role("checkbox")
-        .checked(on)
-        .label(label_text.to_owned())
-        .focusable(true)
-        .on_press(move |a: &mut App| toggle(a));
-    let b = if on {
-        b.child(ic(&I::CHECK, tk.r(0.875), tk.primary_fg))
-    } else {
-        b
-    };
+    let b = crate::settings::controls::checkbox(tk, key, on, label_text, toggle).mt(tk.r(0.125));
     row().w_full().gap(tk.r(0.75)).items_start().child(b).child(
         col()
             .grow(1.0)
@@ -487,57 +480,53 @@ pub fn network_status(tk: &Tk, reach: Reach, label_text: &str) -> El {
         .child(text(label_text.to_owned()).font(tk.txs(400.0)).color(c))
 }
 
-/// `ChoiceCard`: a radio, an icon, the title with what it reaches, the hosts, the trade-off; the
-/// chosen card holds `children`.
+/// One radio row, with optional settings below the selected choice.
 pub struct Choice {
     pub key: &'static str,
     pub active: bool,
-    pub glyph: Option<&'static rune::Icon>,
     pub title: String,
     pub description: String,
-    pub detail: Option<String>,
-    pub network: Option<Network>,
-    pub warning: bool,
     pub on_press: fn(&mut App),
 }
 
-pub fn choice(tk: &Tk, c: Choice, children: Vec<El>) -> El {
-    let i = ink(tk);
-    let accent = tk.kb_accent;
-    let border = if c.active {
-        if c.warning {
-            accent.alpha(0.7)
-        } else {
-            tk.fg.alpha(0.4)
+/// Group related choices on one surface. Dividers are inset to the rows.
+pub fn choices(tk: &Tk, label: String, rows: impl IntoIterator<Item = El>) -> El {
+    let mut list = crate::ui::surface(tk)
+        .w_full()
+        .padding(tk.r(0.375))
+        .role("radiogroup")
+        .label(label);
+    for (n, item) in rows.into_iter().enumerate() {
+        if n > 0 {
+            list = list.child(
+                row()
+                    .w_full()
+                    .px(tk.r(0.875))
+                    .child(el().w_full().h(1.).fill(tk.fg.alpha(0.08)).a11y_hidden()),
+            );
         }
-    } else {
-        tk.border.alpha(tk.border.a * 0.7)
-    };
-    let radio_fill = if c.active {
-        if c.warning { accent } else { tk.primary }
-    } else {
-        Color::TRANSPARENT
-    };
+        list = list.child(item);
+    }
+    list
+}
+
+pub fn choice(tk: &Tk, group: &str, c: Choice, children: Vec<El>) -> El {
+    let i = ink(tk);
+    let selected = tk.primary;
     let mut radio = row()
-        .size(tk.r(1.0), tk.r(1.0))
+        .size(tk.r(1.), tk.r(1.))
         .mt(tk.r(0.125))
         .center()
         .radius(tk.r(0.5))
+        .border(1., tk.fg.alpha(0.46))
         .a11y_hidden();
-    radio = if c.active {
-        radio.fill(radio_fill).border(1.0, radio_fill)
-    } else {
-        radio.border(1.0, i.line2)
-    };
     if c.active {
-        radio = radio.child(
-            el().size(tk.r(0.375), tk.r(0.375))
+        radio = radio.fill(selected).border(1., selected).child(
+            el().key(format!("{}-dot", c.key))
+                .transition(motion::arrive())
+                .size(tk.r(0.375), tk.r(0.375))
                 .radius(tk.r(0.1875))
-                .fill(if tk.dark {
-                    rune::color::hex("#101010").expect("hex")
-                } else {
-                    Color::WHITE
-                }),
+                .fill(tk.primary_fg),
         );
     }
     let mut head = row()
@@ -546,109 +535,58 @@ pub fn choice(tk: &Tk, c: Choice, children: Vec<El>) -> El {
         .gaps(tk.r(0.25), tk.r(0.75))
         .justify_between()
         .center_y()
-        .child(text(c.title.clone()).font(tk.tsm(500.0)).color(i.ink));
+        .child(
+            text(c.title.clone())
+                .font(tk.tsm(500.0))
+                .color(i.ink)
+                .wrap(),
+        );
     if c.key == "onb-sync-custom" && !c.active {
         head = head.child(badge(tk, &t("onboarding:connections.recommended")));
     }
-    if let Some(n) = &c.network {
-        head = head.child(network_status(tk, n.reach, &n.label));
-    }
-    let mut body = col().grow(1.0).min_w(0.0).child(head).child(
+    let body = col().grow(1.0).min_w(0.0).child(head).child(
         text(c.description.clone())
             .font(tk.txs(400.0).lh(tk.r(1.125)))
             .color(i.ink3)
             .wrap()
             .mt(tk.r(0.25)),
     );
-    if let Some(n) = &c.network {
-        if !n.hosts.is_empty() {
-            let mut hosts = col().mt(tk.r(0.375)).gap(tk.r(0.125));
-            for (h, l) in &n.hosts {
-                let mut r = row().w_full().gap(tk.r(1.0)).child(
-                    // A host is one unbreakable token (a 63-character DNS label fits in
-                    // one): it breaks anywhere rather than run past its 15 rem box.
-                    text(h.clone())
-                        .font(tk.t2xs(400.0).mono().lh(tk.r(1.25)))
-                        .color(i.ink2)
-                        .w(tk.r(15.0))
-                        .wrap_anywhere(),
-                );
-                if let Some(l) = l {
-                    r = r.child(
-                        text(l.clone())
-                            .font(tk.t2xs(400.0).lh(tk.r(1.25)))
-                            .color(i.ink3),
-                    );
-                }
-                hosts = hosts.child(r);
-            }
-            body = body.child(hosts);
-        } else if let Some(p) = &n.pending {
-            body = body.child(
-                text(p.clone())
-                    .font(tk.txs(400.0).italic())
-                    .color(i.ink3)
-                    .mt(tk.r(0.375)),
-            );
-        }
-    }
-    if let Some(d) = &c.detail {
-        body = body.child(
-            text(d.clone())
-                .font(tk.txs(400.0).lh(tk.r(1.125)))
-                .color(if c.active { i.ink2 } else { i.ink3 })
-                .wrap()
-                .mt(tk.r(0.375)),
-        );
-    }
-    let mut button = row()
-        .key(c.key.to_owned())
+    let button = row()
+        .key(c.key)
         .w_full()
         .px(tk.r(0.875))
-        .py(tk.r(0.75))
+        .py(tk.r(0.5))
         .gap(tk.r(0.75))
         .items_start()
-        .radius(tk.r(0.75))
+        .radius(tk.r(0.875))
         .role("radio")
-        .label(c.title.clone())
+        .label(c.title)
+        .description(c.description)
         .checked(c.active)
         .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .focus_ring(2., -2., tk.ring)
+        .hover(tk.row_hover)
         .on_press(c.on_press)
-        .child(radio);
-    if let Some(g) = c.glyph {
-        button =
-            button.child(ic(g, tk.r(1.0), if c.active { i.ink } else { i.ink3 }).mt(tk.r(0.125)));
-    }
-    button = button.child(body);
-    let mut card = col()
-        .key(format!("{}-card", c.key))
-        .w_full()
-        .radius(tk.r(0.75))
-        .border(1.0, border)
-        .border_layout()
-        .fill(if c.active { tk.card } else { tk.background });
-    if !c.active {
-        card = card.hover(tk.fg.alpha(if tk.dark { 0.04 } else { 0.03 }));
-    }
-    card = card.child(button);
+        .child(radio)
+        .child(body);
+    // The radio reports the new value immediately. Only the soft fill
+    // travels, so it never carries the old choice or its fields with it.
+    let button = motion::lit(button, group, c.active, tk.fg.alpha(0.055), tk.r(0.875));
+    let mut card = col().key(format!("{}-card", c.key)).w_full().child(button);
     if c.active && !children.is_empty() {
-        let pl = if c.glyph.is_some() {
-            tk.r(3.75)
-        } else {
-            tk.r(2.25)
-        };
-        let mut inner = col()
-            .w_full()
-            .gap(tk.r(1.0))
-            .pl(pl)
-            .pr(tk.r(0.875))
-            .py(tk.r(1.0))
-            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border.alpha(tk.border.a * 0.6))
-            .border_layout();
-        for ch in children {
-            inner = inner.child(ch);
-        }
-        card = card.child(inner);
+        card = card.child(
+            col()
+                .key(format!("{}-details", c.key))
+                .transition(motion::disclose())
+                .w_full()
+                .gap(tk.r(1.))
+                .pl(tk.r(2.625))
+                .pr(tk.r(0.875))
+                .pt(tk.r(0.25))
+                .pb(tk.r(0.75))
+                .children(children),
+        );
     }
     card
 }
@@ -656,7 +594,7 @@ pub fn choice(tk: &Tk, c: Choice, children: Vec<El>) -> El {
 /// `OnboardingStepPage`: the title, an optional lead, then the step's content.
 pub fn step_page(tk: &Tk, title: &str, lead: Option<String>, content: El) -> El {
     let i = ink(tk);
-    let mut head = col().w_full().child(
+    let mut head = col().key("onb-title").w_full().items_center().child(
         text(title.to_owned())
             .font(
                 TextStyle::new(tk.r(1.75), 600.0)
@@ -664,6 +602,7 @@ pub fn step_page(tk: &Tk, title: &str, lead: Option<String>, content: El) -> El 
                     .tracking(-tk.r(1.75) * 0.025),
             )
             .color(i.ink)
+            .align(rune::Align::Center)
             .role("heading")
             .level(1)
             .wrap(),
@@ -671,13 +610,14 @@ pub fn step_page(tk: &Tk, title: &str, lead: Option<String>, content: El) -> El 
     if let Some(l) = lead {
         head = head.child(
             text(l)
-                .font(tk.tsm(400.0).lh(tk.r(1.421_875)))
-                .color(i.ink2)
+                .align(rune::Align::Center)
+                .font(tk.tsm(400.0).lh(tk.r(1.25)))
+                .color(tk.muted_fg)
                 .wrap()
-                .mt(tk.r(0.625)),
+                .mt(tk.r(0.5)),
         );
     }
-    col().w_full().gap(tk.r(1.5)).child(head).child(content)
+    col().w_full().gap(tk.r(1.25)).child(head).child(content)
 }
 
 /// A section without a box: its heading on the step's left edge, then the content.
@@ -733,18 +673,23 @@ pub fn row_title(tk: &Tk, s: &str) -> El {
         .level(3)
 }
 
-/// `OnboardingStepActions`: the network note left, Back and the primary action right.
+/// Align actions with the form edges. Reserve a line for changing hints.
 pub fn step_actions(
     tk: &Tk,
-    busy: bool,
+    ui: &super::Ui,
     enabled: bool,
     text_label: &str,
     note: &str,
     back_label: &str,
     override_action: Option<(El, String)>,
 ) -> El {
-    let i = ink(tk);
-    let mut right = row().gap(tk.r(0.5)).center_y().justify_end();
+    let busy = ui.submitting;
+    let mut actions = row()
+        .w_full()
+        .px(tk.r(1.))
+        .justify_between()
+        .gap(tk.r(0.75))
+        .center_y();
     let back = button(
         tk,
         "onb-back",
@@ -754,7 +699,7 @@ pub fn step_actions(
         back_label,
         !busy,
     );
-    right = right.child(if busy {
+    actions = actions.child(if busy {
         back
     } else {
         back.on_press(super::go_back)
@@ -764,8 +709,19 @@ pub fn step_actions(
             tk,
             "onb-continue",
             Variant::Default,
-            Size::Sm,
+            Size::Lg,
             true,
+            None,
+            text_label,
+            enabled,
+        )
+    } else if ui.creating_plaintext() {
+        // This action must be deliberately activated, never the default on Return.
+        button(
+            tk,
+            "onb-create-plaintext",
+            Variant::Destructive,
+            Size::Lg,
             None,
             text_label,
             enabled,
@@ -775,248 +731,94 @@ pub fn step_actions(
             tk,
             "onb-continue",
             Variant::Default,
-            Size::Sm,
+            Size::Lg,
             None,
             text_label,
             &I::ARROW_RIGHT,
             enabled,
         )
-    }
-    .default_button();
+        .default_button()
+    };
     if enabled {
         primary = primary.on_press(super::submit);
     }
     let (primary, note) = override_action.unwrap_or_else(|| (primary, note.to_owned()));
-    right = right.child(primary);
-    row()
-        .w_full()
-        .py(tk.r(0.875))
-        .gap(tk.r(1.5))
-        .center_y()
-        .justify_between()
-        .child(
-            // What still blocks Continue, or what Continue does: read out when it changes.
-            text(note.to_owned())
-                .font(tk.tsm(400.0).lh(tk.r(1.25)))
-                .color(i.ink2)
-                .role("status")
-                .wrap()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-        .child(right)
-}
-
-/// The steps setup shows, with their 1-based position: the assistant step is left out when
-/// setup works offline.
-fn shown_steps(ui: &super::Ui, count: usize) -> Vec<(usize, usize)> {
-    let offline = ui.form.backend_mode == Some(super::model::BackendMode::Skip);
-    (0..count)
-        .filter(|&n| !(offline && n == 2))
-        .enumerate()
-        .map(|(i, n)| (n, i + 1))
-        .collect()
-}
-
-/// A step's marker: a soft orange disc with a check once done, solid orange with its number
-/// while current, a grey disc with its number after.
-fn step_node(tk: &Tk, position: usize, done: bool, active: bool) -> El {
-    let i = ink(tk);
-    let orange = crate::art::orange();
-    let d = tk.r(1.5);
-    let node = row().size(d, d).center().radius(d / 2.0).a11y_hidden();
-    if done {
-        // Done: a soft orange disc with an orange check (a deeper orange on light).
-        let check = if tk.dark {
-            orange
-        } else {
-            rune::color::hex("#b45309").expect("hex")
-        };
-        node.fill(orange.alpha(if tk.dark { 0.2 } else { 0.18 }))
-            .child(ic(&I::CHECK, tk.r(0.875), check))
-    } else if active {
-        // Current: the one solid mark on the rail.
-        node.fill(orange).child(
-            text(position.to_string())
-                .font(tk.txs(600.0))
-                .color(rune::color::hex("#111111").expect("hex")),
-        )
-    } else {
-        node.fill(tk.fg.alpha(0.06))
-            .child(text(position.to_string()).font(tk.txs(500.0)).color(i.ink3))
-    }
-}
-
-/// Setup's progress down the panel's left (wide windows): the steps down a line, each done one with
-/// what was chosen under its name, so the rail reads as the setup so far. Done steps jump back.
-pub fn rail(tk: &Tk, labels: &[String], summaries: &[Option<String>], ui: &super::Ui) -> El {
-    let i = ink(tk);
-    let shown = shown_steps(ui, labels.len());
-    let total = shown.len();
-    let mut list = col()
-        .w_full()
-        .role("navigation")
-        .label(t("onboarding:stepper.ariaLabel"));
-    for (k, &(n, position)) in shown.iter().enumerate() {
-        let last = k + 1 == total;
-        let done = n < ui.step;
-        let active = n == ui.step;
-        let can_jump = done && !ui.submitting;
-        let summary = summaries[n].clone().filter(|_| done);
-        let name = match &summary {
-            Some(s) => format!("{}: {s}", labels[n]),
-            None => labels[n].clone(),
-        };
-        // The line under the marker runs to the next one; it is lit up to the current step.
-        let mut spine = col()
-            .items_center()
-            .child(step_node(tk, position, done, active));
-        if !last {
-            spine = spine.child(
-                el().w(1.0)
-                    .grow(1.0)
-                    .min_h(tk.r(0.75))
-                    .my(tk.r(0.25))
-                    .fill(if done {
-                        crate::art::orange().alpha(0.5)
-                    } else {
-                        tk.border
-                    })
-                    .a11y_hidden(),
-            );
-        }
-        let mut words = col()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(tk.r(0.125))
-            // Room for the summary line on every step, so finishing one moves nothing.
-            .min_h(if last { 0.0 } else { tk.r(2.625) })
-            .pb(if last { 0.0 } else { tk.r(0.75) })
-            .child(
-                text(labels[n].clone())
-                    .font(
-                        tk.tsm(if active {
-                            600.0
-                        } else if done {
-                            500.0
-                        } else {
-                            400.0
-                        })
-                        .lh(tk.r(1.5)),
-                    )
-                    .color(if done || active { i.ink } else { i.ink3 })
-                    .wrap_anywhere(),
-            );
-        if let Some(s) = summary {
-            // One line, cut at its end: a long name must not push the steps down (the whole
-            // summary is in the step's accessible name).
-            words = words.child(
-                crate::ui::oneline::line(s, crate::ui::oneline::Cut::End)
-                    .font(tk.txs(400.0).lh(tk.r(1.0)))
-                    .color(i.ink3),
-            );
-        }
-        let mut b = row()
-            .key(format!("onb-step-{n}"))
-            .w_full()
-            .items_stretch()
-            .gap(tk.r(0.75))
-            .px(tk.r(0.5))
-            .pt(tk.r(0.375))
-            .radius(tk.r(0.5))
-            .role("button")
-            .label(name)
-            .position_in_set(position, total)
-            .focusable(can_jump)
-            .disabled(!can_jump)
-            .child(spine)
-            .child(words);
-        if active {
-            b = b.current(rune::Current::Step);
-        }
-        if can_jump {
-            b = b
-                .hover(tk.fg.alpha(if tk.dark { 0.06 } else { 0.05 }))
-                .on_press(move |a: &mut App| super::jump(a, n));
-        }
-        list = list.child(b);
-    }
-    list
-}
-
-/// Setup's progress over the step where the window is too narrow for the rail: one thin
-/// segment per step across the column (done ones jump back), and "Step 3 of 5 · AI" under it.
-pub fn strip(tk: &Tk, labels: &[String], summaries: &[Option<String>], ui: &super::Ui) -> El {
-    let i = ink(tk);
-    let shown = shown_steps(ui, labels.len());
-    let total = shown.len();
-    let mut segments = row()
-        .w_full()
-        .gap(tk.r(0.25))
-        .role("navigation")
-        .label(t("onboarding:stepper.ariaLabel"));
-    let mut current = (1, labels[ui.step.min(labels.len() - 1)].clone());
-    for &(n, position) in &shown {
-        let done = n < ui.step;
-        let active = n == ui.step;
-        if active {
-            current = (position, labels[n].clone());
-        }
-        let can_jump = done && !ui.submitting;
-        let name = match (&summaries[n], done) {
-            (Some(s), true) => format!("{}: {s}", labels[n]),
-            _ => labels[n].clone(),
-        };
-        let bar = el()
-            .w_full()
-            .h(tk.r(0.1875))
-            .radius(tk.r(0.09375))
-            .fill(if active {
-                crate::art::orange()
-            } else if done {
-                tk.fg.alpha(0.55)
-            } else {
-                tk.border
-            })
-            .a11y_hidden();
-        // A 28 pt hit area around the thin bar.
-        let mut seg = col()
-            .key(format!("onb-step-{n}"))
-            .grow(1.0)
-            .min_w(0.0)
-            .py(tk.r(0.75))
-            .radius(tk.r(0.25))
-            .role("button")
-            .label(name)
-            .position_in_set(position, total)
-            .focusable(can_jump)
-            .disabled(!can_jump)
-            .child(bar);
-        if active {
-            seg = seg.current(rune::Current::Step);
-        }
-        if can_jump {
-            seg = seg
-                .hover(tk.fg.alpha(if tk.dark { 0.06 } else { 0.05 }))
-                .on_press(move |a: &mut App| super::jump(a, n));
-        }
-        segments = segments.child(seg);
-    }
-    let words = format!(
-        "{} · {}",
-        tr(
-            "onboarding:stepper.position",
-            &[
-                ("current", &current.0.to_string()),
-                ("total", &total.to_string()),
-            ],
-        ),
-        current.1
-    );
+    actions = actions.child(primary);
     col()
         .w_full()
-        .child(segments)
-        .child(text(words).font(tk.txs(500.0)).color(i.ink3).role("status"))
+        .items_center()
+        .gap(tk.r(0.625))
+        .py(tk.r(0.5))
+        .child(actions)
+        .child(
+            text(note)
+                .font(tk.txs(400.).lh(tk.r(1.125)))
+                .color(tk.muted_fg)
+                .align(rune::Align::Center)
+                .role("status")
+                .min_h(tk.r(1.125))
+                .wrap(),
+        )
+}
+
+/// A single moving underline names the current step. Earlier labels are
+/// buttons, with a summary of the saved choice on hover and for screen readers.
+pub fn progress(tk: &Tk, ui: &super::Ui, width: f32) -> El {
+    let compact = width < tk.r(32.);
+    let mut track = row()
+        .center_y()
+        .gap(tk.r(0.375))
+        .role("navigation")
+        .label(t("onboarding:stepper.ariaLabel"));
+    for (n, key) in super::STEPS.iter().enumerate() {
+        let active = ui.step == n;
+        let done = ui.step > n;
+        let jump = done && !ui.submitting;
+        let label = t(&format!("onboarding:steps.{key}"));
+        let name = match super::model::step_summary(n, &ui.form).filter(|_| done) {
+            Some(s) => format!("{label} · {s}"),
+            None => label.clone(),
+        };
+        let mut item = col()
+            .key(format!("onb-step-{n}"))
+            .items_center()
+            .px(tk.r(0.75))
+            .radius(tk.r(0.5))
+            .role("button")
+            .label(name.clone())
+            .position_in_set(n + 1, super::STEPS.len())
+            .focusable(jump)
+            .disabled(!jump)
+            .child(
+                row().h(tk.r(2.25)).center().child(
+                    text(if compact { (n + 1).to_string() } else { label })
+                        .font(tk.tsm(if active { 600. } else { 450. }))
+                        .color(if active { tk.fg } else { tk.muted_fg }),
+                ),
+            );
+        let line = el().w(tk.r(1.5)).h(2.).radius(1.).a11y_hidden();
+        if active {
+            item = item.current(rune::Current::Step).child(
+                line.key("onb-underline")
+                    .fill(crate::art::orange())
+                    .matched("onb-current")
+                    .matched_in_place()
+                    .matched_motion(motion::GLIDE)
+                    .animated_changes(),
+            );
+        } else {
+            item = item.child(line);
+        }
+        if jump {
+            item = motion::give(item)
+                .help(name)
+                .hover(tk.row_hover)
+                .cursor(rune::Cursor::Pointer)
+                .on_press(move |a: &mut App| super::jump(a, n));
+        }
+        track = track.child(item);
+    }
+    track
 }
 
 /// The error banner (`role="alert"`, destructive tint).

@@ -462,6 +462,8 @@ const PARALLEL_MAX: u32 = 21;
 #[derive(Default)]
 pub struct BackendForm {
     pub open: bool,
+    /// Only this editor's successful save can resume the Liquid wallet that opened it.
+    pub(crate) return_to_liquid_wallet: bool,
     pub credentials_only: bool,
     pub(super) rpc: rpc::Discovery,
     pub initial: Option<Backend>,
@@ -1663,7 +1665,16 @@ fn saved_backend(app: &mut App, r: &Reply) {
                 },
             );
         } else {
+            let resume_wallet = f.return_to_liquid_wallet
+                && app.settings.pending_navigation.is_none()
+                && app.settings.discard.is_none()
+                && super::showing(app)
+                && !app.ov.add_open;
             super::subpage::saved(app);
+            if resume_wallet {
+                super::close(app);
+                crate::wallets::add::open(app, Some("liquid-descriptor"));
+            }
         }
     }
     if !owns_editor || (r.error.is_some() && app.settings.pending_navigation.is_some()) {
@@ -3716,6 +3727,32 @@ mod new_backend_certificate_tests {
         app.settings.backend.preset = "electrum-emzy".into();
         apply_preset(&mut app);
         app
+    }
+
+    #[test]
+    fn liquid_server_save_only_resumes_the_requesting_wallet_on_success() {
+        for case in ["success", "failed", "closed", "settings"] {
+            let mut a = crate::app::tests::quiet_app();
+            a.locked = false;
+            a.onboarding.identity = Some(Default::default());
+            a.navigate("/settings/liquid#addBackend");
+            a.settings.backend.return_to_liquid_wallet = case != "settings";
+            let id = submit_save(&mut a, "ui.backends.create", json!({}), None);
+            if case == "closed" {
+                super::super::subpage::close_page(&mut a);
+            }
+            a.deliver_as(
+                "settings.backend_save",
+                &id,
+                crate::scene_reply(json!({}), (case == "failed").then_some("Failed")),
+            );
+            assert_eq!(a.ov.add_open, case == "success", "{case}");
+            assert_eq!(super::super::showing(&a), case != "success", "{case}");
+            if a.ov.add_open {
+                assert_eq!(a.ov.add_selected, Some("liquid-descriptor"));
+            }
+            assert!(a.sent.iter().all(|(kind, _)| kind != "ui.wallets.create"));
+        }
     }
 
     #[test]

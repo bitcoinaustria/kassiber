@@ -131,6 +131,18 @@ fn apply(
             }
         }
     }
+    // The wallet picker compares canonical network identifiers. Read the
+    // chain after the entire overlay so field order cannot change the result.
+    for name in &names {
+        let backend = backends.get_mut(name).expect("applied backend");
+        if backend.get("chain").is_some_and(|chain| chain == "liquid") {
+            if let Some(network) = backend.get_mut("network") {
+                if let Ok(canonical) = normalize_network(Some("liquid"), network) {
+                    *network = canonical.to_owned();
+                }
+            }
+        }
+    }
     names
 }
 fn default(env: &BTreeMap<String, String>) -> Option<&str> {

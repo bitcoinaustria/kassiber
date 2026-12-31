@@ -202,7 +202,20 @@ pub(super) fn fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let ui = &app.onboarding;
     let form = &ui.form;
     let login = &form.rpc;
-    let mut view = col().w_full().gap(tk.r(0.75));
+    // Swapping authentication must retire the previous fields immediately,
+    // including any revealed password.
+    let mut view = col()
+        .key(if form.detected_ref().is_some() {
+            "onb-core-detected"
+        } else if login.basic {
+            "onb-core-password-fields"
+        } else {
+            "onb-core-cookie-fields"
+        })
+        .transition(rune::Transition::none())
+        .mount_whole()
+        .w_full()
+        .gap(tk.r(0.75));
     if form.detected_ref().is_some() {
         return view.child(
             row().child(
@@ -231,7 +244,6 @@ pub(super) fn fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 f::opt("cookiefile", t("connections:add.core.authCookiefile")),
                 f::opt("basic", t("connections:add.core.authBasic")),
             ],
-            None,
             set_mode,
         ));
     }
@@ -319,7 +331,7 @@ mod tests {
     use super::*;
     use crate::{
         app::tests::{answer, drop_answers, quiet_app},
-        onboarding::{choose_existing, choose_protocol, go_back, submit},
+        onboarding::{SECURITY_STEP, choose_existing, choose_protocol, go_back, submit},
     };
 
     const KIND: &str = "ui.backends.bitcoinrpc.test";
@@ -464,7 +476,7 @@ mod tests {
             &mut a,
             json!({"reachable":true,"chain":"main","wallet_rpc":{"available":true}}),
         );
-        assert_eq!(a.onboarding.step, 2);
+        assert_eq!(a.onboarding.step, SECURITY_STEP);
         let args = a
             .onboarding
             .form
@@ -484,7 +496,7 @@ mod tests {
         result(&mut a, json!({"reachable":false}));
         later(&mut a);
         assert_eq!(a.onboarding.form.backend_mode, Some(BackendMode::Skip));
-        assert_eq!(a.onboarding.step, 3);
+        assert_eq!(a.onboarding.step, SECURITY_STEP);
         assert_eq!(a.onboarding.test, Test::Idle);
     }
 
@@ -550,7 +562,7 @@ mod tests {
         let mut a = setup();
         a.onboarding.previous_locked = true;
         submit(&mut a);
-        assert_eq!(a.onboarding.step, 2);
+        assert_eq!(a.onboarding.step, SECURITY_STEP);
         assert!(
             a.sent
                 .iter()

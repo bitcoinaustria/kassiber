@@ -23,11 +23,11 @@ kassiber-extension-sdk = { path = "../extension-sdk" }
 # Opt into native windowing, accessibility, editing, image decoding and the camera preview.
 # Keep CPU fallback, retained rendering and layer effects (including privacy blur). The graph's
 # custom WGSL needs the compiler on Metal, Vulkan and DX12. The kit enables virtual lists.
-rune = { git = "https://github.com/anomalyco/rune", rev = "974a6c17c2a99c0d04e817ebe3fb7d29394bd37b", default-features = false, features = ["accessibility", "cpu-boot", "dbus", "layer-effects", "macos-standard-menus", "metal-backend", "metal-wgsl-compiler", "native-file-dialog", "native-surface", "partial-damage", "png", "retained-paint", "svg", "svg-raster", "text-edit", "wayland-csd-frame", "x11"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "974a6c17c2a99c0d04e817ebe3fb7d29394bd37b" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "e63ebe867d439027cacc81372c9931802c8ef512", default-features = false, features = ["accessibility", "cpu-boot", "dbus", "layer-effects", "macos-standard-menus", "metal-backend", "metal-wgsl-compiler", "native-file-dialog", "native-surface", "partial-damage", "png", "retained-paint", "svg", "svg-raster", "text-edit", "wayland-csd-frame", "x11"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "e63ebe867d439027cacc81372c9931802c8ef512" }
 # OS notifications through the platform's API (UNUserNotificationCenter, Windows toasts):
 # Rune's own crate at the same revision (src/native/notify.rs).
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "974a6c17c2a99c0d04e817ebe3fb7d29394bd37b" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "e63ebe867d439027cacc81372c9931802c8ef512" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Vertex and uniform uploads for the graph on Rune's own compositor device (rune::wgpu).
@@ -82,7 +82,7 @@ zbus-secret-service-keyring-store = { version = "1.0.0", features = ["rt-tokio-c
 # BC-UR test frames (src/wallets/add/scanner.rs).
 ur = "=0.5.2"
 # Test harnesses render headless frames and inspect the accessibility tree even without tooling.
-rune = { git = "https://github.com/anomalyco/rune", rev = "974a6c17c2a99c0d04e817ebe3fb7d29394bd37b", default-features = false, features = ["devtools"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "e63ebe867d439027cacc81372c9931802c8ef512", default-features = false, features = ["devtools"] }
 kassiber-test-support = { path = "../test-support" }
 
 [profile.dev]

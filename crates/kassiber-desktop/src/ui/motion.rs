@@ -286,6 +286,12 @@ pub fn unfold() -> Transition {
         .springs(SpringPair::new(GLIDE, Spring::new(0.14, 0.0)))
 }
 
+/// Reveal newly requested controls, but discard them in the frame that
+/// closes their section. The next row can immediately occupy that space.
+pub fn disclose() -> Transition {
+    leaves_at_once(unfold())
+}
+
 /// A toast rising into its corner.
 pub fn rise(tk: &Tk) -> Transition {
     Transition::offset(0.0, tk.r(1.0))

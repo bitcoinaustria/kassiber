@@ -1297,56 +1297,51 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
         let mut disk = col().w_full().gap(tk.r(0.75));
         if editable && !existing {
             disk = disk.child(
-                col()
-                    .key("node-pruning")
-                    .w_full()
-                    .gap(tk.r(0.5))
-                    .role("radiogroup")
-                    .label(t("onboarding:node.modeHeading"))
-                    .child(f::choice(
-                        tk,
-                        f::Choice {
-                            key: "node-prune",
-                            active: n.pruned,
-                            glyph: None,
-                            title: t("onboarding:node.modePruned"),
-                            description: t("onboarding:node.prunedHint"),
-                            detail: None,
-                            network: None,
-                            warning: false,
-                            on_press: |a| {
-                                let n = &mut a.onboarding.node;
-                                if n.request.is_none() {
-                                    n.pruned = true;
-                                    n.chose_mode = true;
-                                    n.warned = false;
-                                }
+                f::choices(
+                    tk,
+                    t("onboarding:node.modeHeading"),
+                    [
+                        f::choice(
+                            tk,
+                            "node-storage",
+                            f::Choice {
+                                key: "node-prune",
+                                active: n.pruned,
+                                title: t("onboarding:node.modePruned"),
+                                description: t("onboarding:node.prunedHint"),
+                                on_press: |a| {
+                                    let n = &mut a.onboarding.node;
+                                    if n.request.is_none() {
+                                        n.pruned = true;
+                                        n.chose_mode = true;
+                                        n.warned = false;
+                                    }
+                                },
                             },
-                        },
-                        vec![],
-                    ))
-                    .child(f::choice(
-                        tk,
-                        f::Choice {
-                            key: "node-archive",
-                            active: !n.pruned,
-                            glyph: None,
-                            title: t("onboarding:node.modeArchive"),
-                            description: t("onboarding:node.archiveHint"),
-                            detail: None,
-                            network: None,
-                            warning: false,
-                            on_press: |a| {
-                                let n = &mut a.onboarding.node;
-                                if n.request.is_none() {
-                                    n.pruned = false;
-                                    n.chose_mode = true;
-                                    n.warned = false;
-                                }
+                            vec![],
+                        ),
+                        f::choice(
+                            tk,
+                            "node-storage",
+                            f::Choice {
+                                key: "node-archive",
+                                active: !n.pruned,
+                                title: t("onboarding:node.modeArchive"),
+                                description: t("onboarding:node.archiveHint"),
+                                on_press: |a| {
+                                    let n = &mut a.onboarding.node;
+                                    if n.request.is_none() {
+                                        n.pruned = false;
+                                        n.chose_mode = true;
+                                        n.warned = false;
+                                    }
+                                },
                             },
-                        },
-                        vec![],
-                    )),
+                            vec![],
+                        ),
+                    ],
+                )
+                .key("node-pruning"),
             );
         } else {
             disk = disk.child(

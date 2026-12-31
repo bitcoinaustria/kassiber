@@ -317,16 +317,19 @@ fn descriptor_capable(b: &Value) -> bool {
 
 /// `descriptorBackendOptions` (liquid or bitcoin by the source's chain).
 pub fn descriptor_options(app: &App) -> Vec<Value> {
-    let liquid = meta(selected(app).id).chain == Some("liquid");
+    let source = meta(selected(app).id);
     backends(app)
         .into_iter()
         .filter(|b| {
-            descriptor_capable(b)
-                && if liquid {
-                    chain_of(b) == Some("liquid")
-                } else {
-                    chain_of(b).is_none_or(|c| c == "bitcoin")
-                }
+            if source.chain == Some("liquid") {
+                chain_of(b) == Some("liquid")
+                    && matches!(kind_of(b), "electrum" | "esplora" | "liquid-esplora")
+                    && b["network"]
+                        .as_str()
+                        .is_none_or(|n| n.is_empty() || Some(n) == source.network)
+            } else {
+                descriptor_capable(b) && chain_of(b).is_none_or(|c| c == "bitcoin")
+            }
         })
         .collect()
 }
