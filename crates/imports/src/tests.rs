@@ -99,6 +99,8 @@ fn fixture(rows: usize) -> Connection {
         ALTER TABLE transactions ADD COLUMN occurred_at TEXT;
         ALTER TABLE transactions ADD COLUMN external_id TEXT;
         ALTER TABLE transactions ADD COLUMN excluded INTEGER DEFAULT 0;
+        CREATE TABLE transaction_edit_events(id TEXT PRIMARY KEY,profile_id TEXT,transaction_id TEXT,reason TEXT);
+        CREATE TABLE transaction_edit_fields(event_id TEXT,field TEXT,before_value TEXT);
         BEGIN",
     )
     .unwrap();
@@ -136,6 +138,36 @@ fn count(conn: &Connection, table: &str) -> i64 {
         r.get(0)
     })
     .unwrap()
+}
+
+#[test]
+fn rollback_rechecks_which_transaction_counts_after_preview() {
+    let conn = fixture(1);
+    let earlier = digest(&plan(&conn, "p", "b").unwrap());
+    conn.execute_batch(
+        "UPDATE transactions SET excluded=1 WHERE id='old';
+         INSERT INTO transaction_edit_events VALUES('answer','p','old','Set aside: transaction tx-0 counts instead');
+         INSERT INTO transaction_edit_fields VALUES('answer','excluded','false');",
+    )
+    .unwrap();
+    assert_eq!(plan(&conn, "p", "b").unwrap_err().code, "conflict");
+    assert_eq!(
+        rollback(&conn, "p", "b", &earlier).unwrap_err().code,
+        "conflict"
+    );
+    assert_eq!(count(&conn, "transactions"), 3);
+
+    // A later independent exclusion supersedes the answer.
+    conn.execute_batch(
+        "INSERT INTO transaction_edit_events VALUES('revert','p','old','Counts again'),
+                                                   ('manual','p','old','Manual exclusion');
+         INSERT INTO transaction_edit_fields VALUES('revert','excluded','true'),
+                                                   ('manual','excluded','false');",
+    )
+    .unwrap();
+    let fresh = digest(&plan(&conn, "p", "b").unwrap());
+    rollback(&conn, "p", "b", &fresh).unwrap();
+    assert_eq!(count(&conn, "transactions"), 2);
 }
 
 #[test]
