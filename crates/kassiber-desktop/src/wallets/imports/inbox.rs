@@ -893,6 +893,14 @@ fn open_file(app: &mut App, index: usize) {
     }
     let file = match (path, name, selection) {
         _ if format == "sparrow_wallet" => None,
+        // A label file shown by its full path must still match the bytes
+        // reviewed in the inbox, including when submitting after preview.
+        (Some(path), _, Some(selection)) if format == "bip329" => Some(add::InboxFile {
+            key,
+            shown: path.clone(),
+            selection: Some(selection),
+        }),
+        (Some(_), _, None) if format == "bip329" => return,
         (Some(path), ..) => Some(add::InboxFile {
             key,
             shown: path.clone(),

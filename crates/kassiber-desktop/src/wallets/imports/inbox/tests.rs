@@ -2129,6 +2129,27 @@ fn saving_without_sync_or_switching_wasabi_inputs_leaves_the_bundle_pending() {
     }
 }
 
+#[test]
+fn label_preview_and_import_both_use_the_reviewed_selection() {
+    for paths in [vec!["/private"], vec!["/private/labels.jsonl"]] {
+        let mut a = reviews();
+        st(&mut a).paths = paths.iter().map(|path| path.to_string()).collect();
+        open_file(&mut a, 5);
+        for kind in ["ui.metadata.bip329.preview", "ui.metadata.bip329.import"] {
+            add::submit_setup(&mut a);
+            let args = sent(&a, kind)[0];
+            assert_eq!(
+                args["inbox"],
+                json!({"paths":paths,"index":5,"digest":"hash-5"})
+            );
+            assert!(args.get("file").is_none());
+            if kind.ends_with(".preview") {
+                answered(&mut a, kind, json!({"rows":[]}));
+            }
+        }
+    }
+}
+
 /// Column mapping and labels start with the file loaded: by its path when it was chosen itself,
 /// by the reviewed selection when it was found in a folder.
 #[test]
