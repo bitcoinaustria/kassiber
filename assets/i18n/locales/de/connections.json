@@ -1108,6 +1108,7 @@
       "waitingFrames": "Warte auf einen animierten QR-Code.",
       "framesInSingle": "Das ist ein animierter QR-Code. Wechsle zu Auto, um ihn zu sammeln.",
       "cameraNotFound": "Keine Kamera gefunden.",
+      "openSettings": "Kameraeinstellungen öffnen",
       "cameraDenied": "Erlaube Kassiber in den Systemeinstellungen den Zugriff auf die Kamera."
     }
   },
@@ -1178,6 +1179,11 @@
       "createAndScan": "Erstellen & scannen",
       "createConnection": "Verbindung erstellen",
       "setupBtcpayAccount": "BTCPay-Konto einrichten"
+    },
+    "liquidServer": {
+      "title": "Server für Liquid wählen",
+      "description": "Wähle in den Einstellungen einen öffentlichen Liquid-Server oder füge deinen eigenen hinzu. Nach dem Speichern kannst du hier deine Wallet hinzufügen.",
+      "action": "Server wählen"
     },
     "field": {
       "connectionLabel": "Verbindungslabel",

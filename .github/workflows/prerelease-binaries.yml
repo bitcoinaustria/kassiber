@@ -886,6 +886,20 @@ jobs:
           # release/* is uploaded as is: no WiX debug database beside the MSI.
           test ! -e release/kassiber-windows-x64.wixpdb
 
+      - name: Verify the installed Start menu shortcut on the Windows runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $setup = Start-Process ./release/kassiber-windows-x64.exe -ArgumentList '/S' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Setup failed ($($setup.ExitCode))" }
+          $shell = New-Object -ComObject Shell.Application
+          $programs = $shell.Namespace([Environment]::GetFolderPath('Programs'))
+          $link = $programs.ParseName('Kassiber.lnk')
+          if (!$link -or $link.ExtendedProperty('System.AppUserModel.ID') -ne 'at.bitcoinaustria.kassiber') {
+            throw 'Start menu shortcut does not match the Kassiber taskbar identity'
+          }
+
       - name: Upload desktop artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

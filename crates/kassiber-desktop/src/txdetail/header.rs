@@ -500,6 +500,7 @@ pub fn header(
                 .as_ref()
                 .is_some_and(|s| s.starts_with("Swap ") && s.contains(" → ")));
     let mut desc = row()
+        .key("txd-header-description")
         .gaps(tk.r(0.25), tk.r(1.0))
         .center_y()
         .flex_wrap()
@@ -548,6 +549,7 @@ pub fn header(
         .pb(tk.r(1.0))
         .children(sheet.then(|| {
             row()
+                .key("txd-header-sheet-controls")
                 .w_full()
                 .center_y()
                 .gap(tk.r(0.5))

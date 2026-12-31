@@ -318,6 +318,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "settings.fx_status" => return,
         _ => return,
     };
+    if app.settings.prefs.desktop_notifications
+        && !app.locked
+        && app.settings.fx.window_focused == Some(false)
+    {
+        app.native.failed_in_background = failed;
+    }
     let category = if failed {
         Category::NeedsAttention
     } else {

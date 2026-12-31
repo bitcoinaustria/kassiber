@@ -93,7 +93,7 @@ Choosing **Bitcoin Austria** enables two Bitcoin mainchain backends:
 - `fulcrum` → `electrum` → `ssl://index.bitcoin-austria.at:50002` —
   Bitcoin-Austria-operated Electrum/Fulcrum indexer.
 
-The card's **Bitcoin server** menu can replace that pair with one public
+The **Server** menu can replace that pair with one public
 server from the Settings presets: `electrum.blockstream.info:50002`,
 `electrum.emzy.de:50002`, or the `mempool.space` or `blockstream.info`
 Explorer API. Only the chosen server is then added for Bitcoin, and it sees
@@ -102,33 +102,34 @@ self-signed; Kassiber ships it and accepts that exact certificate, or a
 publicly trusted one should the operator switch (see
 [built-in defaults](backends.md#built-in-defaults)).
 
-Two Liquid presets are added only when the user also ticks **Also add Liquid
-servers** (`include_liquid_backends` on `ui.onboarding.complete`); otherwise
-setup records them as removed, the same as deleting a built-in backend:
+First-run desktop setup configures Bitcoin only. For a new public setup
+it passes `include_liquid_backends: false` to `ui.onboarding.complete`.
+The two unused Liquid presets are recorded as removed to keep them out
+of connection checks after a restart.
 
 - `liquid` → `electrum` → `ssl://les.bullbitcoin.com:995` — a
   third-party Liquid Electrum endpoint operated by BullBitcoin.
 - `liquid-blockstream` → `electrum` → `ssl://blockstream.info:995` —
   a third-party Liquid Electrum endpoint operated by Blockstream.
 
-A Liquid preset that `backends.env` or the process environment defines stays
-active either way, so setup lists it and does not offer it as opt-in. Leaving
-the presets out also never removes one a wallet uses, and a stored default
-that named one falls back to `fulcrum`.
+Liquid servers defined in `backends.env` or the process environment and
+servers used by a wallet are preserved. A stored default that named an
+omitted preset falls back to `fulcrum`.
 
-Leaving them out matters even without a Liquid wallet: **Check connections**
-probes every configured backend. A Liquid user can add either server later in
-Settings → Network → Liquid. CLI `kassiber init` on a fresh data root still
-seeds all four presets.
+**Check connections** probes every configured backend. When adding a Liquid
+wallet without a compatible server, **Choose server** opens Settings → Liquid.
+Opening the editor neither saves nor contacts a server. **Test connection**
+and **Connect & save** contact the selected endpoint. Adding a server does
+not sync a wallet. CLI `kassiber init` on a fresh data root still seeds all
+four presets.
 
-Setup selects no sync option for the user: the Sync step waits for a choice.
-Connecting an existing node is recommended.
-After the user chooses an operator, the Sync card shows the hosts from
+Connections recommends an existing node and waits for a choice.
+After the user chooses an operator, the form shows the Bitcoin hosts from
 the local presets before the user continues. Review names the choice and
 who can see the lookups. Setup itself does not contact them.
 
-**Use my own node or server**, **Run a new node on this computer** and
-**Offline** do not enable these presets or
+**My own node or server**, **Run Bitcoin Core locally** and
+**Stay offline** do not enable these presets or
 public explorer links. Offline books can still use manual imports and reports.
 Settings → Privacy → **Open explorer links on public websites** turns the
 public explorer fallback off for any setup (on by default where the setup
@@ -358,7 +359,7 @@ Changing the connection invalidates any pending test result.
 | Explicit desktop **Import stores** in BTCPay setup | the selected BTCPay instance and the sync backends of new and linked wallets | the same reads as a manual wallet refresh, including other stores mapped to those wallets | Invoice, payment and payout reads use the selected key. Under **Advanced settings**, turning off **Refresh wallets after setup** saves routes and reads available records without refreshing booked wallets. Selecting stores alone sends nothing. |
 | Explicit BTCPay **Check key and stores** during setup, or CLI `btcpay inspect` / `btcpay setup` | the BTCPay server of that instance | Greenfield HTTP(S) GET through the instance's proxy setting | IP, request timing, the API key, and that Kassiber read the server version, the key's own permissions, the store list, each store's enabled payment methods, and the first receive addresses BTCPay previews for on-chain store wallets. On a Bark-capable server, setup also checks the Bark wallet endpoint for a Lightning store that omits Ark checkout if wallet-history permission is available or unknown. For a store with the Cashu plugin enabled, setup reads the plugin's settings (payment mode, trusted mints, fee limits) and keeps only the mode; a payment-ledger sync of such a store reads them again when the book tracks a Lightning wallet that may receive its converted ecash. Otherwise Kassiber never requests payment-method configuration (derivation schemes, Lightning connection strings); preview addresses stay in memory for local wallet recognition. BTCPay wallet and payment-ledger syncs also read that store's invoices, payment requests, and payouts; a sync of a store's on-chain wallet then reads the coins that wallet holds now (one request, owner-approved on 2026-12-24; [kept for display only](backends.md#coins-of-a-btcpay-wallet)). **Confirm and sync Bark** or an explicit CLI `convert_bark@ID` fetches those records and the chosen store's complete Bark wallet history. Reviewing the switch and CLI dry runs use setup inspection and local ledger data only. `btcpay key-url` and the desktop key link make no request; the user's browser opens BTCPay |
 | `ai models`, `chat`, or **Check** / **Check all** in Settings → Assistant against a configured remote/TEE provider after setup/settings acknowledgement | your configured provider URL or CLI provider | OpenAI-compatible HTTP(S) (the Responses API or Chat Completions, per the provider's API format) or the configured local CLI's own transport | prompt/tool context (with full agent access, workbook excerpts and matches, attached images and PDF text or page images of the chat), model request metadata, IP/provider account context according to that provider. A Settings check sends no prompt; it starts that one provider's CLI (version, sign-in state, models) or lists an HTTP provider's models. An `auto` provider whose server has no `/responses` gets the same turn once at `/chat/completions` of the same base URL. The model picker and Settings do not auto-poll providers or run a timer; opening Settings reads only the daemon's cached results. Remote model discovery and checks fail closed until acknowledgement on both the desktop and the CLI (`kassiber ai providers update <name> --acknowledge`) |
-| Clicking **Test connection** in the assistant setup (Settings → Assistant → Add or edit provider, or the Assistant page and panel while no model is chosen; `ai.test_connection`, for the values in the form; onboarding's copy never tests), or `kassiber ai providers test <name>` for a saved provider after acknowledgement | the base URL being tested, or the CLI provider | the provider's model listing, then, for an HTTP provider with a model to ask, one fixed request to `/responses` and, if the server does not speak that format, `/chat/completions`, each repeated once without the tool if the tool is refused | IP, the API key, request timing, the model listing request, and one fixed prompt, `Reply with OK`, with at most 16 output tokens, one trivial `connection_check` tool definition and no book data, which the provider bills as a tiny generation. A CLI provider gets only its status and model probe. Nothing is sent on its own: the click or command is the trigger, a switched-off saved provider is refused, and offline mode refuses every provider not marked local. A target off this device (anything but a provider marked local at a loopback URL, CLI agents included) is refused before any request until it is acknowledged: the form's checkbox, sent as `acknowledged: true`, or the saved remote or TEE provider's own acknowledgement. A Chat Completions endpoint that refuses `store: false` gets the fixed prompt once more without it, reported as `store_accepted: false`; no chat is sent that way unless the user chooses `omit_store_field` |
+| Clicking **Test connection** in the assistant setup (Settings → Assistant → Add or edit provider, or the Assistant page and panel while no model is chosen; `ai.test_connection`, for the values in the form), or `kassiber ai providers test <name>` for a saved provider after acknowledgement | the base URL being tested, or the CLI provider | the provider's model listing, then, for an HTTP provider with a model to ask, one fixed request to `/responses` and, if the server does not speak that format, `/chat/completions`, each repeated once without the tool if the tool is refused | IP, the API key, request timing, the model listing request, and one fixed prompt, `Reply with OK`, with at most 16 output tokens, one trivial `connection_check` tool definition and no book data, which the provider bills as a tiny generation. A CLI provider gets only its status and model probe. Nothing is sent on its own: the click or command is the trigger, a switched-off saved provider is refused, and offline mode refuses every provider not marked local. A target off this device (anything but a provider marked local at a loopback URL, CLI agents included) is refused before any request until it is acknowledged: the form's checkbox, sent as `acknowledged: true`, or the saved remote or TEE provider's own acknowledgement. A Chat Completions endpoint that refuses `store: false` gets the fixed prompt once more without it, reported as `store_accepted: false`; no chat is sent that way unless the user chooses `omit_store_field` |
 | A CLI proxy provider (`kind: "cli_proxy"`, [CLI proxy providers](ai-cli-proxy.md)): **Test & discover** in its provider form, **Refresh models** on its Settings row, saving a new CLI proxy or one whose address or key changed (one listing as part of that save), `kassiber ai models` or `kassiber ai providers test`, and chats with it, after acknowledgement | the proxy's base URL you entered (no default address; typically loopback or a tailnet host) | `GET /v1/models` with the proxy's optional client key as `Authorization: Bearer`, then, for a chat or a test with a model, `/v1/responses` (Codex models) or `/v1/chat/completions` (every other known family), always with `store: false` | IP, the client key, request timing, the model list request, and, for chats, the prompt and tool context; the proxy forwards prompts to the upstream services of the subscriptions signed in to it (Anthropic, OpenAI, Google, …) under those accounts. Never on launch, display reads, Settings, idle or provider edits that keep the address and key; the management API and its key are never used. A chat reads each model's format from the list saved by the last of these explicit actions and contacts nothing to find it |
 | A Claude chat turn the user sends with **Fast** on (the `opus` alias, Claude Code 2.1.205 or later), in the desktop or with `kassiber chat --fast` | `api.anthropic.com`, Claude Code's own fast-mode availability check, in addition to the CLI's normal inference destination; the check does not follow `ANTHROPIC_BASE_URL`, so it leaves even when inference goes through a gateway | HTTPS from the Claude CLI process, through the CLI's configured HTTP proxy, with the CLI's credential | IP, request timing, the Claude account or key, and that fast mode was requested. Kassiber passes `fastMode: true` only on such a turn; status checks and model listing pass no fast setting, and every other turn passes `fastMode: false`, so none of them turns fast mode on in the CLI |
 | Clicking an external documentation, explorer, release, or evidence link | the selected URL in the system browser | browser HTTP(S) | normal browser IP, cookies, referrer policy, and request metadata; Kassiber never preloads those pages |
@@ -1085,7 +1086,10 @@ review and send only the required report and specific supporting evidence.
   Clicking one only brings Kassiber to the front; nothing is guessed from
   window focus and no entry is opened. Delivery
   only reacts to work that was already authorized and adds no network request,
-  poll, or probe.
+  poll, or probe. On supported desktops the same opt-in allows a generic
+  busy indicator in the taskbar during sync, journal processing and selected
+  imports, exports and backups. It carries no progress count or book data
+  and clears when Kassiber locks.
 - Main-window geometry (size, position, maximized) is kept in the same
   preferences file. It holds no book, account, or path data.
 - `<state-root>/config/projects.json` — global project catalog. Contains only
@@ -1759,6 +1763,38 @@ startup fails closed when neither mechanism can prove logout lifetime; manual
 mode remains available on such unusual no-PAM systems.
 
 ## Operating-system surfaces
+
+When the window loses focus or becomes hidden, the desktop conceals
+revealed setup and unlock credentials and the security key recovery code.
+It closes descriptor views and cancels unpublished descriptor copies.
+Switching applications still lets you paste a completed copy. When the OS
+reports screen lock, sleep or a macOS user switch, the desktop also asks
+to clear clipboard contents it still holds. On Linux, sleep and lock
+notifications depend on systemd-logind and the session's lock reporting.
+These same events drive the optional lock-on-sleep setting. Clipboard
+history and copies kept by other applications are outside its control.
+
+**Hide the window contents in the background** is off by default. When
+enabled, the desktop replaces the window contents, including dialogs, with
+a neutral screen while the window is unfocused or hidden. The book stays
+in its current lock state. Idle and system locking still apply. Returning
+restores the view only as permitted by the current lock state. A system
+switcher or recorder may already have saved an earlier frame. Use
+Cmd/Ctrl+L when leaving the computer.
+
+On Windows, **Exclude Kassiber from screen capture** asks the system to
+exclude the main window from compatible capture tools. It starts off.
+The request uses Windows display affinity and can fail or be ignored.
+It does not cover other applications or native file dialogs. Check the
+shared view before displaying sensitive details. Both switches are stored
+locally in the desktop preferences.
+
+The optional system-lock setting is stored locally and applies to
+encrypted books. It relies on the operating system delivering session
+events. Use Cmd/Ctrl+L before leaving a machine where these events are
+unavailable. External journal links require confirmation for the current
+book. An interruption cancels a pending confirmation or a confirmed link
+still waiting for Settings to finish.
 
 The desktop's [wallet address browser](desktop.md) derives receive and
 change addresses locally from the last successful BDK sync, including

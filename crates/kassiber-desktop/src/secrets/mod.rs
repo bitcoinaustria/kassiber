@@ -309,7 +309,7 @@ enum Job {
     Forget {
         origin: ForgetOrigin,
     },
-    Unlock(String),
+    Unlock(u64, String),
     MoveBook(Weak<()>, String),
     Migrate {
         account: String,
@@ -330,7 +330,7 @@ enum Outcome {
     Status(Result<TouchIdPassphraseStatus, TouchError>),
     Store(StoreOrigin, Result<TouchIdPassphraseStatus, TouchError>),
     Forget(ForgetOrigin, Result<TouchIdPassphraseStatus, TouchError>),
-    Unlock(Result<desktop::UnlockFetch, TouchError>),
+    Unlock(u64, Result<desktop::UnlockFetch, TouchError>),
     MoveBook(Weak<()>, Result<desktop::UnlockFetch, TouchError>),
     Migrate(Result<(), TouchError>),
 }
@@ -377,9 +377,9 @@ fn spawn_now(app: &mut App, root: Option<String>, job: Job) -> bool {
                 desktop::store_command(&kc, &scope, &passphrase, stale_generation.as_deref()),
             ),
             Job::Forget { origin } => Outcome::Forget(origin, desktop::forget_command(&kc, &scope)),
-            Job::Unlock(reason) => {
+            Job::Unlock(session, reason) => {
                 biometric::set_prompt(reason);
-                Outcome::Unlock(desktop::unlock_fetch(&kc, &scope))
+                Outcome::Unlock(session, desktop::unlock_fetch(&kc, &scope))
             }
             Job::MoveBook(review, reason) => {
                 biometric::set_prompt(reason);
@@ -508,8 +508,8 @@ fn superseded(app: &mut App, o: Outcome) {
         Outcome::MoveBook(review, _) => {
             separate::touch_result(app, review, TouchResult::Unavailable)
         }
-        Outcome::Unlock(_) => {
-            if app.locked && app.lock.touch_submitting {
+        Outcome::Unlock(session, _) => {
+            if app.session == session && app.locked && app.lock.touch_submitting {
                 app.lock.touch_submitting = false;
                 app.lock.error = Some(t("chrome:lock.touchIdFailed"));
                 app.lock.passphrase.focused = true;
@@ -532,7 +532,11 @@ fn apply(app: &mut App, o: Outcome) {
         }
         Outcome::Store(origin, r) => stored(app, origin, r),
         Outcome::Forget(origin, r) => forgotten(app, origin, r),
-        Outcome::Unlock(r) => fetched(app, r),
+        Outcome::Unlock(session, r) => {
+            if session == app.session {
+                fetched(app, r);
+            }
+        }
         Outcome::MoveBook(review, result) => match result {
             Ok(desktop::UnlockFetch::Passphrase { secret, .. }) => {
                 separate::touch_result(app, review, TouchResult::Approved(&secret));
@@ -675,8 +679,8 @@ fn dropped(app: &mut App, job: Job) {
             ForgetOrigin::Cleanup(Then::Nothing) => {}
         },
         Job::MoveBook(review, _) => separate::touch_result(app, review, TouchResult::Unavailable),
-        Job::Unlock(_) => {
-            if app.lock.touch_submitting {
+        Job::Unlock(session, _) => {
+            if session == app.session && app.lock.touch_submitting {
                 app.lock.touch_submitting = false;
                 app.lock.error = Some(t("chrome:lock.touchIdFailed"));
                 app.lock.passphrase.focused = true;
@@ -687,6 +691,14 @@ fn dropped(app: &mut App, job: Job) {
             "touch-id: a migration was dropped, the books changed".into(),
         ),
     }
+}
+
+/// A successful unlock also resets book state, before the Keychain receives its
+/// reply. Only an interruption should discard that reply's pending credentials.
+pub fn interrupt_unlock(app: &mut App) {
+    app.secrets.inflight = None;
+    app.secrets.remember = None;
+    app.secrets.answering = None;
 }
 
 /// `App::reset_book_state`: requests in flight for the books just left are orphaned, so what
@@ -1387,7 +1399,10 @@ pub fn start_touch_unlock(app: &mut App) {
     app.lock.touch_submitting = true;
     app.lock.attempt += 1;
     app.session += 1;
-    spawn(app, Job::Unlock(t("chrome:lock.touchIdPrompt")));
+    spawn(
+        app,
+        Job::Unlock(app.session, t("chrome:lock.touchIdPrompt")),
+    );
 }
 
 fn fetched(app: &mut App, r: Result<desktop::UnlockFetch, TouchError>) {
@@ -1899,6 +1914,51 @@ mod tests {
         app.lock.pending_project = Some(json!({"id": "b", "data_root": root}));
     }
 
+    #[test]
+    fn interrupted_unlock_cannot_answer_a_later_attempt_on_the_same_book() {
+        let mut a = crate::app::tests::quiet_app();
+        a.locked = true;
+        a.encrypted = true;
+        a.onboarding.identity = Some(Default::default());
+        a.settings.prefs.lock_on_sleep = true;
+        a.lock.touch_submitting = true;
+        let old = a.session;
+        a.secrets.inflight = Some(Inflight { migrate: None });
+        a.secrets.answering = Some(("old".into(), true));
+        a.secrets.remember = Some(Remember {
+            passphrase: Zeroizing::new("synthetic".into()),
+            stale_generation: None,
+            data_root: None,
+        });
+        crate::native::lifecycle::power(
+            &mut a,
+            rune::PowerEvent::WillSleep,
+            &mut rune::Tx::default(),
+        );
+        assert!(
+            a.secrets.inflight.is_none()
+                && a.secrets.remember.is_none()
+                && a.secrets.answering.is_none()
+        );
+        assert_ne!(old, a.session);
+        a.lock.touch_submitting = true;
+        let sent = a.sent.len();
+        apply(
+            &mut a,
+            Outcome::Unlock(
+                old,
+                Ok(desktop::UnlockFetch::Passphrase {
+                    secret: Zeroizing::new("synthetic".into()),
+                    migrated_legacy_account: None,
+                    account: "test".into(),
+                    cli_owns_legacy: false,
+                }),
+            ),
+        );
+        assert_eq!(sent, a.sent.len());
+        assert!(a.lock.touch_submitting && a.secrets.inflight.is_none());
+    }
+
     /// A Touch ID unlock that fetched book A's passphrase while the lock screen moved to book B
     /// must not send it to B (B's refusal would then remove B's own enrollment).
     #[test]
@@ -1906,16 +1966,20 @@ mod tests {
         let mut app = App::new();
         app.locked = true;
         waiting_book(&mut app, "/books/b/data");
+        let session = app.session;
         app.lock.touch_submitting = true;
         finish(
             &mut app,
             "/books/a/data",
-            Outcome::Unlock(Ok(desktop::UnlockFetch::Passphrase {
-                secret: Zeroizing::new("book-a-passphrase".into()),
-                migrated_legacy_account: None,
-                account: "/books/a/data".into(),
-                cli_owns_legacy: false,
-            })),
+            Outcome::Unlock(
+                session,
+                Ok(desktop::UnlockFetch::Passphrase {
+                    secret: Zeroizing::new("book-a-passphrase".into()),
+                    migrated_legacy_account: None,
+                    account: "/books/a/data".into(),
+                    cli_owns_legacy: false,
+                }),
+            ),
         );
         assert!(app.secrets.inflight.is_none());
         assert!(!app.lock.touch_submitting);

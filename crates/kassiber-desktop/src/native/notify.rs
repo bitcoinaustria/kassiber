@@ -101,11 +101,14 @@ fn deliver(text: &'static str) -> bool {
 }
 
 #[cfg(target_os = "windows")]
-fn deliver(text: &'static str) -> bool {
+pub fn adopt() -> bool {
     static ADOPTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let ok = *ADOPTED
-        .get_or_init(|| rune_notify::adopt(&rune_notify::Identity::new(APP_ID, TITLE)).is_ok());
-    ok && rune_notify::post(&rune_notify::Notification::new("kassiber", TITLE).body(text))
+    *ADOPTED.get_or_init(|| rune_notify::adopt(&rune_notify::Identity::new(APP_ID, TITLE)).is_ok())
+}
+
+#[cfg(windows)]
+fn deliver(text: &'static str) -> bool {
+    adopt() && rune_notify::post(&rune_notify::Notification::new("kassiber", TITLE).body(text))
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -130,14 +133,20 @@ fn deliver(text: &'static str) -> bool {
             TITLE,
         ])
         .arg(quoted)
-        .args(["[]", "{}", "-1"])
+        .args(["[]", "{'desktop-entry': <'Kassiber'>}", "-1"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
     let child = gdbus.or_else(|_| {
         Command::new("notify-send")
-            .args(["--app-name", TITLE, TITLE, text])
+            .args([
+                "--app-name",
+                TITLE,
+                "--hint=string:desktop-entry:Kassiber",
+                TITLE,
+                text,
+            ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -158,6 +167,16 @@ fn deliver(_: &'static str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_shortcuts_share_the_running_apps_identity() {
+        let msi = include_str!("../../packaging/windows/kassiber.wxs");
+        let nsis = include_str!("../../packaging/windows/kassiber.nsi");
+        assert!(msi.contains(&format!(r#"Key="System.AppUserModel.ID" Value="{APP_ID}""#)));
+        assert!(nsis.contains(&format!(r#"!define APP_ID "{APP_ID}""#)));
+        assert!(nsis.contains("Call SetShortcutIdentity"));
+        assert!(nsis.contains("PKEY_AppUserModel_ID"));
+    }
 
     #[test]
     fn only_fixed_text_is_shown_and_tests_show_nothing() {

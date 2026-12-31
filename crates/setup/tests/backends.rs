@@ -646,6 +646,47 @@ fn backend_deleted_presets_stay_deleted_after_restart_and_seed() {
     );
 }
 
+#[test]
+fn desktop_bitcoin_pair_stays_bitcoin_only_until_a_liquid_server_is_added() {
+    let f = Fixture::new();
+    let db = f.book.connection();
+    let mut c = config(&f);
+    c.seed_configuration(db).unwrap();
+    c.merge(db).unwrap();
+    let args = dict([
+        ("workspace_label", s("Main")),
+        ("profile_label", s("Book")),
+        ("backend_setup_mode", s("default")),
+        ("include_liquid_backends", Value::Bool(false)),
+    ]);
+    c.onboard(db, &args, &f.sources).unwrap();
+    let after_restart = || {
+        let mut reopened = config(&f);
+        reopened.seed_configuration(db).unwrap();
+        let options = run(&f, &mut reopened, "ui.backends.options", Value::Null);
+        let Some(Value::List(rows)) = get(&options, "backends") else {
+            panic!("missing backend options");
+        };
+        let mut names: Vec<_> = rows.iter().map(|r| text(r, "name")).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(after_restart(), ["fulcrum", "mempool"]);
+    run(
+        &f,
+        &mut c,
+        "ui.backends.create",
+        dict([
+            ("name", s("my-liquid")),
+            ("kind", s("electrum")),
+            ("url", s("ssl://les.bullbitcoin.com:995")),
+            ("chain", s("liquid")),
+            ("network", s("liquidv1")),
+        ]),
+    );
+    assert_eq!(after_restart(), ["fulcrum", "mempool", "my-liquid"]);
+}
+
 /// Built-in setup with one chosen public server: it replaces the bundled Bitcoin pair and
 /// becomes the default, the Liquid opt-in still applies, and nothing else may stand in for it.
 #[test]
@@ -782,5 +823,61 @@ fn core_files_suggests_only_local_paths_and_opaque_logins_without_a_running_node
         "remote.invalid",
     ] {
         assert!(!wire.contains(secret));
+    }
+}
+
+#[test]
+fn desktop_liquid_picker_recognizes_environment_network_aliases() {
+    let f = Fixture::new();
+    for (input, expected) in [("mainnet", "liquidv1"), ("testnet", "liquidtestnet")] {
+        let env = [("KASSIBER_BACKEND_LIQUID_NETWORK".into(), input.into())].into();
+        let mut c = Config::load_with_env(&f._root.path().join("absent.env"), &env).unwrap();
+        let options = run(&f, &mut c, "ui.backends.options", Value::Null);
+        let Some(Value::List(rows)) = get(&options, "backends") else {
+            panic!("missing backend options");
+        };
+        let liquid = rows.iter().find(|r| text(r, "name") == "liquid").unwrap();
+        assert_eq!(text(liquid, "network"), expected);
+    }
+}
+
+#[test]
+fn desktop_liquid_picker_resolves_the_network_after_a_saved_chain_change() {
+    let f = Fixture::new();
+    let mut c = config(&f);
+    for (network, expected) in [
+        ("main", "liquidv1"),
+        ("test", "liquidtestnet"),
+        ("regtest", "elementsregtest"),
+    ] {
+        let name = format!("custom-{network}");
+        run(
+            &f,
+            &mut c,
+            "backends.create",
+            dict([
+                ("name", s(name.as_str())),
+                ("kind", s("electrum")),
+                ("chain", s("bitcoin")),
+                ("network", s(network)),
+                ("url", s("ssl://bitcoin.example.test:50002")),
+            ]),
+        );
+        run(
+            &f,
+            &mut c,
+            "backends.update",
+            dict([
+                ("name", s(name.as_str())),
+                ("chain", s("liquid")),
+                ("url", s("ssl://liquid.example.test:50002")),
+            ]),
+        );
+        let options = run(&f, &mut c, "ui.backends.options", Value::Null);
+        let Some(Value::List(rows)) = get(&options, "backends") else {
+            panic!("missing backend options");
+        };
+        let backend = rows.iter().find(|r| text(r, "name") == name).unwrap();
+        assert_eq!(text(backend, "network"), expected);
     }
 }

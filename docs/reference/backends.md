@@ -41,34 +41,38 @@ built-in Esplora backend and the public explorer-link fallback. `liquid`
 is the preferred built-in Liquid sync backend, while `liquid-blockstream`
 is available as an alternate public Liquid Electrum endpoint.
 
-Desktop setup offers four choices. The Sync step waits for an explicit choice.
+The Connections step in desktop setup offers four choices and waits for an explicit selection.
 
-- **Use my own node or server** is recommended. Enter an Electrum, Fulcrum,
+- **My own node or server** is recommended. Enter an Electrum, Fulcrum,
   Esplora or Core endpoint. Selecting Bitcoin Core RPC fills in local
   mainnet settings when available. Testing the connection is a separate action.
   Electrum testing checks for Bitcoin mainnet with the same proxy and certificate
   settings as the saved backend. TLS verifies against system roots or the selected CA bundle.
   An incomplete proxy blocks testing and completion. Onion addresses require
   a proxy.
-- **Run a new node on this computer** sets up [managed Bitcoin Core](#managed-bitcoin-core).
+- **Run Bitcoin Core locally** sets up [managed Bitcoin Core](#managed-bitcoin-core).
 - **Public servers** requires a choice in the **Server** menu. Bitcoin Austria
   enables `mempool` and `fulcrum`. Other options include
   Blockstream or Emzy Electrum, or the mempool.space
-  or Blockstream Explorer API (the presets below marked for setup), each
-  listed by its preset name. The chosen server
+  or Blockstream Esplora API (the presets below marked for setup), each
+  listed by operator and protocol. The chosen server
   is saved under its preset id and becomes the default; `mempool` and
-  `fulcrum` are then recorded as removed. The two Liquid presets join only
-  when **Also add Liquid servers** is ticked; otherwise they are recorded
-  as removed, like a deleted built-in backend. Either way the book stays in
+  `fulcrum` are then recorded as removed. Desktop setup records unused
+  Liquid presets as removed for either Bitcoin choice. The book stays in
   public mode, so explorer links use a chosen Explorer API, or else the
   public fallback.
-- **Offline** enables offline mode for all books and the CLI. A fresh folder
+- **Stay offline** enables offline mode for all books and the CLI. A fresh folder
   starts with no backends and no public explorer links. Existing folders
   retain their servers.
 
 Custom and offline books stay in manual mode. Adding a backend later in
 Settings does not restore the public presets. The first compatible Bitcoin
 sync backend added to an offline book becomes its default.
+
+The Liquid wallet form opens the Liquid server editor on request if there
+is no compatible server. BullBitcoin and Blockstream remain available as
+Liquid mainnet presets there. Saving one server leaves the other unconfigured.
+Existing servers remain available in Settings → Liquid.
 
 When adding a backend, Settings → Network offers a **Public servers** list
 for the book's network. It only fills in the form; nothing is saved or
@@ -1156,7 +1160,7 @@ for managed Core.
 
 ### Managed Bitcoin Core
 
-In setup choose **Run a new node on this computer**, or open **Settings →
+In setup choose **Run Bitcoin Core locally**, or open **Settings →
 Bitcoin → Set up or manage a local node**. Kassiber handles installation and
 local RPC authentication without an admin password.
 Setup downloads Bitcoin Core 32.1 for Linux x86-64,

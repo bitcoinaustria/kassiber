@@ -9,7 +9,7 @@
 //! - **Unlock** (the sunrise): once the books open, the sun breaks over the limb behind the
 //!   wordmark for [`RISE`] seconds, then the page fades in ([`FADE`]). Finishing setup plays it
 //!   too. Under Reduce Motion it is a crossfade ([`CROSSFADE`]).
-//! - **Setup**: the limb lower, behind the card's glass, rising a little with each step.
+//! - **Setup**: the limb rises a little with each step, clear of the form and its controls.
 //! - **Start**: the limb as the website's hero.
 //!
 //! Entry catches the rim once. The lock and Welcome occasionally have a meteor in the margins.
@@ -41,8 +41,8 @@ pub const STEP_EASE: f64 = 0.6;
 const LOCK_LIFT: f32 = 0.2;
 const SUN_LIFT: f32 = 0.36;
 /// The setup limb at its first step, and how much each step raises it.
-const SETUP_LIFT: f32 = 0.11;
-const SETUP_STEP_LIFT: f32 = 0.012;
+const SETUP_LIFT: f32 = 0.035;
+const SETUP_STEP_LIFT: f32 = 0.009;
 /// The start page's limb (the website hero sits at 0.24).
 const START_LIFT: f32 = 0.2;
 
@@ -64,8 +64,6 @@ pub struct State {
     pub content: Option<[f32; 4]>,
     /// The start page's wordmark, headline and buttons, in window points.
     pub hero: Option<[f32; 4]>,
-    /// Setup's step column (scrolled with it), in window points.
-    pub step_column: Option<[f32; 4]>,
     /// Scenes: the elapsed time the sunrise or dim is held at, so a snapshot shows that frame.
     pin: Option<f64>,
     /// Scenes: draw as under Reduce Motion.
@@ -218,7 +216,6 @@ pub fn lock_light(app: &App, tk: &Tk, w: f32, h: f32) -> Light {
             y: cy,
             rx: (w * 0.3).max(300.0),
             ry: (h * 0.24).max(170.0),
-            column: false,
         }),
         ..Light::night(LOCK_LIFT, ink(tk))
     }
@@ -230,7 +227,7 @@ fn step_lift(step: usize) -> f32 {
 
 /// The setup limb's height now: the step's, or on its way there.
 fn setup_lift(app: &App, now: f64) -> f32 {
-    let target = step_lift(app.onboarding.step);
+    let target = step_lift(app.dawn.step.unwrap_or(app.onboarding.step));
     match app.dawn.ease {
         Some((from, to, at)) if !reduced(app) && app.dawn.pin.is_none() => {
             from + (to - from) * ease_out((now - at) / STEP_EASE)
@@ -239,39 +236,20 @@ fn setup_lift(app: &App, now: f64) -> f32 {
     }
 }
 
-/// Setup's limb, low behind the step: the step's column is clear of it from the top to just
-/// under its content, so the light never runs behind text and shows beside and below the step.
-fn setup_light(app: &App, tk: &Tk, w: f32, h: f32) -> Light {
-    let (x0, x1, bottom) = match app.dawn.step_column {
-        Some(r) => (r[0], r[0] + r[2], r[1] + r[3]),
-        // Before the first layout: the column where `onboarding::view::setup` puts it.
-        None => {
-            let rail = if crate::onboarding::view::rail_shown(app) {
-                crate::onboarding::view::RAIL_W
-            } else {
-                0.0
-            };
-            let c = rail + (w - rail) / 2.0;
-            (c - tk.r(20.0), c + tk.r(20.0), h * 0.6)
-        }
-    };
+/// Keep the entire work area clear even as the horizon moves between steps.
+fn setup_light(app: &App, tk: &Tk, panel_h: f32) -> Light {
     Light {
-        stars: true,
-        hole: Some(Hole {
-            x: (x0 + x1) / 2.0,
-            y: bottom.min(h),
-            rx: (x1 - x0) / 2.0 + tk.r(1.0),
-            ry: tk.r(6.0),
-            column: true,
-        }),
+        stars: false,
+        gain: 0.61,
+        lower_band: Some(crate::onboarding::view::horizon_inset(app, tk, panel_h)),
         ..Light::night(setup_lift(app, app.clock), ink(tk))
     }
 }
 
 /// The opened-folder card shares the lock screen's light.
-pub fn welcome_light(app: &App, tk: &Tk, w: f32, h: f32) -> Option<Light> {
+pub fn welcome_light(app: &App, tk: &Tk, w: f32, h: f32, panel_h: f32) -> Option<Light> {
     if setup_step(app).is_some() {
-        return Some(setup_light(app, tk, w, h));
+        return Some(setup_light(app, tk, panel_h));
     }
     if !crate::onboarding::shows(app) {
         return None;
@@ -286,30 +264,18 @@ pub fn welcome_light(app: &App, tk: &Tk, w: f32, h: f32) -> Option<Light> {
             y: r[1] + r[3] / 2.0,
             rx: (r[2].min(640.0) * 0.75).max(320.0),
             ry: (r[3] * 0.8).max(180.0),
-            column: false,
         },
         None => Hole {
             x: w / 2.0,
             y: h / 2.0,
             rx: w * 0.3,
             ry: h * 0.24,
-            column: false,
         },
     };
     Some(Light {
         hole: Some(hole),
         ..Light::night(START_LIFT, ink(tk))
     })
-}
-
-/// The frost of `glass` without its edge and shadow: for panes flush with the panel (setup's
-/// rail and foot), which carry their own hairline.
-pub fn veil(tk: &Tk, e: El) -> El {
-    if tk.dark {
-        e.frost(rune::color::hex("#101010").expect("hex").alpha(0.74), 20.0)
-    } else {
-        e.frost(Color::WHITE.alpha(0.74), 20.0)
-    }
 }
 
 /// Glass over the light: `base` tinted at `tint` (dark; light mode is white at least 0.72) over
@@ -540,8 +506,15 @@ mod tests {
             // Simulate the Windows caption, a single Wayland close button,
             // macOS traffic lights and a separate system frame.
             let caption = 3. * rune::Titlebar::CAPTION_BUTTON_WIDTH;
-            for (left, right) in [(0., caption), (0., 46.), (80., 0.), (0., 0.)] {
-                rt.set_chrome_insets(rune::ChromeInsets::new(left, right, 40.));
+            for (left, right, zoom) in [
+                (0., caption, 1.2),
+                (0., 46., 1.),
+                (80., 0., 1.2),
+                (0., 0., 1.),
+            ] {
+                rt.update(|a, _| a.prefs.scale = zoom);
+                let bar = 40. * zoom;
+                rt.set_chrome_insets(rune::ChromeInsets::new(left, right, bar));
                 rt.frame(1. / 60.);
                 rt.frame(1. / 60.);
                 let elements = rt.elements();
@@ -554,7 +527,7 @@ mod tests {
                 };
                 assert_eq!(rect("dawn-field"), [0., 0., 1440., 900.], "{scene}");
                 let [x, y, w, h] = rect("sh-alpha");
-                assert!(x > left && y >= 0. && w > 0. && y + h <= 40., "{scene}");
+                assert!(x > left && y >= 0. && w > 0. && y + h <= bar, "{scene}");
                 let gap = 1440. - right - x - w;
                 assert!(
                     (8. ..=16.).contains(&gap),

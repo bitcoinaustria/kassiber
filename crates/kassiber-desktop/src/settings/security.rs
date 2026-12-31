@@ -243,6 +243,25 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 |a, v| a.settings.prefs.lock_on_close = v,
             )],
             Some("lockOnClose"),
+        ))
+        .row(srow_a(
+            app,
+            tk,
+            t("settings:security.lockOnSleepLabel"),
+            if cfg!(target_os = "linux") {
+                desc(tk, t("settings:security.lockOnSleepLinux"))
+            } else {
+                None
+            },
+            vec![switch(
+                tk,
+                "set-lock-sleep",
+                p.lock_on_sleep,
+                &t("settings:security.lockOnSleepLabel"),
+                enc,
+                |a, v| a.settings.prefs.lock_on_sleep = v,
+            )],
+            Some("lockOnSleep"),
         ));
     let supported = touch_id_supported();
     let actionable = enc && supported && !keyed;

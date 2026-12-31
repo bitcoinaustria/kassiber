@@ -358,7 +358,7 @@ fn forwarded_feature(value: &str) -> bool {
 const DESKTOP_MANIFEST: &str = "crates/kassiber-desktop/Cargo.toml";
 /// The one reviewed git source: Rune, pinned to a full commit, never a branch or tag.
 const RUNE_GIT: &str = "https://github.com/anomalyco/rune";
-const RUNE_REV: &str = "974a6c17c2a99c0d04e817ebe3fb7d29394bd37b";
+const RUNE_REV: &str = "e63ebe867d439027cacc81372c9931802c8ef512";
 
 /// All three crates must come from the same reviewed revision.
 fn pinned_rune(name: &str, table: &dyn TableLike) -> bool {

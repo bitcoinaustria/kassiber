@@ -919,15 +919,29 @@ fn clear_api_setup(app: &mut App) {
     }
 }
 
+/// A live Liquid descriptor needs a server. Ask before collecting any wallet material.
+fn needs_liquid_server(app: &App) -> bool {
+    st(app).step == Step::Setup
+        && selected(app).id == "liquid-descriptor"
+        && !submitting(app)
+        && submit::missing_backend(app)
+}
+
+fn add_liquid_server(app: &mut App) {
+    if !app.ov.add_open || !needs_liquid_server(app) || app.locked || app.shell.settings_open {
+        return;
+    }
+    app.navigate("/settings/liquid#addBackend");
+    if crate::settings::showing(app) && app.settings.backend.open {
+        close(app);
+        app.settings.backend.return_to_liquid_wallet = true;
+    }
+}
+
 pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     // vertically centred, `sm:h-[740px] sm:max-w-[960px] lg:max-w-[1040px]`,
     // never past `--kb-dialog-max-h` (the window less the top and 1 rem).
-    let win_w = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
-    let win_h = crate::shell::window_h(app);
+    let (win_w, win_h) = cx.window_size();
     let top = crate::shell::dialog_top_centered(tk, win_h, "add-connection-dialog");
     let importing = st(app).step == Step::Setup && selected(app).id == "descriptor";
     let reviewing = importing && public::review(app).is_some();
@@ -935,7 +949,16 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         && st(app).hardware
         && !app.prefs.hide_sensitive()
         && !app.locked;
-    let max_w: f32 = if importing {
+    let needs_server = needs_liquid_server(app);
+    // On return from Settings, the cached list can still lack the saved server.
+    let loading_servers = needs_server
+        && app
+            .pending
+            .values()
+            .any(|(tag, _, _)| *tag == "wallets.add.backends");
+    let max_w: f32 = if needs_server {
+        tk.r(30.)
+    } else if importing {
         tk.r(45.)
     } else if win_w >= 1024.0 {
         1040.0
@@ -976,7 +999,9 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     let busy = submitting(app);
 
     // Header: `px-5 pt-5 pb-4 pr-12`, title `text-lg leading-none font-semibold`, `gap-2`.
-    let title = if hardware {
+    let title = if needs_server {
+        t("connections:add.liquidServer.title")
+    } else if hardware {
         t("connections:walletImport.hardware")
     } else if importing {
         t(if reviewing {
@@ -998,7 +1023,11 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     } else {
         title
     };
-    let desc = if hardware {
+    let desc = if loading_servers {
+        t("connections:add.backendSettings.loading")
+    } else if needs_server {
+        t("connections:add.liquidServer.description")
+    } else if hardware {
         t("connections:walletImport.hardwareHint")
     } else if importing {
         t(if reviewing {
@@ -1031,7 +1060,9 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .child(text(desc).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
     // Open select lists mount above the dialog (after it), or its modal would cover them.
     let mut popups = Vec::new();
-    let body_inner = if setup_step {
+    let body_inner = if needs_server {
+        el()
+    } else if setup_step {
         setup::body(app, cx, tk, &mut popups)
     } else {
         picker::body(app, cx, tk)
@@ -1081,7 +1112,20 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         true,
     )
     .on_press(close);
-    let primary = if hardware || usb::busy(app) {
+    let primary = if loading_servers {
+        el()
+    } else if needs_server {
+        button(
+            tk,
+            "add-liquid-server",
+            Variant::Default,
+            Size::Sm,
+            None,
+            &t("connections:add.liquidServer.action"),
+            true,
+        )
+        .on_press(add_liquid_server)
+    } else if hardware || usb::busy(app) {
         el()
     } else if importing && !reviewing {
         let ready = public::ready(app);
@@ -1199,7 +1243,6 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .role("dialog")
         .label(title)
         .w(width)
-        .h(height)
         .radius(tk.r(1.0))
         .frost(tk.background.alpha(0.8), if tk.dark { 16.0 } else { 12.0 })
         .transition(crate::shell::dialog_enter())
@@ -1208,10 +1251,13 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .box_shadow(shadow)
         .clip_rounded(tk.r(1.0))
         .modal(true, close)
-        .child(header)
-        .child(body)
-        .child(footer)
-        .child(close_btn);
+        .child(header);
+    let panel = if needs_server {
+        panel
+    } else {
+        panel.h(height).child(body)
+    };
+    let panel = panel.child(footer).child(close_btn);
     // `.kb-glass-backdrop`: black at 22 % in dark, the foreground at 6 % in light.
     // A press outside closes it, as it closes every other dialog.
     layer.push(
@@ -1792,6 +1838,88 @@ mod tests {
         setup_back(&mut app);
         assert_eq!(st(&app).step, Step::Source);
         assert_eq!(picker::choice(&app).map(|s| s.id), Some("bitpanda"));
+    }
+
+    #[test]
+    fn liquid_wallet_only_uses_compatible_liquid_servers() {
+        let mut a = crate::app::tests::quiet_app();
+        let kind = "ui.backends.options";
+        a.reads.insert(
+            kind.into(),
+            crate::scene_reply(
+                json!({"backends":[
+                    {"name":"bitcoin","chain":"bitcoin","kind":"electrum","is_default":true},
+                    {"name":"test","chain":"liquid","kind":"electrum","network":"liquidtestnet"},
+                    {"name":"core","chain":"liquid","kind":"bitcoinrpc"}
+                ]}),
+                None,
+            ),
+        );
+        open(&mut a, Some("liquid-descriptor"));
+        assert!(needs_liquid_server(&a));
+        let candidates = a.read(kind).unwrap()["backends"]
+            .as_array()
+            .unwrap()
+            .clone();
+        for protocol in ["electrum", "liquid-esplora", "esplora"] {
+            let mut rows = candidates.clone();
+            rows.push(
+                json!({"name":"existing","chain":"liquid","kind":protocol,"network":"liquidv1"}),
+            );
+            a.reads.get_mut(kind).unwrap().data["backends"] = Value::Array(rows);
+            open(&mut a, Some("liquid-descriptor"));
+            assert!(!needs_liquid_server(&a));
+            assert_eq!(st(&a).form.backend, "existing");
+            assert_eq!(submit::descriptor_options(&a).len(), 1);
+            open(&mut a, Some("descriptor"));
+            assert_eq!(st(&a).form.backend, "bitcoin");
+            assert_eq!(submit::descriptor_options(&a).len(), 1);
+        }
+    }
+
+    #[cfg(feature = "tooling")]
+    #[test]
+    fn liquid_wallet_asks_for_a_server_before_accepting_wallet_material() {
+        let mut rt = headless_descriptor_runtime();
+        rt.state.onboarding.identity = Some(Default::default());
+        rt.state.locked = false;
+        rt.state.sent.clear();
+        open(&mut rt.state, Some("liquid-descriptor"));
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.find("connection-wallet-material").is_none());
+        let pending: Vec<_> = rt
+            .state
+            .pending
+            .iter()
+            .filter(|(_, (tag, _, _))| *tag == "wallets.add.backends")
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in pending {
+            crate::app::tests::answer(
+                &mut rt.state,
+                &id,
+                "ui.backends.options",
+                json!({"backends":[]}),
+            );
+        }
+        rt.state.pump();
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        let [x, y, w, h] = el_rect(&rt, "add-liquid-server");
+        click_point(&mut rt, x + w / 2., y + h / 2.);
+        let a = &rt.state;
+        assert!(crate::settings::showing(a) && !a.ov.add_open);
+        assert!(a.settings.backend.return_to_liquid_wallet);
+        assert_eq!(a.settings.backend.type_id, "liquid");
+        assert!(a.sent.iter().all(|(k, _)| !k.starts_with("ui.backends.")
+            || matches!(
+                k.as_str(),
+                "ui.backends.options" | "ui.backends.settings.list"
+            )));
+        assert!(a.sent.iter().all(|(k, _)| k != "ui.wallets.create"));
     }
 
     #[test]

@@ -205,6 +205,12 @@ thread_local! {
     static CACHE: std::cell::RefCell<Option<CachedLayout>> = const { std::cell::RefCell::new(None) };
 }
 
+pub(super) fn reclaim() {
+    CACHE.with(|c| {
+        c.borrow_mut().take();
+    });
+}
+
 /// The layout for a payload, kept while the same payload is drawn (views re-run on every
 /// hover and drag step). A weak identity prevents a later allocation reusing a freed address.
 pub fn layout_cached(g: &std::rc::Rc<Payload>, hide: bool) -> std::rc::Rc<Scene> {
