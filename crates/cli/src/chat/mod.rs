@@ -34,7 +34,7 @@ pub const FINISH_NOTICES: [(&str, &str); 4] = [
     ("cancelled", "Cancelled."),
     (
         "tool_loop_max_iterations",
-        "Paused at the round limit. Reply \"Keep going\" to continue. Check the review receipt before retrying an uncertain change. Use --tool-loop-max-iterations for a larger bounded turn.",
+        "Paused at the round limit. Use /continue in the same interactive chat to resume. Check the review receipt before retrying an uncertain change. Use --tool-loop-max-iterations for a larger bounded turn.",
     ),
     (
         "length",
@@ -44,7 +44,7 @@ pub const FINISH_NOTICES: [(&str, &str); 4] = [
 ];
 
 /// `_REPL_HELP`.
-pub const REPL_HELP: &str = "Commands:\n  /help             show this help\n  /tools            list daemon AI tools and their consent class\n  /model [id]       show or switch the model for following turns\n  /provider [name]  show or switch the provider (model re-resolves)\n  /allow <tool>     allow a mutating tool for this session (except exact-review tools)\n  /allowed          show which mutating tools are pre-allowed\n  /extension IDEA   print a local SDK prompt for a coding agent\n  /new              start a fresh conversation (history cleared)\n  /exit             leave the chat (also /quit or Ctrl-D)\nPress Ctrl-C while the assistant is replying to cancel that turn.\n";
+pub const REPL_HELP: &str = "Commands:\n  /help             show this help\n  /tools            list daemon AI tools and their consent class\n  /model [id]       show or switch the model for following turns\n  /provider [name]  show or switch the provider (model re-resolves)\n  /allow <tool>     allow a mutating tool for this session (except exact-review tools)\n  /allowed          show which mutating tools are pre-allowed\n  /extension IDEA   print a local SDK prompt for a coding agent\n  /continue         resume a turn paused at the round limit\n  /new              start a fresh conversation (history cleared)\n  /exit             leave the chat (also /quit or Ctrl-D)\nPress Ctrl-C while the assistant is replying to cancel that turn.\n";
 
 /// `COPILOT_INCOGNITO_NOTICE`.
 pub const COPILOT_INCOGNITO_NOTICE: &str =
@@ -974,17 +974,16 @@ fn run_turn(
     client: &mut DaemonClient,
     args: &Args,
     io: &mut Io<'_>,
-    messages: &[Value],
+    payload: Value,
     show: &Show,
     session_allowed: Option<&mut Vec<String>>,
-    session_id: Option<&str>,
 ) -> Result<TurnResult, AppError> {
     let request_id = format!("chat-{}", random_hex());
     client.send(
         &dict([
             ("request_id", s(&request_id)),
             ("kind", s("ai.chat")),
-            ("args", chat_args(args, messages, session_id)?),
+            ("args", payload),
         ]),
         true,
     )?;
@@ -1559,10 +1558,9 @@ fn session(
             client,
             args,
             io,
-            &messages,
+            chat_args(args, &messages, chat_session_id.as_deref())?,
             &show,
             None,
-            chat_session_id.as_deref(),
         )?;
         if render {
             render_footer(io, &result.terminal, chrome);
@@ -1575,12 +1573,18 @@ fn session(
         "Kassiber chat. /help for commands, /exit to quit.\n",
     );
     let mut session_allowed: Vec<String> = Vec::new();
+    let mut paused = false;
     while let Some(line) = prompt(io)? {
         let prompt = kassiber_pytext::strip(&line).to_owned();
         if prompt.is_empty() {
             continue;
         }
-        if prompt.starts_with('/') {
+        let resume = prompt == "/continue";
+        if resume && (!paused || args.no_tools) {
+            io.write(Target::Err, "No paused tool turn to continue.\n");
+            continue;
+        }
+        if !resume && prompt.starts_with('/') {
             let mut parts = prompt.splitn(2, |c: char| kassiber_pytext::is_space(u32::from(c)));
             let command = parts.next().unwrap_or("").to_owned();
             let arg = kassiber_pytext::strip(parts.next().unwrap_or("")).to_owned();
@@ -1598,16 +1602,24 @@ fn session(
                         io.write(Target::Out, &format!("model: {model}\n"));
                     } else {
                         if args.model.as_deref() != Some(&arg) {
+                            paused = false;
                             session_allowed.clear();
                         }
                         io.write(Target::Out, &format!("Switched to model {arg}.\n"));
                         args.model = Some(arg);
                     }
                 }
-                "/provider" => provider_command(client, args, &arg, &mut session_allowed, io)?,
+                "/provider" => {
+                    let before = args.provider.clone();
+                    provider_command(client, args, &arg, &mut session_allowed, io)?;
+                    if args.provider != before {
+                        paused = false;
+                    }
+                }
                 "/allow" => allow_command(&arg, &mut session_allowed, io),
                 "/allowed" => render_allowed(args, &session_allowed, io),
                 "/new" => {
+                    paused = false;
                     messages.clear();
                     session_allowed.clear();
                     chat_session_id = None;
@@ -1621,22 +1633,19 @@ fn session(
             }
             continue;
         }
-        messages.push(dict([("role", s("user")), ("content", s(&prompt))]));
+        let content = if resume { "Keep going" } else { &prompt };
+        messages.push(dict([("role", s("user")), ("content", s(content))]));
+        let mut payload = chat_args(args, &messages, chat_session_id.as_deref())?;
+        if resume {
+            set(&mut payload, "resume_work", Value::Bool(true));
+        }
         let show = Show {
             out: Target::Out,
             chrome: Target::Out,
             render: true,
             stream_json: false,
         };
-        let result = match run_turn(
-            client,
-            args,
-            io,
-            &messages,
-            &show,
-            Some(&mut session_allowed),
-            chat_session_id.as_deref(),
-        ) {
+        let result = match run_turn(client, args, io, payload, &show, Some(&mut session_allowed)) {
             Ok(result) => result,
             Err(error)
                 if error.code == "daemon_closed" || error.code == "daemon_protocol_error" =>
@@ -1658,6 +1667,8 @@ fn session(
         {
             chat_session_id = Some(py_str(&Value::Str(id.clone())));
         }
+        paused = get(&result.terminal, "data").and_then(|d| get(d, "finish_reason"))
+            == Some(&s("tool_loop_max_iterations"));
         render_footer(io, &result.terminal, Target::Out);
         if !result.content.is_empty() {
             messages.push(dict([
@@ -1947,6 +1958,16 @@ mod tests {
                             ),
                         ]));
                     }
+                    Some("ai.chat") if !press_after_delta => {
+                        send(dict([
+                            ("kind", s("ai.chat")),
+                            ("request_id", id),
+                            (
+                                "data",
+                                dict([("finish_reason", s("tool_loop_max_iterations"))]),
+                            ),
+                        ]));
+                    }
                     Some("ai.chat") => {
                         send(dict([
                             ("kind", s("ai.chat.delta")),
@@ -2001,6 +2022,27 @@ mod tests {
 
     fn args() -> Args {
         Args::from_namespace(&Namespace::default())
+    }
+
+    #[test]
+    fn only_explicit_continue_resumes_the_paused_turn() {
+        let mut daemon = fake_daemon(false, false, false);
+        let mut streams =
+            streams("/continue\nStart\n/continue\nKeep going\n/new\n/continue\n/exit\n");
+        session(
+            &mut daemon.client,
+            &mut args(),
+            None,
+            &mut io(&mut streams, true, None),
+        )
+        .unwrap();
+        let requests = daemon.requests.lock().unwrap();
+        let flags: Vec<_> = requests
+            .iter()
+            .filter(|r| get(r, "kind") == Some(&s("ai.chat")))
+            .map(|r| get(get(r, "args").unwrap(), "resume_work") == Some(&Value::Bool(true)))
+            .collect();
+        assert_eq!(flags, [false, true, false]);
     }
 
     #[test]
@@ -2099,9 +2141,8 @@ mod tests {
             &mut daemon.client,
             &args(),
             &mut io,
-            &messages,
+            chat_args(&args(), &messages, None).unwrap(),
             &SHOW,
-            None,
             None,
         )
         .unwrap();
@@ -2134,9 +2175,8 @@ mod tests {
             &mut daemon.client,
             &args(),
             &mut io,
-            &messages,
+            chat_args(&args(), &messages, None).unwrap(),
             &SHOW,
-            None,
             None,
         )
         .err()
@@ -2183,10 +2223,9 @@ mod tests {
             &mut daemon.client,
             &options,
             &mut io,
-            &messages,
+            chat_args(&options, &messages, None).unwrap(),
             &SHOW,
             Some(&mut allowed),
-            None,
         )
         .unwrap();
         assert_eq!(

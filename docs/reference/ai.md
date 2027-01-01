@@ -1395,6 +1395,7 @@ on real terminals, and these commands:
   switch re-resolves that provider's default model and rolls back on error.
 - `/allow <tool>`, `/allowed` — manage which mutating tools are pre-approved
   for this session.
+- `/continue` — resume a tool turn paused at its round limit in this chat.
 - `/new` — start a fresh conversation without restarting the daemon.
 
 Ctrl-C during a reply cancels that turn cooperatively and keeps the session.
@@ -1687,7 +1688,9 @@ keeps a bounded list of tool names and outcome codes in memory for the same
 book, saved or temporary chat ID and exact conversation history.
 If two turns have identical visible histories in that chat but different
 tool outcomes, the daemon omits the ambiguous note.
-In Private the desktop explicitly requests the note with **Keep going**.
+In Private the desktop requests the note with **Keep going** and the
+interactive CLI requests it with `/continue`. Typing “Keep going” in the CLI
+sends an ordinary message.
 The note contains neither arguments nor results and grants no permissions.
 Attachment-only checks skip it.
 After a restart the assistant relies on the visible conversation and the book.
@@ -3135,12 +3138,10 @@ into a typed specification, long-format `rows` and source-specific extras:
 
 A filter that belongs to another source is refused, not ignored. Every row
 carries all of its source's measures, so the user switches measure, grouping,
-range or unit in the visual without another read or another model turn. Before
-a report source (`balance_history`, `portfolio`, `tax_summary`, `overview`) is
-read, stale journals are refreshed exactly as for the report tools, which
-includes the wallet sync a user may have enabled for report reads. The
-transaction list, flow, cash-flow and readiness visuals run no such
-maintenance: they are plain local reads.
+range or unit in the visual without another read or another model turn.
+Chat visuals use stored data. They do not sync wallets or refresh journals.
+If journals are stale, refresh them separately before requesting a new
+report visual.
 
 Visuals state what they know is missing as `caveats` instead of plotting it as
 zero. Report visuals read the same blockers as the readiness checklist and
