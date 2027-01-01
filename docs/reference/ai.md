@@ -1864,7 +1864,8 @@ With full provider agent access and the scoped or full tool profile,
   with cells as strings. Dates can use ISO text. Formulas must have cached
   values and never run. Tables can have up to 64 columns.
   Kassiber rejects unreadable sheets, wallet material, protected links
-  and clipped cells. It imports no transactions.
+  and cells that would be clipped or changed by privacy filters. It imports
+  no transactions.
 - `prices` declares a pair such as `BTC-EUR` and a separate `timestamps`
   function body, for example `return reads[0].rows.slice(1).map(r => r[0])`.
   The first sandbox returns ISO timestamps with explicit UTC
@@ -1884,7 +1885,9 @@ With full provider agent access and the scoped or full tool profile,
 - For independent row conversions from one attached sheet to a document,
   the model can set `row_wise: true`. Kassiber splits the input by size,
   repeats the heading for each batch and joins the results in batch order.
-  Every batch must return the same heading and one result per input row.
+  If the input or generated table exceeds the per-call size limit, Kassiber
+  retries with fewer rows. Every batch must return the same heading and
+  one result per input row.
   Price lookups need one timestamp per data row. A failed batch, changed
   book or cancelled calculation stops the export before saving. Totals,
   sorting and other whole-table operations run in one invocation.

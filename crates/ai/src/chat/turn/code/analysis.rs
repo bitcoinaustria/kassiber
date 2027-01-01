@@ -310,8 +310,8 @@ impl Options {
             let mut part = sheet.clone();
             set(&mut part, "rows", Value::List(batch));
             let Some(result) = self.evaluate(worker, host, body, vec![part], version)? else {
-                // Exact quotes can exceed the estimate. Retry the same prefix
-                // with fewer rows, without consuming the output budget.
+                // Quotes or generated cells can exceed the estimate. Retry
+                // the same prefix without consuming the output budget.
                 if count == 1 {
                     return Err(too_large().into());
                 }
@@ -324,8 +324,8 @@ impl Options {
         Ok(output)
     }
 
-    // None means the serialized input exceeded the worker limit. Never
-    // retry validation failures or errors from a running program.
+    // None means a size limit on the input or output. Only transform
+    // can split a batch. Program errors and validation failures stop it.
     fn evaluate(
         &self,
         worker: &mut Worker,
@@ -432,10 +432,14 @@ impl Options {
         if encoded_size(&job)? >= 256 * 1024 {
             return Ok(None);
         }
-        Pipe::new(true)?
-            .exchange(job, &chat)
-            .map(Some)
-            .map_err(|_| error().into())
+        let result = Pipe::new(true)?.exchange(job, &chat).map_err(|_| error())?;
+        if self.document.is_some() && result == dict([("output_too_large", Value::Bool(true))]) {
+            return Ok(None);
+        }
+        if !matches!(result, Value::Str(_)) {
+            return Err(error().into());
+        }
+        Ok(Some(result))
     }
 }
 

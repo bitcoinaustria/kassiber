@@ -3052,6 +3052,137 @@ fn inline_chart_from_a_staged_csv_and_cached_quotes_stays_local() {
     live.finish();
 }
 
+fn staged_calculation(
+    sandbox: &Sandbox,
+    provider: &ScriptedProvider,
+    csv: &str,
+    sheet: usize,
+    options: Value,
+) -> Live {
+    let file = sandbox.path("input.csv");
+    std::fs::write(&file, csv).unwrap();
+    let mut live = start(sandbox, provider);
+    let mut t = Transcript::new("ai_chat/staged_calculation");
+    let staged = live.send(&mut t, sandbox, json!({"kind":"internal.document_import.stage","args":{"source_file":file,"purpose":"chat_attachment"}}));
+    let token = staged["data"]["document_token"].as_str().unwrap();
+    let mut job = json!({
+        "input":"book_reads","reads":[{"name":"ui_chat_files_inspect","arguments":{"file":"file-1","sheet":sheet}}]
+    });
+    job.as_object_mut()
+        .unwrap()
+        .extend(options.as_object().unwrap().clone());
+    provider.queue(
+        "POST",
+        "responses",
+        vec![call("calc", "execute_javascript", &job.to_string())],
+    );
+    let mut args = request(
+        "Analyze this spreadsheet locally and save a CSV.",
+        "private",
+    );
+    args["attachments"] = json!([{"token":token,"new":true}]);
+    live.write(&json!({"request_id":"calc","kind":"ai.chat","args":args}));
+    live
+}
+
+#[test]
+fn staged_calculation_closes_rejected_reads_without_disclosure() {
+    for sheet in [1, 2] {
+        let sandbox = book();
+        let provider = ScriptedProvider::new().unwrap();
+        // Sheet 2 is absent. In sheet 1 both labels would become the same redacted path.
+        let mut live = staged_calculation(
+            &sandbox,
+            &provider,
+            "category,amount\nOps / EU / Team,10\nOps / UK / Team,20\n",
+            sheet,
+            json!({"body":"return reads[0].rows.length;"}),
+        );
+        let mut read = None;
+        let mut closed = false;
+        loop {
+            let reply: Value = serde_json::from_str(&live.read()).unwrap();
+            let data = &reply["data"];
+            match reply["kind"].as_str().unwrap() {
+                "ai.chat.tool_call" if data["name"] == "ui.chat_files.inspect" => {
+                    read = Some(data["call_id"].clone());
+                }
+                "ai.chat.tool_result" if read.as_ref() == Some(&data["call_id"]) => {
+                    assert!(!closed);
+                    assert_eq!(*data, json!({"call_id":read,"ok":false}));
+                    closed = true;
+                }
+                "error" => {
+                    assert_eq!(reply["error"]["code"], "ai_calculation");
+                    assert!(closed, "sheet {sheet} read left open");
+                    break;
+                }
+                "ai.chat" | "ai.chat.tool_consent_required" => panic!("{reply}"),
+                _ => {}
+            }
+        }
+        let calls = provider.requests();
+        assert_eq!(calls.len(), 1);
+        assert!(!String::from_utf8_lossy(&calls[0].body).contains("Ops /"));
+        live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+        live.finish();
+    }
+}
+
+#[test]
+fn staged_calculation_retries_large_row_output_without_duplicate_rows() {
+    let sandbox = book();
+    let provider = ScriptedProvider::new().unwrap();
+    let mut csv = String::from("id\n");
+    for i in 0..1000 {
+        csv.push_str(&format!("{i}\n"));
+    }
+    let mut live = staged_calculation(
+        &sandbox,
+        &provider,
+        &csv,
+        1,
+        json!({
+            "document":"csv","row_wise":true,
+            "body":"return [['ID','Text'],...reads[0].rows.slice(1).map(r=>[r[0],'x'.repeat(500)])]"
+        }),
+    );
+    let mut approved = false;
+    let filename = loop {
+        let reply: Value = serde_json::from_str(&live.read()).unwrap();
+        let data = &reply["data"];
+        match reply["kind"].as_str().unwrap() {
+            "error" => panic!("{reply}"),
+            "ai.chat.tool_consent_required" => {
+                assert!(!approved);
+                assert_eq!(data["name"], "ai.save_analysis");
+                assert_eq!(data["arguments_preview"]["rows"], 1000);
+                approved = true;
+                live.write(&json!({"request_id":"allow","kind":"ai.tool_call.consent","args":{"target_request_id":"calc","call_id":data["call_id"],"decision":"allow_once"}}));
+            }
+            "ai.chat" => {
+                break data["provenance"]["local_results"][0]["report_filename"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            }
+            _ => {}
+        }
+    };
+    assert!(approved);
+    let saved = std::fs::read_to_string(sandbox.path("exports/reports").join(filename)).unwrap();
+    let mut lines = saved.lines();
+    assert_eq!(lines.next(), Some("ID,Text"));
+    let text = "x".repeat(500);
+    for i in 0..1000 {
+        assert_eq!(lines.next().unwrap(), format!("{i},{text}"));
+    }
+    assert!(lines.next().is_none());
+    assert_eq!(provider.requests().len(), 1);
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
 #[test]
 fn detached_sheet_analysis_uses_cached_quotes_without_import_or_disclosure() {
     let sandbox = book();

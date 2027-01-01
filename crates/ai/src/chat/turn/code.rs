@@ -709,11 +709,21 @@ impl Worker {
                         book,
                     )
                 })
-                .map_err(|_| error())?;
-            dict([
-                ("ok", Value::Bool(true)),
-                ("envelope", success(name, redact_ai_tool_result(&data))),
-            ])
+                .ok()
+                .and_then(|data| {
+                    // Distinct labels can collapse to the same redacted path.
+                    // Never calculate with altered cells or bypass redaction.
+                    let Value::List(rows) = get(&data, "rows")? else {
+                        return None;
+                    };
+                    let safe = redact_ai_tool_result(&data);
+                    matches!(get(&safe, "rows"), Some(Value::List(after)) if after == rows)
+                        .then_some(safe)
+                });
+            match data {
+                Some(data) => dict([("ok", Value::Bool(true)), ("envelope", success(name, data))]),
+                None => tool_result_denied("tool_error", None),
+            }
         } else if matches!(scope, ReadScope::SigningRule) {
             // Terminal local analysis has no provider recipient. Never grant
             // consent for an ordinary signer tool call or expose its payload.

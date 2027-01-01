@@ -398,6 +398,30 @@ mod tests {
     }
 
     #[test]
+    fn only_table_overflow_returns_a_batch_retry_signal() {
+        let chat = crate::chat::ActiveChats::default().register(None, None);
+        let run = |body: &str| {
+            let job = dict([
+                ("body", s(body)),
+                ("mode", s("table")),
+                ("reads", Value::List(vec![])),
+            ]);
+            Pipe::new(true).unwrap().exchange(job, &chat)
+        };
+        // This fits in UTF-16 code units but exceeds 256 KiB when flattened.
+        assert_eq!(
+            run("return Array(600).fill(['界'.repeat(160)])").unwrap(),
+            dict([("output_too_large", Value::Bool(true))])
+        );
+        assert!(run("throw new Error('failed')").is_err());
+        assert!(run("return {output_too_large:true}").is_err());
+        assert_eq!(
+            run(r#"return [['{"output_too_large":true}']]"#).unwrap(),
+            s(r#"{"output_too_large":true}"#)
+        );
+    }
+
+    #[test]
     fn scheduler_receives_only_catalog_names_and_granted_references() {
         let chat = crate::chat::ActiveChats::default().register(None, None);
         // A lone surrogate is valid in the host's provider representation,

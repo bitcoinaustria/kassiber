@@ -2,7 +2,9 @@ use boa_engine::{Context, Source};
 use serde_json::Value;
 use std::io::{self, Read};
 
-pub(super) fn run() -> Option<String> {
+const TABLE_LIMIT: usize = 256 * 1024;
+
+pub(super) fn run() -> Option<Value> {
     let mut input = Vec::new();
     io::stdin().take(262145).read_to_end(&mut input).ok()?;
     if input.len() > 262144 {
@@ -66,11 +68,12 @@ pub(super) fn run() -> Option<String> {
     if let Some(text) = result.as_string() {
         return (text.len() <= 8192)
             .then(|| text.to_std_string().ok())
-            .flatten();
+            .flatten()
+            .map(Value::String);
     }
     if let Some(n) = result.as_bigint() {
         let decimal = n.to_string();
-        return (decimal.len() <= 8192).then_some(decimal);
+        return (decimal.len() <= 8192).then_some(Value::String(decimal));
     }
     let json = stringify
         .as_callable()?
@@ -78,11 +81,19 @@ pub(super) fn run() -> Option<String> {
         .ok()?;
     let s = json.as_string()?;
     if mode != "answer" {
-        if s.len() > 262144 {
-            return None;
+        // A successful guest result always travels as a string. Only the
+        // worker can send this control object, never guest-provided JSON.
+        let overflow = || (mode == "table").then(|| serde_json::json!({"output_too_large": true}));
+        if s.len() > TABLE_LIMIT {
+            return overflow();
         }
         let value: Value = serde_json::from_str(&s.to_std_string().ok()?).ok()?;
-        return flat_output(mode, &value);
+        let flat = flat_output(mode, &value)?;
+        // Boa counts UTF-16 code units. The host limits UTF-8 bytes.
+        if flat.len() > TABLE_LIMIT {
+            return overflow();
+        }
+        return Some(Value::String(flat));
     }
     if s.len() > 8192 {
         return None;
@@ -91,7 +102,7 @@ pub(super) fn run() -> Option<String> {
     if rendered.len() > 8192 {
         return None;
     }
-    Some(rendered)
+    Some(Value::String(rendered))
 }
 
 // Send inert rows, never nested guest JSON for the parent to parse. The
