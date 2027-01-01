@@ -32,6 +32,9 @@
     },
     "recentChats": "Recent chats"
   },
+  "pdf": {
+    "sheets": "Sheets"
+  },
   "dock": {
     "label": "Kassiber assistant",
     "conversation": "Conversation",

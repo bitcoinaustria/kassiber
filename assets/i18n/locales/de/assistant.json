@@ -32,6 +32,9 @@
     },
     "recentChats": "Letzte Chats"
   },
+  "pdf": {
+    "sheets": "Tabellenblätter"
+  },
   "dock": {
     "label": "Kassiber-Assistent",
     "conversation": "Unterhaltung",
