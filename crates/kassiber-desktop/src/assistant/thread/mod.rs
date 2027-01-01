@@ -17,6 +17,7 @@ pub mod approval;
 pub mod decision;
 pub mod md;
 pub mod message;
+pub(super) mod report;
 pub mod tool;
 pub mod visual;
 pub mod work;

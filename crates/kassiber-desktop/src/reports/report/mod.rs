@@ -1204,6 +1204,28 @@ fn state_root(app: &App) -> Option<PathBuf> {
     )
 }
 
+pub(crate) fn report_basename(name: &str) -> bool {
+    name.starts_with("kassiber-")
+        && name.len() <= 255
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        && (supported_target(Path::new(name), true, false)
+            || supported_target(Path::new(name), false, true))
+}
+
+/// Resolve a report receipt on a user press. A basename cannot select a
+/// directory, and a symlink must not substitute a different managed report.
+pub(crate) fn named_export(app: &App, name: &str) -> Option<PathBuf> {
+    if !report_basename(name) {
+        return None;
+    }
+    let root = state_root(app)?.canonicalize().ok()?;
+    let path = root.join("exports").join("reports").join(name);
+    let canonical = managed(app, &path).ok()?;
+    (canonical == path).then_some(canonical)
+}
+
 /// A managed-export error in the UI language, with the OS error appended where it has one.
 fn err(key: &str, e: impl std::fmt::Display) -> String {
     tr(
