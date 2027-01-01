@@ -571,6 +571,8 @@ fn registry_catalog() -> Value {
             1,
         )
         .replace(&days, &range)
+        // The handoff follows the active book's tax year in every country.
+        .replace("to XLSX for EA / Jahresabschluss work.", "to XLSX for year-end bookkeeping.")
         .replace("Mark a transaction as a loan non-event", "Mark loan collateral, principal or interest")
         .replace("\"principal-repaid\"", "\"principal-repaid\", \"interest-paid\"")
         .replace("outbound BTC principal repayment", "outbound BTC repayment, optionally including interest; 'interest-paid' = interest only")
