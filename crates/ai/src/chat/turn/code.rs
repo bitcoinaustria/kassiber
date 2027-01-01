@@ -302,14 +302,126 @@ pub(super) fn definition(wallets: bool, tools: &[Value]) -> Value {
     ])
 }
 
+impl ToolSession {
+    // Drain every rejected call through the agent, preserving the original
+    // IDs and response items. One mixed batch consumes one correction.
+    pub(super) fn reject_calculation(
+        &mut self,
+        chat: &ActiveChat,
+        dispatch: Dispatch,
+        hint: &'static str,
+    ) -> Result<(), Stop> {
+        if chat.is_cancelled() {
+            return Err(Stop::Cancelled);
+        }
+        if self.calculation_retries >= 2 || !self.agent.has_recipient() {
+            return Err(error().into());
+        }
+        self.last_read = None;
+        self.agent
+            .context
+            .input_items
+            .append(&mut self.batch.calculation_output);
+        self.agent.context.input_items.push(dict([
+            ("type", s("function_call_output")),
+            ("call_id", Value::Str(dispatch.call.call_id)),
+            (
+                "output",
+                s(model_copy(&dict([
+                    ("ok", Value::Bool(false)),
+                    ("reason", s("invalid_calculation")),
+                    ("next_step", s(hint)),
+                ]))),
+            ),
+        ]));
+        if dispatch.last {
+            self.calculation_retries += 1;
+        }
+        self.agent.resolve(chat, false, false, &[])?;
+        Ok(())
+    }
+}
+
+pub(super) enum Calculation {
+    Ready(String),
+    Previous(String, String, String),
+    Book(String, Vec<ParsedCall>),
+    Signing(String),
+}
+
+fn render(body: String, reads: Vec<Value>, chat: &ActiveChat) -> Result<String, AppError> {
+    let job = dict([("body", s(body)), ("reads", Value::List(reads))]);
+    let result = Pipe::new(true)?.exchange(job, chat).map_err(|_| error())?;
+    // An inert JSON string, never parse a guest-controlled nested document
+    // or interpret its text as Markdown, ANSI or another tool request.
+    let rendered = text(&result)
+        .filter(|s| {
+            !s.trim().is_empty()
+                && s.lines().count() <= 100
+                && !s.chars().any(|c| c != '\n' && unsafe_character(c))
+        })
+        .ok_or_else(error)?;
+    if rendered.len() > 8192 {
+        return Err(error());
+    }
+
+    Ok(rendered)
+}
+
 impl Worker {
+    // Only the provider's own request may generate feedback. No host reads,
+    // revision checks or private inputs are available to the sandbox here.
+    pub(super) fn prepare_calculation(
+        &self,
+        call: &mut ParsedCall,
+        refused: &BTreeSet<String>,
+        previous: Option<(String, String)>,
+    ) -> Result<Calculation, &'static str> {
+        const ARGS: &str = "Check input and body. Only book_reads takes reads (1-4 advertised local reads, with valid arguments).";
+        const PROGRAM: &str = "Check synchronous JavaScript and return a short, safe value (100 lines and 8192 bytes maximum).";
+        let input = text(field(&call.arguments, "input"));
+        let book_reads = input.as_deref() == Some("book_reads");
+        if !book_reads
+            && get(&call.arguments, "reads").is_some_and(|v| {
+                matches!(v, Value::Null) || matches!(v,Value::List(items) if items.is_empty())
+            })
+        {
+            crate::pyval::pop(&mut call.arguments, "reads");
+        }
+        if call.argument_error.is_some()
+            || !matches!(&call.arguments,Value::Dict(pairs) if pairs.len()==2+usize::from(book_reads))
+        {
+            return Err(ARGS);
+        }
+        let body = text(field(&call.arguments, "body"))
+            .filter(|v| !v.trim().is_empty() && v.len() <= 12000)
+            .ok_or(ARGS)?;
+        match input.as_deref() {
+            Some("none") => render(body, vec![], &self.turn.chat)
+                .map(Calculation::Ready)
+                .map_err(|_| PROGRAM),
+            Some("last_read") => previous
+                .map(|(shared, revision)| Calculation::Previous(body, shared, revision))
+                .ok_or("Repeat the required read with narrower filters before using last_read."),
+            Some("book_reads") => plan(field(&call.arguments, "reads"), &self.turn.state, refused)
+                .map(|calls| Calculation::Book(body, calls))
+                .map_err(|_| ARGS),
+            Some("wallet_signing_rules")
+                if !refused.contains(SIGNERS)
+                    && !refused.contains(LIST)
+                    && wallet_access(&self.turn.validated, &self.turn.state) =>
+            {
+                Ok(Calculation::Signing(body))
+            }
+            _ => Err(ARGS),
+        }
+    }
+
     pub(super) fn calculate(
         &mut self,
         host: &mut dyn TurnHost,
         content: &str,
-        call: ParsedCall,
-        refused: &BTreeSet<String>,
-        previous: Option<(String, String)>,
+        job: Calculation,
     ) -> Result<(), Stop> {
         let chat = Arc::clone(&self.turn.chat);
         self.turn.registry.set_cancel_handler(&chat, None);
@@ -320,30 +432,20 @@ impl Worker {
             }
         }
         drop(self.client.take());
-        let input = text(field(&call.arguments, "input"));
-        let book_reads = input.as_deref() == Some("book_reads");
-        if !available(&self.turn.validated)
-            || !call.name.is(EXECUTE)
-            || call.argument_error.is_some()
-            || !matches!(&call.arguments,Value::Dict(pairs) if pairs.len()==2+usize::from(book_reads))
-        {
-            return Err(error().into());
-        }
-        let body = text(field(&call.arguments, "body"))
-            .filter(|v| !v.trim().is_empty() && v.len() <= 12000)
-            .ok_or_else(error)?;
+
         let mut reads = Vec::new();
-        let mut version = None;
-        let labels = match input.as_deref() {
-            Some("none") => vec![],
-            Some("last_read") => {
-                let (shared, revision) = previous.ok_or_else(error)?;
+        let version;
+        let mut labels = Vec::new();
+        let body = match job {
+            Calculation::Ready(rendered) => {
+                return self.show_calculation(host, content, rendered, labels)
+            }
+            Calculation::Previous(body, shared, revision) => {
                 reads.push(s(shared));
                 version = Some(revision);
-                vec![]
+                body
             }
-            Some("book_reads") => {
-                let calls = plan(field(&call.arguments, "reads"), &self.turn.state, refused)?;
+            Calculation::Book(body, calls) => {
                 version = Some(self.book_revision(host)?);
                 for call in calls {
                     let summary = (call.name.is("ui.transactions.list")
@@ -356,19 +458,16 @@ impl Worker {
                     exact_integers(&mut data);
                     reads.push(data);
                 }
-                vec![]
+
+                body
             }
-            Some("wallet_signing_rules")
-                if !refused.contains(SIGNERS)
-                    && !refused.contains(LIST)
-                    && wallet_access(&self.turn.validated, &self.turn.state) =>
-            {
+            Calculation::Signing(body) => {
                 version = Some(self.book_revision(host)?);
-                let (rows, labels) = self.signing_rules(host)?;
+                let (rows, legend) = self.signing_rules(host)?;
                 reads.push(dict([("wallets", Value::List(rows))]));
-                labels
+                labels = legend;
+                body
             }
-            _ => return Err(error().into()),
         };
         self.check_version(host, version.as_deref())?;
         if chat.is_cancelled() {
@@ -377,27 +476,27 @@ impl Worker {
         if !host.emit(status("preparing", "Calculating locally")) {
             return Err(Stop::Closed);
         }
-        let job = dict([("body", s(body)), ("reads", Value::List(reads))]);
-        let result = Pipe::new(true)?.exchange(job, &chat).map_err(|_| error())?;
-        // An inert JSON string, never parse a guest-controlled nested document
-        // or interpret its text as Markdown, ANSI or another tool request.
-        let rendered = text(&result)
-            .filter(|s| {
-                !s.trim().is_empty()
-                    && s.lines().count() <= 100
-                    && !s.chars().any(|c| c != '\n' && unsafe_character(c))
-            })
-            .ok_or_else(error)?;
-        if rendered.len() > 8192 {
-            return Err(error().into());
-        }
+        let rendered = render(body, reads, &chat)?;
         self.check_version(host, version.as_deref())?;
         if chat.is_cancelled() {
             return Err(Stop::Cancelled);
         }
+        self.show_calculation(host, content, rendered, labels)
+    }
+
+    fn show_calculation(
+        &mut self,
+        host: &mut dyn TurnHost,
+        content: &str,
+        rendered: String,
+        labels: Vec<Value>,
+    ) -> Result<(), Stop> {
+        if self.turn.chat.is_cancelled() {
+            return Err(Stop::Cancelled);
+        }
         record_tool_usage(
             &mut self.turn.state,
-            &call.name,
+            &PyStr::from(EXECUTE),
             &dict([("ok", Value::Bool(true))]),
         );
         self.display.computation(rendered, labels);

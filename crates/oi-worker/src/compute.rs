@@ -48,6 +48,10 @@ pub(super) fn run() -> Option<String> {
         .as_callable()?
         .call(&boa_engine::JsValue::undefined(), &[reads], &mut cx)
         .ok()?;
+    // A promise would silently serialize as an empty object.
+    if result.is_promise() {
+        return None;
+    }
     // A natural-language answer is displayed as plain text, never as Markdown.
     if let Some(text) = result.as_string() {
         return (text.len() <= 8192)

@@ -570,11 +570,14 @@ struct ToolSession {
     last_read: Option<String>,
     finish_reason: Option<String>,
     batch: Batch,
+    calculation_retries: u8,
 }
 
 #[derive(Default)]
 struct Batch {
     count: usize,
+    mixed_calculation: bool,
+    calculation_output: Vec<Value>,
     group_reads: bool,
     read_slots: Vec<usize>,
     added: Vec<Value>,
@@ -1277,6 +1280,7 @@ impl Worker {
             last_read: None,
             finish_reason: None,
             batch: Batch::default(),
+            calculation_retries: 0,
         })
     }
 
@@ -1288,11 +1292,18 @@ impl Worker {
             }
             match session.agent.next()? {
                 Event::Infer => self.infer(host, content, &mut session)?,
-                Event::Call(dispatch)
+                Event::Call(dispatch) if session.batch.mixed_calculation => {
+                    session.reject_calculation(
+                        &self.turn.chat,
+                        dispatch,
+                        "No calls ran. Send execute_javascript alone as the final step.",
+                    )?;
+                }
+                Event::Call(mut dispatch)
                     if code::available(&session.validated)
                         && dispatch.call.name.is(code::EXECUTE) =>
                 {
-                    if !dispatch.offered || session.batch.count != 1 {
+                    if !dispatch.offered {
                         return Err(code::error().into());
                     }
                     // Snapshot only the exact projection used by the last request.
@@ -1308,15 +1319,14 @@ impl Worker {
                         })
                         .filter(|s| s.len() <= 24000)
                         .map(str::to_owned)
-                        .zip(session.last_read);
-                    drop(session.agent);
-                    return self.calculate(
-                        host,
-                        content,
-                        dispatch.call,
-                        &session.refused,
-                        previous,
-                    );
+                        .zip(session.last_read.take());
+                    match self.prepare_calculation(&mut dispatch.call, &session.refused, previous) {
+                        Ok(job) => {
+                            drop(session.agent);
+                            return self.calculate(host, content, job);
+                        }
+                        Err(hint) => session.reject_calculation(&self.turn.chat, dispatch, hint)?,
+                    }
                 }
                 Event::Call(dispatch) => self.execute_call(host, &mut session, dispatch)?,
                 Event::Done { exhausted } => {
@@ -1371,9 +1381,8 @@ impl Worker {
         // Reject mixed batches before any dispatch, so a calculation
         // cannot conceal a write or an egress.
         if code::available(validated) && agent.pending().any(|c| c.name.is(code::EXECUTE)) {
-            if session.batch.count != 1 {
-                return Err(code::error().into());
-            }
+            session.batch.mixed_calculation = session.batch.count != 1;
+            session.batch.calculation_output = leg.response_output;
             return Ok(());
         }
         // Replay the provider's typed output verbatim.

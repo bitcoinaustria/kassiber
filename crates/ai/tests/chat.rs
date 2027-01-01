@@ -2980,7 +2980,7 @@ fn local_calculation_failures_stay_out_of_saved_session_diagnostics() {
 }
 
 #[test]
-fn local_calculation_has_no_write_path_and_does_not_send_failures_back() {
+fn only_no_data_calculations_can_request_a_correction() {
     for (name, args, reads) in [
         (
             "execute_javascript",
@@ -3014,14 +3014,17 @@ fn local_calculation_has_no_write_path_and_does_not_send_failures_back() {
         provider.queue(
             "POST",
             "responses",
-            vec![responses(&[function_call_with("calc", name, args)], None)],
+            vec![
+                responses(&[function_call_with("calc", name, args)], None),
+                answer("Cannot calculate."),
+            ],
         );
         let registry = ActiveChats::default();
         let mut host = Host::new();
         Worker::new(turn(&provider,&registry,r#"{"model":"test-model","tools_enabled":true,"system_prompt_kind":"kassiber","messages":[{"role":"user","content":"What if I lose a key?"}]}"#)).run(&mut host);
-        assert_eq!(provider.requests().len(), 1);
+        assert_eq!(provider.requests().len(), if reads { 1 } else { 2 });
         assert!(
-            get(host.records.last().unwrap(), "error").is_some(),
+            get(host.records.last().unwrap(), "error").is_some() == reads,
             "{:?}",
             host.records
         );
@@ -3046,10 +3049,13 @@ fn arithmetic_needs_no_book_and_narrow_profiles_cannot_request_signers() {
             provider.queue(
                 "POST",
                 "responses",
-                vec![responses(
-                    &[function_call_with("calc", "execute_javascript", &args)],
-                    None,
-                )],
+                vec![
+                    responses(
+                        &[function_call_with("calc", "execute_javascript", &args)],
+                        None,
+                    ),
+                    answer("Input unavailable."),
+                ],
             );
             let registry = ActiveChats::default();
             let mut host = Host::new();
@@ -3065,15 +3071,68 @@ fn arithmetic_needs_no_book_and_narrow_profiles_cannot_request_signers() {
             );
             Worker::new(request).run(&mut host);
             assert!(host.reads.log.operations().is_empty());
-            assert_eq!(provider.requests().len(), 1);
+            assert_eq!(
+                provider.requests().len(),
+                if input == "none" { 1 } else { 2 }
+            );
             let wire = String::from_utf8(provider.bodies("responses")[0].clone()).unwrap();
             assert!(wire.contains("execute_javascript"));
             assert!(!wire.contains("wallet_signing_rules"));
             if input == "none" {
                 assert!(dumps(host.terminal()).contains(r#""calculation": "42""#));
             } else {
-                assert!(get(host.records.last().unwrap(), "error").is_some());
+                assert!(String::from_utf8_lossy(&provider.bodies("responses")[1])
+                    .contains("invalid_calculation"));
             }
+        }
+    }
+}
+
+#[test]
+fn arithmetic_can_recover_twice_but_never_loops_or_sends_an_answer_back() {
+    for succeeds in [true, false] {
+        let provider = ScriptedProvider::new().unwrap();
+        let calc = |id, body| {
+            responses(
+                &[function_call_with(
+                    id,
+                    "execute_javascript",
+                    &dumps(&dict([
+                        ("input", s("none")),
+                        ("reads", Value::List(vec![])),
+                        ("body", s(body)),
+                    ])),
+                )],
+                None,
+            )
+        };
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                calc("typo", "return 6 *"),
+                calc("long", r#"return "x\n".repeat(150)"#),
+                calc(
+                    "final",
+                    if succeeds {
+                        "return 6 * 7"
+                    } else {
+                        "return Promise.resolve(42)"
+                    },
+                ),
+            ],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        Worker::new(turn(&provider,&registry,r#"{"model":"test-model","tools_enabled":true,"system_prompt_kind":"kassiber","messages":[{"role":"user","content":"Calculate locally"}]}"#)).run(&mut host);
+        assert!(host.reads.log.operations().is_empty());
+        assert_eq!(provider.requests().len(), 3);
+        assert!(String::from_utf8_lossy(&provider.bodies("responses")[2])
+            .contains("invalid_calculation"));
+        if succeeds {
+            assert!(dumps(host.terminal()).contains(r#""calculation": "42""#));
+        } else {
+            assert!(get(host.records.last().unwrap(), "error").is_some());
         }
     }
 }
@@ -3089,10 +3148,10 @@ fn a_mixed_calculation_batch_cannot_commit_a_write() {
     provider.queue(
         "POST",
         "responses",
-        vec![responses(
-            &[function_call("write", "ui_journals_process"), calc],
-            None,
-        )],
+        vec![
+            responses(&[function_call("write", "ui_journals_process"), calc], None),
+            answer("No changes."),
+        ],
     );
     let registry = ActiveChats::default();
     let mut host = Host::new();
@@ -3102,9 +3161,11 @@ fn a_mixed_calculation_batch_cannot_commit_a_write() {
         r#"{"model":"test-model","tools_enabled":true,"permission_mode":"full_access","system_prompt_kind":"kassiber","messages":[{"role":"user","content":"What is six times seven?"}]}"#,
     );
     Worker::new(request).run(&mut host);
-    assert_eq!(provider.requests().len(), 1);
+    assert_eq!(provider.requests().len(), 2);
     assert!(host.reads.log.operations().is_empty());
-    assert!(get(host.records.last().unwrap(), "error").is_some());
+    let body = String::from_utf8(provider.bodies("responses")[1].clone()).unwrap();
+    assert_eq!(body.matches("invalid_calculation").count(), 2);
+    assert!(host.kinds().iter().all(|k| k != "ai.chat.tool_call"));
 }
 
 #[test]
@@ -3229,13 +3290,24 @@ mod local_book_calculations {
             )],
             None,
         ));
+        replies.push(answer("Invalid request."));
         provider.queue("POST", "responses", replies);
         let registry = ActiveChats::default();
         let request = format!(
             r#"{{"model":"test-model","tools_enabled":true,"sharing":"private","tool_profile":"{profile}","system_prompt_kind":"kassiber","messages":[{{"role":"user","content":"Calculate locally."}}]}}"#
         );
         Worker::new(turn(&provider, &registry, &request)).run(host);
-        assert_eq!(provider.requests().len(), 1 + usize::from(load_area));
+        let correction = host.reads.log.operations().is_empty();
+        assert_eq!(
+            provider.requests().len(),
+            1 + usize::from(load_area) + usize::from(correction)
+        );
+        if correction {
+            assert!(
+                String::from_utf8_lossy(provider.bodies("responses").last().unwrap())
+                    .contains("invalid_calculation")
+            );
+        }
         for (round, req) in provider.bodies("responses").into_iter().enumerate() {
             let wire = String::from_utf8(req).unwrap();
             if profile == "scoped" {
@@ -3404,7 +3476,7 @@ mod local_book_calculations {
             run(&mut host, "full", &[WALLETS, last], "return 1", false);
             assert!(host.reads.log.operations().is_empty(), "{last}");
             assert!(
-                get(host.records.last().unwrap(), "error").is_some(),
+                get(host.terminal(), "finish_reason") == Some(&s("stop")),
                 "{last}"
             );
         }
@@ -3412,7 +3484,7 @@ mod local_book_calculations {
             let mut host = Host::new();
             run(&mut host, "full", &reads, "return 1", false);
             assert!(host.reads.log.operations().is_empty());
-            assert!(get(host.records.last().unwrap(), "error").is_some());
+            assert!(get(host.terminal(), "finish_reason") == Some(&s("stop")));
         }
     }
 
@@ -3426,7 +3498,7 @@ mod local_book_calculations {
                 assert!(dumps(host.terminal()).contains(r#""calculation": "1""#));
             } else {
                 assert!(host.reads.log.operations().is_empty());
-                assert!(get(host.records.last().unwrap(), "error").is_some());
+                assert!(get(host.terminal(), "finish_reason") == Some(&s("stop")));
             }
         }
     }

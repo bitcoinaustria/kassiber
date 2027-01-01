@@ -1736,9 +1736,11 @@ keys can each wallet lose before it loses quorum?” On macOS, Linux and
 Windows the assistant can choose a local calculation as the last step of
 an ordinary answer.
 There is no command or switch. The built-in prompt offers this tool during
-tool-enabled chat, except during an attachment-only check. If the operating
-system cannot isolate the calculation or the program exceeds its limits,
-the turn stops. Kassiber never retries the calculation in the cloud.
+tool-enabled chat, except during an attachment-only check. A calculation
+must be the only call in its batch. A mixed batch runs nothing. The
+model gets up to two chances to correct an invalid request or an error
+in arithmetic using only values it supplied. Once a calculation uses
+local inputs, any error ends the turn. All calculations run locally.
 
 The provider receives the normal conversation and any other context and
 tool results permitted by the sharing settings. **A local calculation does
@@ -1746,8 +1748,7 @@ not make the conversation private.** The model chooses which tools to use.
 It can also ask for a direct read. In Full access that can send book data
 to the provider. Even Private sharing can send counts. Asking the model
 to keep data local does not enforce a disclosure limit. Use an on-device
-provider if counts must stay on the device. The calculation itself runs
-after the provider connection closes. Its result and the local wallet
+provider if counts must stay on the device. Kassiber closes the provider connection before reading any local inputs. Its result and the local wallet
 legend appear separately in chat
 and follow the normal history setting. Use Incognito to avoid saving them.
 Neither is automatically included in the next provider request.

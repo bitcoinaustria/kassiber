@@ -585,7 +585,10 @@ permitted by the sharing settings. Launch or sandbox failure stops the turn.
 
 For [local calculations](ai.md#local-calculations) the normal chat
 disclosure rules still apply. The model can choose other tools first.
-The host ends inference before reading any inputs for a local calculation.
+Before any local read, the host may return fixed guidance for a malformed
+request, a mixed batch or a failed calculation with no inputs. It never
+returns interpreter messages. The host ends inference before reading
+local inputs. No success or failure signal from those inputs goes back.
 A fresh, pipe-only Boa process sees the generated program. It can receive
 the last read already sent to the model, up to four redacted local book
 projections, or aliases, counts and key slots for local signing-rule
