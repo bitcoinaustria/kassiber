@@ -1133,13 +1133,26 @@ fn restore_into_a_narrow_sheet_keeps_the_reading_position() {
     rt.update(|_, tx| tx.scroll_to_instant("asst-thread-panel", 0., 280.));
     settle(&mut rt);
     let offset = |rt: &rune::Runtime<App>| {
-        rt.find("asst-msg-q6").unwrap().1 - rt.find("asst-thread-panel").unwrap().1
+        // The sheet has a different height. Compare top edges, not element centres.
+        let elements = rt.elements();
+        let top = |key: &str| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect[1]
+        };
+        top("asst-msg-q6") - top("asst-thread-panel")
     };
     let before = offset(&rt);
     assert!(rt.state.assistant.thread.off_bottom);
     rt.click("asst-maximize");
     settle(&mut rt);
     assert!(rt.find("asst-sheet-scrim").is_some());
+    assert_eq!(
+        rt.state.assistant.thread.reading_position,
+        Some((true, 280.))
+    );
     assert!(
         (offset(&rt) - before).abs() < 2.,
         "{before} -> {}",
