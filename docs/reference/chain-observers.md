@@ -767,6 +767,11 @@ or network access:
 - Core/Sparrow descriptor exports, supported coordinator policies and
   plaintext BSMS descriptor records use `kassiber_wallets::material`.
   BSMS requires a matching first address and respects path restrictions.
+  For Nunchuk's checksummed, unrestricted BSMS account exports with an
+  origin and a bare `/*` on every extended key, import checks the literal
+  first address first. Only if it differs and the supplied address matches
+  `/0/0` does review use `/<0;1>/*` for receive and change. Loading a saved
+  raw record never expands its paths this way.
   BSMS and the isolated public reader are Bitcoin-only. Generic descriptor
   preview and save also support Liquid. JSON chain and network declarations
   must match the selected wallet, including when a network name such as
