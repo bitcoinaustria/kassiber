@@ -885,30 +885,75 @@ pub(in crate::file_import) struct Package {
     pub(in crate::file_import) formats: Vec<Option<std::sync::Arc<str>>>,
     pub(in crate::file_import) mac: bool,
 }
+fn workbook_content_type(value: &str) -> bool {
+    matches!(
+        value,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+            | "application/vnd.ms-excel.sheet.macroEnabled.main+xml"
+            | "application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml"
+    )
+}
+
+// Some writers declare the workbook MIME type as the default for XML.
+// The package relationship selects the workbook, never the first XML file.
+fn default_workbook(
+    archive: &BTreeMap<String, Vec<u8>>,
+    manifest: &Node,
+    budget: &mut Budget,
+) -> Result<String, AppError> {
+    let invalid = || error("File contains no valid workbook part");
+    let root = metadata_xml(archive.get("_rels/.rels").ok_or_else(invalid)?, budget)?;
+    if root.name != "Relationships"
+        || root.namespace != "http://schemas.openxmlformats.org/package/2006/relationships"
+    {
+        return Err(invalid());
+    }
+    let mut docs = root.children("Relationship").filter(|rel| {
+        rel.attr("Type") == "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+    });
+    let rel = docs.next().ok_or_else(invalid)?;
+    let target = rel.attr("Target");
+    let name = target.strip_prefix('/').unwrap_or(target);
+    if docs.next().is_some()
+        || !matches!(rel.attr("TargetMode"), "" | "Internal")
+        || name.contains([':', '\\', '?', '#'])
+        || name.split('/').any(|p| matches!(p, "" | "." | ".."))
+        || manifest
+            .children("Override")
+            .any(|part| part.attr("PartName").trim_start_matches('/') == name)
+    {
+        return Err(invalid());
+    }
+    let (_, ext) = name.rsplit_once('.').ok_or_else(invalid)?;
+    let mut defaults = manifest
+        .children("Default")
+        .filter(|n| n.attr("Extension").eq_ignore_ascii_case(ext));
+    let part = defaults.next().ok_or_else(invalid)?;
+    if defaults.next().is_some() || !workbook_content_type(part.attr("ContentType")) {
+        return Err(invalid());
+    }
+    Ok(name.to_owned())
+}
+
 pub(in crate::file_import) fn package(
     archive: &BTreeMap<String, Vec<u8>>,
     budget: &mut Budget,
 ) -> Result<Package, AppError> {
     let manifest = metadata_xml(member(archive, "[Content_Types].xml")?, budget)?;
-    let workbook_name = manifest
+    let workbook_name = match manifest
         .children("Override")
-        .find(|n| {
-            [
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
-                "application/vnd.ms-excel.sheet.macroEnabled.main+xml",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml",
-            ]
-            .contains(&n.attr("ContentType"))
-        })
-        .map(|n| n.attr("PartName").trim_start_matches('/'))
-        .ok_or_else(|| error("File contains no valid workbook part"))?;
-    let workbook = metadata_xml(member(archive, workbook_name)?, budget)?;
+        .find(|n| workbook_content_type(n.attr("ContentType")))
+    {
+        Some(part) => part.attr("PartName").trim_start_matches('/').to_owned(),
+        None => default_workbook(archive, &manifest, budget)?,
+    };
+    let workbook = metadata_xml(member(archive, &workbook_name)?, budget)?;
     let base = workbook_name
         .rsplit_once('/')
         .map(|(p, _)| p)
         .unwrap_or_default();
     let filename = workbook_name.rsplit('/').next().unwrap();
-    let relname = format!("{base}/_rels/{filename}.rels");
+    let relname = path(base, &format!("_rels/{filename}.rels"));
     let rels = metadata_xml(member(archive, &relname)?, budget)?;
     let mut targets = BTreeMap::new();
     for rel in rels.children("Relationship") {
@@ -1107,6 +1152,40 @@ mod tests {
             Err(e) => e,
             Ok(_) => panic!("bounded reader must refuse"),
         }
+    }
+
+    #[test]
+    fn workbook_declared_by_extension_needs_one_internal_office_document() {
+        let rel = r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="/xl/workbook.xml"/>"#;
+        let load = |relationships: &str, overrides: &str| {
+            let manifest = format!(
+                r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>{overrides}</Types>"#
+            );
+            let root = format!(
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{relationships}</Relationships>"#
+            );
+            let archive = BTreeMap::from([
+                ("[Content_Types].xml".into(), manifest.into_bytes()),
+                ("_rels/.rels".into(), root.into_bytes()),
+                ("xl/workbook.xml".into(), br#"<x:workbook xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheets/></x:workbook>"#.to_vec()),
+                ("xl/_rels/workbook.xml.rels".into(), b"<Relationships/>".to_vec()),
+            ]);
+            package(&archive, &mut Budget::default())
+        };
+        assert!(load(rel, "").is_ok());
+        assert!(load(&rel.replace("/xl/", "xl/"), "").is_ok());
+        assert!(load("", "").is_err());
+        assert!(load(&rel.repeat(2), "").is_err());
+        assert!(load(
+            &rel.replace("Target=", "TargetMode=\"External\" Target="),
+            ""
+        )
+        .is_err());
+        assert!(load(
+            rel,
+            r#"<Override PartName="/xl/workbook.xml" ContentType="application/xml"/>"#
+        )
+        .is_err());
     }
 
     fn bytes() -> Vec<u8> {
