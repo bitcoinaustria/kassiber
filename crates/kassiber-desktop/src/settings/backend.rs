@@ -9,6 +9,7 @@
 mod rpc;
 
 use crate::core_rpc;
+use crate::onboarding::model::electrum_url;
 use rune::{Color, El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 
@@ -741,15 +742,6 @@ fn parse_electrum(raw: &str) -> (String, String, bool) {
             (u.host, port, ssl)
         }
         None => (String::new(), "50002".into(), true),
-    }
-}
-
-fn electrum_url(host: &str, port: &str, ssl: bool) -> String {
-    let (h, p) = (host.trim(), port.trim());
-    if h.is_empty() || p.is_empty() {
-        String::new()
-    } else {
-        format!("{}://{h}:{p}", if ssl { "ssl" } else { "tcp" })
     }
 }
 
@@ -3666,6 +3658,37 @@ mod tests {
             setup_server("esplora-blockstream").map(|p| p.protocol),
             Some("esplora")
         );
+    }
+
+    #[test]
+    fn pasted_electrum_endpoint_is_tested_once_with_the_selected_transport() {
+        let mut app = crate::app::tests::quiet_app();
+        open_add(&mut app, Some("bitcoin"));
+        bind(&mut app, "main");
+        app.settings.backend.source = "custom".into();
+        apply_preset(&mut app);
+        for host in [
+            "node.example",
+            "ssl://node.example",
+            "node.example:50002",
+            "ssl://node.example:50002",
+        ] {
+            app.settings.backend.e_host = te(host);
+            let d = derive(&app);
+            assert_eq!(d.effective_url, "ssl://node.example:50002");
+            assert_eq!(test_request(&app, &d).1["url"], d.effective_url);
+        }
+        for host in [
+            "tcp://node.example",
+            "node.example:50001",
+            "ssl://a@b",
+            "ssl://ssl://node.example",
+            "https://node.example",
+            "node.example/path",
+        ] {
+            app.settings.backend.e_host = te(host);
+            assert!(derive(&app).effective_url.is_empty());
+        }
     }
 
     /// A new backend on a testnet book moves to a testnet server once the binding arrives and

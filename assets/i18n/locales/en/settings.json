@@ -1092,6 +1092,7 @@
     "certificateExpired": "Reached the server, but its certificate has expired",
     "proxyIncomplete": "Enter the proxy's host and port, or turn the proxy off. Nothing connects until then.",
     "certificateChanged": "Reached the server, but its certificate changed",
+    "electrumHttp": "This port answered with HTTP. Check the Electrum port and whether a proxy routes it to the Electrum server.",
     "wrongNetwork": "Reached the server, but it follows a different network than this book",
     "chainUnknown": "Reached the server, but could not confirm which network it follows",
     "deleteBackend": "Delete {{name}}",
