@@ -254,9 +254,10 @@ confirming distinct trades counts the transaction they excluded again through
 the new row. Never exclude a row the user has not identified as a copy.
 
 In chat use `ui.review.cases`, inspect `ui.transactions.review_context` and
-`ui.transfers.review_context`, then `ui.review.plan`. Explain the returned
-before/after effects and tax delta and obtain per-call consent for
-`ui.review.apply`, passing the artifact unchanged. Pairs, dismissals,
+`ui.transfers.review_context`, then `ui.review.plan`. Use the returned
+`apply_with` unchanged for `ui.review.apply` in chat. Kassiber handles
+approval. Auto can apply prices and transaction kinds directly. Ask for
+missing facts when the evidence leaves a choice. Pairs, dismissals,
 component revisions, custody-gap actions and kind overrides need full agent
 access. The default CLI `core` profile and built-in chat both
 advertise this bounded review pack for quarantine questions. Planning is read

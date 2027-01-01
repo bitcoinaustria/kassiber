@@ -266,8 +266,8 @@ Mitigations, in order of effect:
 reads hash-checked bytes only on demand. The local MIME parser does not run
 HTML or load remote resources. Poppler and Tesseract receive bytes on stdin
 with fixed arguments. No provider or mailbox is contacted. Inspection results
-are candidates. Approval and Auto ask once per document inspection. Full access
-authorizes the inspection directly. A grant covers only that call. Automatic context reads skip
+are candidates. Auto with unrestricted book sharing and Full access authorize
+the inspection directly. Approval asks once per inspection. Automatic context reads skip
 this tool. The reviewed assignments, file digests and holder statements
 are stored in the local case. An explicitly released original includes its
 entire contents. Sharing a file with chat follows separate provider settings.
@@ -521,10 +521,12 @@ figures. Ordinary results omit notes, counterparties and attachment contents.
 For a question with a staged spreadsheet, Auto with book sharing can also
 send filtered column headings and rows to the selected unrestricted model
 without a separate prompt. This includes text and formulas in those rows.
-Auto may apply a price-only plan to the active book, including replacing
-existing prices. Choose Approval to inspect disclosures and writes first.
-The model may get the count of matches for a private-text search. On
-these routes sharing matching rows or totals requires a separate review.
+Auto can also send detailed review cases, financial search matches and
+totals, transfers, journal entries, reports, redacted evidence, document
+records and source-of-funds details to that provider. A match can link a
+search term to a person or transaction. Auto can change prices and tax
+classifications, match exact transfers, apply validated additive imports and
+save local analysis files. Choose Approval to review disclosures and writes.
 An ordinary Auto transaction question skips evidence checks. Adding a file
 to a transaction does not give the model access to the original folder.
 Choose Approval to review financial details first. Auto permits detailed

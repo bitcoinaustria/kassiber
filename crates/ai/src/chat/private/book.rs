@@ -428,6 +428,25 @@ pub(super) fn project(name: &str, args: &Value, result: &Value) -> Option<Value>
     let data = get(get(result, "envelope")?, "data")?;
     let mut out = fields(data, "status reason as_of");
     match name {
+        "ui.review.cases" => {
+            out = fields(
+                data,
+                "input_version fiat_currency waiting_count next_cursor",
+            );
+            section(&mut out, data, "freshness", |v| {
+                fields(v, "status is_current needs_processing")
+            });
+            section(&mut out, data, "cases", |case| {
+                let mut row = fields(
+                    case,
+                    "case_id transaction_id direction asset occurred_at reason waiting_count",
+                );
+                scalar_list(&mut row, case, "supported_operations", |v| {
+                    matches!(v, Value::Str(_))
+                });
+                row
+            });
+        }
         "ui.wallets.list" => {
             section(&mut out, data, "wallets", wallet);
             section(&mut out, data, "summary", |v| {
@@ -458,9 +477,10 @@ pub(super) fn project(name: &str, args: &Value, result: &Value) -> Option<Value>
             }
         }
         "ui.transactions.resolve" | "ui.transactions.review_context" => {
-            // A richer review must still go through the ordinary one-time preview.
             if get(args, "history_limit").is_some()
-                || ["include_evidence", "include_graph", "include_privacy"]
+                || (name == "ui.transactions.resolve"
+                    && get(args, "include_evidence") == Some(&Value::Bool(true)))
+                || ["include_graph", "include_privacy"]
                     .iter()
                     .any(|key| get(args, key) == Some(&Value::Bool(true)))
             {
@@ -468,6 +488,11 @@ pub(super) fn project(name: &str, args: &Value, result: &Value) -> Option<Value>
             }
             out = fields(data, "sharedExternalIdCount");
             section(&mut out, data, "transaction", transaction);
+            if get(args, "include_evidence") == Some(&Value::Bool(true)) {
+                for key in ["evidence", "attachments"] {
+                    section(&mut out, data, key, crate::projections::auto_evidence);
+                }
+            }
         }
         "ui.rates.summary" => {
             section(&mut out, data, "pairs", |pair| {

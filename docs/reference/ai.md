@@ -355,33 +355,23 @@ Choose **Approval** for more review or **Full access** to trust the
 selected agent with sensitive data and all available actions. Saved Private
 settings migrate to Approval.
 
-**Auto** shares selected fields for routine wallet, transaction, rate and
-report lookups without a prompt. With book sharing, Auto defaults to
-review counts and the journal input version. Current quarantine pages
-include counts by reason for that page only and indicate whether more
-cases exist. Individual cases and worklist items still require a detailed
-view and disclosure review.
-Other results, including detailed transfers,
-loans, individual coins and journal entries, can still require separate
-previews even when requested together. These rules apply to remote models,
-LAN servers and CLI agents with unrestricted provider access. The model can receive wallet
-and account names, wallet and transaction IDs, dates, amounts, fees,
-balances, wallet groups, cached rates and financial report figures. A
-follow-up about a transaction’s value in euros can use its recorded EUR
-valuation without a prompt. Scoped CLI agents keep these basic wallet,
-transaction and rate tools available even for a short follow-up.
-Choose **Approval** to review those details first.
+**Auto** allows the selected unrestricted model to use financial information
+from the current book without another prompt. This includes remote models,
+LAN servers and CLI agents. They can receive wallet and transaction IDs,
+dates, amounts, fees, balances, rates, reports, transfers and journal entries.
+Review starts with counts and a book revision. A detailed request can return
+individual cases, worklist items, reason codes and supported operations.
+Page counts cover that page only.
 
-On these routes, Auto sends selected financial fields. It omits free-text
-notes, counterparties and attachments from ordinary results. A search
-can reveal which entries match private text even when the text is omitted.
-Counts remain automatic. Sharing the matches or their totals requires a
-preview for that search. Ordinary Auto transaction reviews leave evidence,
-graph and privacy lookups off unless the model requests them. Sharing
-evidence, address ranges or signer details still needs a separate decision.
-An address or signer request names the provider and covers only that call.
-Provider restrictions, file-only checks and explicit private requests do
-not gain automatic access to book figures.
+A text search can reveal which transactions match a note, description or
+counterparty and their totals. Ordinary financial rows omit the underlying
+free text. The model can also request evidence summaries, document records,
+commercial links and source-of-funds details. These can identify people and
+payments even after redaction. Select **Approval** to review disclosures.
+Transaction reviews skip evidence, graph and privacy lookups by default.
+Address ranges, signer details and graph or privacy drill-downs still require
+a decision on minimized routes. Provider restrictions, file-only checks and
+explicit private requests retain their limits.
 
 **Private** below describes minimized results. It applies in Approval,
 with restricted providers, and in Auto for remote endpoints, LAN servers
@@ -576,12 +566,14 @@ the recipient and the book before releasing data or applying a change.
   exports need a separate decision for each call. Success or failure of a
   previous export gives no authority for another. A general refresh can also
   use the book's existing report refresh permission as described below.
-  Accounting classifications, rollbacks, mixed review batches, configuration,
-  and other network actions still need review.
-  With book sharing and an unrestricted provider, Auto can read filtered
-  cells from a spreadsheet attached to a question and apply up to 50 price
-  overrides together without a prompt. This includes replacing existing
-  prices. The book checks the input version and records the changes in
+  With book sharing and an unrestricted provider, Auto can also save
+  local analysis files, update classifications and tax fields, and apply
+  exact bulk matches. Assistant bulk matching skips conflicts and transfers
+  the owner previously unpaired. Individual pairing, strong matches,
+  exclusions, rollbacks, custody decisions and settings still need review.
+  Auto can read filtered cells from a spreadsheet attached to a question
+  and apply up to 50 price or transaction kind overrides together, including
+  replacing existing prices. The book checks the input version and records the changes in
   transaction history. Choose Approval to review a batch before it runs. The verified reply shares the operation
   count and status. Check report readiness separately.
 - `full_access` authorizes every available tool without approval prompts.
@@ -612,9 +604,9 @@ tag edit using a single-use reference to a unique local ranking. Other
 ranked edits still require review. For a follow-up such as “tag the third
 one”, check the selected wallet, date and amount. A previous answer's
 ordering cannot establish a current edit target. Kassiber checks the exact
-ID and book revision again before writing. Both modes ask before an import that
-interprets columns, fees, sheets, row ranges or non-entry rows, assumes
-transfers only or reprices existing records. In Full access these tools
+ID and book revision again before writing. Auto with unrestricted book sharing can use custom column, fee and sheet
+choices for a ready, warning-free additive attachment import. Changes to
+existing records and custom mappings with warnings still require review. In Full access these tools
 still validate their selections and plans. Missing facts and ties can
 require clarification. A stale plan cannot run in any mode.
 
@@ -1818,9 +1810,7 @@ and review the examples before using them for training.
   explain the result or continue to a book tool in the same turn.
 - **Auto** uses the same financial fields and disclosure previews as direct
   reads. For example, an unrestricted remote provider can calculate with
-  wallet names and balances. A calculation that needs worksheet cells can
-  trigger the usual sharing preview. If you decline, the script cannot use
-  those cells. In **Full access**, an unrestricted provider can use redacted
+  wallet names, balances and filtered worksheet cells when sharing this book. In **Full access**, an unrestricted provider can use redacted
   book and worksheet data directly. Both modes can use cached rates.
   **The result can include any of the permitted input values.**
 - With Approval, a restricted provider or explicit private sharing, new
@@ -1961,9 +1951,9 @@ stops starting new work after two minutes. These limits depend on the
 contents and format of the table.
 
 Kassiber instructs the model to request a document only when you ask for
-one. The host cannot verify that you asked. Approval and Auto ask once
-to save the resulting table. Full access saves
-it directly. Separate provider reads still follow the usual sharing rules.
+one. The host cannot verify that you asked. Full access and Auto with
+unrestricted book sharing save the resulting table directly. Approval
+asks before saving. Separate provider reads still follow the usual sharing rules.
 The file stays in the active book's reports folder as a plaintext export,
 even in Incognito. Click its filename in chat to open the preview.
 An assistant analysis never completes a tax report or changes readiness.
@@ -2949,7 +2939,8 @@ that call. A new answer needs a fresh plan. The importer repeats the plan
 and commits only when all three checks still match.
 Approval mode shows the recomputed plan, row count and target
 for one decision. Auto and Full access can approve ordinary additive imports
-immediately. Full access also permits custom mappings and repricing without a prompt
+immediately. Auto with book sharing and an unrestricted provider can apply
+warning-free additive custom mappings. Full access also permits repricing without a prompt
 as described in [permission modes](#permission-modes). The file import card
 shows the fee convention, mapped columns and positions omitted by an explicit
 map when present. Approval and Auto ask separately before recording

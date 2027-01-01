@@ -10,22 +10,26 @@ pub(super) const REVIEW_PLAN: &str = "ui.review.plan";
 pub(super) const REVIEW_APPLY: &str = "ui.review.apply";
 
 // Called only after redeeming a single-use reference for this answer.
-pub(super) fn prices_only(args: &Value) -> bool {
+pub(super) fn routine_review(args: &Value) -> bool {
     matches!(get(field(args, "artifact"), "operations"), Some(Value::List(ops))
-        if !ops.is_empty() && ops.iter().all(|op| get(op, "type") == Some(&s("price_override"))))
+        if !ops.is_empty() && ops.iter().all(|op| matches!(get(op,"type"),Some(Value::Str(t)) if t.is("price_override") || t.is("kind_override"))))
 }
 
 #[test]
-fn only_price_batches_qualify_for_auto() {
-    let prices = |ops: &str| {
-        prices_only(
+fn only_price_and_kind_batches_qualify_for_auto() {
+    let qualifies = |ops: &str| {
+        routine_review(
             &kassiber_pytext::loads(&format!(r#"{{"artifact":{{"operations":{ops}}}}}"#)).unwrap(),
         )
     };
-    assert!(prices(r#"[{"type":"price_override"}]"#));
-    assert!(!prices("[]"));
-    assert!(!prices(r#"[{"type":"price_override"},{"type":"exclude"}]"#));
-    assert!(!prices(r#"[{"type":"kind_override"}]"#));
+    assert!(qualifies(r#"[{"type":"price_override"}]"#));
+    assert!(!qualifies("[]"));
+    assert!(!qualifies(
+        r#"[{"type":"price_override"},{"type":"exclude"}]"#
+    ));
+    assert!(qualifies(
+        r#"[{"type":"kind_override"},{"type":"price_override"}]"#
+    ));
 }
 
 type Prepared = BTreeMap<String, (i64, Value)>;

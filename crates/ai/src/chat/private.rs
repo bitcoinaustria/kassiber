@@ -794,6 +794,10 @@ pub(crate) fn automatic(name: &str, result: &Value) -> Option<Value> {
                 ("operation_count", Value::from(operations.len())),
             ])
         }
+        "ui.transfers.bulk_pair" => counts(
+            field(data, "summary"),
+            &["count", "skipped_conflicts", "total_swap_fee_msat"],
+        ),
         "ui.saved_views.create" => counts(data, &["updated"]),
         "ui.transactions.history.revert" | super::rank::UPDATE => {
             let mut receipt = counts(data, &["updated"]);
@@ -1143,7 +1147,14 @@ mod tests {
         }
         assert!(!sent.contains("canary"));
         assert!(book::project("ui.wallets.signers", &Value::Null, &data).is_none());
-        for flag in ["include_graph", "include_privacy", "include_evidence"] {
+        let evidence = book::project(
+            "ui.transactions.review_context",
+            &dict([("include_evidence", Value::Bool(true))]),
+            &data,
+        )
+        .unwrap();
+        assert!(!model_copy(&evidence).contains("canary"));
+        for flag in ["include_graph", "include_privacy"] {
             let args = dict([(flag, Value::Bool(true))]);
             assert!(book::project("ui.transactions.review_context", &args, &data).is_none());
         }

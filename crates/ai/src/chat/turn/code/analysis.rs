@@ -540,8 +540,12 @@ impl Worker {
         self.check_version(host, Some(version))?;
         let name = "ai.save_analysis";
         let id = self.local_id("save-analysis".into());
-        let approved = chat.consent.preapproval(name, false, false) == Some("mode_full_access");
-        if !approved {
+        let auto_book = self
+            .turn
+            .validated
+            .auto_book(self.turn.provider.full_access);
+        let mode = chat.consent.permission_mode();
+        if mode != "full_access" && !(mode == "auto" && auto_book) {
             chat.consent.expect(&id);
             let count = rows.len() - 1;
             let summary = format!(
@@ -588,7 +592,7 @@ impl Worker {
                 ("name", s(name)),
                 ("kind_class", s("mutating")),
                 ("needs_consent", Value::Bool(false)),
-                ("approval", s("full_access")),
+                ("approval", s(&mode)),
             ]),
         )) {
             return Err(Stop::Closed);

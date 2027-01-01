@@ -581,7 +581,7 @@ fn declined_rows_stay_private_across_tools_and_unsent_batches() {
             function_call(
                 "evidence",
                 "ui_transactions_review_context",
-                &json!({"transaction":big,"include_evidence":true}).to_string(),
+                &json!({"transaction":big,"include_graph":true}).to_string(),
             ),
             function_call("rows", "ui_transactions_list", "{}"),
         ];
@@ -651,8 +651,7 @@ fn searching_private_text_shares_only_a_count_or_the_approved_financial_matches(
         ("counterparty", "observations"),
         ("any", "observations"),
     ] {
-        let args =
-            json!({"query":"hardware","query_field":field,"view":view,"sort":"amount","limit":1});
+        let args = json!({"display_locally":false,"query":"hardware","query_field":field,"view":view,"sort":"amount","limit":1});
         provider.queue(
             "POST",
             "responses",
@@ -669,7 +668,7 @@ fn searching_private_text_shares_only_a_count_or_the_approved_financial_matches(
         let (cards, _) = run(
             &mut live,
             field,
-            auto_book("Find hardware."),
+            request("Find hardware.", "private"),
             &["allow_once"],
         );
         assert_eq!(
@@ -721,7 +720,7 @@ fn searching_private_text_shares_only_a_count_or_the_approved_financial_matches(
     let (cards, _) = run(
         &mut live,
         "batch",
-        auto_book("Find hardware."),
+        request("Find hardware.", "private"),
         &["allow_once", "deny"],
     );
     assert_eq!(
@@ -769,17 +768,24 @@ fn financial_search_shows_the_exact_priced_matches_and_keeps_private_results_min
                 answer("Found matching entries."),
             ],
         );
-        let (cards, _) = run(&mut live, id, args, &["allow_once"]);
-        let preview = &cards[0]["arguments_preview"];
-        assert_eq!(
-            preview["searches"],
-            json!([{"query":"euro","query_field":"note"}])
-        );
+        let decisions = if id == "auto" {
+            &[][..]
+        } else {
+            &["allow_once"][..]
+        };
+        let (cards, _) = run(&mut live, id, args, decisions);
         let sent = shared_result(&provider.requests().last().unwrap().body, "matches");
-        assert_eq!(
-            sent,
-            serde_json::from_str::<Value>(preview["output"].as_str().unwrap()).unwrap()
-        );
+        if id == "private" {
+            let preview = &cards[0]["arguments_preview"];
+            assert_eq!(
+                preview["searches"],
+                json!([{"query":"euro","query_field":"note"}])
+            );
+            assert_eq!(
+                sent,
+                serde_json::from_str::<Value>(preview["output"].as_str().unwrap()).unwrap()
+            );
+        }
         assert!(!sent.to_string().contains("private-euro-note"));
         assert_eq!(sent["total"], 6);
         assert_eq!(sent["hasMore"], true);
@@ -1195,6 +1201,37 @@ fn local_results_stay_out_of_reopened_chats_across_cancellation_retry_and_provid
             }
         }
     }
+}
+
+#[test]
+fn auto_imports_a_clean_custom_table_without_prompting() {
+    let sandbox = book();
+    let provider = ScriptedProvider::new().unwrap();
+    let mut live = start(&sandbox, &provider);
+    let source = sandbox.path("table.csv");
+    std::fs::write(
+        &source,
+        "MovementUTC,EntryCategory,CoinQuantity,TokenSymbol\n2025-05-01,Deposit,0.01012345,BTC\n",
+    )
+    .unwrap();
+    let staged=live.send(&mut Transcript::new("ai_chat/custom_table"),&sandbox,json!({"kind":"internal.document_import.stage","args":{"source_file":source,"purpose":"chat_attachment"}}));
+    let mut args = auto_book("Import the deposits into a new wallet Example.");
+    args["attachments"] = json!([{"token":staged["data"]["document_token"],"new":true}]);
+    provider.queue("POST","responses",vec![
+        call("plan","ui_wallets_import_attachment_plan",r#"{"file":"file-1","new_wallet":{"label":"Example"},"column_map":{"date":"MovementUTC","type":"EntryCategory","amount":"CoinQuantity","asset":"TokenSymbol"}}"#),
+        Reply::computed(|body|{
+            let plan=shared_result(body,"plan");
+            call("apply","ui_wallets_import_attachment_apply",&plan["summary"]["apply_with"].to_string())
+        }),
+        answer("Done."),
+    ]);
+    let (_, results) = run(&mut live, "import", args, &[]);
+    assert_eq!(
+        results["apply"]["envelope"]["data"]["wallet_transaction_count"], 1,
+        "{results:?}"
+    );
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
 }
 
 #[test]
@@ -2633,7 +2670,7 @@ fn auto_maintenance_follows_the_book_policy_and_sends_only_a_receipt() {
 }
 
 #[test]
-fn auto_book_analysis_needs_no_prompts_but_evidence_still_does() {
+fn auto_book_analysis_and_requested_evidence_need_no_prompts() {
     let (sandbox, provider, big, _) = fixture();
     sandbox.sql(&format!("UPDATE transactions SET note='canary-hardware',fiat_value=123.45,fiat_currency='USD',fiat_rate=5830.47,pricing_pair='canary-pair',pricing_method='canary-method',pricing_granularity='canary-grain',kind='canary-kind' WHERE id='{big}'"));
     let mut live = start(&sandbox, &provider);
@@ -2745,16 +2782,15 @@ fn auto_book_analysis_needs_no_prompts_but_evidence_still_does() {
             answer("Done."),
         ],
     );
-    let (cards, _) = run(
+    run(
         &mut live,
         "details",
         book_request("Review the evidence."),
-        &["deny"],
+        &[],
     );
-    assert_eq!(
-        cards[0]["arguments_preview"]["source"],
-        "ui.transactions.review_context"
-    );
+    let sent = shared_result(&provider.requests().last().unwrap().body, "evidence");
+    assert!(sent["envelope"]["data"]["evidence"].is_object(), "{sent}");
+    assert!(!sent.to_string().contains("canary-hardware"), "{sent}");
     live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
     live.finish();
 }
@@ -3332,6 +3368,89 @@ fn detached_sheet_analysis_uses_cached_quotes_without_import_or_disclosure() {
 }
 
 #[test]
+fn auto_classifies_and_runs_exact_matching_without_prompts() {
+    let sandbox = euro_book();
+    let provider = ScriptedProvider::new().unwrap();
+    let mut live = start(&sandbox, &provider);
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            call(
+                "classify",
+                "ui_transactions_metadata_update",
+                r#"{"transaction":"tx-1","kind":"income","reason":"Confirmed payment"}"#,
+            ),
+            answer("Classified."),
+        ],
+    );
+    let (_, results) = run(
+        &mut live,
+        "income",
+        auto_book("Classify tx-1 as income."),
+        &[],
+    );
+    assert_eq!(results["classify"]["ok"], true, "{results:?}");
+    assert_eq!(
+        sandbox.query_strings("SELECT kind_override FROM transactions WHERE id='tx-1'"),
+        ["income"]
+    );
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            call(
+                "exact",
+                "ui_transfers_bulk_pair",
+                r#"{"confidence":"exact"}"#,
+            ),
+            answer("Matched."),
+        ],
+    );
+    let (_, results) = run(
+        &mut live,
+        "matches",
+        auto_book("Match all exact transfers."),
+        &[],
+    );
+    assert_eq!(results["exact"]["ok"], true, "{results:?}");
+    let result = shared_result(&provider.requests().last().unwrap().body, "exact");
+    assert_eq!(result["summary"]["count"], 0, "{result}");
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
+fn auto_saves_a_requested_local_calculation_without_prompts() {
+    let sandbox = euro_book();
+    let provider = ScriptedProvider::new().unwrap();
+    let mut live = start(&sandbox, &provider);
+    let job = json!({"input":"none","document":"csv","body":"return [['Amount'],['100']];"});
+    provider.queue(
+        "POST",
+        "responses",
+        vec![call("save", "execute_javascript", &job.to_string())],
+    );
+    live.write(&json!({"request_id":"csv","kind":"ai.chat","args":auto_book("Save a CSV with the amount 100.")}));
+    loop {
+        let reply: Value = serde_json::from_str(&live.read()).unwrap();
+        match reply["kind"].as_str().unwrap() {
+            "error" | "ai.chat.tool_consent_required" => panic!("{reply}"),
+            "ai.chat" => {
+                assert!(
+                    reply["data"]["provenance"]["local_results"][0]["report_filename"].is_string(),
+                    "{reply}"
+                );
+                break;
+            }
+            _ => {}
+        }
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
 fn auto_prices_sixteen_transactions_in_one_review() {
     for existing in [false, true] {
         let sandbox = euro_book();
@@ -3351,7 +3470,7 @@ fn auto_prices_sixteen_transactions_in_one_review() {
         args["tool_profile"] = json!("scoped");
         provider.queue("POST","responses",vec![
         call("more","load_tools",r#"{"areas":["transactions"]}"#),
-        responses(vec![function_call("work","ui_review_worklist","{}"),function_call("cases","ui_review_cases","{}"),function_call("rows","ui_transactions_list",r#"{"limit":30}"#)],None),
+        responses(vec![function_call("work","ui_review_worklist","{}"),function_call("cases","ui_review_cases","{}"),function_call("details","ui_review_cases",r#"{"view":"details"}"#),function_call("queue","ui_review_worklist",r#"{"view":"details"}"#),function_call("rows","ui_transactions_list",r#"{"limit":30}"#)],None),
         Reply::computed(move |body|{
             let rows=shared_result(body,"rows");
             let work=shared_result(body,"work");
@@ -3361,6 +3480,9 @@ fn auto_prices_sixteen_transactions_in_one_review() {
             assert!(!work.to_string().contains("item-"));
             if !existing {
                 assert_eq!(work["summary"]["quarantine"],16,"{work}");
+                let detail=shared_result(body,"details");
+                assert!(detail["envelope"]["data"]["cases"][0]["transaction_id"].as_str().unwrap().starts_with("item-"));
+                assert_eq!(shared_result(body,"queue")["envelope"]["data"]["badges"]["quarantine"],16);
                 assert_eq!(page["page_by_reason"][0]["reason"],"missing_spot_price","{page}");
                 assert_eq!(page["freshness"]["is_current"],true);
             }

@@ -32,7 +32,7 @@ const ARGUMENTLESS: [&str; 10] = [
 ];
 
 /// `_SOURCE_FUNDS_READ_AI_DAEMON_KINDS`.
-const SOURCE_FUNDS_READS: [&str; 11] = [
+pub(crate) const SOURCE_FUNDS_READS: [&str; 11] = [
     "ui.source_funds.preview",
     "ui.source_funds.review_context",
     "ui.source_funds.request_input",
@@ -47,7 +47,7 @@ const SOURCE_FUNDS_READS: [&str; 11] = [
 ];
 
 /// The commercial reads whose payloads pass the evidence filter.
-const COMMERCIAL_READS: [&str; 5] = [
+pub(crate) const COMMERCIAL_READS: [&str; 5] = [
     "ui.transactions.commercial_context",
     "ui.btcpay.provenance.list",
     "ui.btcpay.provenance.suggest",
@@ -181,6 +181,15 @@ fn filter_keys(value: &Value, drop: &dyn Fn(&Key) -> bool) -> Value {
 /// go; evidence labels and state stay.
 pub fn redact_evidence_for_ai(value: &Value) -> Value {
     filter_keys(value, &evidence_key_is_sensitive)
+}
+
+/// Auto keeps the evidence and its accounting facts without duplicating
+/// transaction notes or local attachment names in nested records.
+pub(crate) fn auto_evidence(value: &Value) -> Value {
+    filter_keys(value, &|key| {
+        evidence_key_is_sensitive(key)
+            || matches!(key, Key::Str(k) if matches!(k.as_str(),Some("note" | "notes" | "description" | "counterparty" | "filename" | "original_filename" | "raw_json" | "wallet_config_json")))
+    })
 }
 
 /// `_redact_source_funds_payload_for_ai(value)`.

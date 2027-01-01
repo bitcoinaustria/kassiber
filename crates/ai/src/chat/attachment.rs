@@ -105,7 +105,7 @@ mod tests {
     }
 
     #[test]
-    fn file_interpretations_always_require_a_decision() {
+    fn identifies_custom_import_choices_and_keeps_confirmation_once_only() {
         let state = crate::consent::ConsentState::default();
         assert!(!interprets_file(&dict([
             ("file", s("file-1")),

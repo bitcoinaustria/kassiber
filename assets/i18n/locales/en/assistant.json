@@ -93,7 +93,7 @@
   },
   "composer": {
     "reviewHistory": "Confirm where to send this conversation history.",
-    "autoBookHint": "Auto can share financial data and attached spreadsheet cells with your model and update prices in this book.",
+    "autoBookHint": "Auto shares book and evidence details with your model and can update transactions without asking.",
     "privateHint": "Your model gets the chat and summaries. Kassiber asks before sharing book or file details.",
     "fullHint": "Your model can read book and file details, make changes and use the network without asking.",
     "restrictedFullHint": "This provider has limited access. Full access runs available tools without sharing withheld details.",
@@ -200,7 +200,7 @@
       },
       "auto": {
         "label": "Auto",
-        "description": "Your model can read this book’s financial data and attached spreadsheets, and update transaction prices. Provider restrictions still apply."
+        "description": "Auto can read this book and supporting documents, classify and price transactions, match exact transfers and import validated rows. Provider restrictions apply."
       },
       "full_access": {
         "label": "Full access",
@@ -240,8 +240,8 @@
       "remove": "Remove",
       "removeNamed": "Remove {{filename}} from this chat"
     },
-    "autoTrusted": "Auto lets this local or confidential model read book details and attachments and update prices. Other tax changes and new connections need approval.",
-    "autoRemote": "Your model can read financial data and attached spreadsheet cells and update prices in this book. Other tax changes and new connections need approval.",
+    "autoTrusted": "This model can read book details and attachments, update prices and classifications, match exact transfers and import validated rows.",
+    "autoRemote": "Auto can send financial records, documents and source-of-funds details to this model. It can update prices and classifications, match exact transfers and import validated rows.",
     "modeStops": "Changing mode stops this answer and pauses queued messages."
   },
   "prompts": {

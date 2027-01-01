@@ -93,7 +93,7 @@
   },
   "composer": {
     "reviewHistory": "Bestätige, wer diesen Chatverlauf erhalten soll.",
-    "autoBookHint": "Auto darf Finanzdaten und Zellen angehängter Tabellen mit deinem Modell teilen und Preise in diesem Buch ändern.",
+    "autoBookHint": "Auto teilt Buchdaten und Belege mit deinem Modell und kann Transaktionen ohne Rückfrage ändern.",
     "privateHint": "Dein Modell erhält den Chat und Zusammenfassungen. Kassiber fragt nach, bevor es Details aus Buch oder Dateien teilt.",
     "fullHint": "Dein Modell kann Buch- und Dateidetails lesen, Änderungen vornehmen und das Netzwerk nutzen, ohne nachzufragen.",
     "restrictedFullHint": "Dieser Anbieter hat eingeschränkten Zugriff. Bei Vollzugriff laufen verfügbare Tools ohne Rückfrage. Gesperrte Details bleiben privat.",
@@ -200,7 +200,7 @@
       },
       "auto": {
         "label": "Auto",
-        "description": "Dein Modell darf Finanzdaten dieses Buchs und angehängte Tabellen lesen und Transaktionspreise ändern. Anbieterbeschränkungen gelten weiter."
+        "description": "Auto kann dieses Buch und Belege lesen, Transaktionen einstufen und bewerten, eindeutige Transfers zuordnen und geprüfte Zeilen importieren. Anbieterbeschränkungen gelten weiter."
       },
       "full_access": {
         "label": "Vollzugriff",
@@ -240,8 +240,8 @@
       "remove": "Entfernen",
       "removeNamed": "{{filename}} aus diesem Chat entfernen"
     },
-    "autoTrusted": "Mit Auto darf dieses lokale oder vertrauliche Modell Buchdetails und Anhänge lesen und Preise ändern. Andere Steueränderungen und neue Verbindungen brauchen deine Freigabe.",
-    "autoRemote": "Dein Modell darf Finanzdaten und Zellen angehängter Tabellen lesen und Preise in diesem Buch ändern. Andere Steueränderungen und neue Verbindungen brauchen deine Freigabe.",
+    "autoTrusted": "Dieses Modell kann Buchdaten und Anhänge lesen, Preise und Einstufungen ändern, eindeutige Transfers zuordnen und geprüfte Zeilen importieren.",
+    "autoRemote": "Auto kann Finanzdaten, Belege und Angaben zur Mittelherkunft an dieses Modell senden. Es kann Preise und Einstufungen ändern, eindeutige Transfers zuordnen und geprüfte Zeilen importieren.",
     "modeStops": "Ein Wechsel stoppt die Antwort und pausiert wartende Nachrichten."
   },
   "prompts": {
