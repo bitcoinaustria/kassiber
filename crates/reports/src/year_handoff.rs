@@ -423,7 +423,7 @@ pub(super) fn build(
     if matches!(value(args, "year"), Value::Null) {
         return Err(AppError::new(
             "validation",
-            "--year is required for Austrian E 1kv export",
+            "--year is required for the annual handoff",
         ));
     }
     let period = Period::of(
@@ -746,12 +746,6 @@ pub(super) fn build(
     let mut activity: BTreeMap<String, Activity> = BTreeMap::new();
     let mut transactions = Vec::new();
     for (source, row) in observed.iter().zip(exports) {
-        let act = activity.entry(text(source, "wallet")).or_default();
-        if act.first.is_empty() {
-            act.first = text(source, "occurred_at");
-        }
-        act.last = text(source, "occurred_at");
-        act.assets.insert(asset(&text(source, "asset")).code);
         let position = period.position(&text(source, "occurred_at"))?;
         if position > 0 {
             continue;
@@ -775,6 +769,12 @@ pub(super) fn build(
             *observed_open.entry(key).or_default() += delta;
             continue;
         }
+        let act = activity.entry(text(source, "wallet")).or_default();
+        if act.first.is_empty() {
+            act.first = text(source, "occurred_at");
+        }
+        act.last = text(source, "occurred_at");
+        act.assets.insert(a.code.clone());
         act.count += 1;
         let flow = flows.entry(key).or_default();
         if outbound {

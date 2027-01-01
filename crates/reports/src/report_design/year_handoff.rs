@@ -77,6 +77,58 @@ fn kind_of(format: &str) -> Kind {
     }
 }
 
+/// The transaction ledger can have over forty columns. Split wide tables
+/// on paper and repeat the same row number on each part for reconciliation.
+pub(crate) fn annual_paper(doc: &mut Document) {
+    for section in &mut doc.sections {
+        if !section.landscape {
+            continue;
+        }
+        let mut blocks = Vec::new();
+        for block in std::mem::take(&mut section.blocks) {
+            let Block::Table(table) = block else {
+                blocks.push(block);
+                continue;
+            };
+            for (part, columns) in table.columns.chunks(5).enumerate() {
+                let start = part * 5;
+                let mut fields = vec![Column::new("row", "#", Kind::Count, 0.4)];
+                fields.extend(columns.iter().cloned().map(|mut col| {
+                    // References and unbroken user text must be able to wrap.
+                    if col.kind == Kind::Text {
+                        col.kind = Kind::Code;
+                    }
+                    col
+                }));
+                let rows = table
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, row)| {
+                        let mut cells = vec![Cell::Count((i + 1) as i64)];
+                        cells.extend_from_slice(&row[start..start + columns.len()]);
+                        cells
+                    })
+                    .collect();
+                blocks.push(Block::Table(Table {
+                    id: table.id,
+                    title: format!(
+                        "{} · {}/{}",
+                        section.title,
+                        part + 1,
+                        table.columns.len().div_ceil(5)
+                    ),
+                    columns: fields,
+                    rows,
+                    total: None,
+                    note: String::new(),
+                }));
+            }
+        }
+        section.blocks = blocks;
+    }
+}
+
 /// The year handoff document; the book's tax country picks the language.
 pub fn year_handoff(report: &Value) -> Document {
     let profile = value(report, "profile");

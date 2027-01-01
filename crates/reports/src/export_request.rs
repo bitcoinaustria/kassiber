@@ -4,6 +4,12 @@ use kassiber_setup::Sources;
 use std::path::{Path, PathBuf};
 
 pub(crate) const CONFIRMATION: &str = "ui.reports.export_transaction_confirmation_pdf";
+const ANNUAL_ALL: &str = "ui.reports.export_annual_all";
+const ANNUAL_PDF: &str = "ui.reports.export_year_handoff_pdf";
+const ANNUAL_CSV: &str = "ui.reports.export_year_handoff_csv";
+const FULL_ALL: &str = "ui.reports.export_full_all";
+const WEALTH_ALL: &str = "ui.reports.export_wealth_all";
+const EXIT_ALL: &str = "ui.reports.export_exit_tax_all";
 const E1KV_ALL: &str = "ui.reports.export_austrian_e1kv_all";
 
 pub fn handles(command: &str) -> bool {
@@ -34,6 +40,12 @@ pub fn handles(command: &str) -> bool {
             | "ui.reports.export_pdf"
             | "ui.reports.export_summary_pdf"
             | CONFIRMATION
+            | ANNUAL_ALL
+            | ANNUAL_PDF
+            | ANNUAL_CSV
+            | FULL_ALL
+            | WEALTH_ALL
+            | EXIT_ALL
             | E1KV_ALL
             | "ui.reports.export_exit_tax_pdf"
             | "reports.export-year-handoff"
@@ -326,8 +338,11 @@ pub fn execute_with_page(
     if verification == verify_qr::Verification::Prove {
         return Err(validation("A proof needs its own export path"));
     }
-    if command == E1KV_ALL {
-        return annual_exports(verification, conn, args, exports_root, sources);
+    if matches!(
+        command,
+        ANNUAL_ALL | E1KV_ALL | FULL_ALL | WEALTH_ALL | EXIT_ALL
+    ) {
+        return batch_exports(verification, conn, command, args, exports_root, sources);
     }
     export::admitted(conn, || {
         let mut target = resolve_target(conn, command, args, exports_root, sources)?;
@@ -338,43 +353,119 @@ pub fn execute_with_page(
     })
 }
 
-/// Keep all three exports on the same book revision. Each existing writer
+/// Keep derived reporting dates stable even if a save spans midnight.
+/// Each registered file still needs its own snapshot ID.
+struct BatchSources<'a> {
+    clock: String,
+    ids: &'a dyn Sources,
+}
+
+impl Sources for BatchSources<'_> {
+    fn now(&self, _: &Connection) -> Result<String> {
+        Ok(self.clock.clone())
+    }
+    fn uuid(&self, conn: &Connection) -> Result<String> {
+        self.ids.uuid(conn)
+    }
+    fn pinned_now(&self) -> Option<String> {
+        Some(self.clock.clone())
+    }
+}
+
+/// Keep all exports on the same book revision. Each existing writer
 /// runs under a savepoint. Files already published cannot be rolled back.
-fn annual_exports(
+fn batch_exports(
     verification: verify_qr::Verification,
     conn: &Connection,
+    command: &str,
     args: &Value,
     exports_root: &Path,
     sources: &dyn Sources,
 ) -> Result<Value> {
-    const KINDS: [(&str, &str); 3] = [
-        ("pdf", "ui.reports.export_austrian_e1kv_pdf"),
-        ("xlsx", "ui.reports.export_austrian_e1kv_xlsx"),
-        ("csv", "ui.reports.export_austrian_e1kv_csv"),
-    ];
+    let kinds: &[(&str, &str)] = match command {
+        ANNUAL_ALL => &[
+            ("pdf", ANNUAL_PDF),
+            ("xlsx", "ui.reports.export_year_handoff"),
+            ("csv", ANNUAL_CSV),
+        ],
+        E1KV_ALL => &[
+            ("pdf", "ui.reports.export_austrian_e1kv_pdf"),
+            ("xlsx", "ui.reports.export_austrian_e1kv_xlsx"),
+            ("csv", "ui.reports.export_austrian_e1kv_csv"),
+        ],
+        FULL_ALL => &[
+            ("pdf", "ui.reports.export_pdf"),
+            ("xlsx", "ui.reports.export_xlsx"),
+            ("csv", "ui.reports.export_csv"),
+        ],
+        WEALTH_ALL => &[
+            ("pdf", "ui.reports.export_wealth_pdf"),
+            ("xlsx", "ui.reports.export_wealth_xlsx"),
+            ("csv", "ui.reports.export_wealth_csv"),
+        ],
+        EXIT_ALL => &[
+            ("pdf", "ui.reports.export_exit_tax_pdf"),
+            ("xlsx", "ui.reports.export_exit_tax_xlsx"),
+        ],
+        _ => return Err(validation("Unsupported export batch")),
+    };
     let Value::Dict(fields) = args else {
         return Err(validation("Expected report options"));
     };
-    if !matches!(get(args, "year"), Some(Value::Int(_)))
-        || !fields.iter().all(|(k, v)| {
-            let kassiber_pyjson::Key::Str(key) = k else {
-                return false;
-            };
-            match key.as_str() {
-                Some("year") => matches!(v, Value::Int(_)),
-                Some("draft" | "privacy_mode") => matches!(v, Value::Bool(_)),
-                _ => false,
+    let annual = matches!(command, ANNUAL_ALL | E1KV_ALL);
+    if truthy(value(args, "verify")) && privacy_mode(args) {
+        return Err(validation("Verification sheets require wallet details."));
+    }
+    if annual && !matches!(get(args, "year"), Some(Value::Int(_))) {
+        return Err(validation("Expected a tax year"));
+    }
+    for (key, v) in fields {
+        let kassiber_pyjson::Key::Str(key) = key else {
+            return Err(validation("Expected report options"));
+        };
+        let valid = match key.as_str() {
+            Some("draft" | "privacy_mode") => matches!(v, Value::Bool(_)),
+            Some("year") => annual,
+            Some("wallet") if command == FULL_ALL => matches!(v, Value::Str(_)),
+            Some("verify") if command == FULL_ALL => matches!(v, Value::Bool(_)),
+            Some("departure_date" | "destination") if command == EXIT_ALL => {
+                matches!(v, Value::Str(_))
             }
-        })
-    {
-        return Err(validation(
-            "Expected a tax year and optional draft and privacy flags",
-        ));
+            Some("as_of") if command == WEALTH_ALL => {
+                matches!(v, Value::Str(_))
+            }
+            Some("wallets") if command == WEALTH_ALL => {
+                matches!(v, Value::List(items) if !items.is_empty() && items.iter().all(|i|matches!(i,Value::Str(_))))
+            }
+            Some("include_regime" | "include_valuation" | "include_wallets")
+                if command == WEALTH_ALL =>
+            {
+                matches!(v, Value::Bool(_))
+            }
+            _ => false,
+        };
+        if !valid {
+            return Err(validation("Unsupported report options"));
+        }
     }
     let saved = export::admitted(conn, || {
+        let sources = &BatchSources {
+            clock: sources.now(conn)?,
+            ids: sources,
+        };
         let mut saved = Vec::new();
-        for (_, kind) in KINDS {
-            match execute_with_page(verification, conn, kind, args, exports_root, sources) {
+        for &(_, kind) in kinds {
+            let mut options = args.clone();
+            if kind == "ui.reports.export_xlsx" {
+                replace(
+                    &mut options,
+                    "verify",
+                    Value::Bool(truthy(value(args, "verify"))),
+                );
+            } else if let Value::Dict(fields) = &mut options {
+                fields.retain(|(key, _)| *key != kassiber_pyjson::Key::from("verify"));
+            }
+            match execute_with_page(verification, conn, kind, &options, exports_root, sources) {
                 Ok(receipt) => saved.push((kind, receipt)),
                 Err(error) if saved.is_empty() => return Err(error),
                 // A failed writer may already have published a file. Only
@@ -384,10 +475,12 @@ fn annual_exports(
         }
         Ok(saved)
     })?;
-    let unconfirmed = KINDS.get(saved.len());
+    let unconfirmed = kinds.get(saved.len());
     let mut artifacts = Vec::new();
     let mut warnings = false;
+    let mut draft = draft_mode(args);
     for (kind, mut receipt) in saved {
+        draft |= verify_qr::is_draft(args, &receipt);
         if verification == verify_qr::Verification::Compare {
             verify_qr::attach(conn, kind, args, &mut receipt);
         }
@@ -402,7 +495,7 @@ fn annual_exports(
     }
     let mut result = dict([
         ("complete", Value::Bool(unconfirmed.is_none())),
-        ("draft", Value::Bool(draft_mode(args))),
+        ("draft", Value::Bool(draft)),
         ("has_warnings", Value::Bool(warnings)),
         ("artifacts", Value::List(artifacts)),
     ]);
@@ -918,7 +1011,7 @@ fn resolve(
                 "summary_report",
             )
         }
-        "ui.reports.export_year_handoff" => {
+        "ui.reports.export_year_handoff" | ANNUAL_PDF | ANNUAL_CSV => {
             if let Value::Dict(fields) = raw {
                 let mut unknown: Vec<_> = fields
                     .iter()
@@ -947,10 +1040,27 @@ fn resolve(
                     "ui.reports.export_year_handoff requires an integer year",
                 ));
             }
+            let (native, stem, suffix) = match command {
+                ANNUAL_PDF => (
+                    "reports.export-year-handoff-pdf",
+                    "kassiber-year-handoff",
+                    ".pdf",
+                ),
+                ANNUAL_CSV => (
+                    "reports.export-year-handoff-csv",
+                    "kassiber-report-annual",
+                    ".zip",
+                ),
+                _ => (
+                    "reports.export-year-handoff",
+                    "kassiber-year-handoff",
+                    ".xlsx",
+                ),
+            };
             (
-                "reports.export-year-handoff",
-                format!("kassiber-year-handoff-{}", py_str(value(raw, "year"))),
-                ".xlsx",
+                native,
+                format!("{stem}-{}", py_str(value(raw, "year"))),
+                suffix,
                 "year_handoff",
             )
         }
@@ -1396,6 +1506,119 @@ pub fn proof_snapshot<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn batch_saves_only_the_formats_supported_by_each_report() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        let dir = root.path().join("exports");
+        for (command, count) in [(FULL_ALL, 3), (WEALTH_ALL, 3), (EXIT_ALL, 2)] {
+            if command == EXIT_ALL {
+                conn.execute_batch("UPDATE profiles SET tax_country='at' WHERE id='p'")
+                    .unwrap();
+            }
+            let mut args = dict([
+                ("draft", Value::Bool(true)),
+                ("privacy_mode", Value::Bool(true)),
+            ]);
+            match command {
+                WEALTH_ALL => replace(&mut args, "as_of", s("2024-12-31")),
+                EXIT_ALL => replace(&mut args, "departure_date", s("2024-12-31")),
+                _ => replace(&mut args, "wallet", s("cold")),
+            }
+            let saved = execute(conn, command, &args, &dir, &Fixed)
+                .unwrap_or_else(|e| panic!("{command}: {}", e.message));
+            assert_eq!(
+                get(&saved, "complete"),
+                Some(&Value::Bool(true)),
+                "{command}: {saved:?}"
+            );
+            assert_eq!(get(&saved, "draft"), Some(&Value::Bool(true)));
+            let rows = artifact_csv::list(value(&saved, "artifacts"));
+            assert_eq!(rows.len(), count);
+            for row in rows {
+                let name = text(row, "filename");
+                assert!(name.contains("minimal") && dir.join("reports").join(name).is_file());
+            }
+        }
+    }
+
+    #[test]
+    fn annual_handoff_exports_every_book_calendar_without_substituting_a_form() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        let dir = root.path().join("exports");
+        let args = dict([("year", Value::from(2024))]);
+        for bad in [
+            dict::<&str>([]),
+            dict([("year", Value::from(2024)), ("wallet", s("a"))]),
+            dict([("year", Value::from(2024)), ("proof", Value::Bool(true))]),
+        ] {
+            assert!(execute(conn, ANNUAL_ALL, &bad, &dir, &Fixed).is_err());
+        }
+        assert!(!dir.exists());
+        assert!(execute(
+            conn,
+            ANNUAL_ALL,
+            &dict([("year", Value::from(2025))]),
+            &dir,
+            &Fixed
+        )
+        .is_err());
+        // February 2025 is still inside the UK 2024-25 tax year.
+        conn.execute_batch("UPDATE profiles SET tax_country='gb' WHERE id='p'")
+            .unwrap();
+        assert_eq!(
+            execute(conn, ANNUAL_ALL, &args, &dir, &Fixed)
+                .unwrap_err()
+                .code,
+            "year_handoff_quarantined"
+        );
+        conn.execute_batch("DELETE FROM journal_quarantines WHERE transaction_id='no-tax'")
+            .unwrap();
+        for country in kassiber_tax_countries::COUNTRIES {
+            conn.execute(
+                "UPDATE profiles SET tax_country=? WHERE id='p'",
+                [country.code],
+            )
+            .unwrap();
+            let saved = execute(
+                conn,
+                ANNUAL_ALL,
+                &args,
+                &dir,
+                &kassiber_setup::SystemSources,
+            )
+            .unwrap_or_else(|e| panic!("{}: {}", country.code, e.message));
+            assert_eq!(
+                get(&saved, "complete"),
+                Some(&Value::Bool(true)),
+                "{}",
+                country.code
+            );
+            let rows = artifact_csv::list(value(&saved, "artifacts"));
+            assert_eq!(rows.len(), 3);
+            for (row, suffix) in rows.iter().zip([".pdf", ".xlsx", ".zip"]) {
+                let name = text(row, "filename");
+                assert!(
+                    name.contains("-2024-") && name.ends_with(suffix) && !name.contains("e1kv"),
+                    "{name}"
+                );
+                let contents = std::fs::read(dir.join("reports").join(name)).unwrap();
+                assert!(if suffix == ".pdf" {
+                    contents.starts_with(b"%PDF")
+                } else {
+                    contents.starts_with(b"PK")
+                });
+            }
+        }
+    }
+
     struct Fixed;
     #[test]
     fn table_previews_are_read_only_and_the_annual_save_publishes_all_three_formats() {

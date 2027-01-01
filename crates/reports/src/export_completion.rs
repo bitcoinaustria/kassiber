@@ -17,6 +17,8 @@ const HOLDINGS: &[&str] = &[
     "full-report.xlsx",
     "full-report.pdf",
     "summary.pdf",
+    "year-handoff.pdf",
+    "year-handoff.csv",
     "year-handoff.xlsx",
 ];
 

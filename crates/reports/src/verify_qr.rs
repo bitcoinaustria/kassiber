@@ -113,7 +113,7 @@ fn report_type(command: &str) -> Option<(&'static str, bool)> {
         }
         (_, "exit-tax-pdf" | "exit-tax-xlsx") => ("exit-tax", true),
         (_, "wealth-pdf" | "wealth-xlsx" | "wealth-csv") => ("wealth-statement", true),
-        (_, "year-handoff") => ("year-handoff", true),
+        (_, "year-handoff" | "year-handoff-pdf" | "year-handoff-csv") => ("year-handoff", true),
         (_, "cross-check") => ("cross-check", true),
         (_, "audit-package") => ("audit-package", false),
         (_, "lightning-profitability-csv") => ("lightning-profitability", false),
@@ -153,6 +153,7 @@ pub(crate) fn page_labels(doc: &report_design::Document) -> String {
     let kind = match doc.kind {
         "full" => "full-report",
         "summary" => "summary-report",
+        "year_handoff" => "year-handoff",
         "exit_tax" => "exit-tax",
         "wealth" => "wealth-statement",
         "austrian_e1kv" => "e1kv",
@@ -175,7 +176,7 @@ pub(crate) fn page_labels(doc: &report_design::Document) -> String {
 }
 
 /// Drafts say so in the code, whatever the renderer called them.
-fn is_draft(args: &Value, result: &Value) -> bool {
+pub(super) fn is_draft(args: &Value, result: &Value) -> bool {
     draft_mode(args)
         || ["is_draft", "draft", "missing_rates"]
             .iter()

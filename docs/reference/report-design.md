@@ -36,7 +36,7 @@ styling are new and shared; ReportLab's page layouts are not reproduced.
 | Capital gains CSV | `ui.reports.export_capital_gains_csv` | spreadsheet users | 13 columns incl. `at_category`, `at_kennzahl` | Austrian columns always present |
 | Austrian XLSX / CSV bundle | `export-austrian-e1kv-xlsx`, `export-austrian-e1kv-csv` | Steuerberater | Übersicht, 13 numbered section sheets/files, Erläuterungen; German headers | wholly Austrian |
 | Exit-tax XLSX | `export-exit-tax-xlsx` | Austrian taxpayer | overview and lots | Austrian |
-| Year handoff XLSX | `export-year-handoff` | EA / Jahresabschluss accountant | Overview, Wallets, Transactions, Journal, Balances, Roll-forward, Reconciliation, Excluded | none |
+| Year handoff PDF, XLSX and CSV ZIP | `export-year-handoff` (XLSX), assistant `report=annual` (all formats) | Year-end bookkeeping for every country | Overview, Wallets, Transactions, Journal, Balances, Roll-forward, Reconciliation, Excluded | none |
 | Cross-check XLSX | `reports cross-check --xlsx`, `ui.reports.export_cross_check` | users of CoinTracking/Blockpit | Summary plus difference sheets | none |
 | Transactions CSV/XLSX | `transactions export`, `ui.transactions.export_*` | owner | one ledger table | none |
 | Platform CSV | CoinTracking / Blockpit formats | another tool's importer | the other tool's format | — |
