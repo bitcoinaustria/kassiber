@@ -670,7 +670,7 @@ pub static EN: &[(&str, &str)] = &[
     ("yh.note.4", "Kassiber Classification is how the journal booked the row: internal_transfer moves between own wallets, swap is a reviewed conversion, income/acquisition/disposal cross the book's boundary, fee is a fee-only row. Source Kind is what the import or sync said."),
     ("yh.note.5", "Amounts are in each asset's own unit. The (exact) columns are lossless text; sats columns are filled for BTC and L-BTC only. Net Change is signed: negative leaves the wallet."),
     ("yh.note.6", "Money columns are in the book currency. Recorded Value is the cash amount recorded with the transaction (including exchange fees); Market Value is amount x price."),
-    ("yh.note.7", "Per-wallet cost basis is the asset's pooled residual basis allocated by quantity, as in portfolio-summary; the per-asset Roll-forward total is exact."),
+    ("yh.note.7", "Wallet balances use the book’s per-wallet cost basis when available. Otherwise the remaining cost basis for each asset is allocated by quantity. Roll-forward shows the total for each asset."),
     ("yh.note.8", "Reconciliation compares journal balances with observed wallet movements at both ends of the year. A DIFF row needs an explanation before closing the books."),
     ("yh.note.9", "Kassiber does not assign accounts or choose a valuation rule. Use tags to record your assignments."),
     // Cross-check
@@ -1795,7 +1795,7 @@ pub static DE: &[(&str, &str)] = &[
     ("yh.note.4", "Die Kassiber-Einordnung zeigt, wie das Journal die Zeile gebucht hat: internal_transfer bewegt zwischen eigenen Wallets, swap ist ein geprüfter Tausch, income/acquisition/disposal überschreiten die Grenze des Buchs, fee ist eine reine Gebührenzeile. Die Herkunftsart ist, was Import oder Sync angegeben hat."),
     ("yh.note.5", "Mengen stehen in der Einheit des jeweiligen Assets. Die Spalten (exakt) sind verlustfreier Text; sats-Spalten sind nur für BTC und L-BTC befüllt. Die Nettoveränderung ist vorzeichenbehaftet: negativ verlässt die Wallet."),
     ("yh.note.6", "Geldspalten stehen in der Währung des Buchs. Der erfasste Wert ist der mit der Transaktion erfasste Geldbetrag (einschließlich Börsengebühren); der Marktwert ist Menge mal Preis."),
-    ("yh.note.7", "Die Anschaffungskosten je Wallet sind die gepoolten Restanschaffungskosten des Assets, nach Menge aufgeteilt wie in portfolio-summary; die Summe der Fortschreibung je Asset ist exakt."),
+    ("yh.note.7", "Wenn verfügbar, gelten die Anschaffungskosten je Wallet aus dem Buch. Andernfalls werden die verbleibenden Anschaffungskosten je Asset nach Menge verteilt. Die Fortschreibung zeigt die Summe je Asset."),
     ("yh.note.8", "Die Abstimmung vergleicht Journalbestände mit beobachteten Wallet-Bewegungen an beiden Enden des Jahres. Eine Zeile mit DIFF braucht vor dem Abschluss eine Erklärung."),
     ("yh.note.9", "Kassiber weist keine Konten zu und wählt keine Bewertungsregel. Verwende Tags für deine Zuordnungen."),
     ("cc.title", "Kassiber und {tool}"),

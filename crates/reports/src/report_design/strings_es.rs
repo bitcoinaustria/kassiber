@@ -620,7 +620,7 @@ pub static ES: &[(&str, &str)] = &[
     ("yh.note.4", "La clasificación de Kassiber es cómo el diario registró la fila: internal_transfer mueve entre monederos propios, swap es una conversión revisada, income/acquisition/disposal cruzan el límite del libro y fee es una fila solo de comisión. Tipo de origen es lo que indicó la importación o la sincronización."),
     ("yh.note.5", "Los importes están en la unidad de cada activo. Las columnas (exacto) son texto sin pérdida; las columnas en sats solo se rellenan para BTC y L-BTC. La variación neta lleva signo: negativa sale del monedero."),
     ("yh.note.6", "Las columnas monetarias están en la moneda del libro. El valor registrado es el importe en efectivo registrado con la operación (comisiones del exchange incluidas); el valor de mercado es importe x precio."),
-    ("yh.note.7", "El valor de adquisición por monedero es el valor residual agrupado del activo repartido por cantidad, como en el resumen de cartera; el total por activo de la evolución es exacto."),
+    ("yh.note.7", "Se usa el valor de adquisición por monedero del libro cuando está disponible. De lo contrario, se reparte el valor residual por cantidad. La evolución muestra el total de cada activo."),
     ("yh.note.8", "La conciliación compara los saldos del diario con los movimientos observados de los monederos al principio y al final del ejercicio. Una fila DIFF necesita una explicación antes de cerrar la contabilidad."),
     ("yh.note.9", "Kassiber no asigna cuentas ni elige una regla de valoración. Use etiquetas para registrar sus asignaciones."),
     // Cross-check

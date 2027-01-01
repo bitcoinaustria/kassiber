@@ -446,6 +446,13 @@ with the language's date format, never text.
 Widths account for the column type, translated heading and text values.
 The summary spans titles and notes across both columns. Long labels wrap.
 
+Annual handoff captions show the first and last local dates. The scope also
+records the inclusive start and exclusive end as UTC instants. Opening and
+closing balances follow the wealth statement’s wallet pool rules at each
+cutoff. Where transfers or a pool transition prevent reconstruction and
+there is no applicable holdings snapshot, the remaining asset basis is
+allocated by quantity. Global pools always use this allocation.
+
 Checks a reviewer recomputes stay live formulas: the year handoff's
 roll-forward and reconciliation columns are formula cells over the row's own
 columns with their computed values cached, and the full report's

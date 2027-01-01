@@ -1,4 +1,4 @@
-//! The year handoff workbook (EA / Jahresabschluss) in the shared report
+//! The year-end handoff workbook in the shared report
 //! design over the year handoff report; its checks stay live formulas.
 use super::*;
 use artifact_csv::{list, File, Prepared};
@@ -315,6 +315,70 @@ mod tests {
         }
     }
     #[test]
+    fn annual_captions_use_inclusive_book_dates() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        let args = dict([("year", Value::from(2024)), ("draft", Value::Bool(true))]);
+        for (country, expected) in [
+            ("generic", "2024-01-01 to 2024-12-31"),
+            ("at", "01.01.2024 bis 31.12.2024"),
+            ("gb", "2024-04-06 to 2025-04-05"),
+            ("au", "2024-07-01 to 2025-06-30"),
+        ] {
+            conn.execute("UPDATE profiles SET tax_country=? WHERE id='p'", [country])
+                .unwrap();
+            let (_, doc) = design(conn, &args, &Fixed).unwrap();
+            assert_eq!(doc.period, expected, "{country}");
+        }
+    }
+
+    #[test]
+    fn annual_basis_respects_the_book_pool_and_both_cutoffs() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch("DELETE FROM journal_entries;
+            INSERT INTO journal_entries(id, workspace_id, profile_id, transaction_id, wallet_id, occurred_at, entry_type, asset, quantity, fiat_value, cost_basis, created_at) VALUES
+            ('one','ws','p','in','cold','2023-02-01T00:00:00Z','acquisition','BTC',100000000000,10000,10000,'fixed'),
+            ('two','ws','p','earn','hot','2023-03-01T00:00:00Z','acquisition','BTC',100000000000,50000,50000,'fixed'),
+            ('later','ws','p','out','cold','2025-03-01T00:00:00Z','disposal','BTC',-1000,1,1,'fixed');").unwrap();
+        let args = dict([("year", Value::from(2024)), ("draft", Value::Bool(true))]);
+        for (scope, cold, hot) in [
+            ("global", 30000., 30000.),
+            ("wallet", 10000., 50000.),
+            ("global_then_wallet", 30000., 30000.),
+        ] {
+            conn.execute(
+                "UPDATE profiles SET cost_basis_pool_scope=? WHERE id='p'",
+                [scope],
+            )
+            .unwrap();
+            let report = year_handoff::build(conn, &args, &Fixed).unwrap();
+            let balances = list(value(&report, "balances"));
+            assert_eq!(balances.len(), 2);
+            for row in balances {
+                let expected = if text(row, "wallet") == "Cold" {
+                    cold
+                } else {
+                    hot
+                };
+                for field in ["opening_cost_basis", "closing_cost_basis"] {
+                    assert_eq!(
+                        value(row, field),
+                        &Value::Float(expected),
+                        "{scope} {field}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn annual_handoff_keeps_notices_on_paper_and_in_csv_but_redacts_private_evidence() {
         let root = tempfile::tempdir().unwrap();
         let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
@@ -341,6 +405,28 @@ mod tests {
             }
             let tx =
                 String::from_utf8_lossy(&csv.iter().find(|f| f.0 == "transactions.csv").unwrap().1);
+            let classes = String::from_utf8_lossy(
+                &csv.iter().find(|f| f.0 == "classification.csv").unwrap().1,
+            );
+            assert!(
+                classes.starts_with("classification,transaction_count\n"),
+                "{classes}"
+            );
+            let roll = doc
+                .sections
+                .iter()
+                .flat_map(|s| &s.blocks)
+                .find_map(|block| match block {
+                    report_design::Block::Table(t) if t.id == "roll_forward" => Some(t),
+                    _ => None,
+                })
+                .unwrap();
+            let fee = roll
+                .columns
+                .iter()
+                .position(|c| c.key == "fee_quantity")
+                .unwrap();
+            assert_eq!(roll.rows[0][fee].display(doc.lang), "0.00000000456");
             let workbook = format!("{:?}", report_design::xlsx_document(&doc));
             report_design::annual_paper(&mut doc);
             let paper = format!("{doc:?}");

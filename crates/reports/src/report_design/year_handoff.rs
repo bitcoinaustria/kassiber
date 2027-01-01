@@ -1,4 +1,4 @@
-//! The year handoff for EA / Jahresabschluss work in the shared design, from
+//! The year-end bookkeeping handoff in the shared design, from
 //! the year handoff report (`year_handoff::build`). The roll-forward and
 //! reconciliation checks stay live spreadsheet formulas.
 use super::*;
@@ -39,7 +39,10 @@ fn typed(v: &Value, kind: Kind) -> Cell {
             .map(Cell::Fiat)
             .unwrap_or_else(|| Cell::Text(py_str(v))),
         Kind::Btc => decimal()
-            .map(Cell::Btc)
+            .map(|amount| Cell::Fraction {
+                amount,
+                sats: false,
+            })
             .unwrap_or_else(|| Cell::Text(py_str(v))),
         Kind::Count => match v {
             Value::Int(n) => i64::try_from(n.clone())
@@ -306,7 +309,7 @@ pub fn year_handoff(report: &Value) -> Document {
                 Kind::Text,
                 2.0,
             ),
-            Column::new("transactions", t("col.transactions"), Kind::Count, 1.0),
+            Column::new("transaction_count", t("col.transactions"), Kind::Count, 1.0),
         ],
         rows: classes
             .into_iter()
@@ -427,8 +430,8 @@ pub fn year_handoff(report: &Value) -> Document {
         period: lang.tf(
             "doc.period",
             &[
-                ("start", &lang.date(&text(report, "period_start"))),
-                ("end", &lang.date(&text(report, "period_end"))),
+                ("start", &lang.date(&text(report, "first_local_date"))),
+                ("end", &lang.date(&text(report, "last_local_date"))),
             ],
         ),
         period_start: text(report, "period_start"),
