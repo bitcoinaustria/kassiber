@@ -734,6 +734,17 @@ pub(crate) fn automatic(name: &str, result: &Value) -> Option<Value> {
         {
             counts(data, &["total", "journalsCurrent"])
         }
+        // The assistant already supplied the operations. The receipt also
+        // includes unrelated holdings, journal rows and tax figures.
+        "ui.review.apply" if get(data, "status") == Some(&s("verified")) => {
+            let Value::List(operations) = get(data, "operations")? else {
+                return None;
+            };
+            dict([
+                ("status", s("verified")),
+                ("operation_count", Value::from(operations.len())),
+            ])
+        }
         "ui.saved_views.create" => counts(data, &["updated"]),
         "ui.transactions.history.revert" | super::rank::UPDATE => {
             let mut receipt = counts(data, &["updated"]);

@@ -304,15 +304,18 @@ not proof the pair is wrong: a hop through a wallet the book does not track
 also has two txids, and unpairing it books a disposal plus a new acquisition.
 Propose unpairing a pair only after the user explicitly confirms that pair is
 not one movement. Name the wallet or evidence the user has to
-provide from `evidence`, and do not present an assumption as proven. The
-individual AI tool `ui.journals.quarantine.resolve` repairs reviewed prices or
-explicit exclusions.
+provide from `evidence`, and do not present an assumption as proven. In chat,
+submit supported fixes together in one `ui.review.plan` (up to 50 operations)
+and use its `apply_with` once. For a combined receipt use `fiat_value` equal
+to the sum of only the payments it settles. Check that the component amounts
+match the deposit. Never price an unrelated withdrawal from a receipt on the
+same day without evidence. Leave unsupported rows open and state what is missing.
 
 For counts, read `ui.journals.quarantine.groups` rather than summing pages: it
 returns whole-book counts and per-asset msat totals by reason and by root
 group, and pages one group's members with a cursor (`quarantine_cursor_stale`
 means the quarantine changed; read again). Each payload's `definitions` says
-what its counters count. `ui.journals.quarantine.resolve` with a `root:`
+what its counters count. Outside chat, `ui.journals.quarantine.resolve` with a `root:`
 `group_id` acts on that root; report its `dependents_cleared` and
 `quarantine_delta` (including `newly_quarantined`) rather than assuming the
 whole group cleared. A result with `status: "unavailable"` and null figures

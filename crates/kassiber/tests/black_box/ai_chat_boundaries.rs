@@ -3330,3 +3330,59 @@ fn detached_sheet_analysis_uses_cached_quotes_without_import_or_disclosure() {
         )
     });
 }
+
+#[test]
+fn auto_prices_sixteen_transactions_in_one_review() {
+    let sandbox = euro_book();
+    sandbox.sql("DELETE FROM transactions;
+    WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<16)
+    INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,confirmed_at,direction,asset,amount,fee,kind,fiat_currency,raw_json,created_at)
+    SELECT 'item-'||i,'w','p','cold','batch-'||i,printf('2025-01-%02dT12:15:00Z',i),printf('2025-01-%02dT12:35:00Z',i),'inbound','BTC',100000000+i,0,'buy','EUR','{}','2025' FROM seq;
+    UPDATE profiles SET journal_input_version=journal_input_version+1;");
+    let process = sandbox.machine(&["journals", "process"]);
+    assert_eq!(process.code, 0, "{}", process.text());
+    let provider = ScriptedProvider::new().unwrap();
+    let mut live = start(&sandbox, &provider);
+    let mut args = auto_book("Apply the agreed prices to all deposits.");
+    args["tool_profile"] = json!("scoped");
+    provider.queue("POST","responses",vec![
+        call("more","load_tools",r#"{"areas":["transactions"]}"#),
+        responses(vec![function_call("state","ui_workspace_health","{}"),function_call("rows","ui_transactions_list",r#"{"limit":30}"#)],None),
+        Reply::computed(|body|{
+            let rows=shared_result(body,"rows");
+            let health=shared_result(body,"state");
+            let ops=rows["envelope"]["data"]["txs"].as_array().unwrap().iter().map(|t|json!({"type":"price_override","transaction_id":t["id"],"fiat_value":"100","reason":"Reviewed invoice"})).collect::<Vec<_>>();
+            call("plan","ui_review_plan",&json!({"operations":ops,"expected_input_version":health["summary"]["journals"]["journal_input_version"]}).to_string())
+        }),
+        Reply::computed(|body|{
+            let plan=shared_result(body,"plan");
+            call("save","ui_review_apply",&plan["apply_with"].to_string())
+        }),
+        answer("Done.")
+    ]);
+    let (cards, results) = run(&mut live, "batch", args, &["allow_once"]);
+    assert_eq!(cards[0]["name"], "ui.review.apply");
+    assert_eq!(
+        cards[0]["review_preview"]["artifact"]["operations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        16
+    );
+    assert_eq!(results["save"]["ok"], true, "{results:?}");
+    let requests = provider.requests();
+    let receipt = shared_result(&requests.last().unwrap().body, "save");
+    assert_eq!(
+        receipt["summary"],
+        json!({"status":"verified","operation_count":16})
+    );
+    assert!(receipt.get("envelope").is_none());
+    let tools: Value = serde_json::from_slice(&requests[1].body).unwrap();
+    assert!(!tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["name"] == "ui_journals_quarantine_resolve"));
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}

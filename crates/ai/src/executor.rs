@@ -946,10 +946,9 @@ fn load_tool_areas(call: &ParsedCall, state: &mut Value) -> Value {
         Some(Value::Str(profile)) => profile.as_str(),
         _ => None,
     };
-    let definitions = crate::select::strip_on_device_only(
-        crate::select::build_area_tools(&names, profile),
-        full_access(state),
-    );
+    let mut entries = crate::select::build_area_tools(&names, profile);
+    crate::chat::review_tools(&mut entries);
+    let definitions = crate::select::strip_on_device_only(entries, full_access(state));
     let Some(Value::List(advertised)) = get(state, "advertised_tools") else {
         unreachable!("checked above");
     };

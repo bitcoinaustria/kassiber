@@ -46,6 +46,30 @@ fn parameter(tool: &mut Value, key: &str, schema: Value, required: &[&str]) {
     set(tool, "parameters", params);
 }
 
+/// Transactions and reports also include journals. Offer the same single-use
+/// review workflow there as in Review, instead of a competing per-row write.
+pub(crate) fn review_tools(entries: &mut Vec<&'static crate::catalog::ToolEntry>) {
+    if !entries
+        .iter()
+        .any(|e| e.name == "ui.journals.quarantine.resolve")
+    {
+        return;
+    }
+    entries.retain(|e| e.name != "ui.journals.quarantine.resolve");
+    for name in [
+        "ui.review.cases",
+        plans::REVIEW_PLAN,
+        plans::REVIEW_APPLY,
+        "ui.review.receipt",
+    ] {
+        if !entries.iter().any(|e| e.name == name) {
+            if let Some(entry) = crate::catalog::get_tool(name) {
+                entries.push(entry);
+            }
+        }
+    }
+}
+
 /// The initial catalog and tools loaded mid-answer share one chat contract.
 /// Other callers still use the executor's original argument schemas.
 pub(crate) fn definition(entry: &crate::catalog::ToolEntry) -> Value {
@@ -76,7 +100,7 @@ pub(crate) fn definition(entry: &crate::catalog::ToolEntry) -> Value {
             ]);
             parameter(&mut tool, "include_effects", effects, &[]);
             let description = entry.description.trim_end_matches("Returns the exact artifact for consent.");
-            let hint = format!("{description}Returns apply_with for ui_review_apply.");
+            let hint = format!("For missing prices, plan all supported rows together (up to 50), then call ui_review_apply once with apply_with. Never test-write a first row. Use one price_override per transaction_id with reason and exactly one decimal string: fiat_value for a known total or fiat_rate for a unit price. For a combined payment sum only its constituent invoices, never use a whole-sheet average. Reconcile the planned total to those invoices. Leave unsupported rows unresolved. Never borrow an inbound rate for an outbound payment or claim user confirmation without explicit evidence for that row. Use expected_input_version from ui_workspace_health summary.journals.journal_input_version or ui_review_cases input_version. {description}Returns apply_with for ui_review_apply.");
             set(&mut tool, "description", s(hint));
             return tool;
         }

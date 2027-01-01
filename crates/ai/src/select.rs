@@ -807,6 +807,9 @@ pub fn build_area_tools(areas: &[&str], profile: Option<&str>) -> Vec<&'static T
 
 /// Only suggest a pack that really advertises this tool to this recipient.
 pub(crate) fn load_hint(tool: &ToolEntry, profile: &str, full: bool) -> Option<String> {
+    if tool.name == "ui.journals.quarantine.resolve" {
+        return Some("Load review if needed. Batch all reviewed prices in one ui_review_plan, then call ui_review_apply once with apply_with.".into());
+    }
     let pack = tool_capabilities(tool).into_iter().find(|pack| {
         TOOL_CAPABILITY_NAMES.contains(pack)
             && strip_on_device_only(build_area_tools(&[pack], Some(profile)), full)

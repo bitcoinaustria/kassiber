@@ -490,6 +490,16 @@ impl Disclosures {
             && get(safe, "ok") == Some(&Value::Bool(true));
         if headings.is_none() && !details {
             if let Some(mut summary) = automatic(name, safe) {
+                if self.auto_book && name == "ui.workspace.health" {
+                    let journals = field(field(field(safe, "envelope"), "data"), "journals");
+                    if let Some(version @ Value::Int(_)) = get(journals, "journal_input_version") {
+                        let mut data = field(&summary, "summary").clone();
+                        let mut flags = field(&data, "journals").clone();
+                        set(&mut flags, "journal_input_version", version.clone());
+                        set(&mut data, "journals", flags);
+                        set(&mut summary, "summary", data);
+                    }
+                }
                 self.remember_undo(name, safe, &mut summary);
                 if get(&summary, "reason") == Some(&s("validation")) {
                     if let Some(key) = invalid_parameter(name, args) {

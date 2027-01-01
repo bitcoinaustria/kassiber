@@ -1192,6 +1192,7 @@ impl Worker {
                 }
             }
         }
+        super::review_tools(&mut entries);
         let mut entries =
             strip_on_device_only(entries, crate::executor::full_access(&self.turn.state));
         set(
