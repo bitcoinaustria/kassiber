@@ -65,6 +65,48 @@ pub(super) fn table(v: &Visual) -> Table {
     Table { columns, rows }
 }
 
+// Validated chart cells are plain signed decimals. Only drawing uses f64.
+fn extrema<'a>(cells: impl Iterator<Item = &'a str>) -> Option<(&'a str, &'a str)> {
+    fn parts(cell: &str) -> (bool, usize, &str, &str) {
+        let abs = cell.trim_start_matches('-');
+        let (whole, frac) = abs.split_once('.').unwrap_or((abs, ""));
+        let whole = whole.trim_start_matches('0');
+        let frac = frac.trim_end_matches('0');
+        (
+            cell.starts_with('-') && !(whole.is_empty() && frac.is_empty()),
+            whole.len(),
+            whole,
+            frac,
+        )
+    }
+    let less = |a: &str, b: &str| {
+        let a = parts(a);
+        let b = parts(b);
+        if a.0 { a > b } else { !b.0 && a < b }
+    };
+    let mut cells = cells.filter(|s| !s.is_empty());
+    let first = cells.next()?;
+    Some(cells.fold((first, first), |(lo, hi), s| {
+        (
+            if less(s, lo) { s } else { lo },
+            if less(hi, s) { s } else { hi },
+        )
+    }))
+}
+
+#[test]
+fn tooltip_extrema_compare_original_digits() {
+    assert_eq!(
+        extrema(["", "9007199254740993", "9007199254740992"].into_iter()),
+        Some(("9007199254740992", "9007199254740993"))
+    );
+    assert_eq!(
+        extrema(["-01.02", "-1.0201", "-1.2", "-0.00", "0.0"].into_iter()),
+        Some(("-1.2", "-0.00"))
+    );
+    assert_eq!(extrema(["", ""].into_iter()), None);
+}
+
 pub(super) fn plot(app: &App, tk: &Tk, v: &Visual, key: &str, expanded: bool) -> El {
     let mut data = rows(v);
     let header = data.next().unwrap_or_default();
@@ -127,10 +169,9 @@ pub(super) fn plot(app: &App, tk: &Tk, v: &Visual, key: &str, expanded: bool) ->
             .iter()
             .enumerate()
             .map(|(j, (name, color))| {
-                let cell = |i: usize| value(rows[i][j + 1]);
-                let label = match sampling::extrema(&lines[j].values, range.clone()) {
-                    Some((lo, hi)) if lo != hi => format!("{} … {}", cell(lo), cell(hi)),
-                    Some((i, _)) => cell(i),
+                let label = match extrema(rows[range.clone()].iter().map(|row| row[j + 1])) {
+                    Some((lo, hi)) if lo != hi => format!("{} … {}", value(lo), value(hi)),
+                    Some((i, _)) => value(i),
                     None => value(""),
                 };
                 tip_row(Some(*color), name.clone(), label)
