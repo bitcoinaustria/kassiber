@@ -85,6 +85,7 @@
     }
   },
   "composer": {
+    "reviewHistory": "Bestätige, wer diesen Chatverlauf erhalten soll.",
     "autoBookHint": "Auto kann Wallet-Namen, Transaktions-IDs, Zeitpunkte, Beträge und Salden aus diesem Buch mit deinem Modell teilen.",
     "privateHint": "Dein Modell erhält den Chat und Zusammenfassungen. Kassiber fragt nach, bevor es Details aus Buch oder Dateien teilt.",
     "fullHint": "Dein Modell kann Buch- und Dateidetails lesen, Änderungen vornehmen und das Netzwerk nutzen, ohne nachzufragen.",
@@ -280,7 +281,16 @@
     "modelUnavailable": "Modell oder Endpunkt nicht gefunden. Prüfe den Anbieter oder wechsle das Modell.",
     "contextLimit": "Diese Anfrage ist zu lang. Kürze sie oder starte einen neuen Chat.",
     "chartFailed": "Das Diagramm konnte nicht erstellt werden. Versuche es mit weniger Gruppen und prüfe, ob die Werte Zahlen sind.",
-    "calculationFailed": "Die lokale Berechnung ist fehlgeschlagen. Versuch es mit einer einfacheren Frage.",
+    "calculationFailed": "Die lokale Berechnung ist fehlgeschlagen. Prüfe die Eingaben und das gewünschte Ausgabeformat.",
+    "calculationRead": "Die Berechnung konnte die Buchdaten nicht lesen. Prüfe den fehlgeschlagenen Arbeitsschritt.",
+    "calculationSheet": "Kassiber konnte die gewählten Zellen nicht verwenden. Prüfe Blatt und Bereiche. Lass Formeln ohne gespeichertes Ergebnis aus.",
+    "calculationDates": "Die Zeitangaben für die Kurssuche ließen sich nicht bestimmen. Prüfe Zeitstempel und Zeitzonen.",
+    "calculationPrices": "Die Kurssuche ist fehlgeschlagen. Prüfe Währungspaar und UTC-Versatz.",
+    "calculationScript": "Das JavaScript des Assistenten ist bei der Verarbeitung der Eingaben fehlgeschlagen. Lass Feldnamen, Einheiten und fehlende Werte prüfen.",
+    "calculationOutput": "Das Ergebnis lässt sich nicht anzeigen. Bitte um eine kurze Antwort mit beschrifteten Dezimalwerten.",
+    "calculationStopped": "Die Berechnung wurde ohne Ergebnis beendet. Versuch es mit weniger Zeilen oder Spalten.",
+    "calculationLimit": "Die Berechnung überschreitet das Größenlimit. Versuch es mit weniger Zeilen oder Spalten.",
+    "calculationPrivacy": "Die Berechnung läuft lokal und kann das Buch nicht ändern. Ergebnis und Skriptfehler bleiben auf diesem Gerät.",
     "workerUnavailable": "Der isolierte Prozess des Assistenten wurde beendet oder konnte nicht starten. Starte Kassiber neu und versuch es noch einmal.",
     "unavailable": "Claude ist vorübergehend nicht verfügbar. Versuch es später erneut oder wechsle das Modell.",
     "noAnswer": "Keine Antwort erhalten. Prüfe das gewählte Modell und versuche es erneut.",
@@ -319,6 +329,7 @@
     "read": "{{area}} gelesen",
     "updating": "Aktualisiert {{area}}",
     "updated": "{{area}} aktualisiert",
+    "calculation": "Lokale Berechnung",
     "drawing": "Zeichnet eine Darstellung",
     "drew": "Darstellung gezeichnet",
     "loadingTools": "Lädt Tools",
@@ -377,6 +388,7 @@
     "note": "Zwischenstand"
   },
   "facts": {
+    "localCalculation": "Auf diesem Gerät berechnet. Die Berechnung hat das Buch nicht geändert. Das Modell sieht dieses Ergebnis nicht.",
     "localSimulation": "Auf diesem Gerät berechnet",
     "walletRules": "Signaturregeln der Wallets",
     "simulationCaution": "Prüfe die Annahmen, bevor du dich auf das Ergebnis verlässt.",

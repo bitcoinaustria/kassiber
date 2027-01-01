@@ -996,6 +996,8 @@ impl Worker {
                     "Use execute_javascript for custom calculations and simulations. For book data declare the required reads in one input=book_reads call. For arbitrary tables, historical prices or custom files use its detached inputs and document option when offered. Use row_wise=true for independent sheet-to-document row conversions so large sheets can be batched. Use decimal strings for money. The program cannot invoke tools. ",
                     "For charts use ui_visuals_render when offered and it fits the requested book view. For custom charts (pasted data, sheets, cached prices, calculations or custom groupings), use execute_javascript with chart, never an image URL or markup. Use only supplied or retrieved observations, group and order them in the body, and leave missing values null. ",
                     "It displays the answer locally and ends the turn. Do not mix it with other calls or predict its output. ",
+                    "For requested edits, use the book's review and write tools directly with permitted inputs. Never use execute_javascript as an intermediate step toward a write. You cannot see or reuse its result on a follow-up. Never promise to act after it. ",
+                    "Label each result with its units. A fee in BTC is not a fiat price per BTC. Distinguish a payment's effective rate from a market quote. ",
                     "Direct reads can send data to the model, including counts even with private sharing. ",
                     "When the user wants book results kept off the model, use execute_javascript to calculate locally. ",
                     "Never fetch those inputs first. If the needed tools cannot run locally, explain the limitation. ",

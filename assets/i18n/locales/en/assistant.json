@@ -85,6 +85,7 @@
     }
   },
   "composer": {
+    "reviewHistory": "Confirm where to send this conversation history.",
     "autoBookHint": "Auto can share wallet names, transaction IDs, dates, amounts and balances from this book with your model.",
     "privateHint": "Your model gets the chat and summaries. Kassiber asks before sharing book or file details.",
     "fullHint": "Your model can read book and file details, make changes and use the network without asking.",
@@ -280,7 +281,16 @@
     "modelUnavailable": "The model or endpoint wasn’t found. Check the provider or switch models.",
     "contextLimit": "This request is too long. Shorten it or start a new chat.",
     "chartFailed": "Couldn’t draw this chart. Try fewer groups and check that the values are numeric.",
-    "calculationFailed": "The local calculation failed. Try asking for one calculation at a time.",
+    "calculationFailed": "The local calculation couldn’t finish. Check the requested inputs and output format.",
+    "calculationRead": "A book read failed before the calculation ran. Check the failed step under Work steps.",
+    "calculationSheet": "Kassiber couldn’t use the selected cells. Check the sheet and ranges. Skip formulas without saved values.",
+    "calculationDates": "The calculation couldn’t prepare the dates for price lookup. Check the timestamps and time zones.",
+    "calculationPrices": "Price lookup failed. Check the currency pair and UTC offsets.",
+    "calculationScript": "The assistant’s JavaScript failed while processing the inputs. Ask it to check field names, units and missing values.",
+    "calculationOutput": "The result couldn’t be displayed. Ask for a short answer with labelled decimal values.",
+    "calculationStopped": "The calculator stopped before returning a result. Try fewer rows or columns.",
+    "calculationLimit": "The calculation exceeded its size limit. Try fewer rows or columns.",
+    "calculationPrivacy": "The calculation runs locally and can’t edit the book. Its result and any script errors stay on this device.",
     "workerUnavailable": "The isolated assistant process stopped or could not start. Restart Kassiber and try again.",
     "unavailable": "Claude is temporarily unavailable. Try again later or switch models.",
     "noAnswer": "No reply received. Check the selected model and try again.",
@@ -319,6 +329,7 @@
     "read": "Read {{area}}",
     "updating": "Updating {{area}}",
     "updated": "Updated {{area}}",
+    "calculation": "Local calculation",
     "drawing": "Drawing a figure",
     "drew": "Drew a figure",
     "loadingTools": "Loading tools",
@@ -377,6 +388,7 @@
     "note": "Progress note"
   },
   "facts": {
+    "localCalculation": "Calculated on this device. The calculation didn’t edit the book. The model can’t see this result.",
     "localSimulation": "Calculated on this device",
     "walletRules": "Wallet signing rules",
     "simulationCaution": "Check the assumptions before relying on this result.",

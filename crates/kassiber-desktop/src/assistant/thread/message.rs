@@ -242,6 +242,10 @@ pub(super) struct Log<'a> {
 /// Live decisions, policy blocks, errors, applied changes and input requests need cards.
 /// Finished requests belong in the work history, even after a late approval acknowledgement.
 pub(super) fn needs_attention(c: &ToolCall) -> bool {
+    // The terminal error describes this step. Avoid a second generic error card.
+    if c.name == "execute_javascript" && c.status == ToolStatus::Error {
+        return false;
+    }
     if crate::assistant::stream::book_set_read(&c.name) && c.status == ToolStatus::Pending {
         return false;
     }
@@ -637,7 +641,7 @@ fn calculation_result(tk: &Tk, output: &str, wallets: &[Value]) -> El {
         .center_y()
         .child(ic(&I::MONITOR, tk.r(0.875), tk.muted_fg).a11y_hidden())
         .child(
-            text(t("assistant:facts.localSimulation"))
+            text(t("assistant:facts.localCalculation"))
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
                 .wrap()
@@ -1093,6 +1097,14 @@ fn failure(app: &App, tk: &Tk, m: &Msg, key: &str) -> El {
         "ai_model_unavailable" => t("assistant:message.modelUnavailable"),
         "ai_context_limit" => t("assistant:message.contextLimit"),
         "ai_calculation" => t("assistant:message.calculationFailed"),
+        "ai_calculation_read" => t("assistant:message.calculationRead"),
+        "ai_calculation_sheet" => t("assistant:message.calculationSheet"),
+        "ai_calculation_dates" => t("assistant:message.calculationDates"),
+        "ai_prices" => t("assistant:message.calculationPrices"),
+        "ai_calculation_script" => t("assistant:message.calculationScript"),
+        "ai_calculation_output" => t("assistant:message.calculationOutput"),
+        "ai_calculation_stopped" => t("assistant:message.calculationStopped"),
+        "ai_calculation_limit" => t("assistant:message.calculationLimit"),
         "ai_chart" => t("assistant:message.chartFailed"),
         "ai_worker" => t("assistant:message.workerUnavailable"),
         "ai_unavailable" if claude => t("assistant:message.unavailable"),
@@ -1182,6 +1194,14 @@ fn failure(app: &App, tk: &Tk, m: &Msg, key: &str) -> El {
             .on_press(move |a: &mut App| super::toggle(a, &details, false)),
         );
         if expanded {
+            if code.starts_with("ai_calculation") || matches!(code, "ai_chart" | "ai_prices") {
+                card = card.child(
+                    text(t("assistant:message.calculationPrivacy"))
+                        .font(tk.txs(400.))
+                        .color(tk.muted_fg)
+                        .wrap_anywhere(),
+                );
+            }
             if code == "ai_auth_failed" && claude {
                 card = card.child(
                     text(t("assistant:message.claudeLogin"))

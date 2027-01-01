@@ -216,8 +216,12 @@ fn unsafe_character(c: char) -> bool {
 pub(super) fn error() -> AppError {
     AppError::new(
         "ai_calculation",
-        "The assistant could not complete the local calculation. Try a simpler question.",
+        "Kassiber could not complete the local calculation. Check the requested inputs and output format.",
     )
+}
+
+fn output_error() -> AppError {
+    AppError::new("ai_calculation_output", "The local result could not be displayed. Request a shorter, labelled answer with plain decimal values.")
 }
 
 pub(super) fn definition(extended: bool, tools: &[Value]) -> Value {
@@ -234,7 +238,7 @@ pub(super) fn definition(extended: bool, tools: &[Value]) -> Value {
     }
     let prices = extended && names.contains(&s("ui_rates_summary"));
     let mut description = String::from(concat!(
-        "Run one synchronous JavaScript function body locally. Call alone as the final step. ",
+        "Run one synchronous JavaScript function body locally. Call alone as the final step. It cannot change the book. For edits use the corresponding book tools instead. ",
         "Return a short plain-language string for the user or a small JSON value. For a comparison you can return a string with one label | value pair per line. ",
         "Kassiber collects the declared inputs before execution. Parameters are reads, quotes and decimal. decimal.add/sub/mul(x,y) and decimal.div(x,y,places) take plain signed decimal strings and return strings. Division rounds half-even. ",
         "There is no tool API inside JavaScript. You cannot see the result. ",
@@ -389,6 +393,23 @@ enum Input {
     Previous(String, String),
     Book(Vec<ParsedCall>),
     Signing,
+}
+
+// Only a fixed name and outcome reach Work steps. Never include a program,
+// its input arguments or the result in these events.
+fn local_step(host: &mut dyn TurnHost, id: &str, name: &str) -> Result<(), Stop> {
+    let record = dict([
+        ("call_id", s(id)),
+        ("name", s(name)),
+        ("arguments", Value::Dict(vec![])),
+        ("kind_class", s("read_only")),
+        ("needs_consent", Value::Bool(false)),
+        ("approval", s("not_needed")),
+    ]);
+    if !host.emit(success("ai.chat.tool_call", record)) {
+        return Err(Stop::Closed);
+    }
+    Ok(())
 }
 
 fn render(result: &Value) -> Result<String, AppError> {
@@ -565,7 +586,26 @@ impl Worker {
         if !host.emit(status("preparing", "Calculating locally")) {
             return Err(Stop::Closed);
         }
-        let Some(result) = options.run(self, host, body, reads, version.as_deref())? else {
+        let id = self.local_id("code-run".into());
+        local_step(host, &id, EXECUTE)?;
+        let result = options
+            .run(self, host, body, reads, version.as_deref())
+            .and_then(|value| {
+                value
+                    .as_ref()
+                    .map(render)
+                    .transpose()
+                    .map_err(|_| Stop::from(output_error()))
+            });
+        let outcome = match &result {
+            Err(Stop::Closed) => return Err(Stop::Closed),
+            Err(Stop::Cancelled) => dict([("ok", Value::Bool(false)), ("reason", s("cancelled"))]),
+            _ => dict([("ok", Value::Bool(result.is_ok()))]),
+        };
+        if !host.emit(tool_result_record(&PyStr::from(id.as_str()), &outcome)) {
+            return Err(Stop::Closed);
+        }
+        let Some(rendered) = result? else {
             record_tool_usage(
                 &mut self.turn.state,
                 &PyStr::from(EXECUTE),
@@ -574,7 +614,6 @@ impl Worker {
             self.terminal(host, Some("stop".into()), content, None);
             return Ok(());
         };
-        let rendered = render(&result)?;
         self.check_version(host, version.as_deref())?;
         if chat.is_cancelled() {
             return Err(Stop::Cancelled);
@@ -723,17 +762,7 @@ impl Worker {
         {
             return Err(error().into());
         }
-        let record = dict([
-            ("call_id", s(id)),
-            ("name", s(name)),
-            ("arguments", Value::Dict(vec![])),
-            ("kind_class", s("read_only")),
-            ("needs_consent", Value::Bool(false)),
-            ("approval", s("not_needed")),
-        ]);
-        if !host.emit(success("ai.chat.tool_call", record)) {
-            return Err(Stop::Closed);
-        }
+        local_step(host, id, name)?;
         if chat.is_cancelled() {
             return Err(Stop::Cancelled);
         }
@@ -812,7 +841,12 @@ impl Worker {
             return Err(Stop::Closed);
         }
         if !ok {
-            return Err(error().into());
+            let failure = if name == "ui.chat_files.inspect" {
+                AppError::new("ai_calculation_sheet", "The worksheet could not supply the selected cells. Check the sheet and ranges, and exclude formulas without saved values.")
+            } else {
+                AppError::new("ai_calculation_read", "A required book read failed. Check the failed step and try a narrower selection.")
+            };
+            return Err(failure.into());
         }
         Ok(field(field(&result, "envelope"), "data").clone())
     }

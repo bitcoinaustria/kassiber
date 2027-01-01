@@ -1795,7 +1795,13 @@ model gets up to two chances to correct an invalid request or an error
 in arithmetic using only values it supplied. Kassiber checks the syntax
 of both the calculation and any price timestamp code before reading the
 book or worksheet, so the model can correct either. Once a calculation uses
-local inputs, any error ends the turn. All calculations run locally.
+local inputs, any error ends the turn. Work steps show the input reads
+and a separate local calculation with its status. These steps omit the
+program, arguments and computed values. The local error identifies failures
+reading book or worksheet data, preparing dates, running JavaScript or
+displaying the result. The calculator cannot apply edits. Ask for a
+reviewed change using the book tools when you want to update records.
+A displayed calculation is unavailable to the model on the next turn.
 
 The provider receives the normal conversation and any other context and
 tool results permitted by the sharing settings. **A local calculation does

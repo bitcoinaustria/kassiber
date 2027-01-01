@@ -159,7 +159,15 @@ fn recipient_menu(app: &App, tk: &Tk, pending: &chat::PendingSend, layer: &mut V
     .list_key("asst-send-review");
     // Reopened chats retain their mode. Explain its current scope in the
     // existing recipient menu before sending any history or book data.
-    let disclosure = chat::disclosure_hint(app);
+    let disclosure = if app.assistant.recipient.is_none() {
+        format!(
+            "{} {}",
+            t("assistant:composer.reviewHistory"),
+            chat::disclosure_hint(app)
+        )
+    } else {
+        chat::disclosure_hint(app)
+    };
     popup.add(
         col().w_full().px(tk.r(0.625)).py(tk.r(0.375)).child(
             text(disclosure.clone())

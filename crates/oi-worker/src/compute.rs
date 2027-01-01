@@ -57,14 +57,24 @@ pub(super) fn run() -> Option<Value> {
         ))
         .ok()?;
     let func = cx.eval(Source::from_bytes(&script)).ok()?;
-    let result = func
-        .as_callable()?
-        .call(
-            &boa_engine::JsValue::undefined(),
-            &[reads, quotes, decimal],
-            &mut cx,
-        )
-        .ok()?;
+    let Ok(result) = func.as_callable()?.call(
+        &boa_engine::JsValue::undefined(),
+        &[reads, quotes, decimal],
+        &mut cx,
+    ) else {
+        // Never send a thrown value or stack trace through the pipe.
+        return Some(serde_json::json!({"script_failed": true}));
+    };
+    encode_result(&job, result, stringify, &mut cx)
+        .or_else(|| Some(serde_json::json!({"invalid_result": true})))
+}
+
+fn encode_result(
+    job: &Value,
+    result: boa_engine::JsValue,
+    stringify: boa_engine::JsValue,
+    cx: &mut Context,
+) -> Option<Value> {
     // A promise would silently serialize as an empty object.
     let mode = job["mode"].as_str().unwrap_or("answer");
     if result.is_promise() || (mode != "answer" && (result.is_string() || result.is_bigint())) {
@@ -83,7 +93,7 @@ pub(super) fn run() -> Option<Value> {
     }
     let json = stringify
         .as_callable()?
-        .call(&boa_engine::JsValue::undefined(), &[result], &mut cx)
+        .call(&boa_engine::JsValue::undefined(), &[result], cx)
         .ok()?;
     let s = json.as_string()?;
     if mode != "answer" {

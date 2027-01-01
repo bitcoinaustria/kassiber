@@ -621,6 +621,8 @@ failed calculation with no inputs. The syntax check parses source in
 a separate sandbox without evaluating it or loading local data. It never
 returns interpreter messages. The host ends inference before reading
 local inputs. No success or failure signal from those inputs goes back.
+Local error messages distinguish the failing step with fixed codes. They
+exclude exceptions, program source and workbook values.
 A fresh, pipe-only Boa process sees the generated program. It can receive
 the last read already sent to the model, up to four redacted local book
 projections, or aliases, counts and key slots for local signing-rule

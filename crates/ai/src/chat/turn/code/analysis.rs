@@ -241,7 +241,7 @@ impl Options {
                 self.record_prices(worker);
                 return Ok(Some(result));
             };
-            let rows = table(&result, format)?;
+            let rows = table(&result, format).map_err(|_| output_error())?;
             let mut budget = Budget::new(format == "pdf");
             if !rows.iter().all(|row| budget.accept(row)) {
                 return Err(too_large().into());
@@ -364,21 +364,24 @@ impl Options {
             if encoded_size(&job)? >= 256 * 1024 {
                 return Ok(None);
             }
+            let time_error = || {
+                AppError::new("ai_calculation_dates", "The price request could not produce valid timestamps. Check dates and UTC offsets.")
+            };
             let result = Pipe::new(true)?
                 .exchange(job.clone(), &chat)
-                .map_err(|_| error())?;
+                .map_err(|_| time_error())?;
             let flat = text(&result)
                 .filter(|v| v.len() <= 256 * 1024)
-                .ok_or_else(error)?;
+                .ok_or_else(time_error)?;
             let times: Vec<_> = flat.split('\n').map(str::to_owned).collect();
             if times
                 .iter()
                 .any(|v| v.is_empty() || v.len() > 64 || v.chars().any(unsafe_character))
             {
-                return Err(error().into());
+                return Err(time_error().into());
             }
             if batch_size.is_some_and(|count| times.len() != count) {
-                return Err(error().into());
+                return Err(time_error().into());
             }
             // Yield the daemon loop between lookups. A change to this book
             // or its rate cache invalidates the entire analysis.
@@ -440,12 +443,15 @@ impl Options {
         if encoded_size(&job)? >= 256 * 1024 {
             return Ok(None);
         }
-        let result = Pipe::new(true)?.exchange(job, &chat).map_err(|_| error())?;
-        if self.document.is_some() && result == dict([("output_too_large", Value::Bool(true))]) {
+        let result = Pipe::new(true)?.exchange(job, &chat).map_err(|_| AppError::new("ai_calculation_stopped", "The local calculation stopped before returning a result. Try fewer rows or columns."))?;
+        if result == dict([("output_too_large", Value::Bool(true))]) {
             return Ok(None);
         }
+        if result == dict([("script_failed", Value::Bool(true))]) {
+            return Err(AppError::new("ai_calculation_script", "The assistant's JavaScript failed while processing the inputs. Ask it to check the fields, units and missing values.").into());
+        }
         if !matches!(result, Value::Str(_)) {
-            return Err(error().into());
+            return Err(output_error().into());
         }
         Ok(Some(result))
     }

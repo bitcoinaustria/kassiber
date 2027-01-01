@@ -2126,10 +2126,32 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         a.assistant.synthetic = true;
         for (code, prompt) in [
-            ("ai_calculation", "Compare monthly totals."),
+            ("ai_calculation_script", "Compare monthly totals."),
+            ("ai_calculation_sheet", "Check my spreadsheet."),
             ("ai_worker", "Check my wallets."),
         ] {
             let mut answer = model::Msg::new(code, model::Role::Assistant, "");
+            if code == "ai_calculation_script" {
+                for (id, name, ok) in [
+                    ("read", "ui.transactions.list", true),
+                    ("calc", "execute_javascript", false),
+                ] {
+                    stream::apply_record(
+                        &mut answer,
+                        &json!({"kind":"ai.chat.tool_call", "data":{"call_id":id, "name":name, "kind_class":"read_only"}}),
+                        false,
+                    );
+                    stream::apply_record(
+                        &mut answer,
+                        &json!({"kind":"ai.chat.tool_result", "data":{"call_id":id, "ok":ok}}),
+                        false,
+                    );
+                }
+                a.assistant
+                    .thread
+                    .toggles
+                    .insert(format!("asst-work-{code}"), true);
+            }
             answer.status = model::MsgStatus::Error;
             answer.error_code = Some(code.into());
             answer.error_message = Some(code.into());

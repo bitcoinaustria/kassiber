@@ -3113,7 +3113,7 @@ fn staged_calculation_closes_rejected_reads_without_disclosure() {
                     closed = true;
                 }
                 "error" => {
-                    assert_eq!(reply["error"]["code"], "ai_calculation");
+                    assert_eq!(reply["error"]["code"], "ai_calculation_sheet");
                     assert!(closed, "sheet {sheet} read left open");
                     break;
                 }

@@ -3493,6 +3493,34 @@ mod local_book_calculations {
     }
 
     #[test]
+    fn a_local_failure_identifies_the_step_without_echoing_private_values() {
+        for (body, code) in [
+            (
+                "throw new Error(reads[0].wallets[0].label)",
+                "ai_calculation_script",
+            ),
+            ("return Promise.resolve(42)", "ai_calculation_output"),
+            ("return 'x'.repeat(9000)", "ai_calculation_output"),
+        ] {
+            let mut host = Host::new();
+            run(&mut host, "full", &[WALLETS], body, false);
+            let record = host.records.last().unwrap();
+            assert_eq!(get(get(record, "error").unwrap(), "code"), Some(&s(code)));
+            let events = &host.records[host.records.len() - 3..];
+            let step = get(&events[0], "data").unwrap();
+            let outcome = get(&events[1], "data").unwrap();
+            assert_eq!(get(step, "name"), Some(&s("execute_javascript")));
+            assert_eq!(get(step, "arguments"), Some(&Value::Dict(vec![])));
+            assert_eq!(get(step, "call_id"), get(outcome, "call_id"));
+            assert_eq!(get(outcome, "ok"), Some(&Value::Bool(false)));
+            for event in events {
+                let wire = dumps(event);
+                assert!(!wire.contains("local-vault") && !wire.contains(body));
+            }
+        }
+    }
+
+    #[test]
     fn exact_combined_read_is_local_and_never_refreshes() {
         let mut host = Host::new();
         let body = "const [w,r]=reads;
