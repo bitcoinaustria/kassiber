@@ -79,6 +79,7 @@
     "fit": "Fit page",
     "wide": "Fit width",
     "loading": "Preparing preview…",
+    "retryPage": "Retry page {{page}}",
     "failed": "Preview unavailable. Check your report selection and book status.",
     "direct": "Save PDF directly in book",
     "wealthRate": "Some rates are missing for the statement date.",

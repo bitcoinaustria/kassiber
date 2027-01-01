@@ -132,8 +132,7 @@ fn rich_text(node: Node<'_, '_>) -> String {
 #[derive(Clone, Copy)]
 enum Format {
     Plain,
-    Day,
-    Month,
+    Date(fn(i32, u32, u32) -> String),
     Percent,
     Fixed(usize),
 }
@@ -174,8 +173,14 @@ fn styles(source: &str) -> Option<Vec<Format>> {
     let mut formats = std::collections::HashMap::new();
     for node in doc.descendants().filter(|n| n.has_tag_name("numFmt")) {
         let kind = match node.attribute("formatCode")? {
-            "yyyy-mm-dd" | "dd.mm.yyyy" | "dd/mm/yyyy" | "yyyy/mm/dd" => Format::Day,
-            "yyyy-mm" | "mm.yyyy" | "mm/yyyy" | "yyyy/mm" => Format::Month,
+            "yyyy-mm-dd" => Format::Date(|y, m, d| format!("{y:04}-{m:02}-{d:02}")),
+            "yyyy-mm" => Format::Date(|y, m, _| format!("{y:04}-{m:02}")),
+            "dd.mm.yyyy" => Format::Date(|y, m, d| format!("{d:02}.{m:02}.{y:04}")),
+            "mm.yyyy" => Format::Date(|y, m, _| format!("{m:02}.{y:04}")),
+            "dd/mm/yyyy" => Format::Date(|y, m, d| format!("{d:02}/{m:02}/{y:04}")),
+            "mm/yyyy" => Format::Date(|y, m, _| format!("{m:02}/{y:04}")),
+            "yyyy/mm/dd" => Format::Date(|y, m, d| format!("{y:04}/{m:02}/{d:02}")),
+            "yyyy/mm" => Format::Date(|y, m, _| format!("{y:04}/{m:02}")),
             "0.0\"%\"" => Format::Percent,
             "#,##0.00" | "0.00" => Format::Fixed(2),
             "#,##0.00000000" | "0.00000000" => Format::Fixed(8),
@@ -228,7 +233,7 @@ fn cell_value(cell: Node<'_, '_>, strings: &[String], formats: &[Format]) -> Opt
                 Format::Plain => Some(v.into()),
                 Format::Fixed(digits) => Some(fixed(v, digits).unwrap_or_else(|| v.into())),
                 Format::Percent => Some(format!("{}%", fixed(v, 1).unwrap_or_else(|| v.into()))),
-                kind => {
+                Format::Date(render) => {
                     // Excel's 1900 calendar includes a fictitious leap day at 60.
                     let serial = v.parse::<i64>().ok()?;
                     if !(1..=2_958_465).contains(&serial) || serial == 60 {
@@ -236,11 +241,7 @@ fn cell_value(cell: Node<'_, '_>, strings: &[String], formats: &[Format]) -> Opt
                     }
                     let (y, m, d) =
                         crate::ui::date_picker::civil(serial - 25569 + i64::from(serial < 60));
-                    Some(if matches!(kind, Format::Month) {
-                        format!("{y:04}-{m:02}")
-                    } else {
-                        format!("{y:04}-{m:02}-{d:02}")
-                    })
+                    Some(render(y, m, d))
                 }
             }
         }
@@ -499,6 +500,34 @@ mod tests {
     }
 
     #[test]
+    fn worksheet_dates_follow_the_workbook_language() {
+        for (day, month, expected) in [
+            ("yyyy-mm-dd", "yyyy-mm", ["2025-01-07", "2025-01"]),
+            ("dd.mm.yyyy", "mm.yyyy", ["07.01.2025", "01.2025"]),
+            ("dd/mm/yyyy", "mm/yyyy", ["07/01/2025", "01/2025"]),
+            ("yyyy/mm/dd", "yyyy/mm", ["2025/01/07", "2025/01"]),
+        ] {
+            let formats = styles(&format!(
+                r#"<styleSheet><numFmts>
+                <numFmt numFmtId="164" formatCode="{day}"/>
+                <numFmt numFmtId="165" formatCode="{month}"/>
+            </numFmts><cellXfs><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>"#
+            ))
+            .unwrap();
+            let source = r#"<worksheet><sheetData><row r="1">
+                <c r="A1"><v>45664</v></c><c r="B1" s="1"><v>45664</v></c>
+            </row></sheetData></worksheet>"#;
+            let mut budget = Budget {
+                xml: 0,
+                cells: 2,
+                text: 100,
+            };
+            let sheet = worksheet("dates", source, &[], &formats, &mut budget).unwrap();
+            assert_eq!(sheet.rows[0], expected);
+        }
+    }
+
+    #[test]
     fn dates_and_percentages_follow_report_styles() {
         let formats = styles(
             r#"<styleSheet><numFmts>
@@ -519,7 +548,7 @@ mod tests {
             text: 100,
         };
         let sheet = worksheet("dates", source, &[], &formats, &mut budget).unwrap();
-        assert_eq!(sheet.rows[0], ["45664", "2025-01-07", "2025-01", "12.5%"]);
+        assert_eq!(sheet.rows[0], ["45664", "07.01.2025", "2025-01", "12.5%"]);
         assert_eq!(fixed("94.09999999999999", 2).unwrap(), "94.10");
         assert_eq!(fixed("0.008683690000000001", 8).unwrap(), "0.00868369");
         assert_eq!(fixed("-9.995", 2).unwrap(), "-10.00");

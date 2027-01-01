@@ -32,6 +32,7 @@ impl Divider {
             width,
             initial,
         } = self;
+        let step = tk.r(1.5);
         el().key(key)
             .absolute(left - tk.r(0.375), 0.)
             .w(tk.r(0.75))
@@ -56,8 +57,8 @@ impl Divider {
             })
             .on_key(move |a: &mut App, ev: &KeyEvent, tx: &mut Tx| {
                 let next = match ev.key {
-                    Key::Left => left - 24.,
-                    Key::Right => left + 24.,
+                    Key::Left => left - step,
+                    Key::Right => left + step,
                     Key::Home => min,
                     Key::End => max,
                     Key::Enter => initial,

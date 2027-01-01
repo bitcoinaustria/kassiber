@@ -728,7 +728,7 @@ pub(crate) fn reply(app: &mut App, r: &Reply) {
     if let Some(viewer) = active(app).and_then(|p| p.viewer.response(app, r))
         && let Some(p) = app.reports.print.as_mut()
     {
-        p.viewer.receive(viewer);
+        p.viewer.receive(viewer, r);
     }
 }
 fn request(app: &mut App, page: u64) {
@@ -3094,7 +3094,41 @@ mod tests {
         rt.update(|a, tx| {
             poll(a, tx);
         });
+        let fail = |rt: &mut rune::Runtime<App>, code: &str| {
+            let id = rt.state.pending.keys().next().unwrap().clone();
+            rt.state.pending.remove(&id);
+            rt.update(|app, _| {
+                app.deliver_as(
+                    "reports.print.layout",
+                    &id,
+                    Reply {
+                        kind: "error".into(),
+                        data: Value::Null,
+                        error: Some(code.into()),
+                        error_detail: json!({"code":code, "retryable":true}),
+                        elapsed: Default::default(),
+                    },
+                )
+            });
+        };
+        // A failed automatic fetch leaves the first sheet and toolbar intact.
+        assert_eq!(rt.state.sent.last().unwrap().1["page"], 2);
+        fail(&mut rt, "database_busy");
+        settle(&mut rt);
+        let viewer = &active(&rt.state).unwrap().viewer;
+        assert!(viewer.ready());
+        assert_eq!(viewer.page(), 1);
+        assert_eq!(viewer.needed(), None);
+        rt.click("print-next");
+        settle(&mut rt);
+        rt.click("print-retry-2");
+        rt.update(|a, tx| {
+            poll(a, tx);
+        });
         answer(&mut rt, 2);
+        settle(&mut rt);
+        assert!(rt.find("print-retry-2").is_none());
+        rt.click("print-prev");
         settle(&mut rt);
         let page = |rt: &rune::Runtime<App>| active(&rt.state).unwrap().viewer.page();
         let stride = rt
@@ -3150,6 +3184,14 @@ mod tests {
         rt.update(|_, tx| tx.scroll_to_instant("print-paper", 0., 1_000_000.));
         settle(&mut rt);
         assert_eq!(page(&rt), 15);
+        // A change in report readiness must still discard the cached pages.
+        rt.update(|a, tx| {
+            poll(a, tx);
+        });
+        fail(&mut rt, "export_blocked");
+        let viewer = &active(&rt.state).unwrap().viewer;
+        assert!(viewer.failed());
+        assert_eq!(viewer.pages(), None);
     }
 
     #[test]

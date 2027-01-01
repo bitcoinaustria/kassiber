@@ -8,7 +8,7 @@ use crate::app::{App, Reply, Ticket};
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::button::{Variant, icon_button};
+use crate::ui::button::{Size, Variant, button, icon_button};
 use rune::{Color, Cx, El, Image, Shadow, col, el, row, text};
 use rune_kit::{ScrollBar, ScrollBarStyle};
 
@@ -406,21 +406,36 @@ impl Viewer {
         self.ticket = Some(ticket);
     }
 
-    pub fn receive(&mut self, mut other: Self) {
-        if self.fetching.take().is_none()
-            || !self
-                .layout
-                .as_ref()
-                .zip(other.layout.as_ref())
-                .is_some_and(|(a, b)| {
-                    a.pages == b.pages
-                        && a.language == b.language
-                        && a.draft == b.draft
-                        && a.provisional == b.provisional
-                        && a.period_open == b.period_open
-                        && a.incomplete_coverage == b.incomplete_coverage
-                        && a.missing_rates == b.missing_rates
-                })
+    pub fn receive(&mut self, mut other: Self, reply: &Reply) {
+        let Some(number) = self.fetching.take() else {
+            *self = other;
+            return;
+        };
+        // A retryable flag alone can also mean the book changed or locked.
+        // Preserve the current document only for known page-local failures.
+        if reply.error.is_some()
+            && matches!(
+                reply.error_detail["code"].as_str(),
+                Some("report_preview_failed" | "database_busy" | "daemon_timeout")
+            )
+        {
+            self.ticket = None;
+            self.unavailable.insert(number);
+            return;
+        }
+        if !self
+            .layout
+            .as_ref()
+            .zip(other.layout.as_ref())
+            .is_some_and(|(a, b)| {
+                a.pages == b.pages
+                    && a.language == b.language
+                    && a.draft == b.draft
+                    && a.provisional == b.provisional
+                    && a.period_open == b.period_open
+                    && a.incomplete_coverage == b.incomplete_coverage
+                    && a.missing_rates == b.missing_rates
+            })
         {
             *self = other;
             return;
@@ -600,6 +615,9 @@ impl Viewer {
         let width = width - 2. * inset;
         let height = height - gutter;
         let tray_width = width.max(page_w);
+        // A small zoom step should use the paper margins first. At higher
+        // magnification start by the left column, with both axes draggable.
+        let left = ((tray_width - width) / 2.).min(page_w * 0.06);
         let flow = Flow::new(self, page_w, pad);
         let pages = layout.pages;
         let range = self.window();
@@ -640,9 +658,45 @@ impl Viewer {
                     .map_or(&sheet.image, |(_, image)| image);
                 paper = paper.pixels(image.pixels());
             } else if self.unavailable.contains(&number) {
-                paper = paper
-                    .center()
-                    .child(text(t("reports:print.failed")).color(Color::BLACK));
+                let jump = self.jump;
+                let label = tr("reports:print.retryPage", &[("page", &number.to_string())]);
+                let key = format!("print-retry-{number}");
+                let visible = page_w.min(width);
+                let retry = if visible < tk.r(12.) {
+                    icon_button(
+                        tk,
+                        &key,
+                        Variant::Outline,
+                        tk.r(2.),
+                        &I::REFRESH_CW,
+                        tk.r(1.),
+                        label,
+                    )
+                } else {
+                    button(
+                        tk,
+                        key,
+                        Variant::Outline,
+                        Size::Sm,
+                        Some(&I::REFRESH_CW),
+                        &label,
+                        true,
+                    )
+                };
+                let retry = retry.on_press(move |a: &mut App| {
+                    if let Some(v) = (controls.viewer)(a).filter(|v| v.jump == jump) {
+                        // The normal scoped loader will request the page once.
+                        v.unavailable.remove(&number);
+                    }
+                });
+                // Keep Retry in view when jumping to a magnified page.
+                paper = paper.role("group").fill(tk.background).child(
+                    row()
+                        .absolute(left, 0.)
+                        .size(visible, h.min((height - pad).max(1.)))
+                        .center()
+                        .child(retry),
+                );
             } else {
                 paper = paper
                     .center()
@@ -660,9 +714,6 @@ impl Viewer {
         let jump = self.jump;
         let target = flow.y(self.top);
         let reset = format!("print-jump-{jump}-{page_w}-{pad}-{height}");
-        // A small zoom step should use the paper margins first. At higher
-        // magnification start by the left column, with both axes draggable.
-        let left = ((tray_width - width) / 2.).min(page_w * 0.06);
         let scrollbar = if overflow {
             scrollbar.gutter()
         } else {

@@ -79,6 +79,7 @@
     "fit": "Ganze Seite",
     "wide": "Breite",
     "loading": "Vorschau wird erstellt…",
+    "retryPage": "Seite {{page}} neu laden",
     "failed": "Vorschau nicht verfügbar. Prüfe die Berichtsauswahl und den Status des Buchs.",
     "direct": "PDF direkt im Buch speichern",
     "wealthRate": "Kurse zum Stichtag fehlen.",
