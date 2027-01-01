@@ -1294,7 +1294,9 @@ mod tests {
             let done = &mut m.tool_calls[0];
             done.status = ToolStatus::Done;
             done.reason = None;
-            done.result = Some(json!({"value":"local-result"}));
+            done.name = "execute_javascript".into();
+            done.arguments = json!({"body":"return 6 * 7"});
+            done.result = Some(json!("local-result"));
             let mut failed = call("failed", "ui.backends.list", ToolStatus::Error);
             failed.reason = Some("local-error".into());
             m.tool_calls.push(failed);
@@ -1309,6 +1311,7 @@ mod tests {
         press(&mut rt, "asst-step-call-a-refresh-trigger");
         assert!(rt.find("asst-tool-a-refresh-header").is_none());
         assert!(labels(&rt).contains("local-result"));
+        assert!(labels(&rt).contains("return 6 * 7"));
         press(&mut rt, "asst-tool-a-failed-header");
         let shown = labels(&rt);
         assert!(
@@ -1320,7 +1323,9 @@ mod tests {
         let shown = labels(&rt);
         assert!(shown.contains(&t("assistant:work.failed")));
         assert!(
-            !shown.contains("local-") && !shown.contains("Summit"),
+            !shown.contains("local-")
+                && !shown.contains("return 6 * 7")
+                && !shown.contains("Summit"),
             "{shown}"
         );
     }

@@ -401,13 +401,22 @@ impl Calculation {
     }
 }
 
-// Only a fixed name and outcome reach Work steps. Never include a program,
-// its input arguments or the result in these events.
-fn local_step(host: &mut dyn TurnHost, id: &str, name: &str) -> Result<(), Stop> {
+// Never copy detached inputs into Work steps. Only an ordinary calculation
+// can show its model-supplied program in the live desktop disclosure.
+fn local_step(
+    host: &mut dyn TurnHost,
+    id: &str,
+    name: &str,
+    program: Option<&str>,
+) -> Result<(), Stop> {
+    let arguments = program.map_or_else(
+        || Value::Dict(vec![]),
+        |body| redact_ai_tool_result(&dict([("body", s(body))])),
+    );
     let record = dict([
         ("call_id", s(id)),
         ("name", s(name)),
-        ("arguments", Value::Dict(vec![])),
+        ("arguments", arguments),
         ("kind_class", s("read_only")),
         ("needs_consent", Value::Bool(false)),
         ("approval", s("not_needed")),
@@ -637,10 +646,17 @@ impl Worker {
             return Err(Stop::Closed);
         }
         let id = self.local_id("code-run".into());
-        local_step(host, &id, EXECUTE)?;
+        let details = session.is_some() && self.turn.validated.desktop_guidance;
+        local_step(host, &id, EXECUTE, details.then_some(body.as_str()))?;
         let result = options
             .run(self, host, body, reads, version.as_deref())
             .and_then(|value| {
+                if value.is_some() {
+                    self.check_version(host, version.as_deref())?;
+                }
+                if chat.is_cancelled() {
+                    return Err(Stop::Cancelled);
+                }
                 value
                     .as_ref()
                     .map(render)
@@ -652,13 +668,14 @@ impl Worker {
             Err(Stop::Cancelled) => dict([("ok", Value::Bool(false)), ("reason", s("cancelled"))]),
             _ => dict([("ok", Value::Bool(result.is_ok()))]),
         };
-        if !host.emit(tool_result_record(&PyStr::from(id.as_str()), &outcome)) {
+        let mut event = outcome.clone();
+        if let (true, Ok(Some(value))) = (details, &result) {
+            set(&mut event, "message", s(value));
+        }
+        if !host.emit(tool_result_record(&PyStr::from(id.as_str()), &event)) {
             return Err(Stop::Closed);
         }
         let rendered = result?;
-        if rendered.is_some() {
-            self.check_version(host, version.as_deref())?;
-        }
         if chat.is_cancelled() {
             return Err(Stop::Cancelled);
         }
@@ -787,7 +804,7 @@ impl Worker {
         {
             return Err(error().into());
         }
-        local_step(host, id, name)?;
+        local_step(host, id, name, None)?;
         if chat.is_cancelled() {
             return Err(Stop::Cancelled);
         }

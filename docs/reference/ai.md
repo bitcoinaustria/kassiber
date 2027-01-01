@@ -1783,8 +1783,11 @@ still stream directly.
 
 On macOS, Linux and Windows, Assistant and `kassiber chat` can run
 `execute_javascript` in a local sandbox during tool-enabled chat with
-the built-in prompt. Work steps show the reads and the calculation status.
-They omit the program, arguments and computed values.
+the built-in prompt. In the live desktop conversation, expand **Work steps**
+and select **Local calculation** to inspect the redacted code and result of
+a calculation returned to the model. Privacy mode hides these details.
+Kassiber omits the underlying read payloads and keeps local-only programs
+out of the work log.
 
 **Who receives the result depends on the chat's permissions.**
 

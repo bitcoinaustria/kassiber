@@ -3233,7 +3233,7 @@ fn arithmetic_needs_no_book_and_narrow_profiles_cannot_request_signers() {
             let mut host = Host::new();
             let profile = if restricted { "full" } else { "core" };
             let args = format!(
-                r#"{{"model":"test-model","tools_enabled":true,"tool_profile":"{profile}","system_prompt_kind":"kassiber","messages":[{{"role":"user","content":"Multiply six by seven."}}]}}"#
+                r#"{{"model":"test-model","tools_enabled":true,"tool_profile":"{profile}","desktop_guidance":true,"system_prompt_kind":"kassiber","messages":[{{"role":"user","content":"Multiply six by seven."}}]}}"#
             );
             let mut request = turn(&provider, &registry, &args);
             kassiber_envelope::set(
@@ -3253,11 +3253,19 @@ fn arithmetic_needs_no_book_and_narrow_profiles_cannot_request_signers() {
                     Some(&s("42"))
                 );
                 assert!(!dumps(host.terminal()).contains(r#""calculation":"#));
-                assert!(host
+                let step = host
                     .records
                     .iter()
-                    .any(|r| get(r, "kind") == Some(&s("ai.chat.tool_call"))
-                        && get(get(r, "data").unwrap(), "name") == Some(&s("execute_javascript"))));
+                    .find(|r| get(r, "kind") == Some(&s("ai.chat.tool_call")))
+                    .and_then(|r| get(r, "data"))
+                    .unwrap();
+                assert_eq!(get(step, "name"), Some(&s("execute_javascript")));
+                assert_eq!(
+                    get(step, "arguments"),
+                    Some(&dict([("body", s("return 6*7"))]))
+                );
+                let id = kassiber_envelope::py_str(get(step, "call_id").unwrap());
+                assert_eq!(get(&host.result(&id), "message"), Some(&s("42")));
             } else {
                 assert!(String::from_utf8_lossy(&provider.bodies("responses")[1])
                     .contains("invalid_calculation"));
@@ -3883,6 +3891,7 @@ mod local_book_calculations {
     fn stale_snapshot_or_late_change_discards_the_answer() {
         for versions in [vec![1, 2], vec![1, 1, 2]] {
             let mut host = Host::new();
+            let started = versions.len() == 3;
             host.reads.versions = versions.into();
             run(
                 &mut host,
@@ -3891,6 +3900,11 @@ mod local_book_calculations {
                 "return reads[0].wallets[0].label",
                 false,
             );
+            if started {
+                let step = host.result("code-run");
+                assert_eq!(get(&step, "ok"), Some(&Value::Bool(false)));
+                assert!(get(&step, "message").is_none());
+            }
             assert!(host.reads.versions.is_empty());
             let record = dumps(host.records.last().unwrap());
             assert!(
