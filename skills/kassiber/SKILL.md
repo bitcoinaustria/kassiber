@@ -53,7 +53,7 @@ report payloads or unfiltered errors for a count or aggregate request.
   or `--description <words>` as needed. Description excludes notes.
   Add `--group-by wallet`, `month` or `year` only if requested. For dates
   as well, run the same filter without a view and pipe to
-  `jq -e '.data | map(.occurred_at)'` locally, following pagination.
+  `jq -e '.data.records | map(.occurred_at)'` locally, following pagination.
 - For a missing-price count use `transactions list --quick missing_price --view count`.
   For quarantine counts, reasons or stale journals, start with
   `kassiber --machine journals quarantine groups --counts-only`.
