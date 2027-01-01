@@ -388,7 +388,9 @@ The page chip shows context for the next send. Changing mode alone sends
 nothing and holds queued work.
 Saving evidence with a file waits for an explicit continuation. In Private,
 the continuation reports the outcome, including when you mark evidence
-unavailable, without adding case IDs to the message.
+unavailable, without adding case IDs to the message. If you change models while
+evidence is pending, **Continue review** and **I don't have this** ask you to
+confirm the new recipient. Cancelling leaves the outcome ready to continue later.
 
 When the model asks to analyze the largest withdrawal in Private,
 Kassiber can ask to share one result with its ID, timestamp, direction, asset and

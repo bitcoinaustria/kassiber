@@ -81,6 +81,7 @@ pub struct Turn {
     /// The files this turn's message brought into the chat: given back to the composer when
     /// the daemon refuses the turn before it starts.
     pub carried: Vec<ChatFile>,
+    pub evidence: Option<super::evidence::Pending>,
 }
 
 /// Keep the same editable tray snapshot from submission through dispatch.
@@ -131,7 +132,7 @@ impl Parked {
 pub struct EvidenceTurn {
     pub book: Book,
     pub context: Option<Value>,
-    pub attachment: Option<String>,
+    pub pending: super::evidence::Pending,
 }
 
 /// Requests whose reply the engine needs to match (replies carry no id; the one that just
@@ -253,6 +254,7 @@ enum SendAction {
     Queued(String),
     Retry(String),
     Continue,
+    Evidence(Box<super::evidence::Pending>),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -278,11 +280,26 @@ impl PendingSend {
         })
     }
 
+    pub(super) fn includes_files(&self, app: &App) -> bool {
+        !app.assistant.chat_files.is_empty()
+            || match &self.action {
+                SendAction::Evidence(pending) => pending.attachment.is_some(),
+                SendAction::Draft => !app.assistant.files.is_empty(),
+                SendAction::Queued(id) => app
+                    .assistant
+                    .queued
+                    .iter()
+                    .any(|q| &q.id == id && !q.files.is_empty()),
+                _ => false,
+            }
+    }
+
     pub(super) fn current(&self, app: &App) -> bool {
         app.prefs.ai_features
             && has_model(app)
             && ready(app)
             && review_recipient(app)
+            && !matches!(&self.action, SendAction::Evidence(p) if !p.can_resume(app))
             && Self::new(app, self.action.clone()).as_ref() == Some(self)
     }
 
@@ -294,6 +311,7 @@ impl PendingSend {
         match &self.action {
             SendAction::Draft => submit(app),
             SendAction::Continue => keep_going(app),
+            SendAction::Evidence(p) => super::evidence::resume(app, p.request.clone(), false),
             SendAction::Retry(id) => retry(app, id),
             SendAction::Queued(id) => send_now(app, id),
             SendAction::Edit(id) => {
@@ -310,6 +328,10 @@ impl PendingSend {
 
 pub(super) fn review_draft(app: &mut App) -> bool {
     needs_review(app, SendAction::Draft)
+}
+
+pub(super) fn review_evidence(app: &mut App, pending: &super::evidence::Pending) -> bool {
+    needs_review(app, SendAction::Evidence(Box::new(pending.clone())))
 }
 
 fn needs_review(app: &mut App, action: SendAction) -> bool {
@@ -945,7 +967,7 @@ pub fn run_turn(
         .collect();
     // What this message brings into the chat: its own files (`files`), and for an evidence
     // continuation the file it is about, when that still waits in the composer.
-    let evidence_file = evidence.as_ref().and_then(|e| e.attachment.clone());
+    let evidence_file = evidence.as_ref().and_then(|e| e.pending.attachment.clone());
     let mut adds: Vec<ChatFile> = files
         .iter()
         .filter(|f| f.state == FileState::Ready)
@@ -1211,6 +1233,7 @@ pub fn run_turn(
         previous_page,
         new_files: new_files.into_iter().map(|(k, _)| k).collect(),
         carried: adds,
+        evidence: evidence.map(|e| e.pending),
     });
     app.assistant.thread.anchor_new_turn = true;
     true
@@ -1390,6 +1413,9 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
                 }
             } else {
                 give_back(app, turn.carried);
+            }
+            if let Some(pending) = turn.evidence {
+                pending.restore_unsent(app);
             }
             if unsent {
                 app.assistant.error = Some(t("assistant:message.chatFailed"));

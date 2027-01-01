@@ -146,7 +146,7 @@ fn recipient_menu(app: &App, tk: &Tk, pending: &chat::PendingSend, layer: &mut V
         .0
         .map_or_else(|| provider.clone(), |p| p.label());
     let label = tr(
-        if !chat::private(app) && !app.assistant.chat_files.is_empty() {
+        if !chat::private(app) && pending.includes_files(app) {
             "assistant:composer.sendWithFiles"
         } else {
             "assistant:composer.sendWithHistory"

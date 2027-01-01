@@ -1969,6 +1969,7 @@ mod tests {
             previous_page: None,
             new_files: vec![],
             carried: vec![],
+            evidence: None,
         });
         rt.frame(1.0 / 60.0);
         press(&mut rt, "asst-approval-x1-approve");
