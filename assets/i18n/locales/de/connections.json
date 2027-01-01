@@ -182,8 +182,8 @@
     "to": "Bis einschließlich",
     "rangeError": "Wähle 1 bis 1.000 aufeinanderfolgende Indizes zwischen 0 und 2147483647.",
     "disclosure": "Die Datei verknüpft alle ausgewählten Adressen und enthält deren lokale Guthaben.",
-    "share_one": "{{count}} Adresse samt beobachteter Aktivität und Guthaben mit dem KI-Provider teilen? Wallet {{wallet}} · {{branch}} · Index {{index}}",
-    "share_other": "Bis zu {{count}} Adressen samt beobachteter Aktivität und Guthaben mit dem KI-Provider teilen? Wallet {{wallet}} · {{branch}} · Ab Index {{index}}",
+    "share_one": "{{count}} Adresse samt beobachteter Aktivität und Guthaben mit dem KI-Provider „{{provider}}“ teilen? Wallet {{wallet}} · {{branch}} · Index {{index}}",
+    "share_other": "Bis zu {{count}} Adressen samt beobachteter Aktivität und Guthaben mit dem KI-Provider „{{provider}}“ teilen? Wallet {{wallet}} · {{branch}} · Ab Index {{index}}",
     "export": "CSV exportieren",
     "tip": "Block {{height}}",
     "activity": "Nutzung",
@@ -3166,7 +3166,7 @@
     "failed": "Die Signer konnten nicht aktualisiert werden. Öffne diese Wallet neu und versuche es noch einmal.",
     "empty": "Noch keine Zahlung geprüft. Öffne eine ausgehende Zahlung, um ihre Signaturen zu prüfen.",
     "checked": "Geprüfte Zahlungen",
-    "share": "Die Namen der Signer und wer von ihnen die geprüften Zahlungen signiert hat mit dem KI-Provider teilen? Wallet {{wallet}}"
+    "share": "Signaturdaten der Wallet {{wallet}} mit „{{provider}}“ teilen? Dazu gehören Namen der Signer, Schlüsselnummern, benötigte Signaturen, Gesamtzahl der Schlüssel und gespeicherte Prüfungen (Zahlungsreferenzen, wer signiert hat, Quelle, Zeitpunkt und Anzahl)."
   },
   "usb": {
     "tile": "USB, Datei oder QR-Code",

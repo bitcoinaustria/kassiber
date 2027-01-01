@@ -1219,6 +1219,9 @@ pub fn run_turn(
     a.error = None;
     a.retry = None;
     a.pending_consents.clear();
+    a.announced.clear();
+    a.seen_approval = None;
+    a.thread.consent_menu = None;
     a.messages.push(user);
     a.messages.push(answer);
     a.synthetic = false;
