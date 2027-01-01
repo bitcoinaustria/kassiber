@@ -53,6 +53,8 @@ pub struct State {
     pub free: bool,
     /// The thread does not show its end.
     pub off_bottom: bool,
+    /// Host (sheet or dock) and reading position while away from the latest message.
+    pub(super) reading_position: Option<(bool, f32)>,
     /// The thread column's width as laid out.
     pub width: f32,
     /// The approval row whose More menu is open (its call id).
@@ -190,7 +192,7 @@ pub(crate) fn open_transaction(app: &mut App, id: &str) {
     crate::txdetail::open(app, id, "details");
 }
 
-pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
+pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
     let key = "asst-thread-panel";
     let host = Rc::new(Cell::new([f32::NAN; 2]));
     HOST.with(|h| *h.borrow_mut() = Some((key, host.clone())));
@@ -251,6 +253,19 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .scroll(rune::ScrollSpec { stick_bottom: true })
         .scroll_anchor()
         .on_scroll_offset(move |p: rune::ScrollPos| host.set([p.offset[1], p.max[1]]))
+        .on_scroll_offset_state(move |s: &mut App, pos, tx| {
+            // Moving to or from the modal sheet creates a new Rune viewport.
+            // Leave stick_bottom in charge when the reader was following the end.
+            let previous = &mut s.assistant.thread.reading_position;
+            let y = pos.offset[1];
+            if let Some((was_sheet, offset)) = *previous
+                && was_sheet != sheet
+            {
+                tx.scroll_to_instant(key, 0., offset);
+            }
+            *previous = (pos.max[1] - y > 1.).then_some((sheet, y));
+            tx.live_only();
+        })
         .on_far_from_bottom(120.0, move |s: &mut App, far: bool| {
             s.assistant.thread.far = far
         })
@@ -388,7 +403,7 @@ mod layout_tests {
         let mut layer = vec![];
         col()
             .size(800.0, 600.0)
-            .child(view(app, cx, &tk, &mut layer))
+            .child(view(app, cx, &tk, false, &mut layer))
     }
 
     fn top_of(rt: &rune::Runtime<App>, key: &str) -> f32 {

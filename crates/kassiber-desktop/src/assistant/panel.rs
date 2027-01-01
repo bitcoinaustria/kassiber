@@ -817,7 +817,7 @@ fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, sheet: bool, layer: &mut Vec<El>) 
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .child(super::thread::view(app, cx, tk, layer)),
+            .child(super::thread::view(app, cx, tk, sheet, layer)),
     );
     let maximized = app.detail.maximized && !sheet;
     let mut foot = col()
