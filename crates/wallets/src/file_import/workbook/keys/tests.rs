@@ -872,6 +872,7 @@ fn word_lists_in_grids_and_split_cells_stay_local() {
         let workbook = Workbook::read(&path).unwrap();
         let found = Artifacts::extract(&workbook);
         assert!(found.contains_wallet_material(&workbook));
+        assert!(view::calculation(&path, &json!({"sheet":1}), Access::Full).is_err());
         for args in [json!({}), json!({"sheet":1})] {
             let data = view::inspect_of(&workbook, &found, &args, Access::Full).unwrap();
             assert!(!data.to_string().contains("abandon"));

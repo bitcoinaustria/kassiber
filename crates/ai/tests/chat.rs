@@ -97,9 +97,22 @@ struct FakeBook<'a> {
     log: &'a Log,
     versions: &'a mut std::collections::VecDeque<i64>,
     maintenance: &'a mut usize,
+    save_failure: bool,
 }
 
 impl Book for FakeBook<'_> {
+    fn save_calculation(
+        &mut self,
+        _version: &str,
+        format: &str,
+        rows: &[Vec<String>],
+    ) -> Result<String, ToolError> {
+        if self.save_failure {
+            return Err(ToolError::Unexpected);
+        }
+        self.log.push(format!("analysis:{format}"), s(&rows[1][0]));
+        Ok(format!("kassiber-analysis-sample.{format}"))
+    }
     fn revision(&mut self) -> Result<String, ToolError> {
         Ok(self.versions.pop_front().unwrap_or(1).to_string())
     }
@@ -252,6 +265,7 @@ struct Reads {
     log: Log,
     versions: std::collections::VecDeque<i64>,
     maintenance: usize,
+    save_failure: bool,
 }
 
 impl ReadHost for Reads {
@@ -263,6 +277,7 @@ impl ReadHost for Reads {
             log: &self.log,
             versions: &mut self.versions,
             maintenance: &mut self.maintenance,
+            save_failure: self.save_failure,
         })
     }
 }
@@ -3609,4 +3624,232 @@ mod local_book_calculations {
             );
         }
     }
+}
+
+#[test]
+fn custom_chart_refuses_a_save_signing_rules_stale_snapshots_and_invalid_cells() {
+    let chart = r#""chart":{"kind":"line","title":"Test","unit":"EUR"}"#;
+    for (input, extra, cell, stale) in [
+        ("none", r#""document":"csv","#, "2", false),
+        ("none", r#""row_wise":true,"#, "2", false),
+        ("wallet_signing_rules", "", "2", false),
+        ("none", "", "'=1'", false),
+        ("none", "", "'1,000'", false),
+        ("none", "", "2", true),
+    ] {
+        let provider = ScriptedProvider::new().unwrap();
+        let args = format!(
+            r#"{{"input":"{input}",{extra}{chart},"body":"return [['Date','Total'],['sensitive-marker',{cell}]]"}}"#
+        );
+        provider.queue(
+            "POST",
+            "responses",
+            vec![responses(
+                &[function_call_with("calc", "execute_javascript", &args)],
+                None,
+            ), responses(&[function_call_with("fix","execute_javascript",r#"{"input":"none","reads":[],"prices":null,"document":null,"row_wise":null,"chart":null,"body":"return 42"}"#)],None)],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        if stale {
+            host.reads.versions = [1, 1, 2].into();
+        }
+        Worker::new(turn(&provider, &registry, r#"{"model":"test-model","tools_enabled":true,"permission_mode":"full_access","tool_profile":"full","system_prompt_kind":"kassiber","messages":[{"role":"user","content":"Draw this chart."}]}"#)).run(&mut host);
+        if stale {
+            assert_eq!(provider.requests().len(), 1);
+            assert!(dumps(host.records.last().unwrap()).contains("stale_context"));
+        } else {
+            assert_eq!(provider.requests().len(), 2);
+            let retry = String::from_utf8(provider.bodies("responses")[1].clone()).unwrap();
+            assert!(retry.contains("invalid_calculation"));
+            assert!(dumps(host.terminal()).contains(r#""calculation": "42""#));
+        }
+        assert!(!dumps(&Value::List(host.records)).contains("sensitive-marker"));
+        assert!(host.reads.log.operations().is_empty());
+    }
+}
+
+#[test]
+fn custom_chart_is_local_provenance_even_when_the_answer_is_empty() {
+    let provider = ScriptedProvider::new().unwrap();
+    let job = r#"{"input":"none","chart":{"kind":"bar","title":"Change","unit":"BTC"},"body":"return [['Day','Delta'],['0',decimal.sub('1','1.00000000001')],['1',null],...Array.from({length:2000},(_,i)=>[String(i+2),i])]"}"#;
+    provider.queue(
+        "POST",
+        "responses",
+        vec![responses(
+            &[function_call_with("calc", "execute_javascript", job)],
+            None,
+        )],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    history::set_history_mode(&host.conn, "on").unwrap();
+    let request = r#"{"model":"test-model","tools_enabled":true,"tool_profile":"core","persist":true,"system_prompt_kind":"kassiber","messages":[{"role":"user","content":"Plot these changes."}]}"#;
+    Worker::new(turn(&provider, &registry, request)).run(&mut host);
+    assert_eq!(provider.requests().len(), 1);
+    let (answer, saved): (String, String) = host
+        .conn
+        .query_row(
+            "SELECT content,provenance_json FROM ai_chat_messages WHERE role='assistant'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert!(answer.is_empty());
+    let snapshot = load(&saved);
+    let Some(Value::List(local)) = get(&snapshot, "local_results") else {
+        panic!("{:?}", host.records)
+    };
+    let Some(Value::List(live)) = get(get(host.terminal(), "provenance").unwrap(), "local_results")
+    else {
+        panic!()
+    };
+    let chart = get(&local[0], "chart").unwrap();
+    let original = get(&live[0], "chart").unwrap();
+    for key in ["kind", "title", "unit", "table"] {
+        assert_eq!(get(chart, key), get(original, key));
+    }
+    let mut expected = String::from("Day\tDelta\n0\t-0.00000000001\n1\t");
+    for i in 0..2000 {
+        expected.push_str(&format!("\n{}\t{i}", i + 2));
+    }
+    assert_eq!(get(chart, "table"), Some(&s(&expected)));
+    assert!(!saved.contains("decimal.sub"));
+}
+
+#[test]
+fn detached_document_requires_a_fresh_book_and_a_single_save_decision() {
+    for (profile, mode, decision, changed, allowed) in [
+        ("scoped", "auto", Some("allow_once"), false, true),
+        ("scoped", "auto", Some("deny"), false, false),
+        ("scoped", "auto", Some("consent_timeout"), false, false),
+        ("scoped", "auto", Some("cancelled"), false, false),
+        ("scoped", "approval", Some("save_failure"), false, false),
+        ("full", "auto", Some("allow_once"), true, false),
+        ("full", "full_access", None, false, true),
+        ("core", "full_access", None, false, false),
+    ] {
+        let provider = ScriptedProvider::new().unwrap();
+        let args = r#"{"input":"none","document":"xlsx","body":"return [['Total'],[decimal.add('9007199254740993.00000000001','0.1')]]"}"#;
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(
+                    &[function_call_with("calc", "execute_javascript", args)],
+                    None,
+                ),
+                answer("Document unavailable."),
+            ],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        match decision {
+            Some("cancelled") => {
+                let cancelling = registry.clone();
+                host.on_record = Some(Box::new(move |record| {
+                    if get(record, "kind") == Some(&s("ai.chat.tool_consent_required")) {
+                        assert_eq!(cancelling.cancel(KEY), (true, false));
+                    }
+                }));
+            }
+            Some("save_failure") => {
+                host.reads.save_failure = true;
+                host.on_record = Some(answer_consent(&registry, "save-analysis", "allow_once"));
+            }
+            None | Some("consent_timeout") => {}
+            Some(decision) => {
+                host.on_record = Some(answer_consent(&registry, "save-analysis", decision))
+            }
+        }
+        if changed {
+            host.reads.versions = [1, 1, 1, 2].into();
+        }
+        let request = format!(
+            r#"{{"model":"test-model","tools_enabled":true,"tool_profile":"{profile}","permission_mode":"{mode}","system_prompt_kind":"kassiber","messages":[{{"role":"user","content":"Create a workbook."}}]}}"#
+        );
+        let mut turn = turn(&provider, &registry, &request);
+        if decision == Some("consent_timeout") {
+            turn.consent_timeout = Some(Duration::ZERO);
+        }
+        turn.chat.consent.set_permission_mode(mode);
+        Worker::new(turn).run(&mut host);
+        assert_eq!(
+            provider.requests().len(),
+            1 + usize::from(profile == "core")
+        );
+        let results: Vec<_> = host
+            .records
+            .iter()
+            .filter(|record| get(record, "kind") == Some(&s("ai.chat.tool_result")))
+            .filter_map(|record| get(record, "data"))
+            .filter(|data| get(data, "call_id") == Some(&s("save-analysis")))
+            .collect();
+        assert_eq!(
+            results.len(),
+            usize::from(profile != "core"),
+            "{:?}",
+            host.records
+        );
+        if let Some(data) = results.first() {
+            assert_eq!(get(data, "ok"), Some(&Value::Bool(allowed)));
+            let reason = match decision {
+                Some("deny") => Some("user_denied"),
+                Some("consent_timeout" | "cancelled") => decision,
+                Some("save_failure") => Some("ai_analysis_save"),
+                _ if changed => Some("stale_context"),
+                _ => None,
+            };
+            assert_eq!(get(data, "reason").cloned(), reason.map(s), "{data:?}");
+        }
+        assert_eq!(
+            host.kinds()
+                .iter()
+                .filter(|v| *v == "ai.chat.tool_consent_required")
+                .count(),
+            usize::from(decision.is_some()),
+            "{:?}",
+            host.records
+        );
+        let saved = host
+            .reads
+            .log
+            .entries()
+            .into_iter()
+            .filter(|(k, _)| k == "analysis:xlsx")
+            .collect::<Vec<_>>();
+        assert_eq!(saved.len(), usize::from(allowed), "{:?}", host.records);
+        if allowed {
+            assert_eq!(saved[0].1, s("9007199254740993.10000000001"));
+            assert!(dumps(host.terminal()).contains("kassiber-analysis-sample.xlsx"));
+        } else {
+            assert!(!dumps(&Value::List(host.records)).contains("report_filename"));
+        }
+    }
+}
+
+#[test]
+fn local_decimal_helpers_preserve_scale_and_round_ties_to_even() {
+    let provider = ScriptedProvider::new().unwrap();
+    let args = r#"{"input":"none","body":"return [decimal.mul('-0.00000000001','12345.6789'),decimal.div('1','8',2),decimal.div('-3','8',2),decimal.sub('1','0.99')]"}"#;
+    provider.queue(
+        "POST",
+        "responses",
+        vec![responses(
+            &[function_call_with("calc", "execute_javascript", args)],
+            None,
+        )],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    Worker::new(turn(&provider,&registry,r#"{"model":"test-model","tools_enabled":true,"system_prompt_kind":"kassiber","messages":[{"role":"user","content":"Calculate locally"}]}"#)).run(&mut host);
+    let Some(Value::List(results)) =
+        get(get(host.terminal(), "provenance").unwrap(), "local_results")
+    else {
+        panic!()
+    };
+    assert_eq!(
+        get(&results[0], "calculation"),
+        Some(&s(r#"["-0.000000123456789","0.12","-0.38","0.01"]"#))
+    );
 }

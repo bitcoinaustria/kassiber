@@ -817,6 +817,59 @@ pub fn inspect(path: &str, args: &Json, access: Access) -> Result<Json, AppError
     inspect_of(&workbook, &Artifacts::extract(&workbook), args, access)
 }
 
+/// A complete, compact sheet for local programs. Never feed a calculation a
+/// silently clipped prefix, formula source, link target or masked key.
+pub(super) fn calculation(path: &str, args: &Json, access: Access) -> Result<Json, AppError> {
+    let refused = || {
+        invalid(
+            "Sheet unavailable for local calculation",
+            "Use a smaller plain table with no wallet material.",
+        )
+    };
+    if !access.full() {
+        return Err(refused());
+    }
+    let workbook = Workbook::read(path)?;
+    let sheet = selected(&workbook, &args["sheet"])?;
+    let found = Artifacts::extract(&workbook);
+    if found.contains_wallet_material(&workbook) {
+        return Err(refused());
+    }
+    let mut rows = vec![];
+    let mut budget = kassiber_envelope::analysis_table::Budget::new(false);
+    for (&index, cells) in &sheet.rows {
+        let mut row = vec![];
+        for (&column, value) in cells {
+            if value.is_blank() && !value.has_formula() {
+                continue;
+            }
+            if column == 0
+                || column > 64
+                || sheet.private_link_cells.contains(&(index, column))
+                || found.masked_cell(sheet.index, index, column)
+                || value.kind == super::CellKind::Error
+                || (value.has_formula() && value.is_blank())
+            {
+                return Err(refused());
+            }
+            let raw = value.iso.as_deref().unwrap_or(&value.text);
+            let (text, cut) = shown(raw, &found, MAX_CELL_TEXT);
+            if cut || text != raw {
+                return Err(refused());
+            }
+            row.resize(column, String::new());
+            row[column - 1] = text;
+        }
+        if !row.is_empty() {
+            if !budget.accept(&row) {
+                return Err(refused());
+            }
+            rows.push(row);
+        }
+    }
+    Ok(json!({"rows":rows}))
+}
+
 fn types(args: &Json) -> Result<Vec<&'static str>, AppError> {
     let refused = || {
         invalid(

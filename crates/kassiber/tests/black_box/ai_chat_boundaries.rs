@@ -2982,3 +2982,171 @@ fn auto_displays_exact_local_figures_and_redeems_a_unique_edit_reference_once() 
         [big]
     );
 }
+
+#[test]
+fn inline_chart_from_a_staged_csv_and_cached_quotes_stays_local() {
+    let sandbox = book();
+    let rate = sandbox.machine(&[
+        "rates",
+        "set",
+        "BTC-EUR",
+        "2025-01-03T11:00:00Z",
+        "12345.6789",
+    ]);
+    assert_eq!(rate.code, 0, "{}", rate.text());
+    let file = sandbox.path("series.csv");
+    std::fs::write(
+        &file,
+        "time,btc\n2025-01-03T12:15:00+01:00,0.00000000001\n2005-01-01T10:00:00Z,1\n",
+    )
+    .unwrap();
+    let provider = ScriptedProvider::new().unwrap();
+    let mut live = start(&sandbox, &provider);
+    let mut t = Transcript::new("ai_chat/chart");
+    let staged = live.send(&mut t, &sandbox, json!({"kind":"internal.document_import.stage","args":{"source_file":file,"purpose":"chat_attachment"}}));
+    let token = staged["data"]["document_token"].as_str().unwrap();
+    let job = json!({
+        "input":"book_reads","reads":[{"name":"ui_chat_files_inspect","arguments":{"file":"file-1","sheet":1}}],
+        "prices":{"pair":"BTC-EUR","timestamps":"return reads[0].rows.slice(1).map(r=>r[0]);"},
+        "chart":{"kind":"line","title":"Converted values","unit":"EUR"},
+        "body":"return [['Date','Value'],...reads[0].rows.slice(1).map((r,i)=>[r[0],quotes[i].rate===null?null:decimal.mul(r[1],quotes[i].rate)])]"
+    });
+    provider.queue(
+        "POST",
+        "responses",
+        vec![call("chart", "execute_javascript", &job.to_string())],
+    );
+    let mut args = request(
+        "Chart this CSV using cached historical BTC-EUR prices locally.",
+        "private",
+    );
+    args["attachments"] = json!([{"token":token,"new":true}]);
+    live.write(&json!({"request_id":"chart","kind":"ai.chat","args":args}));
+    loop {
+        let reply: Value = serde_json::from_str(&live.read()).unwrap();
+        match reply["kind"].as_str().unwrap() {
+            "error" | "ai.chat.tool_consent_required" => panic!("{reply}"),
+            "ai.chat" => {
+                let result = &reply["data"]["provenance"]["local_results"][0];
+                assert_eq!(result["chart"]["kind"], "line", "{reply}");
+                assert_eq!(result["chart"]["table"],"Date\tValue\n2025-01-03T12:15:00+01:00\t0.000000123456789\n2005-01-01T10:00:00Z\t");
+                assert!(result.get("report_filename").is_none());
+                break;
+            }
+            _ => {}
+        }
+    }
+    let calls = provider.requests();
+    assert_eq!(calls.len(), 1);
+    let wire = String::from_utf8_lossy(&calls[0].body);
+    assert!(wire.contains("Draw inline"));
+    for marker in [
+        "12345.6789",
+        "0.000000123456789",
+        "2025-01-03T12:15:00",
+        token,
+    ] {
+        assert!(!wire.contains(marker));
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
+fn detached_sheet_analysis_uses_cached_quotes_without_import_or_disclosure() {
+    let sandbox = book();
+    let rate = sandbox.machine(&[
+        "rates",
+        "set",
+        "BTC-EUR",
+        "2025-01-03T11:00:00Z",
+        "12345.6789",
+    ]);
+    assert_eq!(rate.code, 0, "{}", rate.text());
+    let file = sandbox.path("observations.csv");
+    // Cross several batch boundaries even in the slower debug interpreter.
+    let count = if cfg!(debug_assertions) {
+        3_207
+    } else {
+        50_000
+    };
+    let mut csv = String::from("time,btc,id\n");
+    for i in 0..count {
+        csv.push_str(&format!("2025-01-03T12:15:00+01:00,0.00000000001,{i}\n"));
+    }
+    std::fs::write(&file, csv).unwrap();
+    let provider = ScriptedProvider::new().unwrap();
+    let mut live = start(&sandbox, &provider);
+    let mut t = Transcript::new("ai_chat/analysis");
+    let staged=live.send(&mut t,&sandbox,json!({"kind":"internal.document_import.stage","args":{"source_file":file,"purpose":"chat_attachment"}}));
+    let token = staged["data"]["document_token"].as_str().unwrap();
+    let job = json!({
+        "input":"book_reads","reads":[{"name":"ui_chat_files_inspect","arguments":{"file":"file-1","sheet":1}}],
+        "prices":{"pair":"BTC-EUR","timestamps":"return reads[0].rows.slice(1).map(r=>r[0]);"},
+        "document":"csv","row_wise":true,
+        "body":"return [['EUR','source','time','id'],...reads[0].rows.slice(1).map((r,i)=>[decimal.mul(r[1],quotes[i].rate),quotes[i].source,quotes[i].timestamp,r[2]])]"
+    });
+    provider.queue(
+        "POST",
+        "responses",
+        vec![call("calc", "execute_javascript", &job.to_string())],
+    );
+    let mut args = request(
+        "Convert the attached spreadsheet using historical BTC-EUR prices locally and save a CSV.",
+        "private",
+    );
+    args["attachments"] = json!([{"token":token,"new":true}]);
+    live.write(&json!({"request_id":"prices","kind":"ai.chat","args":args}));
+    let mut cards = 0;
+    let filename = loop {
+        let reply: Value = serde_json::from_str(&live.read()).unwrap();
+        let data = &reply["data"];
+        match reply["kind"].as_str().unwrap() {
+            "error" => panic!("{reply}"),
+            "ai.chat.tool_consent_required" => {
+                assert_eq!(data["name"], "ai.save_analysis");
+                assert_eq!(data["arguments_preview"]["rows"], count);
+                cards += 1;
+                live.write(&json!({"request_id":"allow","kind":"ai.tool_call.consent","args":{"target_request_id":"prices","call_id":data["call_id"],"decision":"allow_once"}}));
+            }
+            "ai.chat" => {
+                break data["provenance"]["local_results"][0]["report_filename"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            }
+            _ => {}
+        }
+    };
+    assert_eq!(cards, 1);
+    assert!(filename.starts_with("kassiber-analysis-") && filename.ends_with(".csv"));
+    let saved = std::fs::read_to_string(sandbox.path("exports/reports").join(filename)).unwrap();
+    assert_eq!(saved.lines().count(), count + 1);
+    for (i, line) in saved.lines().skip(1).enumerate() {
+        assert_eq!(
+            line,
+            format!("0.000000123456789,manual,2025-01-03T11:00:00Z,{i}")
+        );
+    }
+    let calls = provider.requests();
+    assert_eq!(calls.len(), 1);
+    let wire = String::from_utf8_lossy(&calls[0].body);
+    for marker in [
+        "12345.6789",
+        "0.000000123456789",
+        "2025-01-03T12:15:00",
+        token,
+    ] {
+        assert!(!wire.contains(marker));
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+    sandbox.with_book(false, |db| {
+        assert_eq!(
+            db.query_row("SELECT COUNT(*) FROM transactions", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        )
+    });
+}

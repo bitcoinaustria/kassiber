@@ -93,6 +93,26 @@ fn resolved(path: &Path) -> std::path::PathBuf {
 }
 
 impl AiBook for HostBook<'_> {
+    /// Detached inputs and publication for terminal local programs only.
+    fn calculation_quotes(&mut self, pair: &str, times: &[String]) -> Result<Value, ToolError> {
+        self.daemon
+            .book_mut()
+            .map_err(tool_error)?
+            .calculation_quotes(pair, times)
+            .map_err(tool_error)
+    }
+    fn save_calculation(
+        &mut self,
+        version: &str,
+        format: &str,
+        rows: &[Vec<String>],
+    ) -> Result<String, ToolError> {
+        self.daemon
+            .book_mut()
+            .map_err(tool_error)?
+            .save_calculation(version, format, rows)
+            .map_err(tool_error)
+    }
     fn revision(&mut self) -> Result<String, ToolError> {
         self.daemon
             .book_mut()
@@ -860,6 +880,9 @@ pub(crate) fn workbook_view(
         Access::Restricted
     };
     match view {
+        View::Calculation => {
+            matching::view_file(matching::View::Calculation, source_file, arguments, access)
+        }
         View::Inspect => {
             matching::view_file(matching::View::Inspect, source_file, arguments, access)
         }

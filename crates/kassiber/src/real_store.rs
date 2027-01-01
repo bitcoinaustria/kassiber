@@ -2201,6 +2201,33 @@ impl Book for RealBook {
         )?;
         self.close()
     }
+    /// Detached inputs and publication for terminal local programs only.
+    fn calculation_quotes(&self, pair: &str, times: &[String]) -> Result<Value, AppError> {
+        let conn = self.conn()?;
+        let limit =
+            kassiber_setup::book_settings::rate_age_minutes(conn, &self.context()?.profile_id)?;
+        kassiber_rates::observations(conn, pair, times, limit)
+    }
+    fn save_calculation(
+        &self,
+        version: &str,
+        format: &str,
+        rows: &[Vec<String>],
+    ) -> Result<String, AppError> {
+        let paths = context()?
+            .resolve(&ResolveOptions {
+                data_root: Some(PathBuf::from(&self.data_root)),
+                ..Default::default()
+            })
+            .map_err(error)?;
+        kassiber_reports::analysis::save(
+            &paths.exports_root,
+            format,
+            rows,
+            &kassiber_rates::time::iso_now(),
+            || Ok(self.revision()?.as_deref() == Some(version)),
+        )
+    }
     fn rates(&mut self, command: &str, args: &Value) -> Result<Value, AppError> {
         use kassiber_envelope::{py_str, truthy};
         if command == "ui.rates.rebuild" {

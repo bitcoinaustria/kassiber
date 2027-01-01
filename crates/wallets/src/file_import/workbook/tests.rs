@@ -2122,3 +2122,40 @@ fn inbox_tax_sheet_shares_csv_identity_validation_and_reviewed_cells() {
         }
     }
 }
+
+#[test]
+fn calculation_uses_complete_plain_tables_only() {
+    let args = json!({"sheet":1});
+    let (_temp, path) = written(
+        "data.csv",
+        b"time,amount\n2025-01-01T10:00:00Z,0.00000000001\n",
+    );
+    assert_eq!(
+        view::calculation(&path, &args, Access::Full).unwrap(),
+        json!({"rows":[["time","amount"],["2025-01-01T10:00:00Z","0.00000000001"]]})
+    );
+    assert!(view::calculation(&path, &args, Access::Restricted).is_err());
+    let (_temp, path) = written("evidence.xlsx", &evidence_workbook());
+    // Formulas and hyperlinks contribute only cached display values.
+    let values = view::calculation(&path, &args, Access::Full).unwrap();
+    assert_eq!(values["rows"][2][4], "Rechnung 1");
+    assert_eq!(values["rows"][6][2], "434.5");
+    assert!(!values.to_string().contains("TOPSECRET"));
+    assert!(view::calculation(&path, &json!({"sheet":3}), Access::Full).is_err());
+    let large = format!("a,b\n{}", "foo,1\n".repeat(1001));
+    let (_temp, path) = written("data.csv", large.as_bytes());
+    assert_eq!(
+        view::calculation(&path, &args, Access::Full).unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1002
+    );
+    for bytes in [
+        format!("a,b\n{},1\n", "x".repeat(501)),
+        format!("a,b\n{},1\n", "1,".repeat(64)),
+    ] {
+        let (_temp, path) = written("data.csv", bytes.as_bytes());
+        assert!(view::calculation(&path, &args, Access::Full).is_err());
+    }
+}

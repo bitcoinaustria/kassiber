@@ -993,14 +993,15 @@ impl Worker {
             }
             if code::available(&validated) {
                 instructions.push_str(concat!(
-                    "Use execute_javascript for custom calculations and simulations. For book data declare the required reads in one input=book_reads call. The JavaScript body only receives the resulting reads array and cannot invoke tools. ",
+                    "Use execute_javascript for custom calculations and simulations. For book data declare the required reads in one input=book_reads call. For arbitrary tables, historical prices or custom files use its detached inputs and document option when offered. Use row_wise=true for independent sheet-to-document row conversions so large sheets can be batched. Use decimal strings for money. The program cannot invoke tools. ",
+                    "For charts use ui_visuals_render when offered and it fits the requested book view. For custom charts (pasted data, sheets, cached prices, calculations or custom groupings), use execute_javascript with chart, never an image URL or markup. Use only supplied or retrieved observations, group and order them in the body, and leave missing values null. ",
                     "It displays the answer locally and ends the turn. Do not mix it with other calls or predict its output. ",
                     "Direct reads can send data to the model, including counts even with private sharing. ",
                     "When the user wants book results kept off the model, use execute_javascript to calculate locally. ",
                     "Never fetch those inputs first. If the needed tools cannot run locally, explain the limitation. ",
                     "Use authoritative book tools for accounting facts.\n"
                 ));
-                if code::wallet_access(&validated, &self.turn.state) {
+                if code::extended_access(&validated, &self.turn.state) {
                     instructions.push_str("For signing thresholds, spare key slots or quorum scenarios, prefer execute_javascript with wallet_signing_rules directly. Do not fetch the wallets or signers first. For per-wallet answers return a string with one line per wallet in inventory order: W1 | answer in the user's language. Use the actual aliases and keep the answer short.\n");
                 }
             }
@@ -1169,6 +1170,9 @@ impl Worker {
             names.sort_unstable();
             supplemental.extend(names);
         }
+        if code::extended_access(&validated, &self.turn.state) {
+            supplemental.push("ui.rates.summary");
+        }
         if table {
             supplemental.extend(crate::workbook::TOOL_NAMES);
         } else {
@@ -1229,7 +1233,7 @@ impl Worker {
             tools.iter_mut().for_each(code::mark_read);
             tools.insert(
                 0,
-                code::definition(code::wallet_access(&validated, &self.turn.state), &tools),
+                code::definition(code::extended_access(&validated, &self.turn.state), &tools),
             );
         }
         set(
@@ -2151,7 +2155,7 @@ impl Worker {
             agent.tools.append(&mut batch.added);
             if code::available(validated) {
                 agent.tools[0] = code::definition(
-                    code::wallet_access(validated, &self.turn.state),
+                    code::extended_access(validated, &self.turn.state),
                     &agent.tools,
                 );
             }

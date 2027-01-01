@@ -22,6 +22,10 @@ use crate::theme::Tk;
 use crate::ui::button::{self, Size, Variant};
 use crate::ui::{ic, oneline};
 
+mod analysis;
+mod sampling;
+pub(super) use analysis::local_chart;
+
 pub const TOOL: &str = "ui.visuals.render";
 const SOURCES: [&str; 8] = [
     "overview",
@@ -512,6 +516,17 @@ fn segmented(
     current: &str,
     options: Vec<(String, String)>,
 ) -> El {
+    segmented_choice(tk, &key, &key, label, current, options)
+}
+
+fn segmented_choice(
+    tk: &Tk,
+    key: &str,
+    state: &str,
+    label: String,
+    current: &str,
+    options: Vec<(String, String)>,
+) -> El {
     // `if (options.length < 2) return null`.
     if options.len() < 2 {
         return el();
@@ -519,7 +534,7 @@ fn segmented(
     let items = options
         .into_iter()
         .map(|(value, text_label)| {
-            let k = key.clone();
+            let k = state.to_owned();
             let v = value.clone();
             crate::ui::segment(tk, &format!("{key}-{value}"), text_label, value == current)
                 .role("radio")
@@ -562,7 +577,14 @@ fn legend(tk: &Tk, items: &[(String, Color)]) -> El {
                 .gap(tk.r(0.375))
                 .center_y()
                 .child(el().w(tk.r(0.75)).h(2.0).radius(1.0).fill(*c).a11y_hidden())
-                .child(text(label.clone()).font(tk.t2xs(400.0)).color(tk.muted_fg)),
+                .min_w(0.)
+                .child(
+                    oneline::revealed(label.clone(), oneline::Cut::End)
+                        .font(tk.t2xs(400.0))
+                        .color(tk.muted_fg)
+                        .min_w(0.)
+                        .shrink(),
+                ),
         );
     }
     r
@@ -653,6 +675,9 @@ fn end_ticks(widths: &[f32], coords: &[f32], start: f32, end: f32, gap: f32) -> 
     for i in (0..coords.len()).rev() {
         let size = widths[i];
         let mut c = coords[i];
+        if i == 0 {
+            c = c.max(start + size / 2.0);
+        }
         if i + 1 == coords.len() {
             let over = c + size / 2.0 - limit;
             if over > 0.0 {
@@ -772,6 +797,7 @@ fn tooltip_frame(app: &App, tk: &Tk, title: String, rows: &[TipRow]) -> (El, f32
             text(title)
                 .font(tk.t2xs(400.0))
                 .color(tk.muted_fg)
+                .truncate()
                 .mb(tk.r(0.25)),
         )
         .child(list);
@@ -798,12 +824,13 @@ fn axis_chart(
     tk: &Tk,
     key: String,
     series: &[Series],
+    bars: bool,
     x_labels: &[String],
     min_gap: f32,
     height: f32,
     margin: (f32, f32),
     y_fmt: &dyn Fn(f64) -> String,
-    tip: &dyn Fn(usize) -> (String, Vec<TipRow>),
+    tip: &dyn Fn(std::ops::Range<usize>) -> (String, Vec<TipRow>),
 ) -> El {
     let width = app
         .assistant
@@ -812,17 +839,14 @@ fn axis_chart(
         .get(&key)
         .copied()
         .unwrap_or(560.0);
-    let (y_w, x_h) = (58.0_f32, 30.0_f32);
+    let (y_w, x_h) = (tk.r(3.625), tk.r(1.875));
     let pw = (width - y_w - margin.1).max(10.0);
     let ph = (height - margin.0 - x_h).max(10.0);
-    let all: Vec<f64> = series
+    let (dmin, dmax) = series
         .iter()
-        .flat_map(|s| s.values.iter().flatten().copied())
-        .collect();
-    let (dmin, dmax) = all
-        .iter()
+        .flat_map(|s| s.values.iter().flatten())
         .fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
-    let (dmin, dmax) = if all.is_empty() {
+    let (dmin, dmax) = if dmin > dmax {
         (0.0, 1.0)
     } else {
         (
@@ -833,14 +857,23 @@ fn axis_chart(
     let ticks = nice_ticks(dmin, dmax, 5);
     let (lo, hi) = (ticks[0], ticks[ticks.len() - 1].max(ticks[0] + 1e-12));
     let y_of = |v: f64| ph - (((v - lo) / (hi - lo)) as f32) * ph;
-    let n = series
+    let rows = series
         .iter()
         .map(|s| s.values.len())
         .max()
         .unwrap_or(0)
         .max(x_labels.len());
+    // Reserve room for each side-by-side bar. Lines keep the original
+    // x scale so the pointer can still inspect an individual observation.
+    let n = if bars {
+        rows.min(((pw / (2. * series.len().max(1) as f32)) as usize).max(1))
+    } else {
+        rows
+    };
     let x_of = |i: usize| {
-        if n <= 1 {
+        if bars {
+            pw * (i as f32 + 0.5) / n.max(1) as f32
+        } else if n <= 1 {
             pw / 2.0
         } else {
             pw * i as f32 / (n - 1) as f32
@@ -853,14 +886,32 @@ fn axis_chart(
         shape = shape.line([0.0, y], [pw, y], 1.0, rune::LineCap::Butt, grid);
     }
     let floor = y_of(0.0f64.clamp(lo, hi));
-    for s in series {
+    let bar_slot = (pw / n.max(1) as f32 * 0.78 / series.len().max(1) as f32).min(tk.r(3.0));
+    for (index, s) in series.iter().enumerate() {
+        if bars {
+            let offset = (index as f32 + 0.5 - series.len() as f32 / 2.0) * bar_slot;
+            for i in 0..n {
+                let range = sampling::span(i, n, rows);
+                if let Some((low, high)) = sampling::extrema(&s.values, range) {
+                    let x = x_of(i) + offset;
+                    shape = shape.line(
+                        [x, y_of(s.values[low].unwrap().min(0.))],
+                        [x, y_of(s.values[high].unwrap().max(0.))],
+                        bar_slot * 0.9,
+                        rune::LineCap::Butt,
+                        s.color,
+                    );
+                }
+            }
+            continue;
+        }
         // Runs of known values; a gap starts a new run.
         let mut runs: Vec<Vec<[f32; 2]>> = vec![vec![]];
         let mut prev_y: Option<f32> = None;
-        for (i, v) in s.values.iter().enumerate() {
-            match v {
+        for i in sampling::line(&s.values, pw) {
+            match s.values[i] {
                 Some(v) => {
-                    let (x, y) = (x_of(i), y_of(*v));
+                    let (x, y) = (x_of(i), y_of(v));
                     let run = runs.last_mut().unwrap();
                     if s.step
                         && let Some(py) = prev_y
@@ -878,7 +929,18 @@ fn axis_chart(
                 }
             }
         }
-        for pts in runs.into_iter().filter(|r| r.len() >= 2) {
+        for pts in runs.into_iter().filter(|r| !r.is_empty()) {
+            if let [point] = pts.as_slice() {
+                // A lone observed value between missing quotes is still data.
+                shape = shape.line(
+                    *point,
+                    [point[0] + 0.01, point[1]],
+                    tk.r(0.375),
+                    rune::LineCap::Round,
+                    s.color,
+                );
+                continue;
+            }
             if s.area {
                 let mut poly = pts.clone();
                 poly.push([pts[pts.len() - 1][0], floor]);
@@ -924,18 +986,34 @@ fn axis_chart(
     }
     // The category axis.
     let mut cache: HashMap<&str, f32> = HashMap::new();
-    let widths: Vec<f32> = x_labels
+    // Measure only candidates that could fit with the requested gap.
+    let count = n.min((pw / min_gap.max(1.)) as usize + 2);
+    let candidates: Vec<_> = (0..count)
+        .map(|i| i * (n - 1) / (count - 1).max(1))
+        .filter_map(|i| {
+            let range = sampling::span(i, n, rows);
+            // Label the last group with the end of the series, so a grouped
+            // chart shows the same extent as the individual observations.
+            let row = if i + 1 == n {
+                range.end - 1
+            } else {
+                range.start
+            };
+            x_labels.get(row).map(|label| (i, label))
+        })
+        .collect();
+    let widths: Vec<f32> = candidates
         .iter()
-        .map(|l| {
+        .map(|(_, l)| {
             *cache
                 .entry(l.as_str())
                 .or_insert_with(|| rune::text::measure(l, &[], tick_style, None).0)
         })
         .collect();
-    let coords: Vec<f32> = (0..x_labels.len()).map(|i| y_w + x_of(i)).collect();
+    let coords: Vec<f32> = candidates.iter().map(|(i, _)| y_w + x_of(*i)).collect();
     for (i, cx) in end_ticks(&widths, &coords, y_w, y_w + pw, min_gap) {
         c = c.child(
-            text(x_labels[i].clone())
+            text(candidates[i].1.clone())
                 .font(tick_style)
                 .color(tk.muted_fg)
                 .absolute(cx - widths[i] / 2.0, margin.0 + ph + 8.0),
@@ -951,7 +1029,7 @@ fn axis_chart(
                 .fill(tk.border)
                 .inert(),
         );
-        for s in series {
+        for s in series.iter().filter(|_| !bars) {
             if let Some(v) = s.values.get(i).copied().flatten() {
                 let y = margin.0 + y_of(v);
                 c = c.child(
@@ -964,9 +1042,15 @@ fn axis_chart(
                 );
             }
         }
-        let (title, rows) = tip(i);
+        let (title, rows) = tip(sampling::span(i, n, rows));
         let (frame, w) = tooltip_frame(app, tk, title, &rows);
-        c = c.child(place_tooltip(frame, w, x, width, margin.0));
+        c = c.child(place_tooltip(
+            frame.w(w.min(width)),
+            w.min(width),
+            x,
+            width,
+            margin.0,
+        ));
     }
     // The pointer picks the nearest point (`Tooltip` follows the mouse over the plot).
     let hk = key.clone();
@@ -977,6 +1061,8 @@ fn axis_chart(
             .on_pointer_move_local(move |s: &mut App, e, tx: &mut Tx| {
                 let i = if n <= 1 {
                     0
+                } else if bars {
+                    ((e.x / pw) * n as f32).floor().clamp(0.0, (n - 1) as f32) as usize
                 } else {
                     ((e.x / pw) * (n - 1) as f32)
                         .round()
@@ -1050,9 +1136,15 @@ pub fn card(app: &App, tk: &Tk, v: &Visual, wide: bool, layer: &mut Vec<El>) -> 
         .filter(|s| !s.trim().is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| t(&format!("assistant:visual.source.{}", v.source)));
-    let scope = subtitle(v);
     let table_key = format!("{key}-table");
     let show_table = is_open(app, &table_key, false);
+    let scope = if v.source == "analysis" && show_table {
+        v.visual["unit"].as_str().unwrap_or_default().to_owned()
+    } else if v.source == "analysis" && app.assistant.thread.width < tk.r(34.) {
+        String::new()
+    } else {
+        subtitle(v)
+    };
     let copy_key = format!("{key}-csv");
     let copied = app
         .assistant
@@ -1070,7 +1162,6 @@ pub fn card(app: &App, tk: &Tk, v: &Visual, wide: bool, layer: &mut Vec<El>) -> 
             b
         }
     };
-    let csv = table_csv(&table(v));
     let tk_ = table_key.clone();
     let ck = copy_key.clone();
     let route = source_route(v.source);
@@ -1106,6 +1197,7 @@ pub fn card(app: &App, tk: &Tk, v: &Visual, wide: bool, layer: &mut Vec<El>) -> 
     );
     if menu_open {
         // The rarer actions: the figure as a table, its CSV, and the page it came from.
+        let csv = table_csv(&table(v));
         let close = |s: &mut App| s.assistant.thread.visual_menu = None;
         let mut pm =
             crate::ui::popup::Popup::menu(menu_key.clone(), close).list_key(format!("{key}-menu"));
@@ -1154,27 +1246,29 @@ pub fn card(app: &App, tk: &Tk, v: &Visual, wide: bool, layer: &mut Vec<El>) -> 
             true,
             false,
         );
-        let open_label = t("assistant:visual.actions.openInApp");
-        pm.item(
-            crate::shell::menu_row(
-                tk,
+        if v.source != "analysis" {
+            let open_label = t("assistant:visual.actions.openInApp");
+            pm.item(
+                crate::shell::menu_row(
+                    tk,
+                    format!("{key}-a-open"),
+                    Some(&I::ARROW_UP_RIGHT),
+                    &open_label,
+                    None,
+                )
+                .on_press(move |a: &mut App| {
+                    a.assistant.thread.visual_menu = None;
+                    match &local_tx {
+                        Some(id) => super::open_transaction(a, id),
+                        None => a.navigate(route),
+                    }
+                }),
                 format!("{key}-a-open"),
-                Some(&I::ARROW_UP_RIGHT),
-                &open_label,
-                None,
-            )
-            .on_press(move |a: &mut App| {
-                a.assistant.thread.visual_menu = None;
-                match &local_tx {
-                    Some(id) => super::open_transaction(a, id),
-                    None => a.navigate(route),
-                }
-            }),
-            format!("{key}-a-open"),
-            open_label,
-            true,
-            false,
-        );
+                open_label,
+                true,
+                false,
+            );
+        }
         pm.mount(
             tk,
             layer,
@@ -1211,11 +1305,15 @@ pub fn card(app: &App, tk: &Tk, v: &Visual, wide: bool, layer: &mut Vec<El>) -> 
         .center_y()
         .child(ic(source_icon(v.source), tk.r(0.875), tk.muted_fg).a11y_hidden())
         .child(
-            text(title.clone())
+            oneline::revealed(title.clone(), oneline::Cut::End)
                 .font(tk.txs(600.0))
-                .color(tk.muted_fg)
-                .truncate()
+                .color(if v.source == "analysis" {
+                    tk.fg
+                } else {
+                    tk.muted_fg
+                })
                 .min_w(0.0)
+                .shrink()
                 .role("heading"),
         );
     if !scope.is_empty() {
@@ -1432,6 +1530,9 @@ pub fn expanded_dialog(app: &App, tk: &Tk, v: &Visual, layer: &mut Vec<El>) {
 }
 
 fn subtitle(v: &Visual) -> String {
+    if v.source == "analysis" {
+        return t("assistant:facts.localSimulation");
+    }
     let mut parts = vec![];
     let vis = &v.visual;
     let tkey = |prefix: &str, val: &str| {
@@ -1527,6 +1628,7 @@ pub fn skeleton(app: &App, tk: &Tk, call_id: &str, source: Option<&str>) -> El {
 
 fn body(app: &App, tk: &Tk, v: &Visual, key: &str, wide: bool, expanded: bool) -> El {
     match v.source {
+        "analysis" => analysis::plot(app, tk, v, key, expanded),
         "overview" => overview(app, tk, v, key, wide, expanded),
         "balance_history" => balance(app, tk, v, key, expanded),
         "portfolio" => allocation(app, tk, v, key, wide),
@@ -1797,12 +1899,13 @@ fn overview(app: &App, tk: &Tk, v: &Visual, key: &str, wide: bool, expanded: boo
                     tk,
                     format!("{key}-chart{}", if expanded { "-x" } else { "" }),
                     &lines,
+                    false,
                     &labels,
                     28.0,
                     if expanded { tk.r(18.0) } else { tk.r(10.0) },
                     (6.0, 8.0),
                     &y_fmt,
-                    &tip,
+                    &|range| tip(range.start),
                 )),
         );
     }
@@ -2200,12 +2303,13 @@ fn balance(app: &App, tk: &Tk, v: &Visual, key: &str, expanded: bool) -> El {
             tk,
             format!("{key}-chart{}", if expanded { "-x" } else { "" }),
             &lines,
+            false,
             &labels,
             24.0,
             if expanded { tk.r(20.0) } else { tk.r(12.0) },
             (8.0, 12.0),
             &y_fmt,
-            &tip,
+            &|range| tip(range.start),
         ))
         .child(if legend_items.len() >= 2 {
             legend(tk, &legend_items)
@@ -3619,6 +3723,9 @@ pub struct Table {
 }
 
 pub fn table(v: &Visual) -> Table {
+    if v.source == "analysis" {
+        return analysis::table(v);
+    }
     let unknown = t("assistant:visual.unknownValue");
     let cur = v.fiat();
     let fcell = |x: Option<f64>| {
@@ -3994,7 +4101,9 @@ fn table_view(app: &App, tk: &Tk, v: &Visual) -> El {
     let total: f32 = least.iter().sum();
     let scroll_key = format!("visual-table-{}", v.call_id);
     let table_w = crate::ui::table::width(&scroll_key, total, total);
-    let cell = |s: String, i: usize, head: bool, numeric: bool| {
+    let theme = tk.clone();
+    let cell = move |s: String, i: usize, head: bool, numeric: bool| {
+        let tk = &theme;
         let style = if head { tk.txs(500.0) } else { tk.txs(400.0) };
         let mut c = row()
             .grow(if i == 0 { 1.5 } else { 1.0 })
@@ -4022,18 +4131,33 @@ fn table_view(app: &App, tk: &Tk, v: &Visual) -> El {
     for (i, c) in tb.columns.iter().enumerate() {
         head = head.child(cell(c.clone(), i, true, false));
     }
-    let mut body = col().w_full();
     let n = tb.rows.len();
-    for (ri, r) in tb.rows.into_iter().enumerate() {
+    let border = tk.border;
+    let render_row = move |ri: usize| {
         let mut line = row().w_full();
         if ri + 1 < n {
-            line = line.border_sides([0.0, 0.0, 1.0, 0.0], tk.border);
+            line = line.border_sides([0.0, 0.0, 1.0, 0.0], border);
         }
-        for (i, (display, _, numeric)) in r.into_iter().enumerate() {
-            line = line.child(cell(display, i, false, numeric));
+        for (i, (display, _, numeric)) in tb.rows[ri].iter().enumerate() {
+            line = line.child(cell(display.clone(), i, false, *numeric));
         }
-        body = body.child(line);
-    }
+        line
+    };
+    let body = if v.source == "analysis" && n > 32 {
+        let row_h = tk.r(1.625);
+        col()
+            .key(format!("{scroll_key}-rows"))
+            .w(table_w)
+            .growth(rune::GrowthSpec::default())
+            .virtual_rows(
+                n,
+                row_h,
+                |_: &App, i| std::borrow::Cow::Owned(format!("chart-row-{i}")),
+                move |_: &App, i| render_row(i).h(row_h),
+            )
+    } else {
+        col().w_full().children((0..n).map(render_row))
+    };
     let grid = col()
         .w(table_w)
         .role("table")

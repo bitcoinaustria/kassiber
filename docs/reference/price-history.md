@@ -6,6 +6,12 @@ sample at or before it, no older than the book's limit
 providers (Coinbase Exchange, CoinGecko, mempool) fetch Bitcoin only; the other
 coins come from Kraken's hourly history, or as approximate prices from DefiLlama.
 
+The [Assistant](ai.md#working-with-tables-and-cached-prices) can also look
+up a batch of timestamps unrelated to any transaction. It uses the same
+at-or-before rule and age limit. Each timestamp needs a UTC offset. Missing
+or stale observations have no usable rate. The lookup never fills gaps
+from the network or changes the book.
+
 ## Checking recorded prices
 
 **Journals → Price check** lists each processed transaction with a recorded

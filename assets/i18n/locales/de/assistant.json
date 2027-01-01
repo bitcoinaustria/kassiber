@@ -1086,6 +1086,11 @@
     }
   },
   "visual": {
+    "chartType": "Diagrammtyp",
+    "missing_one": "{{count}} fehlender Wert",
+    "missing_other": "{{count}} fehlende Werte",
+    "line": "Linie",
+    "bar": "Balken",
     "source": {
       "overview": "Deine Bücher auf einen Blick",
       "balance_history": "Saldo im Zeitverlauf",

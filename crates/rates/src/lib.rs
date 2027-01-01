@@ -7,6 +7,8 @@
 mod csv;
 pub use csv::read_archive_member as read_kraken_archive_member;
 mod desktop;
+mod lookup;
+pub use lookup::observations;
 pub mod history;
 pub use desktop::{coverage, coverage_settling, run as desktop_command, Settled};
 

@@ -727,6 +727,7 @@ impl AiBook for Host {
             Access::Restricted
         };
         Ok(match view {
+            Asked::Calculation => view_file(View::Calculation, source_file, arguments, access)?,
             Asked::Inspect => view_file(View::Inspect, source_file, arguments, access)?,
             Asked::Artifacts => view_file(View::Artifacts, source_file, arguments, access)?,
             Asked::Match | Asked::Keys => match_file(

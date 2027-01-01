@@ -586,8 +586,11 @@ impl Document {
     /// One general note per document, whatever its format. A statement on the
     /// source of funds explains itself.
     fn disclaimer(&self) -> Option<&'static str> {
-        (!matches!(self.kind, "source_funds" | "transaction_confirmation"))
-            .then(|| self.lang.t("doc.disclaimer"))
+        (!matches!(
+            self.kind,
+            "source_funds" | "transaction_confirmation" | "analysis"
+        ))
+        .then(|| self.lang.t("doc.disclaimer"))
     }
     /// The input version as the footer prints it; unknown is `—`.
     fn version_text(&self) -> String {

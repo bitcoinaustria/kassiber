@@ -12,6 +12,8 @@
 //! `envelope.py` and `cli/command_registry.py`, and [`redaction`] ports the
 //! rules the daemon applies to error messages, hints, and details.
 
+pub mod analysis_chart;
+pub mod analysis_table;
 pub mod occurred_at;
 pub mod redaction;
 pub mod remediation;

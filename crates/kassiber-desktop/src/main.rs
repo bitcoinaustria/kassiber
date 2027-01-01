@@ -8,6 +8,9 @@
 // Tooling builds keep the console so headless runs can print.
 #![cfg_attr(all(windows, not(feature = "tooling")), windows_subsystem = "windows")]
 
+#[path = "../../envelope/src/analysis_chart.rs"]
+#[rustfmt::skip]
+mod analysis_chart;
 mod app;
 mod art;
 mod assistant;
