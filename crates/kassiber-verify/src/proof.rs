@@ -1,4 +1,4 @@
-//! Kassiber Proof 1: the file format, its claims and who approved its program.
+//! Kassiber Proof: the file format, its claims and who approved its program.
 //!
 //! This module never checks the mathematics. [`Proof::verify`] hands that to
 //! the caller, which runs the `kassiber-proof` program. The number rises when
@@ -10,14 +10,15 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use ssh_key::{PublicKey, SshSig};
 
-pub const VERSION: u32 = 1;
-pub const MAGIC: &[u8] = b"KASSIBER PROOF 1\n";
+pub const VERSION: u32 = 2;
+pub const MAGIC: &[u8] = b"KASSIBER PROOF 2\n";
+const V1: &[u8] = b"KASSIBER PROOF 1\n";
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PROGRAM: usize = 16 * 1024 * 1024;
 /// The programs and the block list this build of Kassiber knows, and their
 /// signature with the release key. It is empty while they are not approved.
-pub const PROGRAMS: &str = include_str!("../data/programs-v1.txt");
-pub const SIGNATURE: &[u8] = include_bytes!("../data/programs-v1.txt.sig");
+pub const PROGRAMS: &str = include_str!("../data/programs-v2.txt");
+pub const SIGNATURE: &[u8] = include_bytes!("../data/programs-v2.txt.sig");
 const FAMILY: &[u8] = b"KASSIBER PROOF ";
 const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILAm3bbSbPI3QCjLFDrMPP1vGhqt3O3BieWJhTGToVBy kassiber-release";
 const INVALID: &str = "invalid Kassiber Proof";
@@ -144,7 +145,7 @@ pub fn hash(text: &str) -> Result<[u8; 32]> {
     Ok(out)
 }
 
-fn varint(out: &mut Vec<u8>, mut n: u64) {
+pub(crate) fn varint(out: &mut Vec<u8>, mut n: u64) {
     while n > 0x7f {
         out.push(n as u8 | 0x80);
         n >>= 7;
@@ -205,8 +206,12 @@ impl Statement {
     /// The program's public input. It starts with a hash of the whole
     /// statement, so no word can change afterwards.
     pub fn input(&self) -> Result<Vec<u8>> {
+        self.input_for(MAGIC)
+    }
+
+    fn input_for(&self, magic: &[u8]) -> Result<Vec<u8>> {
         let mut out = Sha256::new()
-            .chain_update(MAGIC)
+            .chain_update(magic)
             .chain_update(self.text()?)
             .finalize()
             .to_vec();
@@ -269,11 +274,17 @@ impl Statement {
 pub struct Programs<'a>(pub &'a str);
 
 impl Programs<'_> {
+    fn magic(&self) -> Result<&'static [u8]> {
+        [MAGIC, V1]
+            .into_iter()
+            .find(|prefix| self.0.as_bytes().starts_with(prefix))
+            .ok_or(INVALID)
+    }
+
     fn line(&self, name: &str) -> Option<Vec<&str>> {
         let mut lines = self.0.lines();
-        if lines.next().map(str::as_bytes) != MAGIC.strip_suffix(b"\n") {
-            return None;
-        }
+        self.magic().ok()?;
+        lines.next()?;
         lines
             .map(|line| line.split(' ').collect::<Vec<_>>())
             .find(|words| words[0] == name)
@@ -321,9 +332,57 @@ pub struct Proof {
     pub proof: Vec<u8>,
 }
 
+/// The program field must contain exactly one complete raw DEFLATE stream.
+/// The high-level decoder does not report how many input bytes it consumed.
+fn read_program(mut input: &[u8]) -> Result<Vec<u8>> {
+    use miniz_oxide::inflate::{
+        core::{
+            decompress, inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF, DecompressorOxide,
+        },
+        TINFLStatus,
+    };
+    let mut decoder = Box::<DecompressorOxide>::default();
+    let mut program = vec![0; input.len().clamp(4096, MAX_PROGRAM)];
+    let mut offset = 0;
+    loop {
+        let (status, read, written) = decompress(
+            &mut decoder,
+            input,
+            &mut program,
+            offset,
+            TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
+        );
+        input = &input[read..];
+        offset += written;
+        match status {
+            TINFLStatus::Done if input.is_empty() => {
+                program.truncate(offset);
+                return Ok(program);
+            }
+            TINFLStatus::HasMoreOutput if program.len() < MAX_PROGRAM => {
+                program.resize((program.len() * 2).min(MAX_PROGRAM), 0);
+            }
+            _ => return Err(INVALID),
+        }
+    }
+}
+
 impl Proof {
+    /// An existing proof keeps its original version's statement binding.
+    pub fn input(&self) -> Result<Vec<u8>> {
+        self.statement.input_for(Programs(&self.programs).magic()?)
+    }
+
+    pub fn version(&self) -> Result<u32> {
+        Ok(if Programs(&self.programs).magic()? == V1 {
+            1
+        } else {
+            VERSION
+        })
+    }
+
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        let mut out = MAGIC.to_vec();
+        let mut out = Programs(&self.programs).magic()?.to_vec();
         for field in [
             self.statement.text()?.as_bytes(),
             &miniz_oxide::deflate::compress_to_vec(&self.program, 9),
@@ -346,7 +405,7 @@ impl Proof {
         if bytes.len() > MAX_BYTES {
             return Err(INVALID);
         }
-        let Some(mut rest) = bytes.strip_prefix(MAGIC) else {
+        let Some(mut rest) = bytes.strip_prefix(MAGIC).or_else(|| bytes.strip_prefix(V1)) else {
             return Err(if bytes.starts_with(FAMILY) {
                 NEWER
             } else {
@@ -364,15 +423,17 @@ impl Proof {
         let statement = text(field()?)?;
         let proof = Self {
             statement: serde_json::from_str(&statement).map_err(|_| INVALID)?,
-            program: miniz_oxide::inflate::decompress_to_vec_with_limit(&field()?, MAX_PROGRAM)
-                .map_err(|_| INVALID)?,
+            program: read_program(&field()?)?,
             programs: text(field()?)?,
             signature: field()?,
             output: field()?,
             proof: field()?,
         };
         // One proof has one encoding: nothing can hide beside the claims.
-        if !rest.is_empty() || proof.statement.text()? != statement {
+        if !rest.is_empty()
+            || proof.statement.text()? != statement
+            || !bytes.starts_with(Programs(&proof.programs).magic()?)
+        {
             return Err(INVALID);
         }
         Ok(proof)
@@ -443,12 +504,12 @@ impl Proof {
         mathematics(
             self.statement.program(),
             &self.program,
-            &self.statement.input()?,
+            &self.input()?,
             &self.output,
             &self.proof,
         )?;
         Ok(json!({
-            "version": VERSION,
+            "version": self.version()?,
             "claim": self.statement,
             "result": result,
             "signed_by": signer,
@@ -700,8 +761,51 @@ mod tests {
         let spaced = String::from_utf8_lossy(&bytes[..200]).replace("\"kind\"", " \"kind\"");
         assert!(Proof::parse(spaced.as_bytes()).is_err());
         let mut newer = bytes.clone();
-        newer[MAGIC.len() - 2] = b'2';
+        newer[MAGIC.len() - 2] = b'3';
         assert_eq!(Proof::parse(&newer).err(), Some(NEWER));
+    }
+
+    #[test]
+    fn program_field_ends_with_the_compressed_stream() {
+        for list in [V1, MAGIC] {
+            let mut proof = funds("regtest");
+            proof.programs = String::from_utf8(list.to_vec()).unwrap();
+            proof.program = vec![42; 80_000];
+            let mut bytes = proof.to_bytes().unwrap();
+            assert_eq!(Proof::parse(&bytes).unwrap().program, proof.program);
+            let start = list.len() + 4 + proof.statement.text().unwrap().len();
+            let length = u32::from_le_bytes(bytes[start..start + 4].try_into().unwrap());
+            bytes.insert(start + 4 + length as usize, 0);
+            bytes[start..start + 4].copy_from_slice(&(length + 1).to_le_bytes());
+            assert_eq!(Proof::parse(&bytes).err(), Some(INVALID));
+        }
+    }
+
+    #[test]
+    fn program_expansion_stays_bounded() {
+        let program = vec![0; MAX_PROGRAM + 1];
+        let compressed = |len| miniz_oxide::deflate::compress_to_vec(&program[..len], 1);
+        assert_eq!(
+            read_program(&compressed(MAX_PROGRAM)).unwrap().len(),
+            MAX_PROGRAM
+        );
+        assert_eq!(read_program(&compressed(MAX_PROGRAM + 1)), Err(INVALID));
+        let mut truncated = compressed(8_000);
+        truncated.pop();
+        assert_eq!(read_program(&truncated), Err(INVALID));
+    }
+
+    #[test]
+    fn signed_version_and_binding_cannot_be_relabelled() {
+        let mut old = funds("regtest");
+        let mut bytes = old.to_bytes().unwrap();
+        assert_eq!(old.version().unwrap(), 1);
+        assert_ne!(old.input().unwrap(), old.statement.input().unwrap());
+        bytes[MAGIC.len() - 2] = b'2';
+        assert_eq!(Proof::parse(&bytes).err(), Some(INVALID));
+        old.programs = PROGRAMS.into();
+        assert_eq!(old.version().unwrap(), 2);
+        assert_eq!(old.input().unwrap(), old.statement.input().unwrap());
     }
 
     #[test]

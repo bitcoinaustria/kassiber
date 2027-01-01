@@ -536,8 +536,11 @@ number of transactions and the oldest year. If there are any, it adds how many
 starting points, links stated by the holder and untraced inputs the path has.
 A stated link or an untraced input changes its headline to *Part of this path
 is verifiable*. The
-exporter and the desktop compare the three totals and the method of a tax
-report with the proven ones, also in a report without names. Previewing a
+exporter and the desktop compare the method and three realized totals in all
+tax exports with proofs. The full PDF also checks the [financial rows](kassiber-proof.md#financial-rows-in-a-full-pdf)
+at display precision, including the financial tables of all seven country
+layers in both disclosure modes. The proof page directs recipients to the
+offline check in Kassiber before they select a file. Previewing a
 report never starts the prover.
 
 ## Check codes
@@ -560,7 +563,10 @@ its figures are right. Anyone can replace a file together with its code.
   the PDF inside a source-of-funds bundle. Its code covers that PDF alone.
   The desktop preview includes this page with a static, blurred pattern
   and a localized **Preview only** label. It has no encoded data. The
-  final export fills that space with the code. The page distinguishes
+  final export fills that space with the code. On new proof pages the QR
+  and the illustration are vector paths, so the edges stay sharp when
+  enlarged or printed. The verifier retains the original bitmap format
+  for earlier proof pages and ordinary file comparisons. The page distinguishes
   file comparison, an embedded file proof and an embedded calculation
   proof. It describes local verification in Kassiber and the browser and
   links to the verification guide and GitHub.

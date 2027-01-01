@@ -7,6 +7,10 @@ fn number(row: &Value, key: &str) -> f64 {
     py_str(value(row, key)).parse().unwrap_or(0.0)
 }
 pub(super) fn aggregate(portfolio: &[Value]) -> Result<Vec<Value>> {
+    aggregate_balances(portfolio, false)
+}
+
+fn aggregate_balances(portfolio: &[Value], exact: bool) -> Result<Vec<Value>> {
     let mut grouped: Vec<Value> = Vec::new();
     for row in portfolio {
         let index = grouped.iter().position(|r| {
@@ -24,7 +28,12 @@ pub(super) fn aggregate(portfolio: &[Value]) -> Result<Vec<Value>> {
             // value unknown (`null`), never understated.
             let known = |row: &Value| !matches!(get(row, key), Some(Value::Null));
             let sum = if known(&grouped[index]) && known(row) {
-                Value::Float(number(&grouped[index], key) + number(row, key))
+                if exact {
+                    let previous = decimal(value(&grouped[index], key))?;
+                    s(add(&previous, &decimal(value(row, key))?)?.to_string())
+                } else {
+                    Value::Float(number(&grouped[index], key) + number(row, key))
+                }
             } else {
                 Value::Null
             };
@@ -38,7 +47,7 @@ pub(super) fn aggregate(portfolio: &[Value]) -> Result<Vec<Value>> {
         )
     });
     for row in &mut grouped {
-        // Python round-trips the summed quantity float through Decimal(str()).
+        // Legacy exports round-trip the summed float through Decimal(str()).
         let msat = decimal(value(row, "quantity"))?
             .mul(&Decimal::from(100_000_000_000_i64), &DECIMAL)
             .map_err(arithmetic)?;
@@ -302,6 +311,7 @@ pub(super) fn context(
     profile: &Value,
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
+    wallet_basis: Option<&ProofBasis>,
 ) -> Result<Context> {
     let id = text(profile, "id");
     let wallet = if truthy(value(args, "wallet")) {
@@ -312,21 +322,38 @@ pub(super) fn context(
     let wallet_id = wallet.as_ref().map(|w| w.id.as_str());
     let inventory = inventory(conn, &id, wallet_id)?;
     let summary = summary::report(conn, workspace, profile, args)?;
-    let mut portfolio = list(&holdings::report(conn, profile, true)?).to_vec();
-    let mut capital = list(&capital_gains(conn, profile)?).to_vec();
+    // The guest sums decimal amounts before display rounding. Keep the
+    // decimal through holdings, capital rows and chart history.
+    let proof_pdf = wallet_basis.is_some();
+    let mut portfolio = list(&holdings::report_amounts(
+        conn,
+        profile,
+        true,
+        false,
+        wallet_basis,
+    )?)
+    .to_vec();
+    let mut capital = capital_gains_with(conn, profile, proof_pdf)?;
     if let Some(wallet) = &wallet {
         portfolio.retain(|r| text(r, "wallet") == wallet.label);
         capital.retain(|r| text(r, "wallet") == wallet.label);
     }
-    let balances = aggregate(&portfolio)?;
+    let balances = if proof_pdf {
+        aggregate_balances(&portfolio, true)?
+    } else {
+        aggregate(&portfolio)?
+    };
     let generated_at = sources.now(conn)?;
-    let mut history = history::report(
+    let mut history = history::build(
         conn,
         profile,
         &dict([
             ("wallet", wallet_id.map(s).unwrap_or(Value::Null)),
             ("end", s(generated_at.as_str())),
         ]),
+        None,
+        None,
+        proof_pdf,
     )?;
     if let Value::Int(limit) = value(args, "history_limit") {
         if limit > &0.into() {
@@ -352,6 +379,121 @@ pub(super) fn context(
 #[cfg(test)]
 mod aggregate_tests {
     use super::*;
+
+    #[test]
+    fn proof_basis_and_monthly_quotes_keep_the_last_decimal_after_a_partial_sale() {
+        let conn = crate::same_time_rate_book();
+        conn.execute_batch(
+            "UPDATE transactions SET fiat_rate=2.675,fiat_rate_exact='2.67499999999999999';
+             INSERT INTO journal_entries(id,workspace_id,profile_id,transaction_id,wallet_id,
+                occurred_at,entry_type,asset,quantity,fiat_value,fiat_value_exact,cost_basis,cost_basis_exact,created_at) VALUES
+             ('a','ws','p','x','w','2024-06-01T00:00:00Z','acquisition','BTC',200000000000,5.35,'5.34999999999999998',NULL,NULL,'t'),
+             ('b','ws','p','y','w','2024-06-02T00:00:00Z','disposal','BTC',-100000000000,0,NULL,2.675,'2.67499999999999999','t');
+             INSERT INTO journal_wallet_holdings(id,workspace_id,profile_id,wallet_id,wallet_label,account_code,asset,quantity,cost_basis,created_at)
+             VALUES ('h','ws','p','w','Cold','treasury','BTC',100000000000,2.675,'t');",
+        ).unwrap();
+        let profile = rows(&conn, "SELECT * FROM profiles", []).unwrap().remove(0);
+        let end = "2024-06-30T00:00:00Z";
+        let args = dict([("end", s(end))]);
+        let exact: Decimal = "2.67499999999999999".parse().unwrap();
+        let display = history::proof_display(&conn, &profile, end, false).unwrap();
+        assert_eq!(display.months["2024-06"]["BTC"].0, exact);
+        let proof = history::build(&conn, &profile, &args, None, None, true).unwrap();
+        let plain = history::report(&conn, &profile, &args).unwrap();
+        for key in ["cumulative_cost_basis", "market_value"] {
+            assert_eq!(decimal(value(&proof[0], key)).unwrap(), exact);
+            assert_eq!(value(&plain[0], key), &Value::Float(2.675));
+        }
+        let portfolio = |basis: Option<&ProofBasis>| {
+            holdings::report_amounts(&conn, &profile, true, false, basis)
+        };
+        let key = ("w".to_string(), "BTC".to_string());
+        let basis = ProofBasis::from([(key.clone(), exact.clone())]);
+        let held = portfolio(Some(&basis)).unwrap();
+        assert_eq!(
+            decimal(value(&list(&held)[0], "cost_basis")).unwrap(),
+            exact
+        );
+        assert_eq!(
+            value(&list(&portfolio(None).unwrap())[0], "cost_basis"),
+            &Value::Float(2.675)
+        );
+        for wrong in [
+            ProofBasis::new(),
+            ProofBasis::from([(key, Decimal::zero())]),
+        ] {
+            assert_eq!(portfolio(Some(&wrong)).unwrap_err().code, "proof_stale");
+        }
+    }
+
+    #[test]
+    fn proof_capital_prefers_exact_fiat_and_falls_back_only_when_absent() {
+        let conn = crate::same_time_rate_book();
+        conn.execute_batch(
+            "INSERT INTO settings(key,value) VALUES('database_instance_id','0123456789abcdef0123456789abcdef');
+             INSERT INTO journal_entries(id,workspace_id,profile_id,transaction_id,wallet_id,
+                 occurred_at,entry_type,asset,quantity,proceeds,cost_basis,gain_loss,
+                 proceeds_exact,cost_basis_exact,gain_loss_exact,created_at)
+             SELECT id,workspace_id,profile_id,id,wallet_id,occurred_at,'disposal',asset,-amount,
+                 2.675,4.125,-1.45,'2.67499999999999999','4.12500000000000001','-1.45000000000000002',
+                 created_at FROM transactions WHERE id='x';",
+        )
+        .unwrap();
+        let profile = rows(&conn, "SELECT * FROM profiles", []).unwrap().remove(0);
+        let amounts = |proof_pdf| {
+            let rows = capital_gains_with(&conn, &profile, proof_pdf).unwrap();
+            ["proceeds", "cost_basis", "gain_loss"].map(|key| value(&rows[0], key).clone())
+        };
+        assert_eq!(
+            amounts(true),
+            [
+                s("2.67499999999999999"),
+                s("4.12500000000000001"),
+                s("-1.45000000000000002")
+            ]
+        );
+        let legacy = [2.675, 4.125, -1.45].map(Value::Float);
+        assert_eq!(amounts(false), legacy);
+        conn.execute_batch(
+            "UPDATE journal_entries SET proceeds_exact='',cost_basis_exact=NULL,gain_loss_exact=NULL",
+        )
+        .unwrap();
+        assert_eq!(amounts(true), [s("2.675"), s("4.125"), s("-1.45")]);
+        conn.execute_batch("UPDATE journal_entries SET proceeds_exact='invalid'")
+            .unwrap();
+        assert!(capital_gains_with(&conn, &profile, true).is_err());
+        assert_eq!(amounts(false), legacy);
+    }
+
+    #[test]
+    fn proof_capital_keeps_the_smallest_unit_and_plain_exports_keep_floats() {
+        let conn = crate::same_time_rate_book();
+        conn.execute_batch(
+            "INSERT INTO settings(key,value) VALUES('database_instance_id','0123456789abcdef0123456789abcdef');
+             UPDATE transactions SET asset='ETH',amount=100000000000000001 WHERE id='x';
+             INSERT INTO journal_entries(id,workspace_id,profile_id,transaction_id,wallet_id,
+                 occurred_at,entry_type,asset,quantity,proceeds,created_at)
+             SELECT id,workspace_id,profile_id,id,wallet_id,occurred_at,'income',asset,amount,
+                 1000000,created_at FROM transactions WHERE id='x';",
+        )
+        .unwrap();
+        let profile = rows(&conn, "SELECT * FROM profiles", []).unwrap().remove(0);
+        let basis = ProofBasis::new();
+        let quantity = |proof_pdf: bool| {
+            let report = context(
+                &conn,
+                &dict([("id", s("ws"))]),
+                &profile,
+                &Value::Null,
+                &kassiber_setup::SystemSources,
+                proof_pdf.then_some(&basis),
+            )
+            .unwrap();
+            value(&report.capital[0], "quantity").clone()
+        };
+        assert_eq!(quantity(true), s("1000000.00000000001"));
+        assert_eq!(quantity(false), Value::Float(1_000_000.0));
+    }
 
     fn row(wallet: &str, asset: &str, quantity: f64, market: Value) -> Value {
         dict([

@@ -4,7 +4,7 @@
 # is built: docs/reference/release-signing.md#approving-the-proof-programs.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
-list=$root/crates/kassiber-verify/data/programs-v1.txt
+list=$root/crates/kassiber-verify/data/programs-v2.txt
 [ -s "$list.sig" ] || { echo "Nobody has signed $list" >&2; exit 1; }
 signers=$(mktemp)
 trap 'rm -f "$signers"' EXIT

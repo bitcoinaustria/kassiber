@@ -124,34 +124,7 @@ pub fn table_value(table: &Schedule, local: Date) -> Result<std::result::Result<
     }
 }
 
-/// A year's figure measured against an exemption limit (Freigrenze): the
-/// whole figure is taxable once it reaches the limit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Limit {
-    /// Nothing to report.
-    None,
-    /// A net loss.
-    Loss,
-    /// Below the limit: exempt.
-    Exempt,
-    /// At or above the limit: all of it is taxable.
-    Taxable,
-}
-
-/// `total` against the exemption limit `limit`, and the figure that
-/// counts: all of it once taxable, the loss itself (a loss only offsets
-/// the same kind of gains), nothing below the limit.
-pub fn exemption_limit(total: &Decimal, limit: &Decimal) -> (Limit, Decimal) {
-    if total.is_zero() {
-        (Limit::None, Decimal::zero())
-    } else if total.is_negative() {
-        (Limit::Loss, total.clone())
-    } else if total < limit {
-        (Limit::Exempt, Decimal::zero())
-    } else {
-        (Limit::Taxable, total.clone())
-    }
-}
+pub use kassiber_tax_core::ledger::figures::germany::{exemption_limit, Limit};
 
 /// An allowance deducted from gains taxed at several rates, the highest
 /// rate's first (Ireland's s.601(3)): what remains taxable per rate, in the

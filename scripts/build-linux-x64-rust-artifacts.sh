@@ -81,7 +81,7 @@ if [ ! -f "$proof_programs/report.elf" ] || [ ! -f "$proof_programs/funds.elf" ]
   exit 2
 fi
 missing_required=()
-for command in cargo jq cc readelf objdump tar gzip sha256sum pkg-config; do
+for command in cargo git jq cc readelf objdump tar gzip sha256sum pkg-config; do
   command -v "$command" >/dev/null 2>&1 || missing_required+=("$command")
 done
 if [ "${#missing_required[@]}" -gt 0 ]; then

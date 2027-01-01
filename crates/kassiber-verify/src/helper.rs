@@ -21,6 +21,7 @@ const NAME: &str = if cfg!(windows) {
 };
 pub const MISSING: &str = "This build of Kassiber cannot make or check proofs";
 pub const STOPPED: &str = "The proof was stopped";
+pub const DUMP_PROTECTION_FAILED: &str = "Could not disable core dumps for the proof helper";
 /// What the proof program answers, some seconds after the start, when a run
 /// has more steps than the largest proof. That depends on the entries and on
 /// the country's rules, so nobody can tell from their number alone.
@@ -31,7 +32,15 @@ const CRASHED: &str = "The proof program stopped unexpectedly. It may need more 
 /// Whether `reason` says nothing about the proof itself: the check never came
 /// to an end on this computer.
 pub fn unfinished(reason: &str) -> bool {
-    [MISSING, SILENT, CRASHED, "no temporary folder", "no thread"].contains(&reason)
+    [
+        MISSING,
+        SILENT,
+        CRASHED,
+        DUMP_PROTECTION_FAILED,
+        "no temporary folder",
+        "no thread",
+    ]
+    .contains(&reason)
 }
 
 /// The program beside this executable, or beside the command-line tool a
@@ -87,7 +96,7 @@ impl Drop for Running {
     }
 }
 
-fn run(program: &Path, task: &str, input: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Vec<u8>> {
+fn start(program: &Path, task: &str) -> Result<Running> {
     let mut command = Command::new(program);
     command
         .arg(task)
@@ -107,7 +116,13 @@ fn run(program: &Path, task: &str, input: Vec<u8>, stop: &dyn Fn() -> bool) -> R
         const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x4000;
         command.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
     }
-    let mut child = Running(command.spawn().map_err(|_| MISSING)?);
+    command.spawn().map(Running).map_err(|_| MISSING.into())
+}
+
+fn finish(mut child: Running, input: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Vec<u8>> {
+    if stop() {
+        return Err(STOPPED.into());
+    }
     let lost = || SILENT.to_string();
     let mut stdin = child.0.stdin.take().ok_or_else(lost)?;
     let stdout = child.0.stdout.take().ok_or_else(lost)?;
@@ -155,13 +170,29 @@ fn run(program: &Path, task: &str, input: Vec<u8>, stop: &dyn Fn() -> bool) -> R
 /// Checks a proof and returns its claims.
 pub fn verify(proof: &Proof) -> Result<Value> {
     let program = find().ok_or(MISSING)?;
+    check(&program, proof, &|| false, None)
+}
+
+fn check(
+    program: &Path,
+    proof: &Proof,
+    stop: &dyn Fn() -> bool,
+    prepared: Option<Running>,
+) -> Result<Value> {
     proof.verify(
         |name: &str, code: &[u8], public: &[u8], output: &[u8], proof: &[u8]| {
             let mut input = Vec::new();
             for part in [name.as_bytes(), code, public, output, proof] {
                 frame(&mut input, part)?;
             }
-            match run(&program, "check", input, &|| false)?.as_slice() {
+            if stop() {
+                return Err(STOPPED.into());
+            }
+            let checker = match prepared {
+                Some(running) => running,
+                None => start(program, "check")?,
+            };
+            match finish(checker, input, stop)?.as_slice() {
                 b"valid\n" => Ok(()),
                 _ => Err("the proof is not valid".into()),
             }
@@ -169,23 +200,99 @@ pub fn verify(proof: &Proof) -> Result<Value> {
     )
 }
 
-/// Makes a proof and checks it.
-pub fn prove(statement: Statement, private: &[u8], stop: &dyn Fn() -> bool) -> Result<Proof> {
-    let program = find().ok_or(MISSING)?;
-    let mut input = Vec::new();
-    for part in [statement.program().as_bytes(), &statement.input()?, private] {
-        frame(&mut input, part)?;
+/// One export owns its prover. Dropping it before sending the ledger stops
+/// and reaps it, including on a render error or a failed readiness check.
+pub struct Prover {
+    program: PathBuf,
+    child: Running,
+    name: &'static str,
+}
+
+impl Prover {
+    /// Begin loading only the built-in report program while the file renders.
+    pub fn report() -> Result<Self> {
+        Self::new("report")
     }
-    let answer = run(&program, "prove", input, stop)?;
-    let [code, output, bytes] = frames(&answer).ok_or(SILENT)?;
-    let proof = Proof {
-        statement,
-        program: code,
-        programs: PROGRAMS.into(),
-        signature: SIGNATURE.to_vec(),
-        output,
-        proof: bytes,
-    };
-    verify(&proof)?;
-    Ok(proof)
+
+    fn new(name: &'static str) -> Result<Self> {
+        let program = find().ok_or(MISSING)?;
+        let mut child = start(&program, "prove")?;
+        let mut header = Vec::new();
+        frame(&mut header, name.as_bytes())?;
+        // A closed pipe can mean the child refused to run (e.g. dump
+        // protection failed). Collect its error without sending a ledger.
+        if let Err(error) = child.0.stdin.as_mut().ok_or(SILENT)?.write_all(&header) {
+            if error.kind() == std::io::ErrorKind::BrokenPipe {
+                finish(child, vec![], &|| false)?;
+            }
+            return Err(SILENT.into());
+        }
+        Ok(Self {
+            program,
+            child,
+            name,
+        })
+    }
+
+    pub fn prove(
+        self,
+        statement: Statement,
+        private: &[u8],
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Proof> {
+        if stop() {
+            return Err(STOPPED.into());
+        }
+        if self.name != statement.program() {
+            return Err("wrong proof program".into());
+        }
+        let mut input = Vec::new();
+        frame(&mut input, &statement.input()?)?;
+        frame(&mut input, private)?;
+        // The independent checker can prepare the public program during
+        // proving. Nothing goes into its pipe until Proof::verify has
+        // approved the returned program and checked the claims.
+        let checker = (self.name == "report")
+            .then(|| start(&self.program, "check-report"))
+            .transpose()?;
+        let answer = finish(self.child, input, stop)?;
+        let [code, output, bytes] = frames(&answer).ok_or(SILENT)?;
+        let proof = Proof {
+            statement,
+            program: code,
+            programs: PROGRAMS.into(),
+            signature: SIGNATURE.to_vec(),
+            output,
+            proof: bytes,
+        };
+        check(&self.program, &proof, stop, checker)?;
+        Ok(proof)
+    }
+}
+
+/// Makes a proof and checks it when there was no earlier preparation.
+pub fn prove(statement: Statement, private: &[u8], stop: &dyn Fn() -> bool) -> Result<Proof> {
+    if stop() {
+        return Err(STOPPED.into());
+    }
+    Prover::new(statement.program())?.prove(statement, private, stop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_also_stops_the_self_check_before_launch() {
+        let proof = Proof::parse(include_bytes!(
+            "../../kassiber-proof/tests/data/funds-2026-12-25.proof"
+        ))
+        .unwrap();
+        let missing = Path::new("");
+        assert_eq!(check(missing, &proof, &|| true, None).unwrap_err(), STOPPED);
+        assert_eq!(
+            check(missing, &proof, &|| false, None).unwrap_err(),
+            MISSING
+        );
+    }
 }

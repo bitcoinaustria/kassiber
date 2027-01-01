@@ -1954,8 +1954,8 @@
   {
     "id": "history-basis-output",
     "file": "crates/reports/src/history.rs",
-    "find": "(\"cumulative_cost_basis\", float(&basis)?)",
-    "replace": "(\"cumulative_cost_basis\", float(&held.basis)?)",
+    "find": "(\"cumulative_cost_basis\", amount(&basis)?)",
+    "replace": "(\"cumulative_cost_basis\", amount(&held.basis)?)",
     "expect_failing": [
       "history_scope_vectors"
     ],
@@ -2134,8 +2134,8 @@
   {
     "id": "history-transaction-scope",
     "file": "crates/reports/src/history.rs",
-    "find": "WHERE profile_id=? AND excluded=0 AND (fiat_rate",
-    "replace": "WHERE ? IS NOT NULL AND excluded=0 AND (fiat_rate",
+    "find": "WHERE profile_id=? AND excluded=0 AND ({priced})",
+    "replace": "WHERE ? IS NOT NULL AND excluded=0 AND ({priced})",
     "expect_failing": [
       "history_quote_vectors"
     ],
@@ -2144,8 +2144,8 @@
   {
     "id": "history-transaction-excluded",
     "file": "crates/reports/src/history.rs",
-    "find": "AND excluded=0 AND (fiat_rate",
-    "replace": "AND excluded=1 AND (fiat_rate",
+    "find": "AND excluded=0 AND ({priced})",
+    "replace": "AND excluded=1 AND ({priced})",
     "expect_failing": [
       "history_quote_vectors"
     ],
@@ -2184,12 +2184,12 @@
   {
     "id": "history-transaction-stored-float",
     "file": "crates/reports/src/history.rs",
-    "find": "SELECT occurred_at,asset,{} AS amount,fiat_rate,fiat_value FROM transactions",
-    "replace": "SELECT occurred_at,asset,{} AS amount,fiat_rate_exact AS fiat_rate,fiat_value FROM transactions",
+    "find": "\"fiat_rate,fiat_value\",",
+    "replace": "\"fiat_rate_exact AS fiat_rate,fiat_value\",",
     "expect_failing": [
       "history_quote_vectors"
     ],
-    "rule": "Historical fallback reads the reference stored numeric price rather than live exact-price semantics."
+    "rule": "Ordinary historical exports use the stored numeric fallback price."
   },
   {
     "id": "history-transaction-value-amount",
@@ -11915,7 +11915,7 @@
   },
   {
     "id": "exemption-limit-reached",
-    "file": "crates/reports/src/tax_years.rs",
+    "file": "tax-engine/core/src/ledger/figures/germany.rs",
     "find": "    } else if total < limit {",
     "replace": "    } else if total <= limit {",
     "expect_failing": [
@@ -12025,7 +12025,7 @@
   },
   {
     "id": "exemption-limit-loss-reported",
-    "file": "crates/reports/src/tax_years.rs",
+    "file": "tax-engine/core/src/ledger/figures/germany.rs",
     "find": "        (Limit::Loss, total.clone())",
     "replace": "        (Limit::Loss, Decimal::zero())",
     "expect_failing": [
@@ -12126,7 +12126,7 @@
   },
   {
     "id": "ie-later-period",
-    "file": "crates/reports/src/ie_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/ie.rs",
     "find": "            later: (date.month, date.day) > (11, 30),",
     "replace": "            later: (date.month, date.day) > (12, 31),",
     "expect_failing": [
@@ -12136,7 +12136,7 @@
   },
   {
     "id": "ie-highest-rate-first",
-    "file": "crates/reports/src/ie_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/ie.rs",
     "find": "    order.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));",
     "replace": "    order.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));",
     "expect_failing": [
@@ -12146,7 +12146,7 @@
   },
   {
     "id": "ie-s581-window",
-    "file": "crates/reports/src/ie_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/ie.rs",
     "find": "                    && (purchase.us - disposal.us).abs() <= FOUR_WEEKS_US",
     "replace": "                    && (purchase.us - disposal.us).abs() < 0",
     "expect_failing": [
@@ -12156,7 +12156,7 @@
   },
   {
     "id": "ie-disposal-costs",
-    "file": "crates/reports/src/ie_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/ie.rs",
     "find": "        let consideration = cents(&ctx_add(&disposal.proceeds, &disposal.disposal_costs)?)?;",
     "replace": "        let consideration = cents(&disposal.proceeds)?;",
     "expect_failing": [
@@ -12166,7 +12166,7 @@
   },
   {
     "id": "ie-losses-forward",
-    "file": "crates/reports/src/ie_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/ie.rs",
     "find": "        forward = ctx_add(&line_21, &line_22)?;",
     "replace": "        forward = line_22.clone();",
     "expect_failing": [
@@ -12187,7 +12187,7 @@
   },
   {
     "id": "gb-same-day-leaves-pool",
-    "file": "crates/reports/src/gb_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/gb.rs",
     "find": "                if piece.acquired >= *date {",
     "replace": "                if piece.acquired > *date {",
     "expect_failing": [
@@ -12197,7 +12197,7 @@
   },
   {
     "id": "gb-boxes-drop-pence",
-    "file": "crates/reports/src/gb_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/gb.rs",
     "find": "        .to_fixed_places(0, Rounding::Down)",
     "replace": "        .to_fixed_places(0, Rounding::HalfEven)",
     "expect_failing": [
@@ -12208,7 +12208,7 @@
   },
   {
     "id": "gb-rate-split-from",
-    "file": "crates/reports/src/gb_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/gb.rs",
     "find": "                let at = index + if c.date >= *day { 2 } else { 0 };",
     "replace": "                let at = index + if c.date > *day { 2 } else { 0 };",
     "expect_failing": [
@@ -12218,7 +12218,7 @@
   },
   {
     "id": "gb-aea-more-than",
-    "file": "crates/reports/src/gb_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/gb.rs",
     "find": "                .map(|aea| &self.gains > aea),",
     "replace": "                .map(|aea| &self.gains >= aea),",
     "expect_failing": [
@@ -12228,7 +12228,7 @@
   },
   {
     "id": "gb-fee-expenses",
-    "file": "crates/reports/src/gb_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/gb.rs",
     "find": "    without_dust(&sub(&sub(proceeds, cost)?, gain)?)",
     "replace": "    Ok(Decimal::zero())",
     "expect_failing": [
@@ -12259,7 +12259,7 @@
   },
   {
     "id": "es-yields-quarter",
-    "file": "crates/reports/src/es_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/es.rs",
     "find": "let quarter: Decimal = \"0.25\".parse().expect(\"a decimal\");",
     "replace": "let quarter: Decimal = \"0.5\".parse().expect(\"a decimal\");",
     "expect_failing": [
@@ -12269,7 +12269,7 @@
   },
   {
     "id": "es-carry-four-years",
-    "file": "crates/reports/src/es_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/es.rs",
     "find": "pub const CARRY_YEARS: i32 = 4;",
     "replace": "pub const CARRY_YEARS: i32 = 0;",
     "expect_failing": [
@@ -12279,7 +12279,7 @@
   },
   {
     "id": "es-swap-consideration",
-    "file": "crates/reports/src/es_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/es.rs",
     "find": "            Kind::Swap => \"otra_moneda_virtual\",",
     "replace": "            Kind::Swap => \"moneda_curso_legal\",",
     "expect_failing": [
@@ -12289,7 +12289,7 @@
   },
   {
     "id": "es-reacquisition-window",
-    "file": "crates/reports/src/es_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/es.rs",
     "find": "acquisition.date.to_days() - disposal.date.to_days() <= REACQUISITION_DAYS",
     "replace": "acquisition.date.to_days() - disposal.date.to_days() < 0",
     "expect_failing": [
@@ -12299,7 +12299,7 @@
   },
   {
     "id": "es-gift-loss-not-computable",
-    "file": "crates/reports/src/es_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/es.rs",
     "find": "            if !disposal.computable {\n                if row.ganancia.is_negative() {",
     "replace": "            if false {\n                if row.ganancia.is_negative() {",
     "expect_failing": [
@@ -12329,7 +12329,7 @@
   },
   {
     "id": "jp-revenue-rounds-down",
-    "file": "crates/reports/src/jp_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/jp.rs",
     "find": "let revenue_rounded = yen(&revenue, Rounding::Floor)?;",
     "replace": "let revenue_rounded = yen(&revenue, Rounding::Ceiling)?;",
     "expect_failing": [
@@ -12339,7 +12339,7 @@
   },
   {
     "id": "jp-expenses-round-up",
-    "file": "crates/reports/src/jp_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/jp.rs",
     "find": "let expenses_rounded = yen(&add(&cost, &other)?, Rounding::Ceiling)?;",
     "replace": "let expenses_rounded = yen(&add(&cost, &other)?, Rounding::Floor)?;",
     "expect_failing": [
@@ -12349,7 +12349,7 @@
   },
   {
     "id": "jp-network-fee-expense",
-    "file": "crates/reports/src/jp_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/jp.rs",
     "find": "                    if d.network_fee {",
     "replace": "                    if false {",
     "expect_failing": [
@@ -12359,7 +12359,7 @@
   },
   {
     "id": "jp-2027-refused",
-    "file": "crates/reports/src/jp_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/jp.rs",
     "find": "        Lookup::Refused(code) => Some(code),",
     "replace": "        Lookup::Refused(_) => None,",
     "expect_failing": [
@@ -12369,7 +12369,7 @@
   },
   {
     "id": "jp-withheld-year-total",
-    "file": "crates/reports/src/jp_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/jp.rs",
     "find": "        let total = if withheld.is_empty() {",
     "replace": "        let total = if true {",
     "expect_failing": [
@@ -12379,7 +12379,7 @@
   },
   {
     "id": "jp-classification-line",
-    "file": "crates/reports/src/jp_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/jp.rs",
     "find": "pub const CLASSIFICATION_REVENUE: i64 = 3_000_000;",
     "replace": "pub const CLASSIFICATION_REVENUE: i64 = 30_000_000;",
     "expect_failing": [
@@ -12389,7 +12389,7 @@
   },
   {
     "id": "jp-low-value-flag",
-    "file": "crates/reports/src/jp_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/jp.rs",
     "find": "            if d.valuation.as_deref() == Some(\"seventy_percent\") {",
     "replace": "            if d.valuation.as_deref() == Some(\"none\") {",
     "expect_failing": [

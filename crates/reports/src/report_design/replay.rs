@@ -1,6 +1,4 @@
-//! An independent read of the report a proof names: its three totals, its
-//! country and its method must be the proven ones. Never take a hash or an
-//! assertion of equality from the writer.
+//! Independently read the figures in the report a proof names.
 use super::{check_page, list, method_name, text, value, Context, Decimal, Lang, Rounding, Value};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use kassiber_pdf::engine;
@@ -12,12 +10,15 @@ use kassiber_verify::{
 };
 use serde_json::{json, Value as Json};
 mod archive;
+mod figures;
 mod form;
 use form::Forms;
 
 const BAD: &str = "report does not reproduce the proven figures";
 /// No word against the file: another version may lay it out in another way.
 const RENDER: &str = "cannot read the figures in this report";
+/// A mandatory row check could not run. Never show a successful summary check.
+pub const UNREADABLE_LAYOUT: &str = "cannot verify the printed rows in this PDF layout";
 const START: &[u8] = b"\n%KassiberPrint1\n";
 const END: &[u8] = b"%EndKassiberPrint1\n";
 const LIMIT: usize = 8 * 1024 * 1024;
@@ -99,9 +100,10 @@ fn replay(bytes: &[u8]) -> Result<Value> {
     if !printed.off_page.is_empty() {
         return Err(RENDER);
     }
-    let at = check_page::reserve(&mut printed.bytes, &encode(&data)?).ok_or(RENDER)?;
-    // KPDF1 validates this exact slot (including pixels) independently.
-    let slot = at..at + pdf::SLOT;
+    let size = pdf::slot_size(bytes).map_err(|_| RENDER)?;
+    let at = check_page::reserve(&mut printed.bytes, &encode(&data)?, size).ok_or(RENDER)?;
+    // The embedded comparison validates the exact QR stream independently.
+    let slot = at..at + size;
     printed.bytes[slot.clone()].copy_from_slice(bytes.get(slot).ok_or(RENDER)?);
     if printed.bytes != bytes {
         return Err(RENDER);
@@ -278,8 +280,26 @@ fn amount(raw: &str) -> Result<Decimal> {
 pub fn check_figures(proof: &Proof, bytes: &[u8]) -> Result<Json> {
     proof.matches(bytes)?;
     match &proof.statement {
-        Statement::Report { code, .. } => check_report(&proof.result()?, code, bytes),
+        Statement::Report { code, year } => {
+            let result = proof.result()?;
+            if proof.version()? >= 2 && year.is_none() && bytes.starts_with(b"%PDF-") {
+                return check_full_pdf(&result, code, bytes);
+            }
+            check_report(&result, code, bytes)
+        }
         Statement::Funds { .. } => Ok(json!({"file":true,"calculated_fields":[]})),
+    }
+}
+
+fn check_full_pdf(result: &Json, code: &str, bytes: &[u8]) -> Result<Json> {
+    if result.get("figures").is_none() {
+        return Err(BAD);
+    }
+    // RENDER permits a manual summary comparison on older reports.
+    // A v2 full PDF requires the row check even on an unfamiliar layout.
+    match check_report(result, code, bytes) {
+        Err(RENDER) => Err(UNREADABLE_LAYOUT),
+        checked => checked,
     }
 }
 
@@ -316,8 +336,11 @@ pub fn check_report(calculated: &Json, code: &str, bytes: &[u8]) -> Result<Json>
             return Err(BAD);
         }
         let data = replay(bytes)?;
-        checked["source"] =
-            json!({"section":"summary","unit_label":totals.check_pdf(&data, lang, country)?});
+        let currency = totals.check_pdf(&data, lang, country)?;
+        checked["source"] = json!({"section":"summary","unit_label":currency});
+        if let Some(digest) = calculated.get("figures") {
+            checked["financial_rows"] = figures::check(&data, country, lang, &currency, digest)?;
+        }
         checked["pdf_render"] = json!(true);
         if country == "de" {
             forms.check_anlage_so(&data, lang)?;
@@ -361,6 +384,11 @@ pub fn verify(bytes: &[u8], companion: Option<&[u8]>) -> std::result::Result<Jso
     };
     let checked = match check_figures(&proof, &base) {
         Err(RENDER) => uncompared(&proof)?,
+        Err(UNREADABLE_LAYOUT) => {
+            // A failed proof is still invalid even when the layout is unfamiliar.
+            helper::verify(&proof)?;
+            return Err(UNREADABLE_LAYOUT.into());
+        }
         checked => checked?,
     };
     let mut claims = helper::verify(&proof)?;
@@ -453,7 +481,7 @@ mod tests {
         let input = with_proof_page(&doc);
         let comments = encode(&input.data).unwrap();
         let mut bytes = engine::render(input).unwrap().bytes;
-        let at = check_page::reserve(&mut bytes, &comments).unwrap();
+        let at = check_page::reserve(&mut bytes, &comments, pdf::SLOT).unwrap();
         let stamp = |bytes: &mut [u8]| {
             let check =
                 ExportCheck::create(false, &[42; 16], "de|full-report|1.0|1234567").unwrap();
@@ -476,14 +504,21 @@ mod tests {
         let input = with_proof_page(&doc);
         let comments = encode(&input.data).unwrap();
         let mut bytes = engine::render(input).unwrap().bytes;
-        let at = check_page::reserve(&mut bytes, &comments).unwrap();
+        let at = check_page::reserve(&mut bytes, &comments, pdf::SLOT).unwrap();
         let labels = "generic|full-report|1.0|1234567";
         let calculated = calculated(json!({"kind":"generic"}), "fifo");
         for answer in [None, Some(RENDER)] {
             let check = ExportCheck::create(false, &[42; 16], labels).unwrap();
             pdf::fill_slot(&mut bytes, at, check, true).unwrap();
-            let checked = check_report(&calculated, &file_code(labels, &bytes), &bytes);
+            let code = file_code(labels, &bytes);
+            let checked = check_report(&calculated, &code, &bytes);
             assert_eq!(checked.err(), answer);
+            if answer == Some(RENDER) {
+                assert_eq!(check_full_pdf(&calculated, &code, &bytes), Err(BAD));
+                let mut v2 = calculated.clone();
+                v2["figures"] = json!({});
+                assert_eq!(check_full_pdf(&v2, &code, &bytes), Err(UNREADABLE_LAYOUT));
+            }
             // This version would print this byte in another way.
             bytes[48] ^= 1;
         }

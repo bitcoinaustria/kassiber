@@ -31,6 +31,40 @@ fn loaded(name: &str) -> Option<Loaded> {
     (!elf.is_empty()).then(|| Loaded::new(name, elf).unwrap())
 }
 
+#[test]
+fn an_exports_prepared_checker_requires_the_same_name_and_program() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+
+    let report = elf("report");
+    if report.is_empty() {
+        return;
+    }
+    let mut changed = report.to_vec();
+    changed[0] ^= 1;
+    for (name, code) in [("funds", report), ("report", changed.as_slice())] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kassiber-proof"))
+            .arg("check-report")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // The helper treats EOF as cancellation. Keep the pipe until it exits.
+        let mut pipe = child.stdin.take().unwrap();
+        for field in [name.as_bytes(), code, &[], &[], &[]] {
+            pipe.write_all(&(field.len() as u32).to_le_bytes()).unwrap();
+            pipe.write_all(field).unwrap();
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert_eq!(output.stderr, b"kassiber-proof: wrong proof program\n");
+    }
+}
+
 fn transaction(inputs: &[(Hash, u32)], outputs: &[(u64, Vec<u8>)]) -> Vec<u8> {
     let mut tx = 2u32.to_le_bytes().to_vec();
     tx.push(inputs.len() as u8);
@@ -162,7 +196,7 @@ fn steps(raws: &[Vec<u8>], world: &World) -> Vec<Step> {
 }
 
 /// A small ledger from the engine's own fixtures.
-fn ledger(name: &str) -> Vec<u8> {
+fn ledger(name: &str) -> kassiber_tax_core::ledger::request::LedgerRequest {
     let all: Value = serde_json::from_str(include_str!(
         "../../../tax-engine/core/tests/data/ledger_fixtures.json"
     ))
@@ -173,7 +207,7 @@ fn ledger(name: &str) -> Vec<u8> {
         .iter()
         .find(|case| case["name"] == name)
         .unwrap();
-    case["request"].to_string().into_bytes()
+    serde_json::from_value(case["request"].clone()).unwrap()
 }
 
 fn refuses(program: &Loaded, statement: &Statement, private: &[u8]) {
@@ -449,7 +483,7 @@ fn a_report_gives_the_totals_of_the_whole_ledger() {
     let Some(program) = loaded("report") else {
         return;
     };
-    let ledger = ledger("generic-seed-2");
+    let ledger = kassiber_tax_core::ledger::advice::encode(ledger("generic-seed-2"), None).unwrap();
     let statement = Statement::Report {
         code: "KFILE1.example".into(),
         year: None,
@@ -465,6 +499,42 @@ fn a_report_gives_the_totals_of_the_whole_ledger() {
         assert!(year["year"].is_i64() && year["gain_loss"].is_string());
     }
     refuses(&program, &statement, &ledger[..ledger.len() - 1]);
+    let mut extra = ledger;
+    extra.push(0);
+    refuses(&program, &statement, &extra);
+}
+
+#[test]
+fn compact_ledger_keeps_the_native_result_in_the_smallest_report_trace() {
+    use kassiber_tax_core::ledger::{
+        advice,
+        realized::{answer, realized},
+    };
+    let Some(program) = loaded("report") else {
+        return;
+    };
+    // This eight-row ledger needed the next larger padded trace with JSON.
+    let request = ledger("generic-holding-period-30-days-fifo");
+    let native = kassiber_tax_core::ledger_typed(&request).unwrap();
+    let years = realized(&request, &native).unwrap();
+    let expected = serde_json::json!({
+        "engine": native.engine_version,
+        "policy": request.policy.country,
+        "method": request.policy.method,
+        "pool_scope": request.policy.pool_scope,
+        "years": answer(&request, years, None).unwrap(),
+    });
+    let input = Statement::Report {
+        code: "KFILE1.example".into(),
+        year: None,
+    }
+    .input()
+    .unwrap();
+    let private = advice::encode(request, None).unwrap();
+    let run = program.run(&input, &private).unwrap();
+    let text: String = postcard::from_bytes(&run.device.outputs).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), expected);
+    assert!(run.dimensions.trace_length <= 1 << program.program.steps.0);
 }
 
 #[test]
@@ -535,7 +605,7 @@ fn a_proof_from_the_first_day_still_checks() {
     let tables = Schedules::open(folder.path()).unwrap();
     let program = Loaded::new("funds", &proof.program).unwrap();
     let check = |output: &[u8]| {
-        let input = proof.statement.input().unwrap();
+        let input = proof.input().unwrap();
         tables.check(&program, &input, output, &proof.proof)
     };
     check(&proof.output).unwrap();

@@ -313,9 +313,10 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, report: &Report
         .gap(tk.r(0.5))
         .center_y()
         .flex_wrap()
+        .child(crate::reports::verify_button(app, tk, false, true))
         .child(optimisation)
         .child(settings);
-    if page_width(app, cx, tk) < tk.r(40.0) {
+    if page_width(app, cx, tk) < tk.r(54.0) {
         col()
             .w_full()
             .gap(tk.r(0.5))

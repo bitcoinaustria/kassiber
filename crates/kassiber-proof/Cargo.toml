@@ -63,8 +63,12 @@ sha2 = "0.10"
 tempfile = "3"
 tracer = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
 [dev-dependencies]
 bitcoin = "0.32"
+kassiber-tax-core = { path = "../../tax-engine/core" }
 
 [lints.rust]
 unsafe_code = "forbid"

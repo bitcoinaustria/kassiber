@@ -17,6 +17,7 @@ pub(super) enum Outcome {
     InvalidProof,
     /// The check did not end, for want of memory or a folder.
     Unfinished,
+    UnreadableLayout,
     NewerProof,
     NoProver,
     Different,
@@ -43,6 +44,7 @@ enum Claim {
         fees: Option<String>,
         /// Germany's form, one line for each year.
         forms: Vec<Form>,
+        rows_checked: bool,
         unit: Option<String>,
     },
     /// Austria's tax form of one year.
@@ -123,6 +125,9 @@ fn check(companion: &[u8], original: &[u8]) -> Outcome {
 
 fn outcome(answer: &serde_json::Value) -> Outcome {
     if answer["unfinished"] == true {
+        if answer["unreadable_layout"] == true {
+            return Outcome::UnreadableLayout;
+        }
         return Outcome::Unfinished;
     }
     proven(answer).map_or(Outcome::InvalidProof, |proven| {
@@ -164,6 +169,10 @@ fn proven(answer: &serde_json::Value) -> Option<Proven> {
                 figures,
                 fees,
                 forms: forms(checked)?,
+                rows_checked: checked["pdf_render"] == true
+                    && checked["financial_rows"]["scope"] == 1
+                    && checked["financial_rows"]["realized"] == 1
+                    && checked["financial_rows"]["holdings"] == 1,
                 unit,
             }
         }
@@ -476,6 +485,11 @@ pub(super) fn scene(app: &mut App, claim: serde_json::Value, result: serde_json:
         answer["checked"]["forms"] = serde_json::json!([{"year": year,
             "fields": [["172", "420.00"], ["174", "5,639.57"], ["176", "0.00"]]}]);
     }
+    if answer["claim"]["kind"] == "report" && answer["claim"]["year"].is_null() {
+        answer["checked"]["pdf_render"] = true.into();
+        answer["checked"]["financial_rows"] =
+            serde_json::json!({"scope":1,"realized":1,"holdings":1});
+    }
     let outcome = outcome(&answer);
     notify(app, outcome);
 }
@@ -485,7 +499,7 @@ fn scope(app: &App) -> (u64, bool) {
     (app.session, app.locked)
 }
 
-fn notify(app: &mut App, outcome: Outcome) {
+pub(super) fn notify(app: &mut App, outcome: Outcome) {
     app.reports.comparison_scope = scope(app);
     app.reports.comparison_result = Some(outcome);
 }
@@ -517,6 +531,7 @@ pub(super) fn dialog(app: &App, tk: &crate::theme::Tk, layer: &mut Vec<El>) {
         Outcome::Match => ("pdfMatch", "pdfLimits"),
         Outcome::InvalidProof => ("proofInvalid", "checkOriginal"),
         Outcome::Unfinished => ("proofUnfinished", "proofAgain"),
+        Outcome::UnreadableLayout => ("proofUnfinished", "proofLayout"),
         Outcome::NewerProof => ("proofNewer", "proofUpdate"),
         Outcome::NoProver => ("proofNoProgram", "proofUpdate"),
         Outcome::Different => ("pdfDifferent", "checkOriginal"),
@@ -636,6 +651,7 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
             figures,
             fees,
             forms,
+            rows_checked,
             unit,
         } => {
             let currency = unit.as_ref().map(|unit| format!(" {unit}"));
@@ -652,6 +668,9 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
                     }));
             }
             facts.push(fact(true, "proofFigures", lines));
+            if *rows_checked {
+                facts.push(fact(true, "proofRows", vec![say("proofInputs")]));
+            }
             if let Some(fees) = fees.as_ref().filter(|_| !hidden) {
                 let amount = format!("{}{currency}", local(fees));
                 facts.push(fact(false, "proofFees", vec![amount]));
@@ -759,6 +778,26 @@ mod tests {
     }
 
     #[test]
+    fn only_a_replayed_full_pdf_reports_checked_rows() {
+        let mut report = answer("report");
+        let checked = |r: &serde_json::Value| {
+            matches!(
+                proven(r).unwrap().claim,
+                Claim::Report {
+                    rows_checked: true,
+                    ..
+                }
+            )
+        };
+        assert!(!checked(&report));
+        report["checked"]["financial_rows"] =
+            serde_json::json!({"scope":1,"realized":1,"holdings":1});
+        assert!(checked(&report));
+        report["checked"]["pdf_render"] = false.into();
+        assert!(!checked(&report));
+    }
+
+    #[test]
     fn only_compared_figures_are_shown_and_a_hidden_amount_stays_hidden() {
         let mut report = answer("report");
         let shown = facts(&proven(&report).unwrap(), false);
@@ -801,6 +840,10 @@ mod tests {
         assert_eq!(
             outcome(&serde_json::json!({"unfinished": true})),
             Outcome::Unfinished
+        );
+        assert_eq!(
+            outcome(&serde_json::json!({"unfinished": true, "unreadable_layout": true})),
+            Outcome::UnreadableLayout
         );
         // Without a signature the first line warns.
         let mut unsigned = answer("report");
@@ -980,7 +1023,7 @@ mod tests {
                 year: None,
             },
             program: vec![1],
-            programs: String::new(),
+            programs: kassiber_verify::proof::PROGRAMS.into(),
             signature: vec![],
             output: vec![0],
             proof: vec![1],
@@ -993,7 +1036,7 @@ mod tests {
         assert!(matches!(companion(&png), Outcome::PickExport(_)));
         assert_eq!(companion(&image(&code(8), &bytes)), Outcome::InvalidProof);
         let mut newer = bytes.clone();
-        newer[15] = b'2';
+        newer[15] = b'3';
         assert_eq!(companion(&image(&code(7), &newer)), Outcome::NewerProof);
         png[50] ^= 1;
         assert_eq!(companion(&png), Outcome::InvalidProof);

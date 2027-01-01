@@ -46,6 +46,7 @@ objc2
 objc2-app-kit std NSWindow
 objc2-foundation
 png
+postcard alloc
 pyo3 macros abi3-py310
 rpassword
 roxmltree

@@ -1,0 +1,81 @@
+--- a/src/image/elf.rs
++++ b/src/image/elf.rs
+@@ -53,7 +53,7 @@
+     }
+
+     let mut memory_init = Vec::new();
+-    let mut memory_image = BTreeMap::new();
++    let mut sections = Vec::new();
+     let mut program_end = RAM_START_ADDRESS;
+     let mut text_ranges = Vec::new();
+     let mut mapping_symbols: HashMap<_, Vec<_>> = HashMap::new();
+@@ -118,23 +118,63 @@
+             }
+         }
+
++        if !raw_data.is_empty() {
++            sections.push((start, raw_data));
++        }
++    }
++
++    // Only backed bytes contribute. Keep section order for overlaps.
++    let bytes = sections
++        .iter()
++        .try_fold(0usize, |total, (_, data)| total.checked_add(data.len()))
++        .ok_or(ProgramError::MalformedImage("image too large"))?;
++    memory_init
++        .try_reserve_exact(bytes)
++        .map_err(|_| ProgramError::MalformedImage("image too large"))?;
++    for &(start, raw_data) in &sections {
+         memory_init.extend(
+             raw_data
+                 .iter()
+                 .enumerate()
+                 .map(|(offset, byte)| (start + offset as u64, *byte)),
+         );
+-        memory_image.extend(
+-            raw_data
+-                .iter()
+-                .enumerate()
+-                .map(|(offset, byte)| (start + offset as u64, *byte)),
+-        );
+     }
+
++    // A fully backed interval in one disjoint section is already the
++    // exact byte stream we need. For overlaps, gaps and instructions
++    // across sections retain the original last-write-wins image.
++    sections.sort_unstable_by_key(|s| s.0);
++    let disjoint = sections
++        .windows(2)
++        .all(|s| s[0].1.len() as u64 <= s[1].0 - s[0].0);
++    let mut image = None;
+     let data_ranges = merge_ranges(data_ranges);
+     let mut instructions = Vec::new();
+     let mut decode = |range: Range<u64>| {
++        if range.is_empty() {
++            return Ok(());
++        }
++        if disjoint {
++            let i = sections.partition_point(|s| s.0 <= range.start);
++            if let Some(&(start, data)) = sections[..i].last() {
++                let end = range.end - start;
++                if end <= data.len() as u64 {
++                    let bytes = &data[(range.start - start) as usize..end as usize];
++                    // Shortest encoding is a halfword. Size from backed bytes alone.
++                    if instructions.is_empty() {
++                        instructions
++                            .try_reserve_exact(bytes.len() / 2)
++                            .map_err(|_| ProgramError::MalformedImage("text too large"))?;
++                    }
++                    return decode_text_section(range.start, bytes, &mut instructions, profile);
++                }
++            }
++        }
++        let memory_image = image.get_or_insert_with(|| {
++            let mut map = BTreeMap::new();
++            map.extend(memory_init.iter().copied());
++            map
++        });
+         let raw_data: Vec<_> = range
+             .clone()
+             .map(|address| memory_image.get(&address).copied().unwrap_or(0))

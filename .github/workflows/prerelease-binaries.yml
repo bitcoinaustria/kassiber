@@ -168,7 +168,7 @@ jobs:
           crates/kassiber-proof/guests/check.sh "$RUNNER_TEMP/proof-build"
           mkdir -p proof
           cp "$RUNNER_TEMP"/proof-build/{report,funds}.elf proof/
-          cp crates/kassiber-verify/data/programs-v1.txt{,.sig} proof/
+          cp crates/kassiber-verify/data/programs-v2.txt{,.sig} proof/
           # A build with an unsigned list calls every proof it makes "not
           # approved", so nothing is published from it.
           if [ "$PUBLISHES" = true ]; then
@@ -215,8 +215,8 @@ jobs:
           name: kassiber-proof-programs
           path: build/proof-programs
       # The only place where the program tests run on the programs themselves.
-      # Keeps the same KASSIBER_PROOF_PROGRAMS path as the next step so the
-      # release binary reuses the compiled crates without rebuilding twice.
+      # Test the original host first. The export tests then exercise the
+      # packaged host with the same checked guests.
       - name: Run, prove and change them
         run: |
           KASSIBER_PROOF_PROGRAMS="$PWD/build/proof-programs" cargo test --release --locked \
@@ -224,9 +224,11 @@ jobs:
       # Without KASSIBER_PROOF_TEST these tests do nothing, as in ci.yml.
       - name: Export, open again and change them
         run: |
-          KASSIBER_PROOF_PROGRAMS="$PWD/build/proof-programs" cargo build --release --locked \
-            --manifest-path crates/kassiber-proof/Cargo.toml
-          KASSIBER_PROOF_TEST="$PWD/crates/kassiber-proof/target/release/kassiber-proof" \
+          # Exercise the native packaging path here. This test runs on
+          # Ubuntu 24.04. Only the pinned 22.04 build below ships.
+          scripts/build-proof.sh --target x86_64-unknown-linux-gnu --programs build/proof-programs \
+            --output "$RUNNER_TEMP/proof-bin" --glibc-floor 2.39
+          KASSIBER_PROOF_TEST="$RUNNER_TEMP/proof-bin/kassiber-proof" \
             cargo test --locked -p kassiber --features test-harness --test black_box verify_qr
 
   # Built in its own Cargo workspace (`crates/kassiber-proof`) so compiling the
@@ -479,7 +481,7 @@ jobs:
           test -f "$proof"
           chmod 755 "$proof"
           # The program must know the very list the release signs.
-          "$proof" programs | tr -d '\r' | cmp - crates/kassiber-verify/data/programs-v1.txt
+          bash crates/kassiber-proof/guests/check.sh --helper "$proof"
 
       - name: Smoke packaged CLI
         shell: bash
@@ -991,10 +993,10 @@ jobs:
         run: |
           set -euo pipefail
           crates/kassiber-proof/guests/check.sh proof-programs
-          cmp proof-programs/programs-v1.txt crates/kassiber-verify/data/programs-v1.txt
+          cmp proof-programs/programs-v2.txt crates/kassiber-verify/data/programs-v2.txt
           tar -C proof-programs --sort=name --mtime="@$(git show -s --format=%ct HEAD)" \
             --owner=0 --group=0 --numeric-owner -czf release/kassiber-proof-programs.tar.gz \
-            report.elf funds.elf programs-v1.txt programs-v1.txt.sig
+            report.elf funds.elf programs-v2.txt programs-v2.txt.sig
 
       - name: Verify release artifact set
         shell: bash

@@ -62,8 +62,8 @@
   {
     "id": "full-income-disposal-total",
     "file": "crates/reports/src/report_design/full.rs",
-    "find": "            float_sum(&disposals, \"gain_loss\"),\n",
-    "replace": "            fiat(realized, \"gain_loss\"),\n",
+    "find": "            total(&disposals, \"gain_loss\"),\n",
+    "replace": "            headline(realized, \"capital\", \"gain_loss\"),\n",
     "expect_failing": [
       "full_report_model_matches_python_and_renders_deterministically"
     ],

@@ -38,13 +38,56 @@ bash crates/kassiber-proof/guests/check.sh "$programs"
 exe_ext=""
 native="$programs"
 if command -v cygpath >/dev/null 2>&1; then native="$(cygpath -am "$programs")"; fi
-case "$target" in
-  *-windows-*) exe_ext=".exe"; export RUSTFLAGS="-Ctarget-feature=+crt-static" ;;
-esac
-KASSIBER_PROOF_PROGRAMS="$native" cargo build --release --locked \
-  --manifest-path crates/kassiber-proof/Cargo.toml --bin kassiber-proof --target "$target"
+case "$target" in *-windows-*) exe_ext=".exe" ;; esac
+# Apply the native CPU optimizations to fresh copies of the locked sources.
+# The guest build uses neither override. The browser uses only the ELF reader.
+manifest=crates/kassiber-proof/Cargo.toml
+cargo fetch --locked --manifest-path "$manifest" --target "$target"
 target_dir="${CARGO_TARGET_DIR:-$ROOT/crates/kassiber-proof/target}"
 if command -v cygpath >/dev/null 2>&1; then target_dir="$(cygpath -u "$target_dir")"; fi
+mkdir -p "$target_dir"
+target_dir=$(cd "$target_dir" && pwd -P)
+# Cargo hashes local dependency paths before rustc remaps source names.
+# Use a stable directory per target. Never reuse or remove a directory
+# that another invocation owns.
+work="$target_dir/kassiber-jolt-${target//[^a-zA-Z0-9._-]/_}"
+if ! mkdir "$work"; then
+  echo "Cannot reserve $work. Use a separate CARGO_TARGET_DIR for concurrent builds." >&2
+  exit 1
+fi
+trap 'rm -rf -- "$work"' EXIT
+bash crates/kassiber-proof/host/prepare.sh "$work/host"
+config="$work/host/.cargo/config.toml"
+packages=$(cargo --config "$config" tree --locked --offline --manifest-path "$manifest" \
+  --target "$target" --depth 0 -p jolt-program -p jolt-kernels)
+for crate in jolt-program jolt-kernels; do
+  grep -F "$crate v" <<<"$packages" | tr '\\' '/' | grep -F "${work##*/}/host/${crate#jolt-})" >/dev/null || {
+    echo "Missing native source override for $crate" >&2
+    exit 1
+  }
+done
+# Keep the local source directory out of panic locations. Use the same
+# encoded flags as the CLI build so paths with spaces stay a single argument.
+native_path() {
+  if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
+}
+sep=$'\x1f'
+flags=${CARGO_ENCODED_RUSTFLAGS-}
+if [[ -z ${CARGO_ENCODED_RUSTFLAGS+set} && -n ${RUSTFLAGS:-} ]]; then
+  IFS=' ' read -r -a caller <<< "$RUSTFLAGS"
+  for flag in ${caller[@]+"${caller[@]}"}; do
+    flags="${flags:+$flags$sep}$flag"
+  done
+fi
+if [[ -n $exe_ext ]]; then flags="${flags:+$flags$sep}-Ctarget-feature=+crt-static"; fi
+for flag in "--remap-path-prefix=$(native_path "$ROOT")=/kassiber" \
+            "--remap-path-prefix=$(native_path "${CARGO_HOME:-$HOME/.cargo}")=/cargo" \
+            "--remap-path-prefix=$(native_path "$work/host")=/jolt-host"; do
+  flags="${flags:+$flags$sep}$flag"
+done
+KASSIBER_PROOF_PROGRAMS="$native" CARGO_ENCODED_RUSTFLAGS="$flags" \
+  cargo --config "$config" build --release --locked --offline \
+  --manifest-path "$manifest" --bin kassiber-proof --target "$target"
 binary="$output/kassiber-proof$exe_ext"
 cp "$target_dir/$target/release/kassiber-proof$exe_ext" "$binary"
 chmod 755 "$binary"
@@ -53,5 +96,5 @@ case "$target" in
   *-apple-*) /usr/bin/codesign --force --sign - --identifier kassiber-proof "$binary" ;;
 esac
 # The program must know the very list the release signs.
-"$binary" programs | tr -d '\r' | cmp - crates/kassiber-verify/data/programs-v1.txt
+bash crates/kassiber-proof/guests/check.sh --helper "$binary"
 echo "built $binary"

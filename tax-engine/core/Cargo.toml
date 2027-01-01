@@ -23,6 +23,8 @@ kassiber-tax-countries = { path = "../../crates/tax-countries" }
 # syn 3, a second copy next to pyo3's syn 2.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The private prover pipe uses Jolt's compact, typed encoding.
+postcard = { version = "1", default-features = false, features = ["alloc"] }
 
 [features]
 # Opt-in `Instant` spans for performance work; never enabled by the binding.

@@ -41,7 +41,7 @@ pub fn list(headers: &[u8]) -> Result<(Vec<u8>, String)> {
         parent = hash;
     }
     let mut list = Vec::new();
-    for group in hashes.chunks_exact(GROUP) {
+    for group in hashes.as_chunks::<GROUP>().0 {
         list.extend(branch(group.to_vec(), 0)?.1);
     }
     parent.reverse();

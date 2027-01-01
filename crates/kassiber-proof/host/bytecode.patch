@@ -1,0 +1,48 @@
+--- a/src/optimized/bytecode_read_raf.rs
++++ b/src/optimized/bytecode_read_raf.rs
+@@ -476,8 +476,10 @@
+         }
+         let stage_gammas = inputs.challenges.stage_gamma_powers();
+         let bytecode_rows = &program.bytecode.bytecode;
+-        let stage_values = read_raf_stage_values(BytecodeReadRafStageValueInputs {
+-            bytecode: bytecode_rows,
++        // Each chunk uses the same challenges. Indexed collection preserves
++        // bytecode order, including padding and the entry point.
++        let evaluate = |bytecode| read_raf_stage_values(BytecodeReadRafStageValueInputs {
++            bytecode,
+             register_read_write_point: &relation.register_read_write_point()
+                 [..REGISTER_ADDRESS_BITS],
+             register_val_evaluation_point: &relation.register_val_evaluation_point()
+@@ -489,6 +491,12 @@
+             stage5_gammas: &stage_gammas[4],
+         });
+
++        #[cfg(feature = "parallel")]
++        let chunks = bytecode_rows.par_chunks(8192);
++        #[cfg(not(feature = "parallel"))]
++        let chunks = bytecode_rows.chunks(8192);
++        let stage_values = chunks.map(evaluate).collect::<Vec<_>>();
++
+         let stage_cycle_points = relation.stage_cycle_points();
+         let fused_cycle_points = relation.fused_inc_cycle_points();
+         for point in stage_cycle_points.iter().chain(fused_cycle_points) {
+@@ -560,8 +568,17 @@
+                 })
+                 .collect::<Vec<_>>()
+         };
+-        let values = (0..NUM_BYTECODE_VAL_STAGES)
+-            .map(|stage| Polynomial::new(stage_values.iter().map(|row| row[stage]).collect()))
++        let stages = 0..NUM_BYTECODE_VAL_STAGES;
++        #[cfg(feature = "parallel")]
++        let stages = stages.into_par_iter();
++        let values = stages
++            .map(|stage| {
++                let mut column = Vec::with_capacity(bytecode_rows.len());
++                for chunk in &stage_values {
++                    column.extend(chunk.iter().map(|row| row[stage]));
++                }
++                Polynomial::new(column)
++            })
+             .collect::<Vec<_>>();
+         let mut stage_values = (0..base_stages).map(StageVal::Table).collect::<Vec<_>>();
+         if !fused_cycle_points.is_empty() {

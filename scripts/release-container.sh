@@ -11,7 +11,8 @@
 # Cargo's registry always /cargo, and the target directories are the default
 # ones under /kassiber. Outputs land in the checkout as with a plain build.
 #
-# The container has no Git, so the commit inputs come from the host:
+# Resolve commit inputs on the host. A linked checkout's Git directory
+# may be outside the mount. The two inputs are
 # SOURCE_DATE_EPOCH (commit time, unless already set) and KASSIBER_COMMIT (the
 # desktop's commit stamp, exactly seven characters, because `git rev-parse
 # --short` grows in a clone where seven are ambiguous).

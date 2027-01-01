@@ -442,7 +442,12 @@ Ordinary exports use QR comparison only. On the CLI, `--proof` on
 `reports export-pdf`, `export-xlsx`, `export-csv`, `export-austrian-e1kv-pdf`
 and `export-source-funds-pdf` adds a Kassiber Proof. For a tax report it shows
 that Kassiber's tax engine calculated the totals, and it discloses the totals
-of all years and wallets. For an Austrian E 1kv it covers only that year's
+of all years and wallets. In version 2 full PDFs, the native checker also
+compares holdings, individual disposals, income, transaction amounts, fees,
+flows, monthly balances and the German, US, UK, Swiss, Irish, Spanish and Japanese
+schedules. The sender supplies prices, observations and declarations. Use
+**Verify report offline** on Welcome or in Reports to check the original PDF.
+The web check alone does not compare the rows. For an Austrian E 1kv it covers only that year's
 figures on the form.
 For a source of funds it shows that confirmed transactions lead to the deposit
 without naming any other transaction. It names the deposit, so a case that

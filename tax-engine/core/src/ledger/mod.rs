@@ -17,9 +17,11 @@
 //! summary; and `run`, the pipeline, which answers the `ledger` and
 //! `prepare` operations for every book.
 
+pub mod advice;
 pub(crate) mod carry;
 pub(crate) mod compose;
 pub(crate) mod describe;
+pub mod figures;
 pub mod form;
 pub(crate) mod normalize;
 pub(crate) mod order;

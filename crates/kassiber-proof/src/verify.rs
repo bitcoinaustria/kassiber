@@ -21,7 +21,42 @@ use jolt_verifier::{
     JoltVerifierPreprocessing, ProgramPreprocessing, ProofTranscriptConfig,
 };
 
-use crate::{decode, program::Loaded, Result};
+use crate::{
+    decode,
+    program::{Loaded, Program},
+    Result,
+};
+
+/// Only public preprocessing is needed to check a proof. A checker that
+/// waits for an export can release the emulator's image and expanded rows.
+pub struct Verifier {
+    program: &'static Program,
+    facts: Arc<jolt_program::preprocess::JoltProgramPreprocessing>,
+}
+
+impl Loaded {
+    pub fn verifier(&self) -> Verifier {
+        Verifier {
+            program: self.program,
+            facts: Arc::clone(&self.facts),
+        }
+    }
+}
+
+#[cfg(all(test, feature = "prove"))]
+#[test]
+fn checking_an_elf_prepares_the_same_tables_as_proving() {
+    for (name, elf) in crate::PROGRAMS {
+        if !elf.is_empty() {
+            let loaded = Loaded::new(name, elf).unwrap();
+            let checker = Verifier::from_elf(name, elf).unwrap();
+            assert_eq!(name, checker.name());
+            assert!(loaded.facts == checker.facts, "{name}");
+        }
+    }
+    assert!(Verifier::from_elf("unknown", &[]).is_err());
+    assert!(Verifier::from_elf("report", &[]).is_err());
+}
 
 /// How far the masked opening folds before its zero-knowledge tail. The
 /// schedules hold rows for this level only.
@@ -56,9 +91,38 @@ impl Schedules {
     /// Checks that `loaded` ran to its end on `public` and returned `output`.
     /// The private input stays unknown.
     pub fn check(&self, loaded: &Loaded, public: &[u8], output: &[u8], proof: &[u8]) -> Result<()> {
-        let program = ProgramPreprocessing::<AkitaVerifierScheme>::Full(Arc::clone(&loaded.facts));
+        loaded.verifier().check(self, public, output, proof)
+    }
+}
+
+impl Verifier {
+    /// Load only the public data needed for verification, even in a binary
+    /// that can also prove. Recipients supply the approved ELF from the file.
+    pub fn from_elf(name: &str, elf: &[u8]) -> Result<Self> {
+        let program = Program::named(name)?;
+        let facts = program.preprocess(std::borrow::Cow::Owned(Program::decode(elf)?))?;
+        Ok(Self { program, facts })
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.program.name
+    }
+
+    pub fn check(
+        &self,
+        schedules: &Schedules,
+        public: &[u8],
+        output: &[u8],
+        proof: &[u8],
+    ) -> Result<()> {
+        let program = ProgramPreprocessing::<AkitaVerifierScheme>::Full(Arc::clone(&self.facts));
         let proof: AkitaZkJoltProof<AkitaField, AkitaCommitment> = decode(proof)?;
         let statement = &proof.statement;
+        // A fixed-size guest promises the same public length for every input.
+        let (min, max) = self.program.steps;
+        if min == max && statement.trace_length != 1 << min {
+            return Err("unexpected proof length".into());
+        }
         if statement.untrusted_advice_commitment.is_none()
             || !statement.trace_length.is_power_of_two()
         {
@@ -86,7 +150,7 @@ impl Schedules {
                 .map_err(failed)?;
         let setup = AkitaZkVerifierSetup::from_zk_schedule_artifacts(
             trace_group(&config.one_hot_config),
-            Arc::clone(&self.0),
+            Arc::clone(&schedules.0),
         );
         let shape = setup
             .prepare_shape(&plans.shape())

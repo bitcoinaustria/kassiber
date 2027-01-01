@@ -67,7 +67,16 @@ pub fn model(
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Value> {
-    let context = full_csv::context(conn, workspace, profile, args, sources)?;
+    let context = full_csv::context(conn, workspace, profile, args, sources, None)?;
+    model_from_context(conn, workspace, profile, context)
+}
+
+fn model_from_context(
+    conn: &Connection,
+    workspace: &Value,
+    profile: &Value,
+    context: full_csv::Context,
+) -> Result<Value> {
     let summary = &context.summary;
     let wallet_id = context.wallet.as_ref().map(|w| w.id.as_str());
     let quarantines = rows(
@@ -319,6 +328,7 @@ pub(super) fn pdf_document(
     profile: &Value,
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
+    wallet_basis: Option<&ProofBasis>,
 ) -> Result<(Value, crate::report_design::Document)> {
     let draft = draft_mode(args);
     let reasons = if draft {
@@ -326,7 +336,43 @@ pub(super) fn pdf_document(
     } else {
         Vec::new()
     };
-    let model = model(conn, workspace, profile, args, sources)?;
+    let proof_pdf = truthy(value(args, "_proof"));
+    if proof_pdf != wallet_basis.is_some() {
+        return Err(AppError::new(
+            "proof_input_refused",
+            "Expected the book's calculated wallet basis",
+        ));
+    }
+    let context = full_csv::context(conn, workspace, profile, args, sources, wallet_basis)?;
+    let mut model = model_from_context(conn, workspace, profile, context)?;
+    if proof_pdf {
+        replace(&mut model, "_proof", Value::Bool(true));
+        // A recipient can redraw the chart from the printed rows alone.
+        // Use the display precision for its coordinates as well as its labels.
+        let mut history = value(&model, "history").clone();
+        if let Value::List(rows) = &mut history {
+            for row in rows {
+                for key in ["market_value", "cumulative_cost_basis", "quantity"] {
+                    if matches!(value(row, key), Value::Null) {
+                        continue;
+                    }
+                    let places = if key == "quantity" {
+                        if !kassiber_store::assets::is_bitcoin(&text(row, "asset")) {
+                            continue;
+                        }
+                        8
+                    } else {
+                        2
+                    };
+                    let number = report_design::from_float(value(row, key))
+                        .to_fixed_places(places, kassiber_pydecimal::Rounding::HalfEven)
+                        .map_err(arithmetic)?;
+                    replace(row, key, s(number));
+                }
+            }
+        }
+        replace(&mut model, "history", history);
+    }
     let mut design = report_design::full(&model);
     if privacy_mode(args) {
         design.apply_privacy_mode_for(&wealth::wallet_custody_map(conn, &text(profile, "id"))?);
@@ -343,8 +389,9 @@ pub(super) fn prepare(
     profile: &Value,
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
+    wallet_basis: Option<&ProofBasis>,
 ) -> Result<Prepared> {
-    let (model, design) = pdf_document(conn, workspace, profile, args, sources)?;
+    let (model, design) = pdf_document(conn, workspace, profile, args, sources, wallet_basis)?;
     let (bytes, pages) = report_design::export_pdf(&design, args)?;
     let title = text(&model, "title");
     let wallet = if truthy(value(args, "wallet")) {

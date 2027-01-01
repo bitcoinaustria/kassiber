@@ -68,6 +68,35 @@ pub fn overlay(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     compare::dialog(app, tk, layer);
 }
 
+/// A check is independent of the current book, including on Welcome.
+pub fn verify_button(app: &App, tk: &Tk, welcome: bool, enabled: bool) -> El {
+    use crate::ui::button::{Size, Variant, button_busy};
+    let busy = app.reports.comparison.is_some();
+    let label = if busy {
+        "chrome:notifications.feedback.comparingPdf"
+    } else {
+        "chrome:notifications.feedback.comparePdf"
+    };
+    let action = button_busy(
+        tk,
+        "rep-compare-pdf",
+        Variant::Outline,
+        if welcome { Size::Lg } else { Size::Sm },
+        busy,
+        Some(&crate::icons::FILE_CHECK),
+        &crate::i18n::t(label),
+        enabled && !busy,
+    )
+    .help(crate::i18n::t(
+        "chrome:notifications.feedback.comparePdfHelp",
+    ));
+    if enabled && !busy {
+        action.on_press(verify_file)
+    } else {
+        action
+    }
+}
+
 /// Checks a report the user picks. Needs no book.
 pub fn verify_file(app: &mut App, tx: &mut Tx) {
     compare::pick(app, tx);

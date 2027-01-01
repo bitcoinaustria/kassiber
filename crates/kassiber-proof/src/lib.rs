@@ -56,7 +56,7 @@ const WORK: &str = "0000000000000000000000000000000000000000122e0400000000000000
 pub fn describe() -> Result<String> {
     use kassiber_verify::chain::{branch, nodes, GROUP, MAINNET};
     use sha2::{Digest, Sha256};
-    let mut text = "KASSIBER PROOF 1\n".to_string();
+    let mut text = "KASSIBER PROOF 2\n".to_string();
     for (name, elf) in PROGRAMS {
         text += &format!("{name} {:x}\n", Sha256::digest(elf));
     }

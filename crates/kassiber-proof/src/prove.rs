@@ -56,14 +56,14 @@ impl Loaded {
     }
 
     pub(crate) fn prepare(
-        &self,
+        self,
         setup: &AkitaZkSetup,
         config: &ProverConfig,
     ) -> Result<AkitaProverPreprocessing> {
         preprocess_full(
             &no_plain_tables()?,
             setup,
-            (*self.facts).clone(),
+            Arc::unwrap_or_clone(self.facts),
             config,
             true,
             false,
@@ -93,6 +93,17 @@ impl Loaded {
     }
 
     pub fn prove(&self, schedules: &Schedules, public: &[u8], private: &[u8]) -> Result<Proved> {
+        self.clone().prove_once(schedules, public, private)
+    }
+
+    /// The one-shot helper can give the prover its preprocessed bytecode
+    /// and RAM image instead of keeping a second copy for later runs.
+    pub fn prove_once(
+        self,
+        schedules: &Schedules,
+        public: &[u8],
+        private: &[u8],
+    ) -> Result<Proved> {
         let trace = self.run(public, private)?;
         let taken = trace.dimensions.trace_length;
         let (least, most) = self.program.steps;
@@ -105,13 +116,14 @@ impl Loaded {
             trace_group(&config.one_hot_config),
             Arc::clone(&schedules.0),
         );
+        let program = Arc::clone(&self.code);
         let prepared = self.prepare(&setup, &config)?;
         let io = trace.device.clone();
         let code = prepared.program_arc().ok_or("missing program")?;
         let witness = TraceBackend::new(
             JoltVmWitnessConfig::new(steps as usize, config.ram_K, config.one_hot_config)
                 .include_untrusted_advice(true),
-            JoltVmWitnessInputs::new(&self.code, &code, trace),
+            JoltVmWitnessInputs::new(&program, &code, trace),
         );
         let proof = zk::prove(witness, &prepared, &setup, &config, None, &io, &mut OsRng)
             .map_err(|error| error.to_string())?;

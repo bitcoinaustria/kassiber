@@ -97,11 +97,15 @@ pub fn dialog_scroll(
     content: El,
     close: fn(&mut App),
 ) {
-    let win_w = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
+    // Welcome can open the report checker before the shell reports its size.
+    let win_w = rune::memo::layout_size("sh-root")
+        .map(|[w, _]| w)
+        .filter(|w| *w > 0.0)
+        .unwrap_or(if app.shell.window_w > 0.0 {
+            app.shell.window_w
+        } else {
+            1440.0
+        });
     let win_h = crate::shell::window_h(app);
     let top = crate::shell::dialog_top_centered(tk, win_h, key);
     let wash = crate::shell::dialog_wash(tk);

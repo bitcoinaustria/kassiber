@@ -56,11 +56,17 @@ fn non_bitcoin_units_retain_their_precision_without_an_msat_label() {
     let row = kassiber_pytext::loads(r#"{"asset":"BTC","amount_msat":1}"#).unwrap();
     assert_eq!(msat_pair(&row, "amount_msat")[1].csv(), "1");
 }
-/// `sum(float(...))` in row order, as Python totals the report's rows.
-fn float_sum(rows: &[&Value], key: &str) -> Cell {
-    Cell::Fiat(from_float(&Value::Float(
-        rows.iter().map(|r| float(r, key)).sum::<f64>(),
-    )))
+/// V2 prints the guest's decimal sums. A missing valuation must leave
+/// the total unknown, even if the remaining wallets have prices.
+fn decimal_sum<'a>(mut rows: impl Iterator<Item = &'a Value>, key: &str) -> Cell {
+    rows.try_fold(Decimal::zero(), |sum, row| {
+        let raw = value(row, key);
+        if matches!(raw, Value::Null) {
+            return None;
+        }
+        add(&sum, &decimal(raw).ok()?).ok()
+    })
+    .map_or(Cell::Empty, Cell::Fiat)
 }
 
 /// The full report document; the book's tax country picks the language.
@@ -82,6 +88,23 @@ pub fn full(model: &Value) -> Document {
     let rollups = value(model, "rollups");
     let holdings = value(rollups, "holdings");
     let realized = value(rollups, "realized");
+    let proof = truthy(value(model, "_proof"));
+    let headline = |rollup, source, key| {
+        if proof {
+            decimal_sum(list(model, source).iter(), key)
+        } else {
+            fiat(rollup, key)
+        }
+    };
+    let total = |rows: &[&Value], key: &str| {
+        if proof {
+            decimal_sum(rows.iter().copied(), key)
+        } else {
+            Cell::Fiat(from_float(&Value::Float(
+                rows.iter().map(|r| float(r, key)).sum::<f64>(),
+            )))
+        }
+    };
     let input_version = int(profile, "journal_input_version");
     let book = format!("{} / {}", text(model, "workspace"), text(profile, "label"));
     let scope_label = match value(model, "wallet") {
@@ -174,33 +197,33 @@ pub fn full(model: &Value) -> Document {
         kpi(
             "holdings_cost_basis",
             tf("kpi.holdings_cost_basis"),
-            fiat(holdings, "cost_basis"),
+            headline(holdings, "portfolio", "cost_basis"),
         ),
         kpi(
             "holdings_market_value",
             tf("kpi.holdings_market_value"),
-            fiat(holdings, "market_value"),
+            headline(holdings, "portfolio", "market_value"),
         ),
         kpi(
             "holdings_unrealized",
             tf("kpi.holdings_unrealized"),
-            fiat(holdings, "unrealized_pnl"),
+            headline(holdings, "portfolio", "unrealized_pnl"),
         ),
         // Python's realized totals add income to the disposals.
         kpi(
             "realized_proceeds",
             tf("kpi.realized_proceeds_income"),
-            fiat(realized, "proceeds"),
+            headline(realized, "capital", "proceeds"),
         ),
         kpi(
             "realized_cost_basis",
             tf("kpi.realized_cost_basis"),
-            fiat(realized, "cost_basis"),
+            headline(realized, "capital", "cost_basis"),
         ),
         kpi(
             "realized_gain",
             tf("kpi.realized_gain_income"),
-            fiat(realized, "gain_loss"),
+            headline(realized, "capital", "gain_loss"),
         ),
     ];
     let when = |key: &str| -> Cell {
@@ -341,9 +364,9 @@ pub fn full(model: &Value) -> Document {
             blank(),
             blank(),
             blank(),
-            fiat(holdings, "cost_basis"),
-            fiat(holdings, "market_value"),
-            fiat(holdings, "unrealized_pnl"),
+            headline(holdings, "portfolio", "cost_basis"),
+            headline(holdings, "portfolio", "market_value"),
+            headline(holdings, "portfolio", "unrealized_pnl"),
         ]);
     }
     let by_wallet = table(
@@ -450,9 +473,9 @@ pub fn full(model: &Value) -> Document {
                         Cell::Text(wallet.clone()),
                         Cell::Text(asset.clone()),
                         Cell::Count(rows.len() as i64),
-                        float_sum(rows, "proceeds"),
-                        float_sum(rows, "cost_basis"),
-                        float_sum(rows, "gain_loss"),
+                        total(rows, "proceeds"),
+                        total(rows, "cost_basis"),
+                        total(rows, "gain_loss"),
                     ]
                 })
                 .collect(),
@@ -461,9 +484,9 @@ pub fn full(model: &Value) -> Document {
             Cell::Text(t("doc.total").into()),
             blank(),
             Cell::Count(disposals.len() as i64),
-            float_sum(&disposals, "proceeds"),
-            float_sum(&disposals, "cost_basis"),
-            float_sum(&disposals, "gain_loss"),
+            total(&disposals, "proceeds"),
+            total(&disposals, "cost_basis"),
+            total(&disposals, "gain_loss"),
         ]);
         blocks.push(Block::Table(summary));
         blocks.push(Block::Table(table(
@@ -554,7 +577,7 @@ pub fn full(model: &Value) -> Document {
             blank(),
             blank(),
             blank(),
-            float_sum(&income, "proceeds"),
+            total(&income, "proceeds"),
         ]);
         Block::Table(receipts)
     };

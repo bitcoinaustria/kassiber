@@ -39,9 +39,7 @@ pub fn branch(mut level: Vec<Hash>, mut index: usize) -> Result<(Vec<Hash>, Hash
 
 /// The nodes of a list such as [`MAINNET`].
 pub fn nodes(list: &[u8]) -> Vec<Hash> {
-    list.chunks_exact(32)
-        .map(|node| node.try_into().expect("32 bytes"))
-        .collect()
+    list.as_chunks::<32>().0.to_vec()
 }
 
 /// Where a transaction stands in the blockchain.
