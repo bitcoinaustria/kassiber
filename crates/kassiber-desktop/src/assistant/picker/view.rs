@@ -1541,8 +1541,15 @@ pub(crate) fn permission_menu(app: &App, tk: &Tk, host: &str, layer: &mut Vec<El
 }
 
 fn permission_description(app: &App, mode: PermissionMode) -> String {
-    if mode == PermissionMode::Auto && !crate::assistant::chat::private_in_mode(app, mode) {
-        return t("assistant:composer.autoTrusted");
+    if mode == PermissionMode::Auto && crate::assistant::chat::restricted(app) {
+        return t("assistant:composer.restrictedHint");
+    }
+    if mode == PermissionMode::Auto {
+        return t(if crate::assistant::chat::private_in_mode(app, mode) {
+            "assistant:composer.autoRemote"
+        } else {
+            "assistant:composer.autoTrusted"
+        });
     }
     if mode == PermissionMode::FullAccess && crate::assistant::chat::restricted(app) {
         return t("assistant:composer.restrictedFullHint");

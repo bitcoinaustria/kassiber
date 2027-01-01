@@ -1,7 +1,7 @@
 //! The work timeline (runnativ.ai's chat): a reply's reasoning rounds, the text it writes
 //! before going on working and its routine tool calls as vertical lists of steps while it works,
 //! folding into one "Worked for 12s ›" line once the answer starts. Calls that need the user
-//! (`message::needs_attention`: consent, errors, denials, applied changes, requests) are never
+//! (`message::needs_attention`: live consent, errors, policy blocks, applied changes) are never
 //! folded away: each is a card where it happened, between the steps before and after it.
 //!
 //! Everything is drawn in the order it arrived (`Msg::flow`), so what the reply is doing now is
@@ -16,7 +16,7 @@
 //! the next by a 1 pt rule, a label (present tense in the foreground while live, past tense and
 //! muted once done) and its duration in tabular figures. The live thinking step peeks at its
 //! reasoning: four lines at most, newest at the bottom, older lines fading out at the top. A
-//! finished step opens on a click: the full reasoning, or the call's card (`tool::card_open`).
+//! finished step opens on a click to show its reasoning or tool details.
 //!
 //! Timings are what this window watched (`Timing`): a step's start and end on the app clock when
 //! the poll first saw it running and finished, and the reply's work from its first step to its
@@ -31,7 +31,7 @@ use std::collections::HashMap;
 
 use rune::{El, TextStyle, Tx, col, el, row, text};
 
-use super::message::{Item, denied_by_user, needs_attention, work_log};
+use super::message::{Item, denied_by_user, interruption, needs_attention, work_log};
 use super::{approval, is_open, md, tool};
 use crate::app::App;
 use crate::assistant::model::{Consent, Msg, MsgStatus, Role, ToolCall, ToolStatus};
@@ -122,9 +122,9 @@ impl Step<'_> {
     /// The step's element key.
     fn key(&self, msg: &str) -> String {
         match self {
-            Step::Think { id, .. } => format!("asst-step-think-{id}"),
+            Step::Think { id, .. } => format!("asst-step-think-{msg}-{id}"),
             Step::Text { at, .. } => format!("asst-step-text-{msg}-{at}"),
-            Step::Call(c) => format!("asst-step-{}", c.call_id),
+            Step::Call(c) => format!("asst-step-call-{msg}-{}", c.call_id),
             Step::Wait => format!("asst-step-wait-{msg}"),
         }
     }
@@ -168,6 +168,8 @@ pub(crate) struct Work<'a> {
     /// The reply works: it streams and the last thing that arrived is not answer text. The
     /// timeline is open and steps may be live.
     pub live: bool,
+    /// With no subsequent answer, the fold itself must explain why work stopped.
+    stopped_on: Option<&'a ToolCall>,
     /// The answer drawn under the work (`message::Log::answer`).
     pub answer: Option<&'a str>,
 }
@@ -195,6 +197,12 @@ pub(crate) fn work(m: &Msg) -> Work<'_> {
         cards: vec![],
         order: vec![],
         live,
+        stopped_on: match log.items.last() {
+            Some(Item::Call(c)) if !streams && !log.trailing && interruption(c).is_some() => {
+                Some(c)
+            }
+            _ => None,
+        },
         answer: log.answer,
     };
     for (i, item) in log.items.into_iter().enumerate() {
@@ -366,7 +374,12 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 pub fn moving(app: &App, now: f64) -> bool {
     let leaving = |d: &Decided| (0.0..CARD_OUT).contains(&(now - d.at));
     app.assistant.thread.timing.loader
-        || app.assistant.thread.decided.values().any(leaving)
+        || app
+            .assistant
+            .thread
+            .decided
+            .values()
+            .any(|calls| calls.values().any(leaving))
         || app.assistant.thread.timing.replies.values().any(|r| {
             (0.0..FOLD).contains(&(now - r.since))
                 || r.shown.iter().any(|s| (0.0..STEP_IN).contains(&(now - s)))
@@ -477,8 +490,18 @@ fn cap_first(s: String) -> String {
     }
 }
 
+fn is_refresh(name: &str) -> bool {
+    matches!(
+        name,
+        "ui.freshness.run" | "ui.maintenance.run" | "ui.wallets.sync"
+    )
+}
+
 /// What a call step says: "Reading transactions" while it runs, "Read transactions" after.
 pub(crate) fn call_label(c: &ToolCall, live: bool) -> String {
+    if is_refresh(&c.name) {
+        return status_label(c);
+    }
     if c.name == "ui.workspace.health" {
         return t(if live {
             "assistant:bookScope.checking"
@@ -528,38 +551,92 @@ pub(crate) fn call_label(c: &ToolCall, live: bool) -> String {
     })
 }
 
-/// A call the user answered a consent for: "Allowed: …" or "Denied: …", naming what was asked
-/// when this window saw the request.
-fn decision_label(app: &App, c: &ToolCall, live: bool) -> Option<String> {
+/// Name the request without claiming that the action ran. A saved chat
+/// can have the call and outcome without the original consent prompt.
+fn outcome_label(c: &ToolCall, outcome: &str, consent: Option<&Consent>) -> String {
+    let outcome = t(outcome);
+    let subject = match (c.name.as_str(), consent) {
+        (name, _) if is_refresh(name) => t("assistant:work.refresh"),
+        (_, Some(request)) => request.display_summary(),
+        ("ui.reports.export" | "ui.source_funds.export", _) => t("assistant:work.export"),
+        ("ai.save_analysis", _) => t("assistant:work.save"),
+        ("ai.share_result", _) => t("assistant:work.share"),
+        _ => match crate::assistant::model::tool_area(&c.name) {
+            Some(area) => cap_first(area),
+            None => return outcome,
+        },
+    };
+    tr(
+        "assistant:work.outcome",
+        &[
+            ("subject", subject.trim_end_matches('?')),
+            ("outcome", &outcome),
+        ],
+    )
+}
+
+fn interruption_label(c: &ToolCall) -> Option<String> {
+    Some(outcome_label(c, interruption(c)?, None))
+}
+
+/// Calls outside the fold keep a visible status, even without a consent request.
+pub(super) fn status_label(c: &ToolCall) -> String {
+    let status = match c.status {
+        ToolStatus::Pending => "assistant:work.pending",
+        ToolStatus::AwaitingConsent => "assistant:consent.waiting",
+        ToolStatus::Running => "assistant:work.running",
+        ToolStatus::Done => "assistant:work.done",
+        ToolStatus::Denied if denied_by_user(c) => "assistant:work.denied",
+        ToolStatus::Denied => interruption(c).unwrap_or("assistant:work.notApproved"),
+        ToolStatus::Error => "assistant:work.failed",
+    };
+    outcome_label(c, status, None)
+}
+
+/// A consent decision, naming what was asked when this window saw the request.
+fn decision_label(app: &App, m: &Msg, c: &ToolCall) -> Option<String> {
     // Not answered yet, or never (a reopened chat whose approval was still open): no decision.
-    if matches!(c.status, ToolStatus::AwaitingConsent) {
+    if matches!(c.status, ToolStatus::AwaitingConsent | ToolStatus::Pending) {
         return None;
+    }
+    if let Some(label) = interruption_label(c) {
+        return Some(label);
     }
     if crate::assistant::stream::book_set_read(&c.name) {
         return denied_by_user(c).then(|| t("assistant:bookScope.stayed"));
     }
-    let decided = app.assistant.thread.decided.get(&c.call_id);
+    let decided = app
+        .assistant
+        .thread
+        .decided
+        .get(&m.id)
+        .and_then(|calls| calls.get(&c.call_id));
     let allowed = if denied_by_user(c) {
         false
-    } else if c.needs_consent || decided.is_some_and(|d| d.allowed) {
+    } else if c.status == ToolStatus::Done && c.needs_consent
+        || matches!(c.status, ToolStatus::Done | ToolStatus::Running)
+            && decided.is_some_and(|d| d.allowed)
+    {
         true
     } else {
         return None;
     };
-    let action = decided.map_or_else(|| call_label(c, live), |d| d.consent.display_summary());
-    Some(tr(
+    Some(outcome_label(
+        c,
         if allowed {
             "assistant:work.allowed"
         } else {
             "assistant:work.denied"
         },
-        &[("action", &action)],
+        decided
+            .filter(|_| !app.prefs.hide_sensitive())
+            .map(|d| &d.consent),
     ))
 }
 
-fn step_label(app: &App, s: &Step, live: bool) -> String {
+fn step_label(app: &App, m: &Msg, s: &Step, live: bool) -> String {
     match s {
-        Step::Call(c) => decision_label(app, c, live).unwrap_or_else(|| call_label(c, live)),
+        Step::Call(c) => decision_label(app, m, c).unwrap_or_else(|| call_label(c, live)),
         Step::Text { .. } => t("assistant:work.note"),
         _ if live => t("assistant:work.thinking"),
         _ => t("assistant:work.thought"),
@@ -567,7 +644,7 @@ fn step_label(app: &App, s: &Step, live: bool) -> String {
 }
 
 /// A step label's type: between the answer's `text-sm` and the reasoning's `text-xs`.
-fn label_font(tk: &Tk) -> TextStyle {
+pub(super) fn label_font(tk: &Tk) -> TextStyle {
     TextStyle::new(tk.r(0.8125), 400.0).lh(tk.r(1.25))
 }
 
@@ -587,13 +664,7 @@ pub fn view(app: &App, tk: &Tk, m: &Msg, w: &Work, layer: &mut Vec<El>) -> Optio
         let finished = m
             .tool_calls
             .iter()
-            .filter(|call| {
-                call.name != "ai.share_result"
-                    && matches!(
-                        call.status,
-                        ToolStatus::Done | ToolStatus::Denied | ToolStatus::Error
-                    )
-            })
+            .filter(|call| call.name != "ai.share_result" && call.status == ToolStatus::Done)
             .count();
         if finished >= 2 {
             c = c.child(
@@ -631,7 +702,12 @@ pub fn view(app: &App, tk: &Tk, m: &Msg, w: &Work, layer: &mut Vec<El>) -> Optio
 
 /// A call that needs the user, as its card: the approval waiting on it, or the call's own card.
 fn card(app: &App, tk: &Tk, m: &Msg, call: &ToolCall, layer: &mut Vec<El>) -> El {
-    let pending = (call.status == ToolStatus::AwaitingConsent)
+    let current = app
+        .assistant
+        .turn
+        .as_ref()
+        .map_or(app.assistant.synthetic, |t| t.assistant_id == m.id);
+    let pending = (current && call.status == ToolStatus::AwaitingConsent)
         .then(|| {
             app.assistant
                 .pending_consents
@@ -639,10 +715,16 @@ fn card(app: &App, tk: &Tk, m: &Msg, call: &ToolCall, layer: &mut Vec<El>) -> El
                 .find(|r| r.call_id == call.call_id)
         })
         .flatten();
-    if let Some(d) = pending
-        .is_none()
-        .then(|| app.assistant.thread.decided.get(&call.call_id))
-        .flatten()
+    if let Some(d) = (pending.is_none()
+        && !matches!(call.status, ToolStatus::Denied | ToolStatus::Error))
+    .then(|| {
+        app.assistant
+            .thread
+            .decided
+            .get(&m.id)
+            .and_then(|calls| calls.get(&call.call_id))
+    })
+    .flatten()
     {
         return leaving(app, tk, d);
     }
@@ -720,14 +802,22 @@ impl<'a> Fold<'a> {
 /// "Worked for 12s ›": the folded timeline's button, its chevron turning as it opens. It sums
 /// up the whole reply's work, every list of steps.
 fn summary(tk: &Tk, m: &Msg, w: &Work, fold: &Fold) -> El {
-    let label = match fold.watched.and_then(|r| Some(r.end? - r.start?)) {
-        Some(d) => tr("assistant:work.workedFor", &[("duration", &duration(d))]),
-        None => tc("assistant:work.worked", w.steps.len(), &[]),
-    };
+    let stopped = w
+        .stopped_on
+        .filter(|_| !fold.open)
+        .and_then(interruption_label);
+    let label =
+        stopped.unwrap_or_else(
+            || match fold.watched.and_then(|r| Some(r.end? - r.start?)) {
+                Some(d) => tr("assistant:work.workedFor", &[("duration", &duration(d))]),
+                None => tc("assistant:work.worked", w.steps.len(), &[]),
+            },
+        );
     let id = m.id.clone();
     row()
         .key(format!("{}-summary", fold_key(&m.id)))
         .self_start()
+        .min_w(0.0)
         .gap(tk.r(0.25))
         .center_y()
         .radius(tk.r(0.375))
@@ -743,6 +833,8 @@ fn summary(tk: &Tk, m: &Msg, w: &Work, fold: &Fold) -> El {
             text(label)
                 .font(label_font(tk))
                 .color(tk.muted_fg)
+                .wrap()
+                .shrink()
                 .group_color(tk.fg),
         )
         .child(
@@ -830,8 +922,12 @@ fn step(
     let live = !w.finished[i];
     let key = s.key(&m.id);
     let line = tk.r(1.25);
-    let label = step_label(app, s, live);
-    let meta = step_secs(app, s, i, live, watched).map(duration);
+    let label = step_label(app, m, s, live);
+    // Waiting for permission is not execution time.
+    let meta = match s {
+        Step::Call(c) if c.status == ToolStatus::Denied => None,
+        _ => step_secs(app, s, i, live, watched).map(duration),
+    };
     let a11y = match &meta {
         Some(d) => tr(
             "assistant:work.stepWithDuration",
@@ -847,7 +943,12 @@ fn step(
             Step::Text { .. } => {
                 ic(&I::MESSAGE_SQUARE_TEXT, tk.r(0.875), tk.muted_fg).a11y_hidden()
             }
-            Step::Call(c) if denied_by_user(c) => ic(&I::X, tk.r(0.875), tk.muted_fg).a11y_hidden(),
+            Step::Call(c) if c.reason.as_deref() == Some("consent_timeout") => {
+                ic(&I::CLOCK, tk.r(0.875), tk.muted_fg).a11y_hidden()
+            }
+            Step::Call(c) if matches!(c.status, ToolStatus::Denied | ToolStatus::Error) => {
+                ic(&I::X, tk.r(0.875), tk.muted_fg).a11y_hidden()
+            }
             _ => ic(&I::CHECK, tk.r(0.875), tk.muted_fg).a11y_hidden(),
         }));
     if !last {
@@ -901,8 +1002,8 @@ fn step(
     }
     // A finished step opens: its reasoning (open by default once the reply is done) or its card.
     let toggle_key = match s {
-        Step::Think { id, .. } => Some((format!("asst-think-{id}"), !w.live)),
-        Step::Call(c) => Some((format!("asst-step-{}-open", c.call_id), false)),
+        Step::Think { .. } => Some((format!("{key}-open"), !w.live)),
+        Step::Call(_) => Some((format!("{key}-open"), false)),
         Step::Text { .. } | Step::Wait => None,
     }
     .filter(|_| !live);
@@ -941,17 +1042,11 @@ fn step(
         body = body.pb(tk.r(0.75));
     }
     match s {
-        Step::Think { id, content } if live => {
-            body = body.child(peek(app, tk, &format!("asst-think-{id}"), content));
+        Step::Think { content, .. } if live => {
+            body = body.child(peek(app, tk, &key, content));
         }
-        Step::Think { id, content } if open => {
-            body = body.child(md::view(
-                app,
-                tk,
-                &format!("asst-think-{id}"),
-                content,
-                md::Look::Reasoning,
-            ));
+        Step::Think { content, .. } if open => {
+            body = body.child(md::view(app, tk, &key, content, md::Look::Reasoning));
         }
         Step::Call(c) if open => {
             body = body.child(
@@ -959,7 +1054,7 @@ fn step(
                     .w_full()
                     .min_w(0.0)
                     .pt(tk.r(0.25))
-                    .child(tool::card_open(app, tk, &m.id, c, true)),
+                    .child(tool::step_details(app, tk, &m.id, c)),
             );
         }
         _ => {}
@@ -1032,6 +1127,223 @@ mod tests {
             content: "Let me look.".into(),
         }];
         m
+    }
+
+    #[test]
+    fn an_interrupted_approval_is_never_an_allow_even_after_a_late_acknowledgement() {
+        use crate::assistant::{chat, stream};
+        let app = chat::tests::ready_app();
+        for (reason, label) in [
+            ("consent_timeout", "assistant:work.timedOut"),
+            ("cancelled", "assistant:work.cancelled"),
+        ] {
+            let mut m = reply();
+            stream::apply_record(
+                &mut m,
+                &rec(
+                    "ai.chat.tool_consent_required",
+                    json!({"call_id":"same","name":"ai.save_analysis"}),
+                ),
+                false,
+            );
+            if reason == "cancelled" {
+                stream::cancel_pending_consents(&mut m);
+            } else {
+                stream::apply_record(
+                    &mut m,
+                    &rec(
+                        "ai.chat.tool_result",
+                        json!({"call_id":"same","ok":false,"reason":reason}),
+                    ),
+                    false,
+                );
+            }
+            stream::apply_consent_response(&mut m, "same", "allow_once", true, None);
+            stream::apply_consent_response(&mut m, "same", "allow_once", false, Some("not_found"));
+            let c = &m.tool_calls[0];
+            assert_eq!(c.status, ToolStatus::Denied);
+            let outcome = decision_label(&app, &m, c).unwrap();
+            assert!(outcome.contains(&t(label)) && outcome.contains(&t("assistant:work.save")));
+            let w = work(&m);
+            assert!(w.cards.is_empty());
+            assert_eq!(shape(&w), ["think", "call", "wait*"]);
+            assert_eq!(sign(&m, &w), Some(Sign::Step));
+            assert!(w.stopped_on.is_none());
+        }
+    }
+
+    #[test]
+    fn a_timeout_is_a_single_history_step_and_only_replaces_an_absent_answer() {
+        let mut m = Msg::new("a", Role::Assistant, "");
+        let mut c = call("refresh", "ui.freshness.run", ToolStatus::Denied);
+        c.reason = Some("consent_timeout".into());
+        c.needs_consent = true;
+        m.tool_calls.push(c);
+        let w = work(&m);
+        assert_eq!(shape(&w), ["call"]);
+        let label = interruption_label(w.stopped_on.unwrap()).unwrap();
+        assert!(label.contains(&t("assistant:work.refresh")));
+        assert!(label.contains(&t("assistant:work.timedOut")));
+        assert!(!label.contains("ui."));
+        m.content = "I used the last recorded balances.".into();
+        let w = work(&m);
+        assert!(w.stopped_on.is_none());
+        assert_eq!(w.answer, Some(m.content.as_str()));
+        assert_eq!(shape(&w), ["call"]);
+
+        m.tool_calls[0].reason = Some("tool_not_allowed".into());
+        assert_eq!(shape(&work(&m)), ["card"], "policy block");
+        m.tool_calls[0].status = ToolStatus::Error;
+        assert_eq!(shape(&work(&m)), ["card"], "execution failure");
+    }
+
+    #[test]
+    fn work_details_have_one_disclosure_and_respect_privacy() {
+        fn setup() -> App {
+            let mut app = crate::assistant::chat::tests::ready_app();
+            let mut msg = Msg::new("a", Role::Assistant, "");
+            let mut c = call("refresh", "ui.freshness.run", ToolStatus::Denied);
+            c.arguments = json!({"wallet": "Summit"});
+            c.reason = Some("consent_timeout".into());
+            msg.tool_calls.push(c);
+            app.assistant.messages = vec![msg];
+            app
+        }
+        fn draw(app: &App, _: &mut rune::Cx<App>) -> El {
+            crate::i18n::set_lang(app.prefs.lang);
+            let m = &app.assistant.messages[0];
+            let mut layer = vec![];
+            let body = view(app, &app.tk(), m, &work(m), &mut layer).unwrap();
+            rune_kit::root(body, layer)
+        }
+        let size = (300., 600.);
+        let mut rt = rune::App::new(rune::AppSpec::new("work", size, setup, draw))
+            .headless_runtime(size, rune::Env::new(true, 1.0));
+        let press = |rt: &mut rune::Runtime<App>, key: &str| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1. / 60.);
+            // Deliver the press before advancing past the fold animation.
+            rt.update(|app, _| app.clock += FOLD + STEP_IN);
+            rt.frame(1. / 60.);
+        };
+        let labels = |rt: &rune::Runtime<App>| {
+            rt.elements()
+                .iter()
+                .filter(|e| !e.exiting)
+                .filter_map(|e| e.text.as_deref())
+                .collect::<Vec<_>>()
+                .join("|")
+        };
+        rt.frame(0.);
+        let outcome = t("assistant:work.timedOut");
+        let shown = labels(&rt);
+        assert!(
+            shown.contains(&outcome) && !shown.contains("ui."),
+            "{shown}"
+        );
+        press(&mut rt, "asst-work-a-summary");
+        let shown = labels(&rt);
+        assert_eq!(shown.matches(&outcome).count(), 1, "{shown}");
+        assert!(
+            !shown.contains("ui.") && !shown.contains("Summit"),
+            "{shown}"
+        );
+        press(&mut rt, "asst-step-call-a-refresh-trigger");
+        let shown = labels(&rt);
+        assert!(
+            shown.contains("ui.freshness.run") && shown.contains("Summit"),
+            "{shown}"
+        );
+        assert!(rt.find("asst-tool-a-refresh-header").is_none());
+        rt.update(|app, _| app.prefs.privacy = crate::app::Privacy::HideAmounts);
+        rt.frame(1. / 60.);
+        assert!(!labels(&rt).contains("Summit"));
+        press(&mut rt, "asst-step-call-a-refresh-trigger");
+        assert!(!labels(&rt).contains("ui.freshness.run"));
+
+        // A successful call uses the step's disclosure as well. A failure stays
+        // visible outside the fold, with its own single disclosure.
+        rt.update(|app, _| {
+            app.prefs.privacy = crate::app::Privacy::Normal;
+            let m = &mut app.assistant.messages[0];
+            let done = &mut m.tool_calls[0];
+            done.status = ToolStatus::Done;
+            done.reason = None;
+            done.result = Some(json!({"value":"local-result"}));
+            let mut failed = call("failed", "ui.backends.list", ToolStatus::Error);
+            failed.reason = Some("local-error".into());
+            m.tool_calls.push(failed);
+        });
+        rt.frame(1. / 60.);
+        let shown = labels(&rt);
+        assert!(shown.contains(&t("assistant:work.failed")), "{shown}");
+        assert!(
+            !shown.contains("ui.") && !shown.contains("local-"),
+            "{shown}"
+        );
+        press(&mut rt, "asst-step-call-a-refresh-trigger");
+        assert!(rt.find("asst-tool-a-refresh-header").is_none());
+        assert!(labels(&rt).contains("local-result"));
+        press(&mut rt, "asst-tool-a-failed-header");
+        let shown = labels(&rt);
+        assert!(
+            shown.contains("ui.backends.list") && shown.contains("local-error"),
+            "{shown}"
+        );
+        rt.update(|app, _| app.prefs.privacy = crate::app::Privacy::HideAll);
+        rt.frame(1. / 60.);
+        let shown = labels(&rt);
+        assert!(shown.contains(&t("assistant:work.failed")));
+        assert!(
+            !shown.contains("local-") && !shown.contains("Summit"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn a_reused_call_id_does_not_inherit_another_answers_decision() {
+        use crate::assistant::{chat, stream};
+        let mut app = chat::tests::ready_app();
+        let request = stream::consent_request(&json!({
+            "call_id":"same", "name":"ui.wallets.signers", "arguments_preview":{"wallet":"vault"}
+        }))
+        .unwrap();
+        let mut next = reply();
+        next.tool_calls = vec![call(
+            "same",
+            "ui.wallets.signers",
+            ToolStatus::AwaitingConsent,
+        )];
+        app.assistant.synthetic = true;
+        app.assistant.messages = vec![next.clone()];
+        app.assistant.pending_consents.push(request.clone());
+        next.id = "next".into();
+        let id = request.call_id.clone();
+        chat::send_consent(&mut app, &id, "allow_once");
+        let original = app.assistant.messages.last().unwrap().clone();
+        let label = decision_label(&app, &original, &original.tool_calls[0]).unwrap();
+        let automatic = call(&id, "ui.wallets.signers", ToolStatus::Done);
+        assert_ne!(
+            Step::Call(&automatic).key(&original.id),
+            Step::Call(&automatic).key(&next.id)
+        );
+        assert!(decision_label(&app, &next, &automatic).is_none());
+        app.assistant.pending_consents.push(request);
+        app.assistant.messages.push(next);
+        chat::send_consent(&mut app, &id, "deny");
+        let first = &app.assistant.messages[0];
+        assert_eq!(
+            decision_label(&app, first, &first.tool_calls[0]),
+            Some(label)
+        );
+        assert_eq!(first.tool_calls[0].status, ToolStatus::Running);
+        assert_eq!(
+            app.assistant.messages.last().unwrap().tool_calls[0].status,
+            ToolStatus::Denied
+        );
     }
 
     fn rec(kind: &str, data: serde_json::Value) -> serde_json::Value {

@@ -374,8 +374,8 @@
  {
   "id": "S4-austrian-needs-eur",
   "file": "crates/journals/src/review_tax.rs",
-  "find": "        .is_some_and(|entry| entry.rules == kassiber_tax_countries::Rules::Austria)\n        && currency == \"EUR\";",
-  "replace": "        .is_some_and(|entry| entry.rules == kassiber_tax_countries::Rules::Austria);",
+  "find": "        && field(profile, \"fiat_currency\").eq_ignore_ascii_case(\"EUR\")",
+  "replace": "",
   "expect_failing": [
    "review_plans_carry_python_per_year_tax_figures_and_delta"
   ],

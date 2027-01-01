@@ -45,13 +45,20 @@ fn money(value: &Decimal) -> Result<Value, Error> {
 /// The report blockers of the stored state, by the reports' own rules. They
 /// are read for the active book; previewing another book withholds the
 /// indicative figure instead of borrowing the active book's barriers.
-fn report_blocker_ids(conn: &Connection, profile: &Value) -> Result<Vec<String>, Error> {
+fn report_blocker_ids(
+    conn: &Connection,
+    profile: &Value,
+    sync: Option<&Value>,
+) -> Result<Vec<String>, AppError> {
     use kassiber_workspace::readiness;
     let (context, active) = readiness::scope(conn, None)?;
     let health = readiness::health(conn, &context, active.as_ref())?;
     let coverage =
         report_blockers::rates_coverage(conn, &dict([("limit", Value::Int(10.into()))]))?;
-    let snapshot = report_blockers::snapshot(conn, health, coverage)?;
+    let snapshot = report_blockers::apply_sync_failure(
+        report_blockers::snapshot(conn, health, coverage)?,
+        sync,
+    );
     let active = get(&snapshot, "health")
         .and_then(|health| get(health, "profile"))
         .cloned()
@@ -70,9 +77,65 @@ fn report_blocker_ids(conn: &Connection, profile: &Value) -> Result<Vec<String>,
             .collect(),
         _ => Vec::new(),
     };
+    if ids.is_empty() && get(&snapshot, "ready") != Some(&Value::Bool(true)) {
+        ids.push("report_not_ready".into());
+    }
     ids.sort();
     ids.dedup();
     Ok(ids)
+}
+
+fn austrian_eur(profile: &Value) -> bool {
+    let country = field(profile, "tax_country").to_lowercase();
+    kassiber_tax_countries::lookup(&country)
+        .is_some_and(|entry| entry.rules == kassiber_tax_countries::Rules::Austria)
+        && field(profile, "fiat_currency").eq_ignore_ascii_case("EUR")
+}
+
+/// Read the rows, authoritative form amounts and blockers in the same
+/// snapshot. The desktop's unchecked display estimate is never used here.
+pub fn tax_summary_for_ai(
+    conn: &Connection,
+    args: &Value,
+    sync: Option<&Value>,
+) -> Result<Value, AppError> {
+    kassiber_setup::networks::read_snapshot(conn, || {
+        let mut summary = kassiber_reports::execute(conn, "ui.reports.tax_summary", args)?;
+        let (_, Some(profile)) = kassiber_workspace::readiness::scope(conn, None)? else {
+            return Err(AppError::new(
+                "stale_context",
+                "Select the original book again.",
+            ));
+        };
+        kassiber_envelope::set(
+            &mut summary,
+            "fiat_currency",
+            s(field(&profile, "fiat_currency")),
+        );
+        if !austrian_eur(&profile) {
+            return Ok(summary);
+        }
+        let year = match get(args, "year") {
+            Some(year @ Value::Int(_)) => Some(year),
+            _ => match get(&summary, "available_years") {
+                Some(Value::List(years)) => years.last(),
+                _ => None,
+            },
+        };
+        let Some(Value::Int(year)) = year else {
+            return Ok(summary);
+        };
+        let year =
+            i64::try_from(year).map_err(|_| AppError::new("validation", "Invalid tax year."))?;
+        if (2009..=2100).contains(&year) {
+            let blockers = report_blocker_ids(conn, &profile, sync)?;
+            let amounts = kassiber_reports::review_figures::kennzahl_summary(conn, &profile, year)?;
+            let estimate =
+                kassiber_reports::tax_estimate::austrian_indicative_tax(year, &amounts, &blockers);
+            kassiber_envelope::set(&mut summary, "indicative_tax", estimate);
+        }
+        Ok(summary)
+    })
 }
 
 /// `tax_estimate.austrian_indicative_tax`, the fields a review keeps.
@@ -96,7 +159,7 @@ fn years(conn: &Connection, current: &Value, austrian: bool) -> Result<(Vec<Valu
     let totals = kassiber_reports::review_figures::year_totals(conn, &id, cut)?;
     let skip = totals.len().saturating_sub(MAX_TAX_YEARS);
     let blocker_ids = if austrian && totals.len() > skip {
-        report_blocker_ids(conn, current)?
+        report_blocker_ids(conn, current, None)?
     } else {
         Vec::new()
     };
@@ -133,12 +196,9 @@ pub(crate) fn tax_effects(
     sources: &dyn Sources,
 ) -> Result<Value, Error> {
     let current = profile(conn, scope)?;
-    let country = field(&current, "tax_country").to_lowercase();
     let currency = field(&current, "fiat_currency").to_uppercase();
     // Austria's Kennzahlen and indicative tax need its EUR figures.
-    let austrian = kassiber_tax_countries::lookup(&country)
-        .is_some_and(|entry| entry.rules == kassiber_tax_countries::Rules::Austria)
-        && currency == "EUR";
+    let austrian = austrian_eur(&current);
     kassiber_store::begin_write_savepoint(conn, "review_tax_preview").map_err(sql::error)?;
     let result = (|| {
         persistence::store_ledger_state(

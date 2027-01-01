@@ -342,38 +342,55 @@ Choose **Approval** for more review or **Full access** to trust the
 selected agent with sensitive data and all available actions. Saved Private
 settings migrate to Approval.
 
+**Auto** lets the selected model analyze the current book without asking
+you to approve each lookup. This includes remote models, LAN servers and
+CLI agents with unrestricted provider access. The model can receive wallet
+and account names, wallet and transaction IDs, dates, amounts, fees,
+balances, wallet groups, cached rates and financial report figures. A
+follow-up about a transaction’s value in euros can use its recorded EUR
+valuation without a prompt. Scoped CLI agents keep these basic wallet,
+transaction and rate tools available even for a short follow-up.
+Choose **Approval** to review those details first.
+
+On these routes, Auto sends selected financial fields. It omits free-text
+notes, counterparties and attachments from ordinary results. A search
+can reveal which entries match private text even when the text is omitted.
+Counts remain automatic. Sharing the matches or their totals requires a
+preview for that search. Ordinary Auto transaction reviews leave evidence,
+graph and privacy lookups off unless the model requests them. Sharing
+evidence, address ranges or signer details still needs a separate decision.
+An address or signer request names the provider and covers only that call.
+Provider restrictions, file-only checks and explicit private requests do
+not gain automatic access to book figures.
+
 **Private** below describes minimized results. It applies in Approval,
 with restricted providers, and in Auto for remote endpoints, LAN servers
-and CLI agents. Auto permits detailed results for a configured loopback
-local provider or an acknowledged confidential provider (`tee`). On a
-local endpoint, Ollama model IDs ending in `:cloud` or `-cloud` use the
-remote sharing rules even with an empty model cache. This also covers
-a trailing `:latest` on a cloud model. Offline mode blocks chats and
-connection test prompts for these models. A local server can still forward
-requests under other names. Kassiber does not independently verify enclave
-attestation.
+and CLI agents, subject to the financial fields above. Auto permits
+detailed results for a configured loopback local provider or an acknowledged
+confidential provider (`tee`). Ollama model IDs ending in `:cloud` or
+`-cloud` use the remote sharing rules even with an empty model cache or a
+trailing `:latest`. Offline mode blocks chats and connection test prompts
+for these models. If a cached model listing identifies an untagged cloud
+route, desktop chat also applies the remote rules and blocks it offline.
+A local server can still forward requests under other
+names. Kassiber does not independently verify enclave attestation.
 
 Private withholds ordinary page context and media and disables native
 session reuse. A paused task shares a short list of tool names and
 outcomes only when you choose **Keep going**. The model may see readiness
 flags, counts, current quarantine reasons, chart counts, table issue
 codes and row numbers, import counts, temporary plan references and names
-of fields verified or reverted. In Approval and Auto, other details require **Share once** with
-a preview. Declining keeps the result local. In those modes, pinned context and a separate
-local vision reader also require confirmation. Detailed access can include
-the current page, attachments and full results within provider limits.
+of fields verified or reverted. In Approval and Auto, other details require
+permission. Pinned context and a separate local vision reader also require
+confirmation. Detailed access can include the current page, attachments
+and full results within provider limits.
 
-In Auto, Kassiber can display financial results beside the answer. With
-minimized sharing this is the default for transaction totals and the
-largest or smallest observations. Local totals include fees and signed
-wallet changes. Tied observations show wallet names and BTC amounts in
-sats so you can distinguish entries with identical timestamps. The model
-receives a count and display status, plus tie information for rankings.
-If the model needs the figures for analysis, Kassiber asks you to
-review them before sharing. Choose **Keep local** to decline, or
-**Share once** for the displayed set. Expand **Technical details** to
-inspect exact fields. The info button on a finished reply shows its
-privacy receipt.
+The assistant can also display results locally. For local totals and
+rankings, the model receives a count and display status, plus tie
+information for rankings. Where a preview is required, choose **Keep local**
+to decline or **Share once** for the displayed set. Expand **Technical
+details** to inspect exact fields. The info button on a finished reply
+shows its privacy receipt.
 
 Every mode normally sends your messages and conversation text to the
 chosen provider. Pasted text and details repeated in an answer can travel
@@ -382,6 +399,8 @@ After reopening history or changing the recipient, pressing Send offers
 the destination in a small menu. Choose it to send or cancel to keep your
 draft. Use **… → Clear chat** to leave the previous conversation behind.
 Changing permissions in a text chat with the same model needs no confirmation.
+Reopening a saved chat keeps its mode. The Send menu names the destination
+and explains the mode's sharing rules before the first follow-up.
 If the next message could send previously withheld attachments, the Send
 menu shows the destination and says the chat includes attachments.
 The page chip shows context for the next send. Changing mode alone sends
@@ -400,7 +419,10 @@ for each result, the number of matches and whether the first amount is tied.
 An identical compact result can be used again in that answer without another
 prompt. Resolving the same approved ID can repeat its unchanged identity
 fields. A different result needs its own decision. Declining a transaction
-result withholds further transaction and transfer details for that answer.
+result withholds further transaction and transfer details for that answer,
+including individual rows in missing-price lists and reports. The same
+decision covers unsent rows in the current batch. It cannot retract data
+already sent to the model.
 If the model requests transaction lists, searches, rankings or transfer
 comparisons together in a round of up to eight read calls, compact
 results can share one preview. Help lookups can accompany them. The desktop
@@ -529,10 +551,14 @@ the recipient and the book before releasing data or applying a change.
 - `auto` uses the [recipient rules](#sharing-in-desktop-chat) above. It can
   approve local note and tag edits, creating a saved view, saving a chain
   analysis case, processing journals and simple additive attachment imports.
-  These actions must be reversible and local. A general refresh can also
+  These actions must be reversible and local. An unrestricted provider can
+  also save ordinary reports in the book without a prompt. Proofs, explicit
+  verification, audit packages, transaction confirmations and source-of-funds
+  exports need a separate decision for each call. Success or failure of a
+  previous export gives no authority for another. A general refresh can also
   use the book's existing report refresh permission as described below.
   Accounting classifications, rollbacks, review batches, configuration,
-  exports and other network actions still need review.
+  and other network actions still need review.
 - `full_access` authorizes every available tool without approval prompts.
   Choose it only for an agent you trust with sensitive data, changes and
   network calls. It can read address ranges, signers and summaries of
@@ -558,7 +584,10 @@ detailed local result.
 
 Approval asks before a ranked edit. Auto can apply a reversible note or
 tag edit using a single-use reference to a unique local ranking. Other
-ranked edits still require review. Both modes ask before an import that
+ranked edits still require review. For a follow-up such as “tag the third
+one”, check the selected wallet, date and amount. A previous answer's
+ordering cannot establish a current edit target. Kassiber checks the exact
+ID and book revision again before writing. Both modes ask before an import that
 interprets columns, fees, sheets, row ranges or non-entry rows, assumes
 transfers only or reprices existing records. In Full access these tools
 still validate their selections and plans. Missing facts and ties can
@@ -1474,7 +1503,9 @@ For automation in Approval and Auto, `kassiber chat --yes "..."` approves ordina
 that chat session without prompting. Custody review, sharing an address range or signers,
 saving or dissolving an account group, workbook wallet ownership and saving
 a private workbook link each require a fresh interactive answer to the
-daemon-validated preview. The same applies to ranked edits requiring review and
+daemon-validated preview. The same applies to proofs, whole-book workbook
+verification, audit packages, transaction confirmations, source-of-funds
+exports, ranked edits requiring review and
 interpreted or repricing imports in [permission modes](#permission-modes).
 In Approval and Auto, sharing the book list and summaries needs an interactive
 decision for that answer, even with `--yes`. Declining lets the assistant continue with
@@ -1537,7 +1568,7 @@ alongside the text answer. These results follow the usual chat history
 policy. They are never appended to conversation text for the next turn.
 
 Answer provenance includes a UI-only `privacy_receipt`: provider kind,
-local/remote classification, screen route, number of advertised schemas and
+the resolved model's local/remote classification, screen route, number of advertised schemas and
 executed tools, plus outbound event/endpoint/byte counts recorded during that
 turn. The receipt is computed after the provider call and is never fed back to
 the model. Exact hosts remain available only on the dedicated local Egress
@@ -2023,12 +2054,14 @@ are visible, the card lists the books in this set from the desktop's local
 snapshot. The choice lasts for the current answer. A timeout keeps the
 assistant in the current book.
 
-The desktop shows a waiting call as a row in the chat's work log, in place of
-its card, rather than a dialog: the daemon's summary, the redacted arguments or
-the recomputed plan or review proposal (with its per-year tax delta), a note
-when the call contacts the network or cannot be undone, and **Decline**,
-**Approve** and **More** (**Allow for this chat** only where the daemon offers
-session consent, and **Stop the answer**). Review and plan-bound approvals stay
+Pending approvals appear in the work log. The card shows what will happen
+and flags network access and changes that cannot be undone. For a standard
+refresh, the title states which sources and journals may be updated.
+**Technical details** shows the command and arguments. Requests with a
+specific wallet or additional options keep the full preview. For review
+and plan-bound actions the card shows the recomputed plan or proposal,
+including any tax impact by year. **More** offers **Stop the answer** and,
+where the daemon permits it, **Allow for this chat**. Review and plan-bound approvals stay
 disabled until the daemon's preview is current. A new approval opens the
 assistant panel once; if the panel is closed again, a notice under the page
 keeps it one click away. A call that ran without a prompt carries a badge
@@ -2183,10 +2216,21 @@ selection and tie again under the write lock. It refuses a changed target.
 The local receipt checks the saved fields. Private can report verified
 field names without sharing the full edited transaction.
 
-Tax figures come from the core, never from the model's recall of tax law:
+Chat uses `fiatValue` and `fiatCurrency` together for the signed recorded
+value. An unavailable value is `null`. For grouped entries, `amountRole`
+identifies what the displayed amount measures. A transfer may display
+only the fee, even when it moved a large principal. Read `pair.outAmountSat`
+and `pair.inAmountSat` with their respective assets for the two legs.
+Overview results distinguish a missing quote, incomplete basis and
+booked-only basis. The quote time belongs to `marketRate`.
+
+The core supplies the tax figures.
 
 - `ui.reports.capital_gains` takes `tax_year`, `asset`, and `limit` (default
-  50, at most 200). It returns the year's totals, the Austrian Kennzahl rows,
+  50, at most 200). Use the official `kennzahlRows[].amountEurCents` for
+  Austrian form fields. Rounding and tax-free entries can make the year's
+  overall gain and the category breakdown differ from the filing figure.
+  The result includes the year's totals, the Austrian Kennzahl rows,
   and the newest disposal and income rows. Each row carries its transaction id,
   asset, exact msat, Austrian category, and Kennzahl. The rows are journal
   entries, not acquisition lots: Austrian Neubestand uses one moving-average
@@ -2205,7 +2249,8 @@ Tax figures come from the core, never from the model's recall of tax law:
 - For an Austrian EUR book, `ui.reports.tax_summary` adds `indicative_tax` for
   the requested year, or the latest year. It is 27.5% of KZ 172 + KZ 174 −
   KZ 176 as reported, from `crates/reports/src/tax_estimate.rs`, and is zero when
-  that base is negative. Any report blocker withholds the figure
+  that base is negative. Outstanding report blockers, including a failed
+  refresh earlier in this answer, withhold the figure
   (`status: "withheld"`, `estimated_tax_eur_cents: null`). A year before 2022
   has no crypto Kennzahlen: `status: "not_applicable"` with no rate, basis or
   base, and a note that a Steuerberater states that year. 2022 is estimated
@@ -2921,8 +2966,10 @@ a specific statutory form separately, such as `austrian_e1kv` for Austria.
 
 Use `format=all` to save every supported format on one book revision.
 Annual, full, wealth and E 1kv exports save PDF, Excel and CSV. Exit tax
-saves PDF and Excel. Each writer checks readiness. Approval and Auto ask
-once before saving. Annual and E 1kv batches accept only `draft` and
+saves PDF and Excel. Each writer checks readiness. Approval asks once.
+Auto saves ordinary local reports without prompting when the provider has
+full agent access. Proofs and all-wallet verification still require approval.
+Annual and E 1kv batches accept only `draft` and
 `privacy_mode` beyond the report, format and year. Batches do not accept
 proofs. If a later save fails, `complete=false` identifies a partial set.
 Check the reports folder before retrying the unconfirmed format.
@@ -3029,8 +3076,10 @@ a reopened chat belongs to that book.
 ```
 
 `decision` can be `allow_once`, `allow_session`, or `deny`. Session consent is
-in memory. The daemon reuses it only for the same `session_id`, book,
+in memory. The daemon reuses it only for the same chat, book,
 provider endpoint and identity, model, access, sharing and permission scope.
+Only saved chats can reuse a session grant across turns. Sharing a result
+from a preview never grants access to later turns.
 Restarting the daemon clears it. Once-only tools cannot inherit it.
 If the user denies or does not respond before the consent
 timeout, the daemon feeds a tool result back to

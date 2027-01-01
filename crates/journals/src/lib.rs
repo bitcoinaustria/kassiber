@@ -27,6 +27,7 @@ mod review_apply;
 pub mod review_effects;
 mod review_simulation;
 mod review_tax;
+pub use review_tax::tax_summary_for_ai;
 pub mod review_workflow;
 pub mod scalar;
 pub mod service;

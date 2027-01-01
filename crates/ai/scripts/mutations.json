@@ -436,9 +436,9 @@
   },
   {
     "id": "R67-persist-intent",
-    "file": "crates/ai/src/chat/turn.rs",
-    "find": "let opted_in = validated.persist == Value::Bool(true)",
-    "replace": "let opted_in = true || validated.persist == Value::Bool(true)",
+    "file": "crates/ai/src/chat/args.rs",
+    "find": "self.persist == Value::Bool(true)",
+    "replace": "true || self.persist == Value::Bool(true)",
     "expect_failing": [
       "history_is_stored_only_under_the_policy"
     ],

@@ -48,7 +48,8 @@ impl ProviderSnapshot {
             detected_api_format: text("detected_api_format"),
             omit_store_field: kassiber_envelope::truthy(field(value, "omit_store_field")),
             cli_proxy: kassiber_envelope::truthy(field(value, "cli_proxy")),
-            on_device: kassiber_envelope::truthy(field(value, "on_device")),
+            on_device: field(value, "on_device") == &Value::Bool(true)
+                && field(value, "kind") == &s("local"),
             full_access: kassiber_envelope::truthy(field(value, "full_access")),
         }
     }
@@ -58,6 +59,7 @@ impl ProviderSnapshot {
         kassiber_envelope::dict([
             ("name", s(&self.name)),
             ("kind", self.kind.as_deref().map_or(Value::Null, s)),
+            ("on_device", Value::Bool(self.on_device)),
         ])
     }
 }
@@ -93,7 +95,9 @@ impl ChatClient {
         let mut config = ClientConfig::new(provider.base_url.clone());
         config.api_key = provider.api_key.clone();
         config.timeout = timeout;
-        config.on_device = provider.kind.as_deref() == Some("local");
+        // The offline exception belongs to this resolved model route. An
+        // untagged cloud model may use the same local server as a local one.
+        config.on_device = provider.on_device;
         config.api_format = provider
             .api_format
             .clone()

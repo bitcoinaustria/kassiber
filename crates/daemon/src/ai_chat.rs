@@ -253,6 +253,11 @@ impl AiBook for ProxyBook<'_> {
             authored_source
         ))
     }
+    fn tax_summary(&mut self, args: &Value, sync: Option<&Value>) -> Result<Value, ToolError> {
+        let (args, sync) = (args.clone(), sync.cloned());
+        answer!(self, Value, |book: &mut HostBook<'_>| book
+            .tax_summary(&args, sync.as_ref()))
+    }
     fn report_blockers(&mut self, auto_sync: Option<&Value>) -> Result<Value, ToolError> {
         let auto_sync = auto_sync.cloned();
         answer!(self, Value, |book: &mut HostBook<'_>| book
@@ -965,7 +970,16 @@ fn start_chat(
     if keys.closed {
         return Err(Failure::Closed);
     }
-    let provider = ProviderSnapshot::from_value(&resolved?);
+    let mut provider = ProviderSnapshot::from_value(&resolved?);
+    // The desktop can know about a cloud route from cached model metadata
+    // even when a loopback provider and an untagged ID look local. A caller
+    // can narrow this classification, never promote a provider to local.
+    if get(args, "sharing") == Some(&s("book"))
+        || get(args, "expected_provider").and_then(|v| get(v, "model_remote"))
+            == Some(&Value::Bool(true))
+    {
+        provider.on_device = false;
+    }
     validated.bind_provider(&provider);
     let scope = daemon.book_mut()?.context()?;
     if let Some(context) = validated.screen_context.take() {

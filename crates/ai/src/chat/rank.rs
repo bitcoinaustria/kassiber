@@ -1,14 +1,15 @@
 //! An answer's amount selection is local evidence, never a provider-supplied
 //! assertion. Check it before asking, then check it again under the write lock.
-use kassiber_envelope::{get, set, AppError};
+use kassiber_envelope::{dict, get, set, AppError};
 use kassiber_pyjson::Value;
 
 use crate::projections::only;
-use crate::pyval::{field, s, without};
+use crate::pyval::{field, s, text, without};
 
 const SELECTION: &str = "ranked_observation";
 const TIED_SCOPES: &str = "tied_ranking_scopes";
-const RANK_READ: &str = "read_amount_ranking";
+const RANK_READ: &str = "read_financial_ranking";
+pub(super) const CONFIRMED_TARGET: &str = "confirmed_edit_target";
 pub(super) const LOCAL_TIES: &str = "local_ranked_choices";
 pub(crate) const UPDATE: &str = "ui.transactions.metadata.update";
 
@@ -64,8 +65,8 @@ pub(crate) fn extremes(
                 let choices: Vec<_> = tied.by_ref().take(CHOICES).collect();
                 let more = tied.next().is_some();
                 if choices.len() >= 2 {
-                    // Keep the local display and model projection separate, both
-                    // from this same read. A compact disclosure omits the wallet.
+                    // Private sharing will strip the wallet and pricing from
+                    // the choices before preview. Auto can use the recorded price.
                     let local = choices
                         .iter()
                         .map(|row| super::display::ranked_row(row))
@@ -77,7 +78,13 @@ pub(crate) fn extremes(
                     );
                     let compact_choices = choices
                         .into_iter()
-                        .map(|row| compact(row, which, &Value::Bool(true)))
+                        .map(|row| {
+                            compact(
+                                super::private::tied_observation(row),
+                                which,
+                                &Value::Bool(true),
+                            )
+                        })
                         .collect();
                     set(&mut data, "tied_choices", Value::List(compact_choices));
                     set(&mut data, "more_tied", Value::Bool(more));
@@ -97,8 +104,18 @@ pub(crate) fn extremes(
     Ok(data)
 }
 
-pub(super) fn observation(row: &Value) -> Value {
-    only(
+pub(super) use super::private::observation;
+
+pub(super) fn compact(mut out: Value, which: &str, tied: &Value) -> Value {
+    set(&mut out, "tied", tied.clone());
+    set(&mut out, "rank", s(which));
+    out
+}
+
+// Kept locally for the approval card and write-lock recheck. Keep the
+// original time even for undated rows, as the recheck compares stored fields.
+fn edit_target(row: &Value, data: &Value, tied: &Value, query: Value) -> Value {
+    let mut target = only(
         row,
         &[
             "id",
@@ -107,16 +124,20 @@ pub(super) fn observation(row: &Value) -> Value {
             "occurredAt",
             "timeUnknown",
             "direction",
-            "kind",
+            "account",
         ],
-    )
-}
-
-pub(super) fn compact(row: &Value, which: &str, tied: &Value) -> Value {
-    let mut out = observation(row);
-    set(&mut out, "tied", tied.clone());
-    set(&mut out, "rank", s(which));
-    out
+    );
+    if let Some(kind) = get(&observation(row), "kind") {
+        set(&mut target, "kind", kind.clone());
+    }
+    set(
+        &mut target,
+        "inputVersion",
+        field(data, "inputVersion").clone(),
+    );
+    set(&mut target, "tied", tied.clone());
+    set(&mut target, "query", query);
+    target
 }
 
 // Only exact, mutually exclusive filters can establish independence.
@@ -145,16 +166,16 @@ pub(crate) fn observe(state: &mut Value, kind: &str, args: &Value, data: &Value)
     if get(state, crate::failures::STATE_CHAT_TURN).is_none() {
         return;
     }
-    let amount_sort = matches!(kind, "ui.transactions.list" | "ui.transactions.search")
-        && get(args, "sort") == Some(&s("amount"))
-        && get(data, "firstTied").is_some();
-    if kind != "ui.transactions.extremes" && !amount_sort {
+    let sorted = matches!(kind, "ui.transactions.list" | "ui.transactions.search")
+        && matches!(get(args, "sort"), Some(Value::Str(v)) if matches!(v.as_str(), Some("amount" | "fee" | "fiat-value")))
+        && get(data, "txs").is_some();
+    if kind != "ui.transactions.extremes" && !sorted {
         return;
     }
     set(state, RANK_READ, Value::Bool(true));
     let scope = ranking_scope(data);
     let tied = |key| get(data, key) == Some(&Value::Bool(true));
-    if amount_sort && tied("firstTied")
+    if sorted && tied("firstTied")
         || kind == "ui.transactions.extremes"
             && (tied("largestTied") && get(args, "which") != Some(&s("smallest"))
                 || tied("smallestTied") && get(args, "which") != Some(&s("largest")))
@@ -194,28 +215,9 @@ pub(crate) fn observe(state: &mut Value, kind: &str, args: &Value, data: &Value)
     set(&mut selection, "tied", tied.clone());
     if let Some(Value::List(rows)) = get(data, key) {
         if let Some(row) = rows.first() {
-            selection = only(
-                row,
-                &[
-                    "id",
-                    "principal",
-                    "asset",
-                    "occurredAt",
-                    "timeUnknown",
-                    "direction",
-                    "kind",
-                    "account",
-                ],
-            );
-            set(
-                &mut selection,
-                "inputVersion",
-                field(data, "inputVersion").clone(),
-            );
-            set(&mut selection, "tied", tied.clone());
             let mut query = without(args, &["which", "limit", "sort", "view"]);
             set(&mut query, "order", s(order));
-            set(&mut selection, "query", query);
+            selection = edit_target(row, data, tied, query);
             if chosen_day {
                 set(&mut selection, "chosenByDate", Value::Bool(true));
             }
@@ -261,17 +263,84 @@ pub(super) fn selection(state: &Value) -> Option<&Value> {
     get(state, SELECTION)
 }
 
-pub(crate) fn confirmation_required(state: &Value) -> bool {
-    get(state, RANK_READ) == Some(&Value::Bool(true))
+/// A follow-up may refer to a position in an earlier answer. Neither its
+/// text nor a provider session is a trusted record of the original ordering.
+/// The user can still name an exact ID in the current request.
+pub(super) fn confirmation_required(state: &Value, messages: &[Value], args: &Value) -> bool {
+    if get(state, RANK_READ) == Some(&Value::Bool(true)) {
+        return true;
+    }
+    if !messages
+        .iter()
+        .any(|m| get(m, "role") == Some(&s("assistant")))
+    {
+        return false;
+    }
+    let Some(id) = text(field(args, "transaction")).filter(|v| !v.is_empty()) else {
+        return true;
+    };
+    let named = messages
+        .iter()
+        .rev()
+        .find(|m| get(m, "role") == Some(&s("user")))
+        .and_then(|m| text(field(m, "content")))
+        .is_some_and(|request| {
+            let part = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_');
+            request.match_indices(&id).any(|(i, _)| {
+                !request[..i].ends_with(part) && !request[i + id.len()..].starts_with(part)
+            })
+        });
+    !named
+}
+
+/// Show the actual current observation when no unique amount ranking
+/// identifies the proposed edit. Replay the exact ID query and revision
+/// under the same write lock as a singular ranking. Never follow a changed
+/// ordinal to another transaction or claim this is the current extreme.
+pub(super) fn exact_target(
+    runtime: &crate::executor::Runtime<'_>,
+    host: &mut dyn crate::executor::ReadHost,
+    args: &Value,
+) -> Result<Value, AppError> {
+    let missing = || {
+        AppError::new(
+            "rank_required",
+            "Identify one current transaction by its exact internal ID before editing.",
+        )
+    };
+    let id = get(args, "transaction").ok_or_else(missing)?;
+    let query = dict([
+        ("txids", Value::List(vec![id.clone()])),
+        ("order", s("desc")),
+    ]);
+    let mut read = query.clone();
+    set(&mut read, "limit", Value::from(1));
+    set(&mut read, "view", s("observations"));
+    let data = host
+        .on_request_loop(&mut |book| {
+            crate::executor::assert_scope(book, runtime.data_root, runtime.state)?;
+            book.read("ui.transactions.list", &read, "gui")
+        })
+        .map_err(|_| missing())?;
+    let Some(Value::List(rows)) = get(&data, "txs") else {
+        return Err(missing());
+    };
+    let row = rows.first().ok_or_else(missing)?;
+    if get(&data, "total") != Some(&Value::from(1))
+        || !matches!(get(&data, "inputVersion"), Some(Value::Int(_)))
+        || get(row, "id") != Some(id)
+    {
+        return Err(missing());
+    }
+    Ok(edit_target(row, &data, &Value::Bool(false), query))
 }
 
 /// The card and the executor use the same local selection. Direct ID edits cannot
 /// silently approve a ranked edit. A user can choose a tied ID in a new turn.
 pub(crate) fn guard<'a>(state: &'a Value, args: &Value) -> Result<Option<&'a Value>, AppError> {
-    if get(state, SELECTION).is_none() {
+    let Some(selection) = selection(state).or_else(|| get(state, CONFIRMED_TARGET)) else {
         return Ok(None);
-    }
-    let selection = field(state, SELECTION);
+    };
     if get(selection, "tied") == Some(&Value::Bool(true)) {
         return Err(AppError::new(
             "ambiguous_rank",

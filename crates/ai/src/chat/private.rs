@@ -5,6 +5,9 @@ use crate::pyval::{field, int, text};
 use kassiber_envelope::{dict, get, s, set};
 use kassiber_pyjson::Value;
 
+mod book;
+pub(crate) use book::prepare_figures;
+pub(super) use book::{observation, tied_observation};
 mod preview;
 pub(super) use preview::Disclosures;
 
@@ -957,7 +960,12 @@ pub(super) fn totals(name: &str, result: &Value) -> Option<Value> {
 }
 
 /// A single ranked lookup needs just one observation or bounded tie choices.
-pub(super) fn ranked_details(name: &str, args: &Value, result: &Value) -> Option<Value> {
+pub(super) fn ranked_details(
+    name: &str,
+    args: &Value,
+    result: &Value,
+    financial: bool,
+) -> Option<Value> {
     let which = super::rank::side(name, args)?;
     let data = get(get(result, "envelope")?, "data")?;
     let (rows, tied) = match name {
@@ -975,13 +983,17 @@ pub(super) fn ranked_details(name: &str, args: &Value, result: &Value) -> Option
     };
     let Value::List(rows) = rows else { return None };
     let first = rows.first()?;
+    let compact = |row: &Value| {
+        let projected = if financial {
+            book::priced_observation(row)
+        } else {
+            observation(row)
+        };
+        super::rank::compact(projected, which, tied)
+    };
     if tied == &Value::Bool(true) {
         if let Some(Value::List(choices)) = get(data, "tied_choices") {
-            let rows = choices
-                .iter()
-                .take(3)
-                .map(|row| super::rank::compact(row, which, tied))
-                .collect();
+            let rows = choices.iter().take(3).map(compact).collect();
             return Some(dict([
                 ("ok", Value::Bool(true)),
                 ("tied_choices", Value::List(rows)),
@@ -992,8 +1004,10 @@ pub(super) fn ranked_details(name: &str, args: &Value, result: &Value) -> Option
             ]));
         }
     }
-    let row = super::rank::compact(first, which, tied);
-    Some(dict([("ok", Value::Bool(true)), ("observation", row)]))
+    Some(dict([
+        ("ok", Value::Bool(true)),
+        ("observation", compact(first)),
+    ]))
 }
 
 #[cfg(test)]
@@ -1009,6 +1023,31 @@ mod tests {
                 dict([("data", kassiber_pytext::loads(data).unwrap())]),
             ),
         ])
+    }
+
+    #[test]
+    fn auto_book_selects_financial_fields_even_inside_nested_results() {
+        let data = result(
+            r#"{
+            "transaction": {
+                "id":"tx1", "principalMsat":9007199254740993, "fiatValue":135.23, "fiatCurrency":"EUR", "feeMsat":1200,
+                "note":"canary", "counterparty":"canary", "attachments":["canary"],
+                "account":{"label":"canary"}, "pair":{"type":"transfer","memo":"canary"}
+            },
+            "evidence":{"filename":"canary"}, "graph":["canary"]
+        }"#,
+        );
+        let projected = book::project("ui.transactions.resolve", &Value::Null, &data).unwrap();
+        let sent = model_copy(&projected);
+        for expected in ["tx1", "9007199254740993", "135.23", "1200", "transfer"] {
+            assert!(sent.contains(expected), "{sent}");
+        }
+        assert!(!sent.contains("canary"));
+        assert!(book::project("ui.wallets.signers", &Value::Null, &data).is_none());
+        for flag in ["include_graph", "include_privacy", "include_evidence"] {
+            let args = dict([(flag, Value::Bool(true))]);
+            assert!(book::project("ui.transactions.review_context", &args, &data).is_none());
+        }
     }
 
     #[test]

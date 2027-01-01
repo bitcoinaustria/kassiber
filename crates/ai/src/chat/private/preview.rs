@@ -1,5 +1,5 @@
-//! A private answer can reuse the same small, already shared result. It
-//! cannot transfer consent to a different result, purpose, book or answer.
+//! Classify reusable disclosures at the point where their fields are selected.
+//! A tool name alone cannot distinguish observations from full transaction rows.
 use super::{automatic, counts, ranked_details, totals, transfer_review};
 use crate::executor::{model_copy, ParsedCall};
 use crate::projections::only;
@@ -16,10 +16,32 @@ use std::hash::BuildHasher;
 struct Pending {
     slot: usize,
     source: String,
+    search: Option<Value>,
     output: String,
     digest: [u8; 32],
     compact: Value,
     comparison_ids: Vec<String>,
+}
+
+// A match discloses an association even when the matched text is absent.
+// Only the local approval needs to repeat the model's search, never the
+// matching book field. An omitted native query_field means "any".
+fn search_preview(name: &str, args: &Value) -> Option<Value> {
+    if name != "ui.transactions.search" {
+        return None;
+    }
+    let query @ Value::Str(_) = get(args, "query")? else {
+        return None;
+    };
+    Some(crate::redact::redact_tool_arguments(&dict([
+        ("query", query.clone()),
+        (
+            "query_field",
+            get(args, "query_field")
+                .cloned()
+                .unwrap_or_else(|| s("any")),
+        ),
+    ])))
 }
 
 /// Only relevant when the turn is minimized. Full access can perform
@@ -34,6 +56,7 @@ enum Review {
 
 #[derive(Default)]
 pub(in crate::chat) struct Disclosures {
+    auto_book: bool,
     review: Review,
     pending: Vec<Pending>,
     declined: BTreeSet<String>,
@@ -97,6 +120,34 @@ fn withheld(reason: &str) -> String {
     ]))
 }
 
+// A transaction can appear outside the transaction tools, including in
+// missing-price lists, reviewed pairs and the individual rows of a report.
+fn transaction_details(name: &str) -> bool {
+    name.starts_with("ui.transactions.")
+        || name.starts_with("ui.transfers.")
+        || name.starts_with("ui.journals.")
+        || name.starts_with("ui.custody.")
+        || name.starts_with("ui.review.")
+        || name.starts_with("ui.source_funds.")
+        || name.starts_with("ui.btcpay.")
+        || matches!(
+            name,
+            "ui.rates.coverage"
+                | "ui.reports.summary"
+                | "ui.reports.capital_gains"
+                | "ui.report.blockers"
+                | "ui.attachments.list"
+                | "ui.audit.evidence.summary"
+                | "ui.activity.history"
+                | "ui.activity.stale"
+                | "ui.documents.list"
+                | "ui.wallets.groups.activity"
+                | "ui.wallets.balance_trace"
+                | "ui.wallets.utxos"
+                | "ui.loans.list"
+        )
+}
+
 /// An unrecognized layout can be mapped without exposing any data rows.
 /// A file's first row may itself be data. Apply the restricted provider's
 /// whole-row filter even for a full-access provider, before offering it.
@@ -130,6 +181,20 @@ pub(super) fn columns(data: &Value) -> Option<&Value> {
 }
 
 impl Disclosures {
+    pub(in crate::chat) fn transactions_declined(&self) -> bool {
+        self.declined.contains("transactions")
+    }
+
+    // A provider can request a whole batch in either order. If a sensitive
+    // read is declined, scrub any unsent rows from this same batch too.
+    pub(in crate::chat) fn contains_rows(name: &str, data: &Value) -> bool {
+        transaction_details(name) && get(data, "view") != Some(&s("count"))
+    }
+
+    pub(in crate::chat) fn declined_output() -> String {
+        withheld("sharing_declined")
+    }
+
     pub(in crate::chat) fn new(args: &crate::chat::args::Validated, full_provider: bool) -> Self {
         let review = if args.permission_mode != "full_access" {
             Review::Ask
@@ -141,6 +206,7 @@ impl Disclosures {
             Review::Summaries
         };
         Self {
+            auto_book: args.auto_book(full_provider),
             review,
             ..Self::default()
         }
@@ -337,17 +403,21 @@ impl Disclosures {
     pub(in crate::chat) fn finish_round<E>(
         &mut self,
         items: &mut [Value],
-        ask: impl FnOnce(&str, &str) -> Result<bool, E>,
+        ask: impl FnOnce(&str, &str, Vec<Value>) -> Result<bool, E>,
     ) -> Result<(), E> {
         let pending = std::mem::take(&mut self.pending);
         let Some(first) = pending.first() else {
             return Ok(());
         };
         let single = pending.len() == 1;
+        let searches = pending
+            .iter()
+            .map(|p| p.search.clone().unwrap_or(Value::Null))
+            .collect();
         let accepted = if self.declined.contains("transactions") {
             false
         } else if single {
-            ask(&first.source, &first.output)?
+            ask(&first.source, &first.output, searches)?
         } else {
             // Assemble existing JSON without parsing amounts or truncating a
             // value. Every byte of every result is visible before approval.
@@ -359,7 +429,7 @@ impl Disclosures {
                     .collect::<Vec<_>>()
                     .join(",")
             );
-            ask("ui.transactions.batch", &combined)?
+            ask("ui.transactions.batch", &combined, searches)?
         };
         if !accepted {
             self.declined.insert("transactions".into());
@@ -379,7 +449,7 @@ impl Disclosures {
         args: &Value,
         safe: &Value,
         group_slot: Option<usize>,
-        ask: impl FnOnce(&str) -> Result<bool, E>,
+        ask: impl FnOnce(&str, Vec<Value>) -> Result<bool, E>,
     ) -> Result<String, E> {
         if !self.declined.contains(name) {
             if let Some(summary) = self.import_preview(name, args, safe) {
@@ -451,7 +521,7 @@ impl Disclosures {
         let totals = totals(name, safe);
         // A refusal of a transaction result also covers a different tool
         // trying to retrieve that record. Counts remain available locally.
-        let purpose = if name.starts_with("ui.transactions.") || name.starts_with("ui.transfers.") {
+        let purpose = if transaction_details(name) {
             "transactions"
         } else if name == "ui.wallets.analyze_file" || name.starts_with("ui.chat_files.") {
             "tables"
@@ -480,21 +550,47 @@ impl Disclosures {
             }
         }
         let comparison = name == "ui.transfers.review_context";
-        let compact = headings
-            .or(totals)
-            .or_else(|| ranked_details(name, args, safe))
-            .or_else(|| ranking_page(name, safe))
+        let financial = totals
+            // A sorted list is still a page. Keep its cursor and recorded
+            // fiat values, even if the caller asked for just one row.
             .or_else(|| {
-                if comparison {
-                    transfer_review(safe)
-                } else if self.related_to_comparison(name, safe) {
-                    comparison_detail(name, safe)
-                } else {
-                    observations(name, args, safe)
+                if !self.auto_book {
+                    return None;
                 }
-            });
+                // A private-text match needs review. Use the same inspectable
+                // page as Approval, including the financial facts Auto can send.
+                if name == "ui.transactions.search" {
+                    if let Some(page) = observations(name, args, safe, true) {
+                        return Some(page);
+                    }
+                }
+                super::book::project(name, args, safe)
+            })
+            .or_else(|| ranked_details(name, args, safe, self.auto_book))
+            .or_else(|| ranking_page(name, safe, self.auto_book));
+        // Even when the text itself is absent a match links the term to
+        // a wallet and amount. "any" also searches notes and counterparties.
+        // The count-only view was already handled above.
+        if self.auto_book && name != "ui.transactions.search" {
+            if let Some(result) = financial.as_ref() {
+                return Ok(model_copy(result));
+            }
+        }
+        let compact = headings.or(financial).or_else(|| {
+            if comparison {
+                transfer_review(safe)
+            } else if self.related_to_comparison(name, safe) {
+                comparison_detail(name, safe)
+            } else {
+                observations(name, args, safe, false)
+            }
+        });
         let output = model_copy(compact.as_ref().unwrap_or(safe));
         let mut digest = Sha256::new();
+        if name == "ui.transactions.search" {
+            // Equal results for two private terms disclose two associations.
+            digest.update(model_copy(args));
+        }
         if name == "ui.wallets.analyze_file" {
             let table = only(args, &["file", "sheet", "columns_row"]);
             digest.update(model_copy(&table));
@@ -527,11 +623,13 @@ impl Disclosures {
             }
         }
         // Only transaction reads can be grouped by the caller.
+        let search = search_preview(name, args);
         if let (Some(slot), Some(compact)) = (group_slot, compact.as_ref()) {
             if purpose == "transactions" {
                 self.pending.push(Pending {
                     slot,
                     source: name.into(),
+                    search,
                     output,
                     digest,
                     compact: compact.clone(),
@@ -540,7 +638,7 @@ impl Disclosures {
                 return Ok(withheld("sharing_declined"));
             }
         }
-        if !ask(&output)? {
+        if !ask(&output, search.into_iter().collect())? {
             self.declined.insert(purpose.to_owned());
             return Ok(withheld("sharing_declined"));
         }
@@ -583,7 +681,7 @@ fn identity(row: &Value) -> Option<(Value, [u8; 32])> {
 
 /// An ordinal or top-N question needs the ordered page. A boundary tie
 /// refers to the first result on that side, not every item in the page.
-fn ranking_page(name: &str, result: &Value) -> Option<Value> {
+fn ranking_page(name: &str, result: &Value, financial: bool) -> Option<Value> {
     if name != "ui.transactions.extremes" {
         return None;
     }
@@ -592,7 +690,12 @@ fn ranking_page(name: &str, result: &Value) -> Option<Value> {
     set(&mut out, "ok", Value::Bool(true));
     for side in ["largest", "smallest"] {
         if let Some(Value::List(rows)) = get(data, side) {
-            let rows = rows.iter().map(crate::chat::rank::observation).collect();
+            let project = if financial {
+                super::book::priced_observation
+            } else {
+                crate::chat::rank::observation
+            };
+            let rows = rows.iter().map(project).collect();
             set(&mut out, side, Value::List(rows));
         }
     }
@@ -600,9 +703,9 @@ fn ranking_page(name: &str, result: &Value) -> Option<Value> {
 }
 
 /// Selecting observed rows for a subsequent action needs identity and
-/// quantities. Keep free text, history, pricing and counterparties local.
-/// Ordinary pages and targeted review reads can still request those fields.
-fn observations(name: &str, args: &Value, result: &Value) -> Option<Value> {
+/// quantities. Keep free text, history and counterparties local. Only Auto
+/// includes the valuation and price provenance with a search match.
+fn observations(name: &str, args: &Value, result: &Value, financial: bool) -> Option<Value> {
     if !matches!(name, "ui.transactions.list" | "ui.transactions.search") {
         return None;
     }
@@ -620,6 +723,9 @@ fn observations(name: &str, args: &Value, result: &Value) -> Option<Value> {
     let selection = rows
         .iter()
         .map(|row| {
+            if financial {
+                return super::book::priced_observation(row);
+            }
             let mut item = crate::chat::rank::observation(row);
             if let Some(fee) = get(row, "feeMsat") {
                 set(&mut item, "feeMsat", fee.clone());
@@ -644,18 +750,10 @@ fn observations(name: &str, args: &Value, result: &Value) -> Option<Value> {
 fn comparison_detail(name: &str, result: &Value) -> Option<Value> {
     let data = get(get(result, "envelope")?, "data")?;
     let brief = |row: &Value| {
-        let mut out = only(
-            row,
-            &[
-                "id",
-                "account",
-                "occurredAt",
-                "direction",
-                "asset",
-                "principal",
-                "kind",
-            ],
-        );
+        let mut out = super::book::observation(row);
+        if let Some(label @ Value::Str(_)) = get(row, "account") {
+            set(&mut out, "account", label.clone());
+        }
         if let Some(reference) = get(row, "externalId") {
             set(
                 &mut out,
@@ -755,9 +853,13 @@ mod tests {
             ("column_map", Value::Dict(Vec::new())),
         ]);
         let output = Disclosures::default()
-            .output::<()>(crate::chat::attachment::PLAN, &args, &denied, None, |_| {
-                panic!("unexpected approval")
-            })
+            .output::<()>(
+                crate::chat::attachment::PLAN,
+                &args,
+                &denied,
+                None,
+                |_, _| panic!("unexpected approval"),
+            )
             .unwrap();
         assert!(output.contains("without the column_map"));
         assert!(!output.contains("hidden"));
@@ -799,7 +901,7 @@ mod tests {
                     &Value::Null,
                     &result,
                     None,
-                    |_| panic!("unexpected approval"),
+                    |_, _| panic!("unexpected approval"),
                 )
                 .unwrap();
             assert!(!output.contains("hidden"));
@@ -822,13 +924,13 @@ mod tests {
                         &Value::Null,
                         &result,
                         Some(slot),
-                        |_| panic!("asked early"),
+                        |_, _| panic!("asked early"),
                     )
                     .unwrap();
                 items.push(dict([("output", s(withheld))]));
             }
             assert!(d.compared_ids.is_empty());
-            d.finish_round::<()>(&mut items, |name, packet| {
+            d.finish_round::<()>(&mut items, |name, packet, _| {
                 assert_eq!(name, "ui.transactions.batch");
                 assert!(packet.contains("BTC"));
                 assert!(!packet.contains("hidden-"));
@@ -930,7 +1032,7 @@ mod tests {
                 &Value::Null,
                 &result,
                 None,
-                |preview| {
+                |preview, _| {
                     assert!(!preview.contains("canary") && !preview.contains("9999"));
                     Ok::<_, ()>(true)
                 },
@@ -957,7 +1059,7 @@ mod tests {
                 &dict([("query", s("b"))]),
                 &lookup,
                 None,
-                |_| -> Result<bool, ()> { panic!("already approved") },
+                |_, _| -> Result<bool, ()> { panic!("already approved") },
             )
             .unwrap();
         assert!(out.contains("details_withheld") && !out.contains("canary"));
@@ -971,9 +1073,9 @@ mod tests {
         }}}"#).unwrap();
         let args =
             kassiber_pytext::loads(r#"{"view":"observations","wallet":"canary-wallet"}"#).unwrap();
-        let out = model_copy(&observations("ui.transactions.list", &args, &result).unwrap());
+        let out = model_copy(&observations("ui.transactions.list", &args, &result, false).unwrap());
         assert!(out.contains("2025-01-04") && out.contains("0.02") && !out.contains("canary"));
-        assert!(observations("ui.transactions.list", &Value::Null, &result).is_none());
+        assert!(observations("ui.transactions.list", &Value::Null, &result, false).is_none());
     }
 
     #[test]
@@ -988,7 +1090,7 @@ mod tests {
             "ui.transfers.suggest",
         ] {
             let out = sharing
-                .output(name, &Value::Null, &safe, None, |_| {
+                .output(name, &Value::Null, &safe, None, |_, _| {
                     prompts += 1;
                     Ok::<_, ()>(false)
                 })

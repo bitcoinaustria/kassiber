@@ -1372,23 +1372,48 @@ pub fn receipt_card(app: &App, tk: &Tk, r: &Value) -> El {
     .child(raw_json(app, tk, format!("{key}-raw"), r))
 }
 
+// A retiring button may still receive a press after a new turn has started.
+// Call IDs alone cannot distinguish the two requests.
+fn pending_action<F: Fn(&mut App, &str)>(
+    app: &App,
+    r: &Consent,
+    action: F,
+) -> impl Fn(&mut App) + use<F> {
+    let request = app.assistant.turn.as_ref().map(|t| t.request_id.clone());
+    let id = r.call_id.clone();
+    move |app: &mut App| {
+        if app.assistant.turn.as_ref().map(|t| &t.request_id) == request.as_ref()
+            && !app.assistant.turn.as_ref().is_some_and(|t| t.stopping)
+            && app
+                .assistant
+                .pending_consents
+                .iter()
+                .any(|c| c.call_id == id)
+        {
+            app.assistant.thread.consent_menu = None;
+            action(app, &id);
+        }
+    }
+}
+
+fn consent_action(app: &App, r: &Consent, decision: &'static str) -> impl Fn(&mut App) + use<> {
+    pending_action(app, r, move |app, id| {
+        crate::assistant::chat::send_consent(app, id, decision)
+    })
+}
+
 /// The row's More menu (`side="top" align="start" min-w-44`).
-fn more_menu(tk: &Tk, r: &Consent, can_session: bool, layer: &mut Vec<El>) {
+fn more_menu(app: &App, tk: &Tk, r: &Consent, can_session: bool, layer: &mut Vec<El>) {
     let key = format!("asst-approval-{}", r.call_id);
     let mut p = crate::ui::popup::Popup::menu(format!("{key}-more"), |s: &mut App| {
         s.assistant.thread.consent_menu = None
     })
     .list_key(format!("{key}-menu"));
     if can_session {
-        let id = r.call_id.clone();
         let l = t("assistant:consent.allowChat");
         p.item(
-            crate::shell::menu_row(tk, format!("{key}-session"), None, &l, None).on_press(
-                move |s: &mut App| {
-                    s.assistant.thread.consent_menu = None;
-                    crate::assistant::chat::send_consent(s, &id, "allow_session");
-                },
-            ),
+            crate::shell::menu_row(tk, format!("{key}-session"), None, &l, None)
+                .on_press(consent_action(app, r, "allow_session")),
             format!("{key}-session"),
             l,
             true,
@@ -1397,10 +1422,7 @@ fn more_menu(tk: &Tk, r: &Consent, can_session: bool, layer: &mut Vec<El>) {
     }
     let l = t("assistant:consent.stopAnswer");
     let stop = crate::assistant::page::destructive_item(tk, &format!("{key}-stop"), &l).on_press(
-        |s: &mut App| {
-            s.assistant.thread.consent_menu = None;
-            crate::assistant::chat::abort(s);
-        },
+        pending_action(app, r, |app, _| crate::assistant::chat::abort(app)),
     );
     p.item(stop, format!("{key}-stop"), l, true, false);
     p.mount(
@@ -1539,7 +1561,22 @@ fn preview_row(row: &Value, kind: RowKind) -> bool {
                 "kind" => value.is_string(),
                 "timeUnknown" => value.is_boolean(),
                 "account" => kind == Page && value.is_string(),
-                "feeMsat" => kind == Page && value.is_i64(),
+                "feeMsat" | "principalMsat" => kind == Page && value.is_i64(),
+                "excluded" => kind == Page && value.is_boolean(),
+                "fiatCurrency" => {
+                    kind == Page
+                        && (value.is_null()
+                            || value.as_str().is_some_and(|c| {
+                                c.len() == 3 && c.bytes().all(|b| b.is_ascii_uppercase())
+                            }))
+                }
+                "fiatValue" | "rate" => {
+                    kind == Page
+                        && (value.is_null() || value.is_number() && row["fiatCurrency"].is_string())
+                }
+                "pricingQuality" | "pricingSourceKind" | "pricingTimestamp" => {
+                    kind == Page && (value.is_null() || value.is_string())
+                }
                 "rank" | "tied" => kind == Ranked,
                 _ => false,
             })
@@ -1777,7 +1814,22 @@ fn observation_rows(tk: &Tk, rows: &[Value]) -> El {
         } else {
             "assistant:facts.outbound"
         }));
-        body = body.child(fact(tk, labels.join(" · "), principal(tk, r)));
+        if r["excluded"] == true {
+            labels.push(t("assistant:action.edit.field.excluded"));
+        }
+        let mut amount = principal(tk, r);
+        if let (Value::Number(n), Some(currency)) = (&r["fiatValue"], r["fiatCurrency"].as_str()) {
+            amount = col().items_end().child(amount).child(
+                text(format!(
+                    "{} {currency}",
+                    crate::format::decimal_input(&n.to_string())
+                ))
+                .font(tk.txs(400.0).features("'tnum' 1"))
+                .color(tk.muted_fg)
+                .wrap_anywhere(),
+            );
+        }
+        body = body.child(fact(tk, labels.join(" · "), amount));
     }
     body
 }
@@ -1797,11 +1849,34 @@ fn page_reference(cursor: &str) -> bool {
 // Keep the decision visible and bound the number of row widgets built per frame.
 const INLINE_ROWS: usize = 4;
 const PREVIEW_SIZE: usize = 50;
+// Search terms belong to local review, not the exact provider payload.
+// Quote them as data, keeping newlines and control characters visible.
+fn search_fact(tk: &Tk, search: &Value, position: Option<usize>) -> Option<El> {
+    let query = search["query"].as_str()?;
+    let mut label = t(&format!(
+        "assistant:action.edit.{}",
+        super::action::match_label(search)
+    ));
+    if let Some(position) = position {
+        let result = tr(
+            "assistant:composer.resultNumber",
+            &[("n", &position.to_string())],
+        );
+        label = format!("{result} · {label}");
+    }
+    Some(fact(
+        tk,
+        label,
+        super::action::value_text(tk, format!("{query:?}")),
+    ))
+}
+
 struct SharePreview<'a> {
     // One segment per result, preserving the daemon's order and repeated rows.
     segments: Vec<(&'a [Value], bool)>,
     rows: usize,
     totals: usize,
+    includes_prices: bool,
 }
 
 impl<'a> SharePreview<'a> {
@@ -1817,10 +1892,12 @@ impl<'a> SharePreview<'a> {
             segments: Vec::new(),
             rows: 0,
             totals: 0,
+            includes_prices: false,
         };
         for item in items {
             if let Some(rows) = observation_page(item) {
                 preview.rows += rows.len();
+                preview.includes_prices |= rows.iter().any(|row| row.get("fiatValue").is_some());
                 preview.segments.push((rows, false));
             } else {
                 // A single unknown field anywhere requires the complete payload.
@@ -1866,7 +1943,7 @@ impl<'a> SharePreview<'a> {
         })
     }
 
-    fn view(&self, app: &App, tk: &Tk, key: &str) -> El {
+    fn view(&self, app: &App, tk: &Tk, key: &str, searches: &[Value]) -> El {
         let mut body = col().w_full().min_w(0.0).gap(tk.r(0.375));
         let last = (self.len() - 1) / PREVIEW_SIZE;
         let page = app
@@ -1957,7 +2034,13 @@ impl<'a> SharePreview<'a> {
             if from >= to {
                 continue;
             }
-            if self.segments.len() > 1 && self.len() > INLINE_ROWS {
+            let numbered = self.segments.len() > 1;
+            if let Some(filter) = searches
+                .get(i)
+                .and_then(|v| search_fact(tk, v, numbered.then_some(i + 1)))
+            {
+                list = list.child(filter);
+            } else if numbered && (self.len() > INLINE_ROWS || !searches.is_empty()) {
                 list = list.child(
                     text(tr(
                         "assistant:composer.resultNumber",
@@ -1984,10 +2067,14 @@ impl<'a> SharePreview<'a> {
         body = body.child(list);
         if self.rows > 0 {
             body = body.child(
-                text(t("assistant:composer.entryFields"))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .wrap(),
+                text(t(if self.includes_prices {
+                    "assistant:composer.pricedEntryFields"
+                } else {
+                    "assistant:composer.entryFields"
+                }))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap(),
             );
         }
         if self.totals > 0 {
@@ -2006,8 +2093,19 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     }
     let key = format!("asst-approval-{}", r.call_id);
     let share = r.name == "ai.share_result";
+    let analysis = r.name == "ai.save_analysis";
+    let workbook = r.verified_workbook();
+    let refresh = r.refresh_title().is_some();
     let file_import = r.name == "ui.wallets.import_attachment.apply";
     let hidden = r.requires_visible_preview() && app.prefs.hide_sensitive();
+    let searches = if share && !hidden {
+        r.arguments_preview["searches"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    } else {
+        &[]
+    };
     let ranked = r.name == "ui.transactions.metadata.update"
         && r.arguments_preview.get("selected").is_some();
     let output = r.shared_output();
@@ -2040,6 +2138,8 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     };
     let glyph: &'static rune::Icon = match kind {
         _ if share => &I::SHIELD_CHECK,
+        _ if refresh => &I::REFRESH_CW,
+        _ if analysis || workbook.is_some() => &I::DOWNLOAD,
         _ if native.is_some() => native.as_ref().map_or(&I::SQUARE_PEN, |n| n.glyph()),
         "review" => &I::LIST_CHECKS,
         "import" => &I::FILE_UP,
@@ -2055,6 +2155,9 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     } else {
         t(match kind {
             _ if share => "assistant:composer.shareOnce",
+            _ if analysis => "common:actions.save",
+            _ if refresh => "common:actions.refresh",
+            _ if workbook.is_some() => "reports:print.save",
             "wallets" => "assistant:consent.workbook.own",
             "reference" => "assistant:consent.workbook.save",
             "review" if applied => "assistant:consent.apply.returnReceipt",
@@ -2079,7 +2182,7 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     if r.egresses && !share {
         risks.push(t("assistant:consent.risk.network"));
     }
-    if !r.reversible && !share {
+    if !r.reversible && !share && !analysis && workbook.is_none() {
         risks.push(t("assistant:consent.risk.permanent"));
     }
     let title = native.as_ref().map_or_else(
@@ -2112,7 +2215,9 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
             _ if selected.is_some() => {
                 tr("assistant:composer.shareEntries", &[("provider", provider)])
             }
-            _ => r.summary_for(output),
+            _ => workbook
+                .as_ref()
+                .map_or_else(|| r.summary_for(output), |w| w.0.clone()),
         },
         |n| n.title(),
     );
@@ -2189,6 +2294,13 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                 .wrap_anywhere(),
         );
     }
+    if preview.is_none() {
+        for (i, search) in searches.iter().enumerate() {
+            if let Some(filter) = search_fact(tk, search, (searches.len() > 1).then_some(i + 1)) {
+                body = body.child(filter);
+            }
+        }
+    }
     if hidden {
         body = body.child(
             text(t("assistant:consent.workbook.hidden"))
@@ -2196,8 +2308,32 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                 .color(tk.fg)
                 .wrap(),
         );
+    } else if refresh {
+        body = body.child(raw_json(
+            app,
+            tk,
+            format!("{key}-raw"),
+            &serde_json::json!({"tool": r.name, "arguments": r.arguments_preview}),
+        ));
+    } else if let Some((_, scope)) = &workbook {
+        if let Some(wallet) = r.arguments_preview["wallet"].as_str() {
+            body = body.child(fact(
+                tk,
+                t("assistant:composer.reportSheets"),
+                crate::ui::sensitive(wallet, tk.tsm(500.0), tk.fg, app.prefs.hide_sensitive())
+                    .wrap_anywhere(),
+            ));
+        }
+        body = body
+            .child(text(scope.clone()).font(tk.tsm(400.0)).color(tk.fg).wrap())
+            .child(raw_json(
+                app,
+                tk,
+                format!("{key}-raw"),
+                &r.arguments_preview,
+            ));
     } else if let Some(preview) = &preview {
-        body = body.child(preview.view(app, tk, &key));
+        body = body.child(preview.view(app, tk, &key, searches));
     } else if let Some(columns) = columns {
         let mut labels = col().w_full().min_w(0.0).gap(tk.r(0.25));
         for label in columns {
@@ -2353,7 +2489,7 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                     &r.arguments_preview,
                 )),
         );
-    } else {
+    } else if !analysis {
         let code = if share {
             output
                 .and_then(|v| serde_json::to_string_pretty(&v.value).ok())
@@ -2437,7 +2573,6 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     };
     let can_session = can_approve && r.can_allow_session;
     let live = app.prefs.ai_features && app.assistant.streaming;
-    let (id_d, id_a) = (r.call_id.clone(), r.call_id.clone());
     let mut decline = button::button(
         tk,
         format!("{key}-decline"),
@@ -2446,14 +2581,15 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         None,
         &t(if share {
             "assistant:composer.keepLocal"
+        } else if analysis || workbook.is_some() || refresh {
+            "common:actions.cancel"
         } else {
             "assistant:consent.deny"
         }),
         live,
     );
     if live {
-        decline = decline
-            .on_press(move |s: &mut App| crate::assistant::chat::send_consent(s, &id_d, "deny"));
+        decline = decline.on_press(consent_action(app, r, "deny"));
     }
     // The approving decision is the card's one primary; a rollback removes, so it is red.
     let mut approve_btn = button::button(
@@ -2470,9 +2606,7 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         live && can_approve,
     );
     if live && can_approve {
-        approve_btn = approve_btn.on_press(move |s: &mut App| {
-            crate::assistant::chat::send_consent(s, &id_a, "allow_once")
-        });
+        approve_btn = approve_btn.on_press(consent_action(app, r, "allow_once"));
     }
     let menu_open = app.assistant.thread.consent_menu.as_deref() == Some(r.call_id.as_str());
     let id_m = r.call_id.clone();
@@ -2506,20 +2640,18 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         );
     }
     if menu_open && live {
-        more_menu(tk, r, can_session, layer);
+        more_menu(app, tk, r, can_session && !share, layer);
     }
     // Nativ's `tc-foot`: Deny, the one primary decision, then the rarer choices.
-    body = body.child(
-        row()
-            .w_full()
-            .flex_wrap()
-            .gap(tk.r(0.5))
-            .center_y()
-            .pt(tk.r(0.25))
-            .child(decline)
-            .child(approve_btn)
-            .child(more),
-    );
+    let actions = row()
+        .w_full()
+        .flex_wrap()
+        .gap(tk.r(0.5))
+        .center_y()
+        .pt(tk.r(0.25))
+        .child(decline)
+        .child(approve_btn);
+    body = body.child(actions.child(more));
     let frame = col()
         .key(key)
         .w_full()
@@ -2704,31 +2836,231 @@ mod tests {
         assert_eq!(parse(&batch), None);
     }
 
+    fn preview_app(source: &str, output: Value) -> App {
+        let mut app = crate::assistant::chat::tests::ready_app();
+        crate::assistant::synthetic::load_consent(&mut app);
+        let item = &mut app.assistant.pending_consents[0];
+        item.call_id = "first".into();
+        item.name = "ai.share_result".into();
+        item.can_allow_session = false;
+        item.arguments_preview =
+            json!({"source":source,"provider":"Example","output":output.to_string()});
+        app
+    }
+
+    fn preview_cards(app: &App, _: &mut rune::Cx<App>) -> El {
+        let mut layer = vec![];
+        let mut cards = col().w_full();
+        for item in &app.assistant.pending_consents {
+            cards = cards.child(pending_row(app, &app.tk(), item, &mut layer));
+        }
+        rune_kit::root(cards, layer)
+    }
+
     #[test]
-    fn paging_never_grants_consent_and_the_decision_is_per_call() {
+    fn a_refresh_names_its_scope_and_only_hides_fully_described_arguments() {
         fn setup() -> App {
             let mut app = crate::assistant::chat::tests::ready_app();
             crate::assistant::synthetic::load_consent(&mut app);
+            let request = &mut app.assistant.pending_consents[0];
+            request.name = "ui.maintenance.run".into();
+            request.arguments_preview = json!({"sync":"always"});
+            request.reversible = false;
+            app
+        }
+        let size = (330., 760.);
+        let mut rt = rune::App::new(rune::AppSpec::new("refresh", size, setup, preview_cards))
+            .headless_runtime(size, rune::Env::new(true, 1.0));
+        let labels = |rt: &rune::Runtime<App>| {
+            rt.elements()
+                .iter()
+                .filter(|e| !e.exiting)
+                .filter_map(|e| e.text.as_deref())
+                .collect::<Vec<_>>()
+                .join("|")
+        };
+        rt.frame(0.);
+        let shown = labels(&rt);
+        for key in [
+            "assistant:consent.refresh.sources",
+            "assistant:consent.risk.network",
+            "assistant:consent.risk.permanent",
+            "common:actions.refresh",
+        ] {
+            assert!(shown.contains(&t(key)), "{shown}");
+        }
+        assert!(
+            !shown.contains("ui.") && !shown.contains("always"),
+            "{shown}"
+        );
+        let (x, y) = rt.find("asst-approval-cc2-raw-summary").unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        let details = labels(&rt);
+        assert!(
+            details.contains("ui.maintenance.run") && details.contains("always"),
+            "{details}"
+        );
+        assert_eq!(rt.state.assistant.pending_consents.len(), 1);
+        let mut r = rt.state.assistant.pending_consents[0].clone();
+        for (args, scope) in [
+            (json!({}), "configured"),
+            (json!({"sync":"if_enabled"}), "configured"),
+            (json!({"sync":"never"}), "local"),
+        ] {
+            r.arguments_preview = args;
+            assert_eq!(
+                r.display_summary(),
+                t(&format!("assistant:consent.refresh.{scope}"))
+            );
+        }
+        for args in [
+            json!({"sync":"unknown"}),
+            json!({"sync":null}),
+            json!({"sync":"always", "extra":true}),
+        ] {
+            r.arguments_preview = args;
+            assert!(r.refresh_title().is_none());
+        }
+        r.name = "ui.wallets.sync".into();
+        r.arguments_preview = json!({"all":true});
+        assert_eq!(r.display_summary(), t("assistant:consent.refresh.all"));
+        r.arguments_preview = json!({"wallet":"Summit"});
+        assert!(r.refresh_title().is_none());
+        r.arguments_preview = json!({"all":true,"force_full":true});
+        assert!(r.refresh_title().is_none());
+    }
+
+    #[test]
+    fn verified_workbook_displays_the_selected_wallet_and_the_wider_appendix() {
+        fn setup() -> App {
+            let mut app = crate::assistant::chat::tests::ready_app();
+            crate::assistant::synthetic::load_consent(&mut app);
+            app.assistant.pending_consents[0] = crate::assistant::stream::consent_request(&json!({
+                "name":"ui.reports.export", "call_id":"save", "can_allow_session":true,
+                "arguments_preview":{"report":"full","format":"xlsx","wallet":"Summit","verify":true}
+            })).unwrap();
+            app
+        }
+        let size = (460., 640.);
+        let mut rt = rune::App::new(rune::AppSpec::new("save", size, setup, preview_cards))
+            .headless_runtime(size, rune::Env::new(true, 1.0));
+        rt.frame(0.);
+        let shown = |rt: &rune::Runtime<App>, label: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.text.as_deref() == Some(label))
+        };
+        let card = &rt.state.assistant.pending_consents[0];
+        assert!(!card.can_allow_session);
+        let scope = t("assistant:composer.verificationScope");
+        assert!(card.display_summary().contains(&scope));
+        assert!(shown(&rt, "Summit") && shown(&rt, &scope));
+        assert!(shown(&rt, &t("reports:print.save")));
+        assert!(!shown(&rt, &t("assistant:consent.risk.permanent")));
+        rt.update(|app, _| {
+            app.prefs.privacy = crate::app::Privacy::HideAmounts;
+            let args = &mut app.assistant.pending_consents[0].arguments_preview;
+            args["draft"] = json!(true);
+            args["proof"] = json!(true);
+        });
+        rt.frame(1. / 60.);
+        assert!(!shown(&rt, "Summit"));
+        assert!(shown(&rt, &t("assistant:composer.saveVerifiedDraft")));
+        assert!(shown(
+            &rt,
+            &t("assistant:composer.verificationScopeWithProof")
+        ));
+        let card = &mut rt.state.assistant.pending_consents[0];
+        card.arguments_preview["unknown"] = json!(true);
+        assert!(card.verified_workbook().is_none());
+    }
+
+    #[test]
+    fn search_terms_follow_their_results_and_hide_with_private_data() {
+        fn setup() -> App {
+            let mut priced = observations(1);
+            priced["observations"][0]["fiatValue"] = json!(-12.34);
+            priced["observations"][0]["fiatCurrency"] = json!("USD");
+            let mut app = preview_app(
+                "ui.transactions.batch",
+                json!({"results":[priced,observations(1),observations(1)]}),
+            );
+            app.assistant.pending_consents[0].arguments_preview["searches"] = json!([
+                {"query_field":"note","query":"equipment\nrental"},
+                null,
+                {"query_field":"counterparty","query":"Summit"}
+            ]);
+            app
+        }
+        let size = (460., 1200.);
+        let mut rt = rune::App::new(rune::AppSpec::new("share", size, setup, preview_cards))
+            .headless_runtime(size, rune::Env::new(true, 1.0));
+        let labels = |rt: &rune::Runtime<App>| {
+            rt.elements()
+                .iter()
+                .filter(|e| !e.exiting)
+                .filter_map(|e| e.text.clone())
+                .collect::<Vec<_>>()
+                .join("|")
+        };
+        rt.frame(0.);
+        let rendered = labels(&rt);
+        assert!(rendered.contains("-12.34 USD"), "{rendered}");
+        for (i, key, query) in [
+            ("1", "matchingNote", r#""equipment\nrental""#),
+            ("3", "matchingCounterparty", r#""Summit""#),
+        ] {
+            let ordinal = tr("assistant:composer.resultNumber", &[("n", i)]);
+            let field = t(&format!("assistant:action.edit.{key}"));
+            assert!(
+                rendered.contains(&format!("{ordinal} · {field}|{query}")),
+                "{rendered}"
+            );
+        }
+        // An unknown field forces the complete JSON preview. The context
+        // must survive that fallback without becoming part of the output.
+        let mut raw = observations(1);
+        raw["extra"] = json!(true);
+        rt.update(|app, _| {
+            app.assistant.pending_consents[0].arguments_preview["output"] =
+                json!(json!({"results":[raw,observations(1),observations(1)]}).to_string());
+        });
+        rt.frame(1. / 60.);
+        let rendered = labels(&rt);
+        assert!(
+            rendered.contains("extra")
+                && rendered.contains("equipment")
+                && rendered.contains("Summit"),
+            "{rendered}"
+        );
+        rt.update(|app, _| app.prefs.privacy = crate::app::Privacy::HideAmounts);
+        rt.frame(1. / 60.);
+        let hidden = labels(&rt);
+        assert!(
+            !["Summit", "equipment", "extra"]
+                .iter()
+                .any(|key| hidden.contains(key)),
+            "{hidden}"
+        );
+    }
+
+    #[test]
+    fn paging_never_grants_consent_and_the_decision_is_per_call() {
+        fn setup() -> App {
+            let mut app = preview_app("ui.transactions.list", observations(101));
             let item = &mut app.assistant.pending_consents[0];
-            item.call_id = "first".into();
-            item.name = "ai.share_result".into();
-            item.can_allow_session = false;
-            item.arguments_preview = json!({"source":"ui.transactions.list","provider":"Example","output":observations(101).to_string()});
             let mut other = item.clone();
             other.call_id = "second".into();
+            item.arguments_preview["source"] = json!("ui.transactions.search");
+            item.arguments_preview["searches"] = json!([{"query":"invoice","query_field":"note"}]);
             app.assistant.pending_consents.push(other);
             app
         }
-        fn view(app: &App, _: &mut rune::Cx<App>) -> El {
-            let mut layer = vec![];
-            let mut cards = col().w_full();
-            for item in &app.assistant.pending_consents {
-                cards = cards.child(pending_row(app, &app.tk(), item, &mut layer));
-            }
-            rune_kit::root(cards, layer)
-        }
         let size = (460., 1200.);
-        let mut rt = rune::App::new(rune::AppSpec::new("share", size, setup, view))
+        let mut rt = rune::App::new(rune::AppSpec::new("share", size, setup, preview_cards))
             .headless_runtime(size, rune::Env::new(true, 1.0));
         rt.frame(0.);
         let press = |rt: &mut rune::Runtime<App>, suffix: &str| {
@@ -2745,11 +3077,13 @@ mod tests {
                 .count()
         };
         assert_eq!(shown(&rt, "0.00000001 BTC"), 2);
+        assert_eq!(shown(&rt, r#""invoice""#), 1);
         press(&mut rt, "next");
         assert_eq!(shown(&rt, "0.00000051 BTC"), 1);
         assert_eq!(shown(&rt, "0.00000001 BTC"), 1);
         press(&mut rt, "next");
         assert_eq!(shown(&rt, "0.00000101 BTC"), 1);
+        assert_eq!(shown(&rt, r#""invoice""#), 1);
         press(&mut rt, "prev");
         assert_eq!(shown(&rt, "0.00000051 BTC"), 1);
         assert_eq!(rt.state.assistant.pending_consents.len(), 2);
@@ -2757,7 +3091,9 @@ mod tests {
         press(&mut rt, "approve");
         assert_eq!(rt.state.assistant.pending_consents.len(), 1);
         assert_eq!(rt.state.assistant.pending_consents[0].call_id, "second");
-        assert!(rt.state.assistant.thread.decided["first"].allowed);
+        assert_eq!(shown(&rt, r#""invoice""#), 0);
+        let message = rt.state.assistant.messages.last().unwrap();
+        assert!(rt.state.assistant.thread.decided[&message.id]["first"].allowed);
     }
 
     #[test]
@@ -2834,6 +3170,11 @@ mod tests {
             "id":"a","direction":"outbound","account":"Summit","principal":"0.01","asset":"BTC","occurredAt":"2025-01-02T00:00:00Z","tied":false,"inputVersion":3,"query":{"order":"desc"}}});
         let action = |v: &Value| super::super::action::parse("ui.transactions.metadata.update", v);
         assert!(action(&edit).is_some());
+        edit["selected"]["query"]["txids"] = json!(["a"]);
+        assert!(action(&edit).is_some());
+        edit["selected"]["query"]["txids"] = json!(["b"]);
+        assert!(action(&edit).is_none());
+        edit["selected"]["query"] = json!({"order":"desc"});
         edit["selected"]["query"]["query_field"] = json!("description");
         assert!(action(&edit).is_none());
         edit["selected"]["query"]["query"] = json!("Invoice");
@@ -2866,6 +3207,37 @@ mod tests {
             chat::send_consent(&mut app, &id, "deny");
             assert!(app.assistant.pending_consents.is_empty());
         }
+    }
+
+    #[test]
+    fn stale_approval_controls_cannot_answer_a_later_request() {
+        use crate::assistant::chat;
+        let mut app = chat::tests::ready_app();
+        app.assistant.announced.insert("same".into());
+        assert!(chat::send_prompt(&mut app, "Read", None));
+        assert!(app.assistant.announced.is_empty());
+        let card = crate::assistant::stream::consent_request(&json!({
+            "call_id":"same","name":"ui.saved_views.create","can_allow_session":true
+        }))
+        .unwrap();
+        let buttons =
+            ["allow_once", "deny", "allow_session"].map(|d| consent_action(&app, &card, d));
+        let stop = pending_action(&app, &card, |app, _| chat::abort(app));
+        app.assistant
+            .turn
+            .as_mut()
+            .unwrap()
+            .request_id
+            .push_str("-new");
+        app.assistant.pending_consents.push(card.clone());
+        stop(&mut app);
+        assert!(!app.assistant.turn.as_ref().unwrap().stopping);
+        for press in buttons {
+            press(&mut app);
+            assert_eq!(app.assistant.pending_consents.len(), 1);
+        }
+        consent_action(&app, &card, "allow_once")(&mut app);
+        assert!(app.assistant.pending_consents.is_empty());
     }
 
     #[test]

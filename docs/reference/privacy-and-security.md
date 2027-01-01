@@ -496,9 +496,21 @@ Native Electrum graph decoding also checks the computed transaction ID before
 using a response or caching a parent.
 
 [Desktop chat sharing](ai.md#sharing-in-desktop-chat) defaults to Auto.
-Approval minimizes results everywhere. Auto minimizes them for cloud, CLI
-and LAN providers and permits detailed access on configured loopback local
-and acknowledged confidential routes. Full access authorizes every available tool without prompting,
+Approval minimizes results everywhere. In Auto an unrestricted cloud, CLI
+or LAN provider can receive selected current-book financial data without
+another prompt. This includes wallet and account names, wallet and
+transaction IDs, dates, amounts, fees, balances, cached prices and report
+figures. Ordinary results omit notes, counterparties and attachment contents.
+The model may get the count of matches for a private-text search. On
+these routes sharing matching rows or totals requires a separate review.
+An ordinary Auto transaction question skips evidence checks. Adding a file
+to a transaction does not give the model access to the original folder.
+Choose Approval to review financial details first. Auto permits detailed
+access on configured loopback local and acknowledged confidential routes.
+These routes can include files with a typed question. Desktop chat treats
+a cloud-tagged model or a cached remote model on a local endpoint as
+remote for disclosure, offline mode and the answer receipt.
+Full access authorizes every available tool without prompting,
 including network calls and reads across books in this workspace. It
 permits detailed results within provider limits. Under a provider
 restriction or an explicit private override, Full access withholds details
@@ -525,12 +537,23 @@ The model sees the count, display status and any tie flag. A unique
 ranked observation can also return a temporary reference for a local
 note or tag edit. The reference does not reveal the transaction ID. An
 explicit provider analysis request still follows the recipient policy.
-On minimized routes in Approval and Auto, review the output of a ranked lookup or
-proposed totals before sharing it. An identical approved compact result can be repeated
-within that answer. A lookup by the approved ID can return the unchanged
-identity fields from that preview. A single preview can include multiple
-compact transaction results requested together. The decision covers
-every displayed result for that answer. An edit still has its own authorization.
+In Approval, or when provider restrictions or explicit private sharing
+apply in Auto, review ranked results and totals before sharing them.
+An identical approved compact result can be repeated within that answer.
+A lookup by the approved ID can return the unchanged identity fields
+from that preview. A single preview can include multiple compact
+transaction results requested together. The decision covers every
+displayed result for that answer and grants no access in later turns.
+Declining transaction details withholds unsent rows in the same batch and
+later row lookups, including price coverage and report rows, for that
+answer. Earlier disclosures cannot be recalled.
+An edit still has its own authorization.
+
+An ordinary AI workbook export respects the requested wallet scope.
+Explicit verification adds a whole-book appendix. In Approval and Auto,
+that appendix, proofs, confirmations, audit packages and source-of-funds
+exports require approval per call. No report export creates a lasting
+permission, even when the save fails.
 
 A bare table check runs the analyzer locally and withholds filenames and
 sample cell values in every mode. If mapping needs help, the model can
@@ -1810,8 +1833,10 @@ to one wallet and includes their observed activity and local balances.
 The [Assistant](ai.md#agent-access) and [external agents](mcp.md) can
 separately request up to 20 addresses per call with full agent access.
 Each result links those addresses, their observed activity and balances to
-the same wallet. Approval and Auto ask you to confirm each range. Full
-access can share it directly with the provider, including a remote one. MCP requires the workspace and
+the same wallet. Approval and Auto ask you to confirm each range. In Auto
+the named provider receives the projected result after that confirmation.
+Full access can share it directly with the provider, including a remote one.
+MCP requires the workspace and
 profile IDs and relies on the host's approval under the selected grant.
 The address tool rejects labels because another book can inherit them.
 Use a pinned desktop agent session or specify both IDs explicitly.
@@ -2315,7 +2340,8 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
   error.
 - **The [permission mode](ai.md#permission-modes) governs changes.**
   Full access authorizes all available changes without prompting. Auto
-  can authorize certain reversible local changes. When a call needs review,
+  can authorize certain reversible local changes and ordinary in-book report
+  saves with full provider access. When a call needs review,
   Kassiber shows a redacted preview and waits for `allow_once`,
   `allow_session` or `deny`. Session consent lasts for that
   chat session while the daemon runs, only for the same tool name, and never

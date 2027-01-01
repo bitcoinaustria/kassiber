@@ -64,6 +64,7 @@
     }
   },
   "composer": {
+    "autoBookHint": "Auto kann Wallet-Namen, Transaktions-IDs, Zeitpunkte, Beträge und Salden aus diesem Buch mit deinem Modell teilen.",
     "privateHint": "Dein Modell erhält den Chat und Zusammenfassungen. Kassiber fragt nach, bevor es Details aus Buch oder Dateien teilt.",
     "fullHint": "Dein Modell kann Buch- und Dateidetails lesen, Änderungen vornehmen und das Netzwerk nutzen, ohne nachzufragen.",
     "restrictedFullHint": "Dieser Anbieter hat eingeschränkten Zugriff. Bei Vollzugriff laufen verfügbare Tools ohne Rückfrage. Gesperrte Details bleiben privat.",
@@ -89,12 +90,22 @@
     "shareArea": "Details zu „{{area}}“ mit {{provider}} teilen?",
     "selectedItem": "Auswahl",
     "shareTitle": "Diese Details mit {{provider}} teilen?",
+    "saveAnnual": "E 1kv für {{year}} als PDF, Excel-Datei und CSV-Ordner speichern?",
+    "saveVerifiedWorkbook": "Diesen Excel-Bericht speichern?",
+    "saveVerifiedDraft": "Diesen Excel-Entwurf speichern?",
+    "reportSheets": "Berichtsblätter",
+    "verificationScope": "Die Prüfblätter enthalten Transaktionen aller Wallets in diesem Buch.",
+    "verificationScopeWithProof": "Die Prüfblätter enthalten Transaktionen aller Wallets in diesem Buch. Der Kassiber Proof enthält auch die Summen aller Jahre und Wallets.",
+    "saveAnalysis_one": "{{count}} Zeile als {{format}} im Berichtsordner dieses Buchs speichern?",
+    "saveAnalysis_other": "{{count}} Zeilen als {{format}} im Berichtsordner dieses Buchs speichern?",
+    "saveAnnualDraft": "E 1kv für {{year}} als Entwurf speichern (PDF, Excel-Datei und CSV-Ordner)?",
     "shareColumns": "Diese Spaltennamen an {{provider}} senden?",
     "columnReason": "Zur Zuordnung der Spalten erhält das Modell nur den folgenden Text. Prüfe, ob die Namen private Angaben enthalten.",
     "shareReason": "Details können im Chatverlauf erscheinen.",
     "shareRows_one": "1 Buchung mit {{provider}} teilen?",
     "shareRows_other": "{{count}} Buchungen mit {{provider}} teilen?",
     "entryFields": "Enthält Buchungs-IDs, Arten und etwaige Gebühren.",
+    "pricedEntryFields": "Enthält Buchungs-IDs, Arten, Gebühren und verfügbare Kursdaten.",
     "keepLocal": "Lokal behalten",
     "shareTotals": "Summen mit {{provider}} teilen?",
     "shareEntries": "Buchungsdetails mit {{provider}} teilen?",
@@ -158,7 +169,7 @@
       },
       "auto": {
         "label": "Auto",
-        "description": "Notizen, Tags, einfache Importe und für Berichte aktivierte Aktualisierungen erlauben. Vor Details für Cloud-Modelle, Steuerentscheidungen und anderen Netzwerkzugriffen nachfragen."
+        "description": "Dein Modell darf Finanzdaten dieses Buchs lesen. Lokale und vertrauliche Modelle können auch Anhänge erhalten. Anbieterbeschränkungen gelten weiter."
       },
       "full_access": {
         "label": "Vollzugriff",
@@ -200,7 +211,8 @@
       "remove": "Entfernen",
       "removeNamed": "{{filename}} aus diesem Chat entfernen"
     },
-    "autoTrusted": "Dieses lokale oder vertrauliche Modell darf Details lesen und für Berichte aktivierte Aktualisierungen nutzen. Andere Netzwerkzugriffe und Steuerentscheidungen brauchen eine Freigabe.",
+    "autoTrusted": "Mit Auto darf dieses lokale oder vertrauliche Modell Buchdetails und Anhänge lesen. Steueränderungen und neue Verbindungen brauchen deine Freigabe.",
+    "autoRemote": "Dein Modell darf Wallet-Namen, IDs, Zeitpunkte, Beträge und Kurse dieses Buchs lesen. Dateien teilen, Steuerdaten ändern und neue Verbindungen erfordern deine Freigabe.",
     "modeStops": "Ein Wechsel stoppt die Antwort und pausiert wartende Nachrichten."
   },
   "prompts": {
@@ -325,8 +337,21 @@
       "backends": "Backends",
       "next_actions": "nächste Schritte"
     },
-    "allowed": "Erlaubt: {{action}}",
-    "denied": "Abgelehnt: {{action}}",
+    "allowed": "Erlaubt",
+    "denied": "Abgelehnt",
+    "pending": "Ausstehend",
+    "running": "Läuft",
+    "done": "Abgeschlossen",
+    "notApproved": "Nicht freigegeben",
+    "failed": "Fehlgeschlagen",
+    "detailsHidden": "Im Privatsphäremodus sind die Details ausgeblendet.",
+    "refresh": "Aktualisierung",
+    "export": "Export",
+    "save": "Analyse speichern",
+    "share": "Daten teilen",
+    "outcome": "{{subject}} · {{outcome}}",
+    "timedOut": "Freigabe abgelaufen",
+    "cancelled": "Anfrage abgebrochen",
     "note": "Zwischenstand"
   },
   "facts": {
@@ -797,6 +822,12 @@
       "check": "Prüfen"
     },
     "arguments": "Argumente",
+    "refresh": {
+      "all": "Alle Quellen und Journale aktualisieren?",
+      "sources": "Quellen und Journale aktualisieren?",
+      "configured": "Journale und, falls aktiviert, auch Quellen aktualisieren?",
+      "local": "Nur die Journale aktualisieren?"
+    },
     "apply": {
       "description": "Prüfe die von Kassiber neu berechneten Auswirkungen. Diese Freigabe gilt für den gesamten unten gezeigten Plan.",
       "confirm": "Einmal anwenden",

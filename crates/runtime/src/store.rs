@@ -560,6 +560,14 @@ pub trait Book: Send {
     fn report_blockers(&mut self, _auto_sync: Option<&Value>) -> Result<Value, AppError> {
         Err(not_implemented("reports", "report blockers"))
     }
+    /// The AI summary also checks report readiness before quoting an estimate.
+    fn tax_summary_for_ai(
+        &mut self,
+        args: &Value,
+        _sync: Option<&Value>,
+    ) -> Result<Value, AppError> {
+        self.reports("ui.reports.tax_summary", args)
+    }
     /// `_auto_maintain_for_read` with an AI turn's state: the automatic
     /// wallet refresh payload (skipped once the turn attempted it, as in
     /// Python) and the `ui.journals.process` payload when journals were

@@ -200,17 +200,38 @@ Chat capability selection, `tool_profile` defaults (`full` when omitted), and
 execution validation are defined in [AI tool use](ai.md#tool-use).
 
 The daemon binds [disclosure](ai.md#sharing-in-desktop-chat) to the resolved
-provider and `permission_mode`. Legacy `sharing=private` narrows a request.
-Neither omission nor `sharing=full` can widen it. Private
-keeps ordinary page context, media and detailed results local. The daemon
-can issue an `ai.chat.tool_consent_required` named `ai.share_result` with
-its own call ID and the proposed provider output in
-`arguments_preview.output`. Answer through `ai.tool_call.consent`. A grant
-covers only that output. A preview with source `ui.transactions.batch`
+provider and `permission_mode`. In Auto an unrestricted provider may receive
+selected financial fields from the current book without a prompt, even
+on remote and CLI routes. Explicit `sharing=private` disables this access.
+Neither omission nor `sharing=full` can widen the mode or provider policy.
+Auto alone accepts `sharing=book`. The desktop uses it to keep ordinary
+page context, media, native sessions and richer results private even if
+the provider appears local but the selected model forwards requests.
+The desktop sets `expected_provider.model_remote=true` when a cached
+listing identifies a remote route on a local provider. This hint can
+only narrow access. Neither this hint nor `sharing=book` allows the
+loopback exception in offline mode. The same classification drives the
+answer's `privacy_receipt.remote_provider`.
+File-only checks never gain automatic access to book figures.
+
+For additional details the daemon can issue an `ai.chat.tool_consent_required`
+named `ai.share_result` with its own call ID and the proposed provider
+output in `arguments_preview.output`. Answer through `ai.tool_call.consent`.
+This decision covers only the proposed output in this answer.
+A preview with source `ui.transactions.batch`
 contains a JSON object with a `results` array of two to eight compact
 outputs requested together. Display all of them. One decision applies to
 the entire array. Each approved result returns to its own call by position.
-A denial withholds further transaction details for this answer.
+A denial withholds further transaction details for this answer, including
+unsent results from that batch, rate coverage and report rows. It leaves
+count-only reads available. An Auto search of private text on a minimized
+route needs approval to share matches or totals. For search results
+`arguments_preview.searches` identifies the requested field and redacted
+search text locally, in output order with nulls for non-search items.
+This context is separate from the exact output sent to the model. Reuse
+requires the same query and identical output. Auto sets omitted `include_graph`,
+`include_privacy` and `include_evidence` to false for transaction reviews
+before the local read. Direct desktop review calls keep their own defaults.
 Clients must review any history they supply.
 `expected_provider` optionally pins the selected name, kind, base URL
 and, when supplied, `agent_access`.
@@ -282,7 +303,11 @@ the initial `ai.chat.tool_call` and the matching
 `ai.chat.tool_consent_required` with `requires_confirmation: true`.
 The tool name stays the same. Wait for the consent preview and require
 an interactive decision, even for an otherwise reversible call. This
-includes ranked edits without an eligible Auto reference and [imports requiring review](ai.md#permission-modes).
+includes ranked edits without an eligible Auto reference, [imports requiring review](ai.md#permission-modes),
+verified workbooks, proofs, confirmations, audit packages and source-of-funds
+exports. Report exports never create a session grant. In the AI full XLSX
+writer an omitted `verify` means false. Explicit verification covers every
+wallet and cannot be combined with privacy mode.
 Terminal chat declines these scripted requests even with `--yes`.
 
 Chat permissions come from the mode, provider access and any explicit
@@ -309,8 +334,9 @@ Up to three matching choices come from the same observation snapshot.
 
 For built-in Kassiber prompts in Auto, `ui_transactions_list` and
 `ui_transactions_search` with `view=summary`, and `ui_transactions_extremes`,
-support `display_locally`. It defaults on for minimized recipients. A
-false value requests the usual disclosure path. The daemon consumes
+support `display_locally`. It defaults off for ordinary Auto book analysis
+and on for restricted providers or explicit private sharing. Set it to
+true to keep the figures local. The daemon consumes
 the flag before dispatch. The terminal `provenance.local_results` array
 holds at most twelve display cards, each with filter context and
 `groups`, `largest` or `smallest` rows. Keep this out of messages. An

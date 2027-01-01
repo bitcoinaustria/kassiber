@@ -1,6 +1,5 @@
-//! A tool call's card (ChatToolCall.tsx over ai-elements/tool.tsx) with its one-line result
-//! summary (summarizeToolResult, overviewToolSummary.ts). The work timeline (`work.rs`) shows a
-//! routine call as a step and opens this card under it; calls that need the user show it as is.
+//! The work log already names each routine step. Its disclosure opens the details
+//! directly. Only calls outside the fold need their own status and disclosure.
 
 use rune::{Color, El, col, row, text};
 use serde_json::Value;
@@ -12,22 +11,10 @@ use crate::assistant::motion::{kind_of_call, loader};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::{Cut, ic, oneline};
+use crate::ui::ic;
 
 pub fn is_active(c: &ToolCall) -> bool {
     matches!(c.status, ToolStatus::Running | ToolStatus::Pending)
-}
-
-fn state_label(s: ToolStatus) -> &'static str {
-    // ai-elements/tool.tsx hardcodes these in English.
-    match s {
-        ToolStatus::Pending => "Pending",
-        ToolStatus::AwaitingConsent => "Awaiting consent",
-        ToolStatus::Running => "Running",
-        ToolStatus::Done => "Done",
-        ToolStatus::Denied => "Denied",
-        ToolStatus::Error => "Error",
-    }
 }
 
 fn state_icon(app: &App, tk: &Tk, call: &ToolCall) -> El {
@@ -44,20 +31,9 @@ fn state_icon(app: &App, tk: &Tk, call: &ToolCall) -> El {
     ic(g, tk.r(0.75), c).a11y_hidden()
 }
 
-/// A status label (`secondary`, or the destructive ink for errors), uppercase.
-fn badge(tk: &Tk, label: &str, destructive: bool) -> El {
-    let fg = if destructive {
-        tk.destructive
-    } else {
-        tk.muted_fg
-    };
-    text(label.to_uppercase()).font(tk.t3xs(500.0)).color(fg)
-}
-
-/// `ToolInput` / `ToolOutput`: a labelled section (`border-t px-2 py-1.5`), plain text in a
-/// muted pill or JSON in a scrolling `pre`.
+/// Plain text summaries and scrollable payloads share the same quiet labels.
 fn section(tk: &Tk, label: &str, body: &str, plain: bool, error: bool) -> El {
-    let head = text(label.to_uppercase())
+    let head = text(label.to_owned())
         .font(tk.t3xs(500.0))
         .color(tk.muted_fg)
         .mb(2.0);
@@ -92,13 +68,7 @@ fn section(tk: &Tk, label: &str, body: &str, plain: bool, error: bool) -> El {
                     .wrap_anywhere(),
             )
     };
-    col()
-        .w_full()
-        .px(tk.r(0.5))
-        .py(tk.r(0.375))
-        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border.alpha(tk.border.a * 0.6))
-        .child(head)
-        .child(content)
+    col().w_full().pt(tk.r(0.25)).child(head).child(content)
 }
 
 fn pretty(v: &Value) -> String {
@@ -173,15 +143,8 @@ pub fn approval_badge(tk: &Tk, call: &ToolCall) -> Option<El> {
     )
 }
 
-/// A tool call's card: header (state icon, name, badge, chevron), the approval / undo line, the
-/// open-transaction link, and — open — its arguments, summary or result, and reason or error.
+/// A live decision, failure, automatic approval or applied change outside the fold.
 pub fn card(app: &App, tk: &Tk, msg_id: &str, call: &ToolCall) -> El {
-    card_open(app, tk, msg_id, call, false)
-}
-
-/// [`card`], its details open until the user closes them when `open` (a timeline step opened
-/// to show them).
-pub fn card_open(app: &App, tk: &Tk, msg_id: &str, call: &ToolCall, open: bool) -> El {
     if let Some(e) = super::approval::evidence_card(app, tk, call) {
         return e;
     }
@@ -191,67 +154,71 @@ pub fn card_open(app: &App, tk: &Tk, msg_id: &str, call: &ToolCall, open: bool) 
     if let Some(e) = super::action::applied_card(app, tk, msg_id, call) {
         return e;
     }
-    let key = format!("asst-tool-{}", call.call_id);
-    let default = open;
-    let open = is_open(app, &key, default);
-    let err = call.status == ToolStatus::Error;
+    let key = format!("asst-tool-{msg_id}-{}", call.call_id);
+    let label = super::work::status_label(call);
+    let open = is_open(app, &key, false);
     let k2 = key.clone();
     let header = row()
         .key(format!("{key}-header"))
-        .w_full()
+        .self_start()
         .min_w(0.0)
         .gap(tk.r(0.375))
         .center_y()
         .radius(tk.r(0.375))
-        .px(tk.r(0.5))
+        .px(tk.r(0.25))
         .py(tk.r(0.25))
         .hover(tk.muted.alpha(0.45))
         .role("button")
-        .label(format!("{} {}", call.name, state_label(call.status)))
+        .label(label.clone())
         .expanded(open)
         .focusable(true)
-        .on_press(move |a: &mut App| toggle(a, &k2, default))
+        .on_press(move |a: &mut App| toggle(a, &k2, false))
         .child(state_icon(app, tk, call))
         .child(
-            oneline::revealed(call.name.clone(), Cut::Middle)
-                .font(tk.t2xs(400.0).mono())
-                .color(tk.fg)
-                .grow(1.0),
+            text(label)
+                .font(super::work::label_font(tk))
+                .color(if call.status == ToolStatus::Error {
+                    tk.destructive
+                } else {
+                    tk.fg
+                })
+                .shrink()
+                .wrap(),
         )
-        .child(badge(tk, state_label(call.status), err))
         .child(
             ic(
                 if open {
-                    &I::CHEVRON_UP
-                } else {
                     &I::CHEVRON_DOWN
+                } else {
+                    &I::CHEVRON_RIGHT
                 },
                 tk.r(0.75),
                 tk.muted_fg,
             )
             .a11y_hidden(),
         );
-    let mut c = col()
-        .key(key.clone())
-        .w_full()
-        .min_w(0.0)
-        .radius(tk.r(0.375))
-        .border(
-            1.0,
-            if err {
-                tk.destructive.alpha(0.35)
-            } else {
-                tk.border.alpha(tk.border.a * 0.6)
-            },
-        )
-        .border_layout()
-        .fill(if err {
-            tk.destructive.alpha(0.05)
-        } else {
-            tk.muted.alpha(0.2)
-        })
-        .clip_rounded(tk.r(0.375))
-        .child(header);
+    let c = col().key(key).w_full().min_w(0.0).child(header);
+    let c = with_actions(c, app, tk, msg_id, call);
+    if open {
+        c.child(details(app, tk, call).pl(tk.r(1.5)))
+    } else {
+        c
+    }
+}
+
+/// A step's own button already controls the disclosure.
+pub(super) fn step_details(app: &App, tk: &Tk, msg_id: &str, call: &ToolCall) -> El {
+    let c = col().w_full().min_w(0.0);
+    let c = if call.status == ToolStatus::Done {
+        with_actions(c, app, tk, msg_id, call)
+    } else {
+        c
+    };
+    c.child(details(app, tk, call))
+}
+
+fn with_actions(mut c: El, app: &App, tk: &Tk, msg_id: &str, call: &ToolCall) -> El {
+    let key = format!("asst-tool-{msg_id}-{}", call.call_id);
     let badge = approval_badge(tk, call);
     let undo = undoable(call);
     // An undo the desktop can send itself: "Applied with the assistant" and an Undo button.
@@ -301,49 +268,70 @@ pub fn card_open(app: &App, tk: &Tk, msg_id: &str, call: &ToolCall, open: bool) 
             .on_press(move |a: &mut App| super::open_transaction(a, &tx_id)),
         );
     }
-    if open {
-        if call.arguments.as_object().is_some_and(|o| !o.is_empty()) {
-            c = c.child(section(
-                tk,
-                "Arguments",
-                &pretty(&call.arguments),
-                false,
-                false,
-            ));
+    c
+}
+
+fn details(app: &App, tk: &Tk, call: &ToolCall) -> El {
+    let mut c = col().w_full().min_w(0.0).gap(tk.r(0.25)).child(
+        text(call.name.clone())
+            .font(tk.txs(400.0).mono())
+            .color(tk.muted_fg)
+            .wrap_anywhere(),
+    );
+    let args = call.arguments.as_object().is_some_and(|o| !o.is_empty());
+    let interrupted =
+        super::message::interruption(call).is_some() || super::message::denied_by_user(call);
+    let result = call
+        .result
+        .as_ref()
+        .filter(|v| !v.is_null() && !interrupted);
+    let reason = call.reason.as_ref().filter(|_| !interrupted);
+    if app.prefs.hide_sensitive() {
+        if args || result.is_some() || reason.is_some() {
+            c = c.child(
+                text(t("assistant:work.detailsHidden"))
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+                    .wrap(),
+            );
         }
-        let summary = summarize(call.result.as_ref());
-        if let Some(s) = &summary {
-            c = c.child(section(
-                tk,
-                &t("assistant:tool.summaryLabel"),
-                s,
-                true,
-                false,
-            ));
-        } else if let Some(r) = call.result.as_ref().filter(|r| !r.is_null()) {
-            c = c.child(section(
-                tk,
-                &t("assistant:tool.detailsLabel"),
-                &pretty(r),
-                r.is_string(),
-                false,
-            ));
-        }
-        match (&call.reason, call.status) {
-            (Some(r), ToolStatus::Error | ToolStatus::Denied) => {
-                c = c.child(section(tk, "Error", r, false, true))
-            }
-            (Some(r), _) => {
-                c = c.child(section(
-                    tk,
-                    &t("assistant:tool.reasonLabel"),
-                    r,
-                    true,
-                    false,
-                ))
-            }
-            _ => {}
-        }
+        return c;
+    }
+    if args {
+        c = c.child(section(
+            tk,
+            &t("assistant:consent.arguments"),
+            &pretty(&call.arguments),
+            false,
+            false,
+        ));
+    }
+    if let Some(summary) = summarize(result) {
+        c = c.child(section(
+            tk,
+            &t("assistant:tool.summaryLabel"),
+            &summary,
+            true,
+            false,
+        ));
+    } else if let Some(r) = result {
+        c = c.child(section(
+            tk,
+            &t("assistant:tool.detailsLabel"),
+            &pretty(r),
+            r.is_string(),
+            false,
+        ));
+    }
+    if let Some(reason) = reason {
+        let failed = call.status == ToolStatus::Error;
+        c = c.child(section(
+            tk,
+            &t("assistant:tool.reasonLabel"),
+            reason,
+            !failed,
+            failed,
+        ));
     }
     c
 }

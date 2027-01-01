@@ -3147,6 +3147,14 @@ impl Book for RealBook {
         evidence_summary::summary(self.conn()?, &paths.attachments_root, &options)
     }
 
+    fn tax_summary_for_ai(
+        &mut self,
+        args: &Value,
+        sync: Option<&Value>,
+    ) -> Result<Value, AppError> {
+        kassiber_journals::tax_summary_for_ai(self.conn()?, args, sync)
+    }
+
     fn report_blockers(&mut self, auto_sync: Option<&Value>) -> Result<Value, AppError> {
         use kassiber_workspace::readiness;
         let conn = self.conn()?;

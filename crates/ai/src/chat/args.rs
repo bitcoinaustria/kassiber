@@ -520,6 +520,20 @@ pub struct Validated {
 }
 
 impl Validated {
+    pub(super) fn auto_book(&self, full_provider: bool) -> bool {
+        self.permission_mode == "auto"
+            && full_provider
+            && !self.private_requested
+            && !self.file_check()
+    }
+
+    pub(super) fn wants_history(&self) -> bool {
+        self.persist != Value::Bool(false)
+            && (self.persist == Value::Bool(true)
+                || matches!(&self.persist, Value::Str(text) if text.is("auto"))
+                || self.session_id.is_some())
+    }
+
     pub(super) fn file_check(&self) -> bool {
         self.analyze_tables || self.inspect_files
     }
@@ -801,11 +815,19 @@ pub fn validate(args: &Value) -> Result<Validated, AppError> {
     // Only the daemon can resume a native session. A supplied cursor could
     // replay hidden tool results from an earlier, broader disclosure.
     crate::pyval::pop(&mut options, "provider_session_id");
+    // The desktop can know that a nominally local model forwards to the cloud.
+    // Keep media, page context and provider sessions private on that route too.
+    let book = permission_mode == "auto" && get(args, "sharing") == Some(&s("book"));
     let private_requested = match get(args, "sharing") {
+        _ if book => false,
         None => false,
         Some(Value::Str(mode)) if mode.is("full") => false,
         Some(Value::Str(mode)) if mode.is("private") => true,
-        _ => return Err(validation("ai.chat sharing must be private or full")),
+        _ => {
+            return Err(validation(
+                "ai.chat sharing must be private, full or (in Auto) book",
+            ))
+        }
     };
     let analyze_tables = match get(args, "analyze_tables") {
         None | Some(Value::Bool(false)) => false,
@@ -835,7 +857,7 @@ pub fn validate(args: &Value) -> Result<Validated, AppError> {
         }
     };
     // Blank sends start with local checks, including on detailed routes.
-    let private = private_requested || inspect_files || analyze_tables;
+    let private = private_requested || book || inspect_files || analyze_tables;
     if private || persist == Value::Bool(false) {
         // Incognito: a CLI provider is asked not to save its own session,
         // and no provider session cursor is kept.

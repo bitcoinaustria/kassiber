@@ -321,7 +321,8 @@ pub fn answer_provenance(
                 (
                     "remote_provider",
                     Value::Bool(
-                        !matches!(get(provider, "kind"), Some(Value::Str(kind)) if kind.is("local")),
+                        get(provider, "on_device") != Some(&Value::Bool(true))
+                            || get(provider, "kind") != Some(&s("local")),
                     ),
                 ),
                 ("screen_route", screen_route),

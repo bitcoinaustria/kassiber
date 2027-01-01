@@ -167,6 +167,7 @@ pub fn effort_seeded(app: &App) -> bool {
 pub struct Recipient {
     selection: Option<(String, String)>,
     row: Option<super::model::RowId>,
+    model_remote: bool,
     private: bool,
     restricted: bool,
 }
@@ -187,31 +188,37 @@ pub fn private(app: &App) -> bool {
     private_in_mode(app, app.assistant.permission)
 }
 
+// Model checks can change the destination without changing the model ID
+// or the server URL. Keep a pending send bound to the displayed route.
+fn remote_route(app: &App) -> bool {
+    use super::picker::{data, selected};
+    let (Some(provider), model, _) = selected(app) else {
+        return true;
+    };
+    if provider.kind != "tee"
+        && !matches!(data::where_prompts_go(&provider), data::Where::ThisDevice)
+    {
+        return true;
+    }
+    model.as_ref().map_or_else(
+        || {
+            provider.kind == "local"
+                && app
+                    .assistant
+                    .selection
+                    .as_ref()
+                    .is_some_and(|(_, id)| data::cloud_tagged(id))
+        },
+        |m| data::model_posture(&provider, m) == "remote",
+    )
+}
+
 pub(super) fn private_in_mode(app: &App, mode: PermissionMode) -> bool {
     restricted(app)
         || match mode {
             PermissionMode::Approval => true,
             PermissionMode::FullAccess => false,
-            PermissionMode::Auto => {
-                use super::picker::{data, selected};
-                let (provider, model, _) = selected(app);
-                provider.is_none_or(|p| {
-                    let configured = p.kind == "tee"
-                        || matches!(data::where_prompts_go(&p), data::Where::ThisDevice);
-                    !configured
-                        || model.as_ref().map_or_else(
-                            || {
-                                p.kind == "local"
-                                    && app
-                                        .assistant
-                                        .selection
-                                        .as_ref()
-                                        .is_some_and(|(_, id)| data::cloud_tagged(id))
-                            },
-                            |m| data::model_posture(&p, m) == "remote",
-                        )
-                })
-            }
+            PermissionMode::Auto => remote_route(app),
         }
 }
 
@@ -221,6 +228,8 @@ pub(super) fn disclosure_hint(app: &App) -> String {
             "assistant:composer.restrictedFullHint"
         } else if restricted(app) {
             "assistant:composer.restrictedHint"
+        } else if app.assistant.permission == PermissionMode::Auto && private(app) {
+            "assistant:composer.autoBookHint"
         } else if private(app) {
             "assistant:composer.privateHint"
         } else if app.assistant.permission == PermissionMode::Auto {
@@ -235,6 +244,7 @@ fn recipient(app: &App) -> Recipient {
     Recipient {
         selection: app.assistant.selection.clone(),
         row: app.assistant.selection_row.clone(),
+        model_remote: remote_route(app),
         private: private(app),
         restricted: restricted(app),
     }
@@ -1128,11 +1138,16 @@ pub fn run_turn(
     });
     // A cached model route can be more restrictive than its provider.
     if private && app.assistant.permission == PermissionMode::Auto {
-        args["sharing"] = json!("private");
+        args["sharing"] = json!(if restricted(app) { "private" } else { "book" });
     }
     if let Some(row) = &app.assistant.selection_row {
         args["expected_provider"] = json!({"name":row.name,"kind":row.kind,"base_url":row.base_url,
                 "agent_access": if restricted(app) {"restricted"} else {"full"}});
+        // A model's cached route can also narrow a local provider in
+        // Approval, Full access or restricted mode, independently of sharing.
+        if row.kind == "local" && remote_route(app) {
+            args["expected_provider"]["model_remote"] = json!(true);
+        }
     }
     if file_check {
         args[if has_document(files) {
@@ -1474,6 +1489,9 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
     }
     if let Some(m) = answer_mut(app, &turn.assistant_id) {
         m.status = stream::terminal_status(finish.as_deref(), turn.stopping);
+        if m.status == MsgStatus::Cancelled {
+            stream::cancel_pending_consents(m);
+        }
         m.finish_reason = finish;
         m.provider = Some(
             d["provider"]
@@ -1536,6 +1554,7 @@ fn cancel_active(app: &mut App) {
     let id = turn.assistant_id.clone();
     if let Some(m) = answer_mut(app, &id) {
         m.status = MsgStatus::Cancelled;
+        stream::cancel_pending_consents(m);
     }
     let _ = app.send(
         "ai.chat.cancel",
@@ -1633,69 +1652,52 @@ pub fn send_consent(app: &mut App, call_id: &str, decision: &str) {
     if !app.prefs.ai_features {
         return;
     }
-    if decision != "deny"
-        && app.prefs.hide_sensitive()
-        && app
-            .assistant
-            .pending_consents
-            .iter()
-            .any(|c| c.call_id == call_id && c.requires_visible_preview())
-    {
-        return;
-    }
-    // The card fades out from here and the timeline notes the decision (`thread::work`).
-    if let Some(c) = app
-        .assistant
-        .pending_consents
-        .iter()
-        .find(|c| c.call_id == call_id)
-    {
-        let d = super::thread::work::Decided {
-            consent: c.clone(),
-            allowed: decision != "deny",
-            at: app.clock,
-        };
-        app.assistant.thread.decided.insert(call_id.to_owned(), d);
-    }
-    // A SYNTHETIC scene has no running request to answer: its rows take the answer as a
-    // recorded one would, so the scene shows what follows; nothing is sent.
-    if app.assistant.synthetic
-        && app.assistant.turn.is_none()
-        && app
-            .assistant
-            .pending_consents
-            .iter()
-            .any(|c| c.call_id == call_id)
-    {
-        app.assistant
-            .pending_consents
-            .retain(|c| c.call_id != call_id);
-        for m in app.assistant.messages.iter_mut() {
-            stream::apply_consent_response(m, call_id, decision, true, None);
-        }
-        if app.assistant.pending_consents.is_empty() {
-            app.assistant.draft.focused = true;
-        }
-        return;
-    }
-    let Some(target) = app.assistant.turn.as_ref().map(|t| t.request_id.clone()) else {
+    let pending = &mut app.assistant.pending_consents;
+    let Some(index) = pending.iter().position(|c| c.call_id == call_id) else {
         return;
     };
-    if !app
-        .assistant
-        .pending_consents
-        .iter()
-        .any(|c| c.call_id == call_id)
+    if decision == "allow_session" && !pending[index].can_allow_session {
+        return;
+    }
+    if decision != "deny" && app.prefs.hide_sensitive() && pending[index].requires_visible_preview()
     {
         return;
     }
+    let answer_id = if let Some(turn) = &app.assistant.turn {
+        turn.assistant_id.clone()
+    } else if app.assistant.synthetic {
+        let messages = &app.assistant.messages;
+        messages
+            .iter()
+            .rev()
+            .find(|m| m.tool_calls.iter().any(|c| c.call_id == call_id))
+            .or_else(|| messages.last())
+            .map(|m| m.id.clone())
+            .unwrap_or_default()
+    } else {
+        return;
+    };
+    let d = super::thread::work::Decided {
+        consent: pending.remove(index),
+        allowed: decision != "deny",
+        at: app.clock,
+    };
     app.assistant
-        .pending_consents
-        .retain(|c| c.call_id != call_id);
-    // The row leaves; focus moves on to the next approval's row, else the composer.
-    if app.assistant.pending_consents.is_empty() {
+        .thread
+        .decided
+        .entry(answer_id.clone())
+        .or_default()
+        .insert(call_id.to_owned(), d);
+    if pending.is_empty() {
         app.assistant.draft.focused = true;
     }
+    let Some(target) = app.assistant.turn.as_ref().map(|t| t.request_id.clone()) else {
+        // A synthetic scene has no running request. Update only its own answer.
+        if let Some(m) = answer_mut(app, &answer_id) {
+            stream::apply_consent_response(m, call_id, decision, true, None);
+        }
+        return;
+    };
     let args = json!({"target_request_id": target, "call_id": call_id, "decision": decision});
     if let Some(id) = app.send("ai.tool_call.consent", args, "assistant.consent") {
         app.assistant.in_flight.consents.push((
@@ -2397,7 +2399,7 @@ pub(super) mod tests {
         assert!(private(&app));
         app.assistant.draft = TextEdit::new("What changed?");
         submit(&mut app);
-        assert_eq!(chats(&app)[0]["sharing"], "private");
+        assert_eq!(chats(&app)[0]["sharing"], "book");
         assert!(chats(&app)[0]["screen_context"].is_null());
     }
 
@@ -2419,6 +2421,49 @@ pub(super) mod tests {
         assert!(!can_retry(&app, &id));
         retry(&mut app, &id);
         assert_eq!(chats(&app).len(), 1);
+    }
+
+    #[test]
+    fn retry_after_switching_models_keeps_the_local_calculation_on_the_card() {
+        let mut app = ready_app();
+        assert!(send_prompt(&mut app, "Compare signing rules.", None));
+        let (rid, card) = running(&mut app);
+        let local = json!({"calculation":"W1 | canary-result","wallets":["W1 = canary-vault"]});
+        crate::app::tests::answer(
+            &mut app,
+            &rid,
+            "ai.chat",
+            json!({"finish_reason":"stop","session_id":"saved","provenance":{"local_results":[local]}}),
+        );
+        app.pump();
+        replace_draft(&mut app, "Explain that.", false);
+        submit(&mut app);
+        let (rid, failed) = running(&mut app);
+        crate::app::tests::answer_error(
+            &mut app,
+            &rid,
+            json!({"code":"ai_auth_failed","message":"Sign in"}),
+        );
+        app.pump();
+        app.assistant.selection.as_mut().unwrap().1 = "another-model".to_owned();
+        retry(&mut app, &failed);
+        assert_eq!(chats(&app).len(), 2);
+        app.assistant
+            .pending_send
+            .clone()
+            .unwrap()
+            .confirm(&mut app);
+        let sent = chats(&app);
+        assert_eq!(sent.len(), 3);
+        assert_eq!(sent[2]["model"], "another-model");
+        for args in &sent[1..] {
+            assert_eq!(args["session_id"], "saved");
+            assert_eq!(args["messages"][0]["content"], "Compare signing rules.");
+            assert_eq!(args["messages"][2]["content"], "Explain that.");
+            assert!(!args.to_string().contains("canary-"));
+        }
+        let shown = answer(&app, &card).provenance.as_ref().unwrap();
+        assert_eq!(shown["local_results"][0], local);
     }
 
     #[test]

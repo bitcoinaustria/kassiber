@@ -64,6 +64,7 @@
     }
   },
   "composer": {
+    "autoBookHint": "Auto can share wallet names, transaction IDs, dates, amounts and balances from this book with your model.",
     "privateHint": "Your model gets the chat and summaries. Kassiber asks before sharing book or file details.",
     "fullHint": "Your model can read book and file details, make changes and use the network without asking.",
     "restrictedFullHint": "This provider has limited access. Full access runs available tools without sharing withheld details.",
@@ -89,12 +90,22 @@
     "shareArea": "Share details about {{area}} with {{provider}}?",
     "selectedItem": "the selected item",
     "shareTitle": "Share these details with {{provider}}?",
+    "saveAnnual": "Save the Austrian E 1kv for {{year}} as PDF, Excel and a CSV folder?",
+    "saveVerifiedWorkbook": "Save this Excel report?",
+    "saveVerifiedDraft": "Save this Excel draft?",
+    "reportSheets": "Report sheets",
+    "verificationScope": "The verification sheets include transactions from every wallet in this book.",
+    "verificationScopeWithProof": "The verification sheets include transactions from every wallet in this book. The Kassiber Proof also includes totals for all years and wallets.",
+    "saveAnalysis_one": "Save {{count}} row as {{format}} in this book’s reports folder?",
+    "saveAnalysis_other": "Save {{count}} rows as {{format}} in this book’s reports folder?",
+    "saveAnnualDraft": "Save the draft Austrian E 1kv for {{year}} as PDF, Excel and a CSV folder?",
     "shareColumns": "Share these column names with {{provider}}?",
     "columnReason": "The model can match columns using only the text below. Check that the names contain no private information.",
     "shareReason": "Details may appear in chat history.",
     "shareRows_one": "Share 1 transaction with {{provider}}?",
     "shareRows_other": "Share {{count}} transactions with {{provider}}?",
     "entryFields": "Includes transaction IDs, types and any fees.",
+    "pricedEntryFields": "Includes transaction IDs, types, fees and available price details.",
     "keepLocal": "Keep local",
     "shareTotals": "Share totals with {{provider}}?",
     "shareEntries": "Share transaction details with {{provider}}?",
@@ -158,7 +169,7 @@
       },
       "auto": {
         "label": "Auto",
-        "description": "Allow notes, tags, simple imports and refreshes enabled for reports. Ask before sharing details with cloud models, changing tax decisions or making other network requests."
+        "description": "Your model can read this book’s financial data. Local and confidential models can also receive attachments. Provider restrictions still apply."
       },
       "full_access": {
         "label": "Full access",
@@ -200,7 +211,8 @@
       "remove": "Remove",
       "removeNamed": "Remove {{filename}} from this chat"
     },
-    "autoTrusted": "This local or confidential model can read details and use refreshes enabled for reports. Other network requests and tax decisions need approval.",
+    "autoTrusted": "Auto lets this local or confidential model read book details and receive attachments. Tax changes and new connections need approval.",
+    "autoRemote": "Your model can read wallet names, IDs, dates, amounts and prices in this book. Sharing files, tax changes and new connections need approval.",
     "modeStops": "Changing mode stops this answer and pauses queued messages."
   },
   "prompts": {
@@ -325,8 +337,21 @@
       "backends": "backends",
       "next_actions": "next steps"
     },
-    "allowed": "Allowed: {{action}}",
-    "denied": "Denied: {{action}}",
+    "allowed": "Allowed",
+    "denied": "Declined",
+    "pending": "Pending",
+    "running": "In progress",
+    "done": "Completed",
+    "notApproved": "Not approved",
+    "failed": "Failed",
+    "detailsHidden": "Privacy mode hides the details.",
+    "refresh": "Refresh",
+    "export": "Export",
+    "save": "Save analysis",
+    "share": "Share data",
+    "outcome": "{{subject}} · {{outcome}}",
+    "timedOut": "Approval timed out",
+    "cancelled": "Request cancelled",
     "note": "Progress note"
   },
   "facts": {
@@ -797,6 +822,12 @@
       "check": "Check"
     },
     "arguments": "Arguments",
+    "refresh": {
+      "all": "Refresh all sources and update journals?",
+      "sources": "Refresh sources and update journals?",
+      "configured": "Update journals and refresh sources if enabled?",
+      "local": "Update journals without refreshing sources?"
+    },
     "apply": {
       "description": "Review the effects recalculated by Kassiber. This approval covers the complete plan shown below.",
       "confirm": "Apply once",

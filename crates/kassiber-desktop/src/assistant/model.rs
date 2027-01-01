@@ -146,6 +146,11 @@ pub struct Consent {
 /// Use the same localized area in the timeline and the sharing preview.
 pub fn tool_area(name: &str) -> Option<String> {
     let area = name.strip_prefix("ui.")?.split('.').next()?;
+    let area = if area == "chat_files" {
+        "attachments"
+    } else {
+        area
+    };
     let key = format!("assistant:work.area.{area}");
     crate::i18n::has(&key).then(|| crate::i18n::t(&key))
 }
@@ -206,6 +211,74 @@ impl Consent {
         })
     }
 
+    /// Only collapse a refresh whose entire scope fits in its title. A specific
+    /// wallet, a forced scan or a new argument needs the full preview.
+    pub fn refresh_title(&self) -> Option<&'static str> {
+        let args = self.arguments_preview.as_object()?;
+        match self.name.as_str() {
+            "ui.maintenance.run" if args.keys().all(|key| key == "sync") => {
+                match args.get("sync") {
+                    None => Some("assistant:consent.refresh.configured"),
+                    Some(mode) => match mode.as_str()? {
+                        "if_enabled" => Some("assistant:consent.refresh.configured"),
+                        "always" => Some("assistant:consent.refresh.sources"),
+                        "never" => Some("assistant:consent.refresh.local"),
+                        _ => None,
+                    },
+                }
+            }
+            "ui.wallets.sync"
+                if args.is_empty()
+                    || (args.len() == 1 && self.arguments_preview["all"] == true) =>
+            {
+                Some("assistant:consent.refresh.all")
+            }
+            "ui.freshness.run"
+                if args.len() == 2
+                    && self.arguments_preview["all"] == true
+                    && self.arguments_preview["journals"] == true =>
+            {
+                Some("assistant:consent.refresh.all")
+            }
+            _ => None,
+        }
+    }
+
+    /// Only fold known export arguments into the short approval. Keep the
+    /// wider verification scope in the announcement as well as on the card.
+    pub fn verified_workbook(&self) -> Option<(String, String)> {
+        use crate::i18n::t;
+        let args = &self.arguments_preview;
+        if self.name != "ui.reports.export"
+            || args["report"] != "full"
+            || args["format"] != "xlsx"
+            || args["verify"] != true
+            || !args
+                .as_object()?
+                .iter()
+                .all(|(key, value)| match key.as_str() {
+                    "report" | "format" | "verify" => true,
+                    "wallet" => value.as_str().is_some_and(|s| !s.trim().is_empty()),
+                    "draft" | "proof" => value.is_boolean(),
+                    "privacy_mode" => value == false,
+                    _ => false,
+                })
+        {
+            return None;
+        }
+        let title = t(if args["draft"] == true {
+            "assistant:composer.saveVerifiedDraft"
+        } else {
+            "assistant:composer.saveVerifiedWorkbook"
+        });
+        let scope = t(if args["proof"] == true {
+            "assistant:composer.verificationScopeWithProof"
+        } else {
+            "assistant:composer.verificationScope"
+        });
+        Some((title, scope))
+    }
+
     /// Keep the card, notice and screen reader announcement in the same language.
     pub fn display_summary(&self) -> String {
         // Timeline entries need no payload unless their title depends on it.
@@ -219,7 +292,38 @@ impl Consent {
 
     pub fn summary_for(&self, output: Option<&SharedOutput<'_>>) -> String {
         use crate::i18n::{t, tc, tr};
+        if let Some(title) = self.refresh_title() {
+            return t(title);
+        }
+        if let Some((title, scope)) = self.verified_workbook() {
+            return format!("{title} {scope}");
+        }
         match self.name.as_str() {
+            "ai.save_analysis" => tc(
+                "assistant:composer.saveAnalysis",
+                self.arguments_preview["rows"].as_u64().unwrap_or_default() as usize,
+                &[(
+                    "format",
+                    &self.arguments_preview["format"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_ascii_uppercase(),
+                )],
+            ),
+            "ui.reports.export"
+                if self.arguments_preview["report"] == "austrian_e1kv"
+                    && self.arguments_preview["format"] == "all"
+                    && let Some(year) = self.arguments_preview["year"].as_i64() =>
+            {
+                tr(
+                    if self.arguments_preview["draft"] == true {
+                        "assistant:composer.saveAnnualDraft"
+                    } else {
+                        "assistant:composer.saveAnnual"
+                    },
+                    &[("year", &year.to_string())],
+                )
+            }
             "ui.wallets.import_attachment.apply" => t("assistant:consent.plan.fileTitle"),
             "ai.share_result" => {
                 let provider = self.arguments_preview["provider"]
@@ -252,10 +356,11 @@ impl Consent {
             }
             "ui.wallets.addresses" => {
                 let args = &self.arguments_preview;
-                let (Some(wallet), Some(index), Some(count)) = (
+                let (Some(wallet), Some(index), Some(count), Some(provider)) = (
                     args["wallet"].as_str(),
                     args["index"].as_u64(),
                     args["count"].as_u64(),
+                    args["provider"].as_str(),
                 ) else {
                     return self.summary.clone();
                 };
@@ -269,6 +374,7 @@ impl Consent {
                     count as usize,
                     &[
                         ("wallet", wallet),
+                        ("provider", provider),
                         ("branch", &branch),
                         ("index", &index.to_string()),
                     ],
@@ -280,9 +386,12 @@ impl Consent {
                 } else {
                     ("transaction", "transactions:signatures.share")
                 };
-                match self.arguments_preview[field].as_str() {
-                    Some(id) => tr(text, &[(field, id)]),
-                    None => self.summary.clone(),
+                match (
+                    self.arguments_preview[field].as_str(),
+                    self.arguments_preview["provider"].as_str(),
+                ) {
+                    (Some(id), Some(provider)) => tr(text, &[(field, id), ("provider", provider)]),
+                    _ => self.summary.clone(),
                 }
             }
             "ui.wallets.groups.save" if self.arguments_preview.get("group").is_none() => format!(
