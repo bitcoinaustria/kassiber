@@ -12,6 +12,13 @@ fn packaged_assistant() {
     let binary = std::fs::canonicalize(std::env::var_os("KASSIBER_PACKAGED_CLI").unwrap()).unwrap();
     let scratch = tempfile::tempdir().unwrap();
     let home = scratch.path();
+    // Windows resolves the owner directory with SHGetFolderPathW, which
+    // verifies that the profile's known folder exists. Setting LOCALAPPDATA
+    // alone does not create %USERPROFILE%\\AppData\\Local.
+    let local = home.join("AppData").join("Local");
+    let roaming = home.join("AppData").join("Roaming");
+    std::fs::create_dir_all(&local).unwrap();
+    std::fs::create_dir_all(&roaming).unwrap();
     let run = |args: &[&str]| {
         let mut cmd = Command::new(&binary);
         cmd.env_clear();
@@ -26,12 +33,12 @@ fn packaged_assistant() {
             "XDG_DATA_HOME",
             "XDG_CONFIG_HOME",
             "XDG_STATE_HOME",
-            "APPDATA",
-            "LOCALAPPDATA",
         ] {
             cmd.env(key, home);
         }
         let output = cmd
+            .env("LOCALAPPDATA", &local)
+            .env("APPDATA", &roaming)
             .current_dir(home)
             .env("KASSIBER_NO_EGRESS", "1")
             .arg("--data-root")
@@ -39,11 +46,23 @@ fn packaged_assistant() {
             .args(args)
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "failed {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        if !output.status.success() {
+            // Machine errors go to stdout. Report the code without dumping
+            // the book, the command arguments or a provider response.
+            let record = serde_json::Deserializer::from_slice(&output.stdout)
+                .into_iter::<Value>()
+                .filter_map(Result::ok)
+                .last();
+            let code = record
+                .as_ref()
+                .and_then(|v| v["error"]["code"].as_str())
+                .filter(|s| {
+                    s.len() <= 80 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                })
+                .unwrap_or("unknown");
+            let action = args.strip_prefix(&["--machine"]).unwrap_or(args)[0];
+            panic!("{action} failed ({}), error code {code}", output.status);
+        }
         // Machine commands emit a pretty-printed object, chat emits JSONL.
         let last = serde_json::Deserializer::from_slice(&output.stdout)
             .into_iter::<Value>()
