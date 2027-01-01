@@ -673,7 +673,34 @@ provider history automatically. No model or worker runs at startup.
 
 Chat Markdown never loads remote images. Image references stay inert until
 the user explicitly opens the link in the browser, including in restored chat
-history. Checking models for one provider, or checking one
+history. Right-clicking a report filename only shows a menu. Opening it or
+revealing it in the file manager requires a confirmed export in the same chat
+and rechecks the active book and managed reports folder. Model-authored paths
+cannot open local files.
+
+The shared viewer can also show a saved PDF after you click its confirmed
+name in chat. It reads a local snapshot of at most 32 MiB through a pinned
+directory chain and renders one page at a time with the isolated reader.
+Each page request has a 15-second deadline. No links or scripts in the PDF
+are activated. Viewing alone keeps pages local. **Add to chat** stages
+the displayed snapshot locally as a regular attachment (up to 25 MiB).
+Sending a question can disclose extracted text or page images according
+to [chat permissions](ai.md#sharing-in-desktop-chat). Locking, masking
+or changing books or conversations discards the tabs. Closing a tab
+does not remove an attachment.
+
+Saved CSV and XLSX reports use the same managed-file checks and tab
+lifetime. The desktop reads tables locally, with limits on file size,
+decompressed data, XML nodes, sheets, cells and text. It never evaluates
+formulas, follows workbook links or extracts archives to disk. The preview
+uses cached formula results when available. It rejects hidden worksheets.
+For a report ZIP or an Austrian CSV folder, only CSV basenames listed in
+the manifest are read and their contents must match the listed digests.
+**Add to chat** stages only the selected CSV from a bundle. For an Excel
+report it stages the whole workbook. [Chat permissions](ai.md#sharing-in-desktop-chat)
+apply when you send the question.
+
+Checking models for one provider, or checking one
 provider in Settings, contacts only that provider; it does not refresh the
 other installed CLI runtimes. A provider switched off in Settings (or with
 `kassiber ai providers update <name> --disable`) is never contacted: chat,
@@ -889,7 +916,7 @@ discovery or OCR. The desktop reaches the same flow through
 
 ### Isolated document readers
 
-PDF imports, chat PDF extraction and local evidence inspection use a separate
+PDF imports, saved PDF tabs, chat PDF extraction and local evidence inspection use a separate
 reader process for Poppler and Tesseract. Linux requires Bubblewrap at
 `/usr/bin/bwrap` with working namespaces. Each tool runs with a private
 network namespace and a minimal filesystem containing the chosen executable,
@@ -904,8 +931,10 @@ bounded output. No book or output directory is shared. If confinement fails
 or the platform has no supported sandbox, extraction is unavailable.
 On Linux, readers in `/usr/bin` and `/bin` take priority when those directories
 are on `PATH`, so the executable can use the system libraries in the sandbox.
-There is no unrestricted retry. These requirements apply to document
-extraction. Creating and previewing Kassiber reports requires neither tool.
+There is no unrestricted retry. Saved PDF tabs use Poppler's `pdfinfo` and
+`pdftoppm` on macOS and Linux. On Windows or if the reader is unavailable,
+choose **Open externally**. Creating reports and previewing live layouts
+require neither Poppler nor Tesseract.
 
 OCR PDF preparation launches only local Poppler `pdfinfo` and `pdftoppm`
 (found on `PATH`, then in `/opt/homebrew/bin`, `/usr/local/bin` and
@@ -1402,15 +1431,15 @@ review and send only the required report and specific supporting evidence.
   `upgrade-checkpoints/` up to three [upgrade restore points](#upgrade-restore-points).
   Names, sizes, capture times, encryption mode and limited recovery metadata
   are visible without unlocking. Protect the entire project folder.
-- A file pasted into the chat has no path of its own, so the daemon writes it
+- The desktop stages chat attachments, including picked and dropped files
+  and PDFs added from a tab, as bytes. The daemon writes each upload
   to an owner-only file in a private `kassiber-chat-uploads-*` directory under
   the OS temporary directory. It is deleted when the daemon drops its staging
   grant: after 30 minutes unused, when more than sixteen files are staged, when
   another project or profile opens, on a restore or lock, and when the daemon
   exits. Removing the card or starting a new chat stops the chat using it at
   once; the file itself goes by those rules. An unfinished upload is deleted
-  after five idle minutes. A picked or dropped file is read where it is and
-  never copied there. Attaching either fetches and sends nothing.
+  after five idle minutes. Staging alone contacts no provider.
 - Liquid descriptor wallets embed **private SLIP77 blinding keys** in
   `wallets.config_json`. Anyone who can read the DB can unblind your
   confidential outputs.

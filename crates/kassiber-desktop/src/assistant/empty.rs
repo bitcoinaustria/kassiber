@@ -28,14 +28,25 @@ impl Host {
     }
 }
 
-/// Whether the setup stands in for the composer: AI features on and no model chosen yet.
+/// An unchecked seed still needs setup. A checked default can use the picker even with an empty list.
 pub fn needs_setup(app: &App) -> bool {
+    let a = &app.assistant;
+    let configured = |p: &super::model::Provider| {
+        p.enabled
+            && p.is_default
+            && (p.last_checked_at.is_some()
+                || (p.kind != "local" && p.acknowledged_at.is_some())
+                || a.picker
+                    .listings
+                    .get(&p.name)
+                    .is_some_and(|s| s.is_for(&p.base_url)))
+    };
     app.prefs.ai_features
-        && !app
-            .assistant
-            .selection
-            .as_ref()
-            .is_some_and(|(_, m)| !m.is_empty())
+        && a.selection.as_ref().is_none_or(|(_, m)| m.is_empty())
+        && !a
+            .providers
+            .ready()
+            .is_some_and(|ps| ps.iter().any(configured))
 }
 
 /// The swap between the setup and the composer: a short rise and fade (still under Reduce

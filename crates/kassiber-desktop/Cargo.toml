@@ -24,7 +24,9 @@ kassiber-extension-sdk = { path = "../extension-sdk" }
 # Keep CPU fallback, retained rendering and layer effects (including privacy blur). The graph's
 # custom WGSL needs the compiler on Metal, Vulkan and DX12. The kit enables virtual lists.
 rune = { git = "https://github.com/anomalyco/rune", rev = "e63ebe867d439027cacc81372c9931802c8ef512", default-features = false, features = ["accessibility", "cpu-boot", "dbus", "layer-effects", "macos-standard-menus", "metal-backend", "metal-wgsl-compiler", "native-file-dialog", "native-surface", "partial-damage", "png", "retained-paint", "svg", "svg-raster", "text-edit", "wayland-csd-frame", "x11"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "e63ebe867d439027cacc81372c9931802c8ef512" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "e63ebe867d439027cacc81372c9931802c8ef512", features = ["markdown"] }
+# Use the kit's parser for source ranges when applying chat's link and image policy.
+rune-markdown = { git = "https://github.com/anomalyco/rune", rev = "e63ebe867d439027cacc81372c9931802c8ef512" }
 # OS notifications through the platform's API (UNUserNotificationCenter, Windows toasts):
 # Rune's own crate at the same revision (src/native/notify.rs).
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "e63ebe867d439027cacc81372c9931802c8ef512" }

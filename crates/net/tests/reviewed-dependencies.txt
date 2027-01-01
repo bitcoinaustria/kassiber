@@ -172,7 +172,8 @@ kassiber-provider-broker
 # RUNE_PERF=1 (loopback OTLP). main.rs clears ambient inspector settings and
 # suppresses timing otherwise. Neither tooling nor devtools ships in the app.
 rune accessibility cpu-boot dbus devtools layer-effects macos-standard-menus metal-backend metal-wgsl-compiler native-file-dialog native-surface partial-damage png retained-paint svg svg-raster text-edit tooling wayland-csd-frame x11
-rune-kit
+rune-kit markdown
+rune-markdown
 rune-notify
 # Graph vertex uploads and macOS camera queue.
 bytemuck derive

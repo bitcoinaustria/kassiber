@@ -175,8 +175,7 @@ pub fn trigger(app: &App, tk: &Tk, host: &'static str) -> El {
     let show_effort = effort_shown(app);
     let effort_label = (show_effort && a.effort != "auto")
         .then(|| t(&format!("assistant:composer.effort.{}", a.effort)));
-    let (sp, sm, _) = selected(app);
-    let fast_on = data::fast_mode(sp.as_ref(), sm.as_ref()).0 && a.fast_mode;
+    let fast_on = a.fast_mode && super::fast_supported(app);
     let detail: Vec<String> = [
         effort_label
             .as_ref()
@@ -764,6 +763,7 @@ fn content(app: &App, tk: &Tk, groups: &[super::Group], list_items: &[super::Ite
             .selection
             .as_ref()
             .map(|(p, m)| data::model_key(p, m));
+        let fast_on = app.assistant.fast_mode && super::fast_supported(app);
         let fav_short = shortcut(&["mod", "d"]);
         // Disambiguate identical names across endpoints even before hover.
         let mut counts = std::collections::HashMap::new();
@@ -775,7 +775,7 @@ fn content(app: &App, tk: &Tk, groups: &[super::Group], list_items: &[super::Ite
                 tk,
                 i,
                 it,
-                sel.as_deref() == Some(it.key.as_str()),
+                (sel.as_deref() == Some(it.key.as_str())).then_some(fast_on),
                 hi == Some(i),
                 counts[row_name(&it.model)] > 1,
                 &fav_short,
@@ -977,11 +977,12 @@ fn model_row(
     tk: &Tk,
     i: usize,
     it: &super::Item,
-    selected: bool,
+    selected_fast: Option<bool>,
     highlighted: bool,
     show_provider: bool,
     fav_short: &str,
 ) -> El {
+    let selected = selected_fast.is_some();
     let m = &it.model;
     let name = row_name(m).to_owned();
     let mut label = format!("{name} · {}", it.provider.label());
@@ -1032,17 +1033,19 @@ fn model_row(
                 .child(ic(glyph, tk.r(0.75), tk.muted_fg)),
         );
     }
-    let fast = m.supports_fast_mode == Some(true);
-    if fast {
+    if selected_fast == Some(true) {
+        label.push_str(&format!(" · {}", t("assistant:composer.fastMode.fast")));
         let tip = m
             .fast_mode_description
             .clone()
             .unwrap_or_else(|| t("assistant:composer.fastMode.hint"));
-        title = title.child(row().center().help(tip).child(ic(
-            &ZAP_FILLED,
-            tk.r(0.75),
-            amber(500).alpha(0.85),
-        )));
+        title = title.child(
+            row()
+                .key("asst-pick-active-fast")
+                .center()
+                .help(tip)
+                .child(ic(&ZAP_FILLED, tk.r(0.75), amber(500).alpha(0.85))),
+        );
     }
     if selected {
         title = title.child(ic(&I::CHECK, tk.r(0.875), tk.muted_fg).a11y_hidden());
@@ -1580,9 +1583,29 @@ mod tests {
     }
 
     #[test]
-    fn search_keeps_row_spacing_and_follows_the_highlighted_model_route() {
+    fn picker_bolt_tracks_only_the_selected_models_speed() {
+        let mut rt = picker_runtime();
+        picker::scene_speed(&mut rt.state, false);
+        picker::open(&mut rt.state, "page", false);
+        for fast in [false, true, false] {
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            let bolt = rt.find("asst-pick-active-fast");
+            assert_eq!(bolt.is_some(), fast);
+            if let Some((_, y)) = bolt {
+                assert!((rt.find("asst-pick-row-1").unwrap().1 - y).abs() < 2.);
+            }
+            let (x, y) = rt.find(&format!("asst-pick-speed-{}", !fast)).unwrap();
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+        }
+    }
+
+    fn picker_runtime() -> rune::Runtime<App> {
         let size = (800., 700.);
-        let mut rt = rune::App::new(rune::AppSpec::new(
+        rune::App::new(rune::AppSpec::new(
             "picker",
             size,
             crate::app::tests::quiet_app,
@@ -1593,7 +1616,12 @@ mod tests {
                 rune_kit::root(col().child(trigger(app, &tk, "page")), layer)
             },
         ))
-        .headless_runtime(size, rune::Env::new(true, 1.));
+        .headless_runtime(size, rune::Env::new(true, 1.))
+    }
+
+    #[test]
+    fn search_keeps_row_spacing_and_follows_the_highlighted_model_route() {
+        let mut rt = picker_runtime();
         let a = &mut rt.state;
         a.assistant.providers = picker::Load::Ready(Provider::parse_list(&json!({"providers":[
             {"name":"ollama","base_url":"http://localhost:11434/v1","kind":"local"}

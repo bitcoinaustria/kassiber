@@ -38,6 +38,11 @@ use crate::ui::ic;
 /// Per-thread UI state (expanded reasoning and tool cards, copy feedback, inline edits).
 #[derive(Default)]
 pub struct State {
+    pub(super) pdf: super::pdf::Tabs,
+    /// Only message prose can offer Quote. The selected bytes stay in Rune.
+    pub quote_selection: Option<(String, bool, bool)>,
+    pub quotes: HashMap<String, super::quote::Quote>,
+    pub quote_editor: Option<super::quote::Editor>,
     /// Collapsibles the user toggled away from their default (key → open).
     pub toggles: HashMap<String, bool>,
     /// The control whose "Copied" feedback shows, until this app-clock time.
@@ -62,6 +67,7 @@ pub struct State {
     pub consent_menu: Option<String>,
     /// The visual card whose More menu is open (its call id).
     pub visual_menu: Option<String>,
+    pub(super) link_menu: Option<md::LinkMenu>,
     /// A turn was just sent: scroll the thread to its end on the next poll.
     pub anchor_new_turn: bool,
     /// The question of the turn being anchored near the thread's top (`anchorIdRef`).
@@ -82,14 +88,6 @@ pub struct State {
     pub decided: HashMap<String, HashMap<String, work::Decided>>,
     /// The native change cards' transaction reads and undos.
     pub actions: action::State,
-    /// Incremental Markdown parse and table-measurement cache for answers in this thread.
-    pub(super) md_cache: md::Cache,
-}
-
-impl State {
-    pub(crate) fn take_markdown(&mut self) -> impl Send + use<> {
-        std::mem::take(&mut self.md_cache)
-    }
 }
 
 pub(crate) fn width(app: &App) -> f32 {
@@ -193,7 +191,7 @@ pub(crate) fn open_transaction(app: &mut App, id: &str) {
     crate::txdetail::open(app, id, "details");
 }
 
-pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
+pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
     let key = "asst-thread-panel";
     let host = Rc::new(Cell::new([f32::NAN; 2]));
     HOST.with(|h| *h.borrow_mut() = Some((key, host.clone())));
@@ -203,6 +201,7 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, sheet: bool, layer: &mut Vec<
         .on_layout(move |s: &mut App, r: [f32; 4]| s.assistant.thread.width = r[2]);
     content = content.padding(tk.r(0.75));
     let th = &app.assistant.thread;
+    md::menu(app, tk, layer);
     // One column per turn (a question and the replies after it). The anchored turn reserves its
     // room as a minimum height, so layout holds the thread's height steady in the frame the
     // reply grows. A spacer sized from the last frame's measurement let the height grow for a
@@ -210,12 +209,16 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, sheet: bool, layer: &mut Vec<
     let bottom_pad = tk.r(0.75);
     let turn_min_h = (th.view_h > 0.0).then(|| (th.view_h - ANCHOR_OFFSET - bottom_pad).max(0.0));
     let mut turns: Vec<(Option<&str>, Vec<El>)> = vec![];
+    let mut reports = Vec::new();
     for m in &app.assistant.messages {
+        if !app.prefs.hide_sensitive() {
+            reports.extend(report::names(m));
+        }
         let el = match m.role {
             Role::User if th.anchor.as_deref() == Some(m.id.as_str()) => message::user(app, tk, m)
                 .on_layout(move |s: &mut App, r: [f32; 4]| s.assistant.thread.anchor_top = r[1]),
             Role::User => message::user(app, tk, m),
-            _ => message::assistant(app, tk, m, layer),
+            _ => message::assistant(app, tk, m, layer, &reports),
         };
         match turns.last_mut() {
             Some((_, els)) if m.role != Role::User => els.push(el),
@@ -360,7 +363,10 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, sheet: bool, layer: &mut Vec<
             }
         }
     }
-    frame
+    match super::quote::action(app, cx, tk, "asst-thread-panel-frame") {
+        Some(action) => frame.child(action),
+        None => frame,
+    }
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
@@ -372,7 +378,8 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     if !matches!(ev.key, Key::Escape) {
         return false;
     }
-    if app.assistant.thread.consent_menu.take().is_some()
+    if app.assistant.thread.link_menu.take().is_some()
+        || app.assistant.thread.consent_menu.take().is_some()
         || app.assistant.thread.visual_menu.take().is_some()
     {
         return true;

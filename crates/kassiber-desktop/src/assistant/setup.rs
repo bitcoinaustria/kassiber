@@ -1,5 +1,5 @@
 //! "Set up the assistant": the one way to choose how Kassiber reaches a model, drawn the same
-//! on the assistant page and side panel (while no model is chosen, in place of the composer),
+//! on the assistant page and side panel (until a provider is configured, in place of the composer),
 //! and in Settings › Assistant › Add provider. It sizes itself to its host and uses the provider form
 //! (`crate::settings::aiform`), one copy per host.
 //!
@@ -1074,8 +1074,7 @@ fn form_way(app: &App, tk: &Tk, host: Host, f: &AiForm, route: &'static str) -> 
     c
 }
 
-/// The chosen preset: what it is, how to start it, its fields, privacy, then the test, the
-/// model and Use.
+/// Connection details, privacy, test and save for the chosen preset.
 fn details(app: &App, tk: &Tk, host: Host, f: &AiForm, p: &'static Preset) -> El {
     let slot = host.slot();
     let k = slot.key();
@@ -1135,7 +1134,7 @@ fn details(app: &App, tk: &Tk, host: Host, f: &AiForm, p: &'static Preset) -> El
     c
 }
 
-/// Test connection, its result and, once it listed models, the model to use.
+/// Test connection and its result.
 fn test_area(tk: &Tk, host: Host, f: &AiForm) -> El {
     let slot = host.slot();
     let k = slot.key();
@@ -1184,76 +1183,22 @@ fn test_area(tk: &Tk, host: Host, f: &AiForm) -> El {
     if let Some(r) = result(tk, f) {
         c = c.child(r);
     }
-    let models = af::listed_models(f);
-    if !models.is_empty() {
-        let mut chips = row()
-            .w_full()
-            .gap(tk.r(0.375))
-            .flex_wrap()
-            .role("radiogroup")
-            .label(t("settings:aiProvider.defaultModelLabel"));
-        let chosen = f.model.text.trim().to_owned();
-        for (i, id) in models.iter().take(24).enumerate() {
-            let on = *id == chosen;
-            let m = id.clone();
-            let mut chip = row()
-                .key(format!("{k}-pick-{i}"))
-                .h(tk.r(1.875))
-                .px(tk.r(0.75))
-                .gap(tk.r(0.375))
-                .center_y()
-                .radius(tk.r(0.9375))
-                .fill(tk.fg.alpha(if on { 0.12 } else { 0.05 }))
-                .hover(tk.fg.alpha(if on { 0.12 } else { 0.08 }))
-                .role("radio")
-                .checked(on)
-                .label(id.clone())
-                .focusable(true)
-                .cursor(rune::Cursor::Pointer)
-                .on_press(move |a: &mut App| {
-                    af::form_mut(a, slot).model = rune::TextEdit::new(m.clone())
-                });
-            if on {
-                chip = chip.child(ic(&I::CHECK, tk.r(0.75), tk.fg).a11y_hidden());
-            }
-            // A long model id cuts in the middle inside its chip, keeping its size and tag.
-            chips = chips.child(
-                chip.shrink().child(
-                    oneline::revealed(id.clone(), Cut::Middle)
-                        .font(tk.txs(500.0))
-                        .color(tk.fg),
-                ),
-            );
-        }
-        c = c.child(
-            col()
-                .w_full()
-                .gap(tk.r(0.375))
-                .child(label_text(tk, t("assistant:setup.chooseModel")))
-                .child(chips),
-        );
-    }
     c
 }
 
-/// **Use this model**, once a test answered for the values shown.
+/// The listing belongs to the provider. A default model is optional.
 fn use_button(tk: &Tk, host: Host, f: &AiForm) -> Option<El> {
     let slot = host.slot();
-    let tested = (f.test.state == "ok" || f.test.state == "no_model")
-        && f.test.listing == af::listing_fingerprint(f);
-    if !tested {
+    if !af::current_listing(f) {
         return None;
     }
     let needs_ack = af::ack_needed(f, af::effective_kind(f));
-    let ok = f.saving.is_none() && !f.model.text.trim().is_empty() && (!needs_ack || f.remote_ack);
-    let label = if f.model.text.trim().is_empty() {
-        t("assistant:setup.useModelEmpty")
+    let ok = f.saving.is_none() && (!needs_ack || f.remote_ack);
+    let label = t(if af::editing(f) {
+        "common:actions.save"
     } else {
-        tr(
-            "assistant:setup.useModel",
-            &[("model", f.model.text.trim())],
-        )
-    };
+        "settings:aiProvider.addProviderButton"
+    });
     let b = button::button_busy(
         tk,
         format!("{}-use", slot.key()),
@@ -1271,8 +1216,7 @@ fn use_button(tk: &Tk, host: Host, f: &AiForm) -> Option<El> {
 /// The test's answer (aiProviderTest.ts's messages), for the values it tested.
 fn result(tk: &Tk, f: &AiForm) -> Option<El> {
     let current = f.test.state != "idle" && f.test.target == af::test_fingerprint(f);
-    let listed = (f.test.state == "ok" || f.test.state == "no_model")
-        && f.test.listing == af::listing_fingerprint(f);
+    let listed = af::current_listing(f);
     if !current && !listed {
         return None;
     }
@@ -1345,11 +1289,10 @@ fn result(tk: &Tk, f: &AiForm) -> Option<El> {
             if d["models_saved"].as_bool() == Some(true) {
                 r = r.child(li(t("settings:aiProvider.discoveredSaved")));
             }
-            match d["probe"]["reason"].as_str() {
-                Some(reason @ ("model_not_listed" | "not_a_chat_model" | "unknown_family")) => {
-                    r = r.child(probe_note(tk, reason, d));
-                }
-                _ => r = r.child(li(t("settings:aiProvider.discoveredChoose"))),
+            if let Some(reason @ ("model_not_listed" | "not_a_chat_model" | "unknown_family")) =
+                d["probe"]["reason"].as_str()
+            {
+                r = r.child(probe_note(tk, reason, d));
             }
         }
         "no_model" => match d["probe"]["reason"].as_str() {
@@ -1364,14 +1307,12 @@ fn result(tk: &Tk, f: &AiForm) -> Option<El> {
                     .child(probe_note(tk, reason, d));
             }
             _ => {
-                r = r
-                    .child(note(
-                        tk,
-                        &I::TRIANGLE_ALERT,
-                        tc("settings:aiProvider.testNoReply", n, &[]),
-                        amber_soft(tk),
-                    ))
-                    .child(li(t("settings:aiProvider.testNoModel")));
+                r = r.child(note(
+                    tk,
+                    &I::TRIANGLE_ALERT,
+                    tc("settings:aiProvider.testNoReply", n, &[]),
+                    amber_soft(tk),
+                ));
             }
         },
         _ if d["check_kind"].as_str() == Some("binary_presence") => {
@@ -1819,6 +1760,36 @@ mod tests {
     fn settings(a: &mut App) {
         crate::settings::open_section(a, "assistant-ai");
         af::open_add(a);
+    }
+
+    #[test]
+    fn discovery_without_a_model_can_save_once_acknowledged() {
+        let mut a = crate::app::tests::quiet_app();
+        let slot = Slot::Assistant;
+        af::scene_pick(&mut a, slot, "app", "cli-proxy");
+        let f = af::form_mut(&mut a, slot);
+        f.model = rune::TextEdit::new("");
+        f.base_url = rune::TextEdit::new("http://localhost:8317/v1");
+        f.test = af::TestRun {
+            state: "no_model",
+            target: af::test_fingerprint(f),
+            listing: af::listing_fingerprint(f),
+            data: json!({"models":[{"id":"work/alias","api_format":"responses"}]}),
+            ..Default::default()
+        };
+        assert!(af::current_listing(f));
+        af::submit(&mut a, slot);
+        assert!(a.settings.aiform_save.is_none());
+        af::form_mut(&mut a, slot).remote_ack = true;
+        af::submit(&mut a, slot);
+        let (_, args) = a
+            .sent
+            .iter()
+            .find(|(k, _)| k == "ai.providers.create")
+            .unwrap();
+        assert!(args.get("default_model").is_none());
+        assert_eq!(args["acknowledged"], true);
+        assert!(!a.sent.iter().any(|(k, _)| k == "ai.chat"));
     }
 
     /// Drawing the setup, opening each way and choosing a server, an app or a service, in

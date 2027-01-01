@@ -1937,7 +1937,7 @@ impl App {
         self.reports.diag.popup = None;
         // Replay consent and its passphrase belong to the book they were given for.
         self.reports.diag.replay = Default::default();
-        let mut a = std::mem::take(&mut *self.assistant);
+        let a = std::mem::take(&mut *self.assistant);
         self.assistant.selection = a.selection;
         self.assistant.selection_row = a.selection_row;
         self.assistant.effort = a.effort;
@@ -2009,7 +2009,6 @@ impl App {
                 old_groups,
                 old_period,
                 a.messages,
-                a.thread.take_markdown(),
             ));
         }
     }

@@ -6,8 +6,7 @@
 //! Return or the send button sends (`sendPrompt`); while an answer streams the same button
 //! queues the question and a Stop button ends the answer. Shift+Return breaks the line.
 //!
-//! The box shows what the next message carries: the page (a card when this chat has not shared
-//! it yet, a one-line pill after), the other context and the files it adds. A file a sent
+//! The box shows specific items, chart selections and new files. A file a sent
 //! message carried is drawn on that message, not here. Queued questions wait in the queue tray
 //! above the box (`queue_tray`), each with its own files.
 //!
@@ -16,12 +15,13 @@
 //! native process with no untrusted renderer, and goes further: the file the user picked or
 //! dropped is read here and its bytes are handed to the daemon in chunks
 //! (`ui.chat.attachments.upload`, the web's path for pasted files), which keeps them in a private
-//! temporary file and returns the staging token. The daemon and the model only ever see that
-//! token; no path leaves this process, and nothing leaves the device.
+//! temporary file and returns the staging token. Staging is local. The selected model can
+//! receive file contents on send, subject to the chat's sharing policy.
 
 use crate::gpu::Frost;
 use rune::{Color, Cx, El, Icon, Key, KeyEvent, Shadow, TextEdit, Tx, col, row, text, text_input};
 use serde_json::json;
+use std::sync::Arc;
 
 use super::model::{AttachmentView, ChatFile, FileState, Role};
 use super::{chat, picker, tray};
@@ -82,7 +82,7 @@ pub struct Opts {
 /// A file being handed to the daemon.
 pub struct Upload {
     pub key: String,
-    pub bytes: Vec<u8>,
+    pub bytes: Arc<Vec<u8>>,
     pub offset: usize,
     pub upload_id: Option<String>,
     /// The book the file was chosen in; the daemon stages it for that book only.
@@ -212,6 +212,13 @@ fn recipient_menu(app: &App, tk: &Tk, pending: &chat::PendingSend, layer: &mut V
     );
 }
 
+pub(super) fn has_pdf(app: &App) -> bool {
+    app.assistant
+        .files
+        .iter()
+        .any(|f| kind_of(&f.view.filename, f.view.kind.as_deref()) == Some("pdf"))
+}
+
 /// The composer: box, then the suggestion chips below it.
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) -> El {
     let a = &app.assistant;
@@ -235,13 +242,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) 
     {
         recipient_menu(app, tk, pending, layer);
     }
-    let context = context_cards(app, tk, o.host, o.compact);
-    // The files earlier messages brought into the chat, as one pill that lists them. The
-    // folded dock leaves it out, as it leaves out the page.
-    let sent_files =
-        (!o.compact && !a.chat_files.is_empty()).then(|| chat_files_pill(app, tk, o.host, layer));
-    if !context.is_empty() || !a.files.is_empty() || sent_files.is_some() {
-        // What the next question carries: the page and other context first, then the files.
+    let context = context_cards(app, tk, o.host);
+    if !context.is_empty() || !a.files.is_empty() {
+        // What the next question carries: items and chart selections first, then files.
         let mut files = row()
             .key(format!("asst-attachments-{}", o.host))
             .w_full()
@@ -255,9 +258,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) 
         for card in context {
             files = files.child(card);
         }
-        if let Some(pill) = sent_files {
-            files = files.child(pill);
-        }
         for f in &a.files {
             let uploading = f.state == FileState::Uploading;
             let remove = (!uploading).then(|| f.key.clone());
@@ -265,6 +265,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) 
         }
         surface = surface.child(files);
     }
+    super::quote::popover(app, tk, o.host, layer);
     if o.compact {
         surface = surface.min_h(52.0);
         let button = if app.assistant.streaming {
@@ -360,122 +361,9 @@ pub fn glass(tk: &Tk, el: El) -> El {
     }
 }
 
-/// "3 files in this chat": the files earlier messages (or a tool) brought into the chat, which
-/// every later turn names again. One quiet pill beside the page's; a press lists them, each
-/// row removing its file from the chat (`chat::remove_chat_file`).
-fn chat_files_pill(app: &App, tk: &Tk, host: &'static str, layer: &mut Vec<El>) -> El {
-    let a = &app.assistant;
-    let key = format!("asst-chat-files-{host}");
-    let open = a.files_menu == Some(host);
-    let label = crate::i18n::tc(
-        "assistant:composer.chatFiles.count",
-        a.chat_files.len(),
-        &[],
-    );
-    let h = tk.r(1.5);
-    let pill = row()
-        .key(key.clone())
-        .h(h)
-        .min_w(0.0)
-        .pl(tk.r(0.5))
-        .pr(tk.r(0.375))
-        .gap(tk.r(0.375))
-        .center_y()
-        .radius(h / 2.0)
-        .fill(button::soft_fill(tk))
-        .hover(tk.fg.alpha(if tk.dark { 0.06 } else { 0.05 }))
-        .hover_group()
-        .role("button")
-        .label(label.clone())
-        .help(t("assistant:composer.chatFiles.help"))
-        .focusable(true)
-        .child(ic(&I::PAPERCLIP, tk.r(0.75), tk.muted_fg).a11y_hidden())
-        .child(
-            oneline::revealed(label, Cut::End)
-                .font(tk.txs(500.0))
-                .color(tk.fg),
-        )
-        .child(
-            ic(&I::CHEVRON_DOWN, tk.r(0.75), tk.muted_fg)
-                .group_color(tk.fg)
-                .a11y_hidden(),
-        );
-    let pill = crate::ui::popup::trigger(
-        pill,
-        crate::ui::popup::Kind::Menu,
-        open,
-        move |s: &mut App| {
-            s.assistant.files_menu = if s.assistant.files_menu == Some(host) {
-                None
-            } else {
-                Some(host)
-            };
-        },
-    );
-    if open {
-        let mut p =
-            crate::ui::popup::Popup::menu(key.clone(), |s: &mut App| s.assistant.files_menu = None)
-                .list_key(format!("{key}-menu"));
-        p.add(
-            col()
-                .w_full()
-                .px(tk.r(0.5))
-                .pt(tk.r(0.25))
-                .pb(tk.r(0.375))
-                .gap(2.0)
-                .child(
-                    text(t("assistant:composer.chatFiles.title"))
-                        .font(tk.txs(500.0))
-                        .color(tk.fg),
-                )
-                .child(
-                    text(t("assistant:composer.chatFiles.hint"))
-                        .font(tk.t2xs(400.0))
-                        .color(tk.muted_fg)
-                        .wrap(),
-                ),
-        );
-        for (i, f) in a.chat_files.iter().enumerate() {
-            let item = format!("{key}-file-{i}");
-            let named = tr(
-                "assistant:composer.chatFiles.removeNamed",
-                &[("filename", &f.view.filename)],
-            );
-            let id = f.key.clone();
-            p.item(
-                chat_file_row(tk, &f.view, named).on_press(move |s: &mut App| {
-                    chat::remove_chat_file(s, &id);
-                }),
-                item,
-                f.view.filename.clone(),
-                true,
-                false,
-            );
-        }
-        p.mount(
-            tk,
-            layer,
-            col()
-                .w(tk.r(20.0))
-                .max_w(tk.r(20.0))
-                .padding(tk.r(0.25))
-                .label(t("assistant:composer.chatFiles.title")),
-            |l| crate::shell::glass(tk, l),
-            rune_kit::Placement::TopStart,
-            4.0,
-        );
-    }
-    row()
-        .max_w(tk.r(16.0))
-        .shrink()
-        .role("listitem")
-        .label(t("assistant:composer.chatFiles.title"))
-        .child(pill)
-}
-
 /// One file of the chat in its list: the type's glyph, the name (cut in its middle), its type
 /// and size, and the row's one action, Remove.
-fn chat_file_row(tk: &Tk, f: &AttachmentView, label: String) -> El {
+pub(super) fn chat_file_row(tk: &Tk, f: &AttachmentView, label: String) -> El {
     let glyph: &'static Icon = match kind_of(&f.filename, f.kind.as_deref()) {
         Some("spreadsheet" | "delimited") => &I::FILE_SPREADSHEET,
         Some("pdf") => &I::FILE_TEXT,
@@ -582,6 +470,17 @@ fn queue_row(
             text(t("assistant:queue.held"))
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg),
+        );
+    }
+    if !q.parked.quotes.is_empty() {
+        body = body.child(
+            text(crate::i18n::tc(
+                "assistant:queue.quotes",
+                q.parked.quotes.len(),
+                &[],
+            ))
+            .font(tk.txs(400.))
+            .color(tk.muted_fg),
         );
     }
     if !q.files.is_empty() {
@@ -723,7 +622,7 @@ fn field(app: &App, tk: &Tk, o: Opts) -> El {
         .w_full()
         .color(tk.fg)
         .placeholder(
-            t(if chat::files_ready(app) {
+            t(if chat::files_ready(app) && !has_pdf(app) {
                 "assistant:composer.analyzeTableHint"
             } else {
                 "assistant:composer.placeholder"
@@ -746,7 +645,7 @@ fn field(app: &App, tk: &Tk, o: Opts) -> El {
             // The folded dock shows no queue, so the shortcut for its first row is off there.
             (!o.compact && send_now_key(s, ev)) || recall_key(s, ev)
         });
-    let grow = rune::auto_grow(input, 1, 8).max_h(176.0);
+    let grow = rune::auto_grow(super::quote::field(input, tk), 1, 8).max_h(176.0);
     if o.compact {
         // `pr-14 pl-4 pt-3.5 pb-0`; the button sits in the right padding.
         return col()
@@ -770,7 +669,7 @@ fn field(app: &App, tk: &Tk, o: Opts) -> El {
 
 /// A send from the closed bar opens the panel so the answer is in view; the panel's composer
 /// takes focus when the panel was not already showing the assistant (useAssistantComposer).
-fn submit_from(s: &mut App, host: &str) {
+pub(super) fn submit_from(s: &mut App, host: &str) {
     if host == "bar" {
         let focus = !s.assistant.tab_open;
         super::open_panel(s);
@@ -1010,42 +909,9 @@ pub fn fill_prompt(s: &mut App, prompt: &str) {
     s.assistant.parked = None;
 }
 
-/// The context the next question shares, as cards beside the attached files (`tray::build`):
-/// the page first, then the item and the chart selection, each removable like a file. A page
-/// left out stays as a dimmed card; a press shares it again. The folded dock shows only the
-/// parts beyond the page, so nothing is shared that the user cannot see before Send.
-///
-/// A new chat or a parked page request shows the page as a card. Ongoing chats use
-/// a one-line pill. Both shapes let the user remove or restore the page before sending.
-pub fn context_cards(app: &App, tk: &Tk, host: &str, compact: bool) -> Vec<El> {
+/// Only specific items and chart selections take space beside the files.
+pub fn context_cards(app: &App, tk: &Tk, host: &str) -> Vec<El> {
     let mut cards = Vec::new();
-    if !compact
-        && !chat::private(app)
-        && let Some((page, on)) = tray::page_chip(app)
-    {
-        let key = format!("asst-context-page-{host}");
-        let press = if on {
-            ContextPress::Remove(Box::new(tray::toggle_page))
-        } else {
-            ContextPress::Restore(Box::new(tray::toggle_page))
-        };
-        cards.push(
-            if tray::page_known(app)
-                || (!app.assistant.messages.is_empty() && app.assistant.parked.is_none())
-            {
-                context_pill(tk, key, &I::LAYOUT_DASHBOARD, page.to_owned(), press)
-            } else {
-                context_card(
-                    tk,
-                    key,
-                    &I::LAYOUT_DASHBOARD,
-                    page.to_owned(),
-                    t("assistant:composer.contextPage"),
-                    press,
-                )
-            },
-        );
-    }
     for (i, c) in tray::build(app).chips.into_iter().enumerate() {
         let part = c.part;
         if chat::private(app) && !matches!(part, tray::Part::Pinned) {
@@ -1062,22 +928,14 @@ pub fn context_cards(app: &App, tk: &Tk, host: &str, compact: bool) -> Vec<El> {
             glyph,
             c.label,
             t(kind),
-            ContextPress::Remove(Box::new(move |s: &mut App| tray::remove(s, part))),
+            part,
         ));
     }
     cards
 }
 
-enum ContextPress {
-    /// Shared: a remove button on hover, as on a file.
-    Remove(Box<dyn Fn(&mut App)>),
-    /// Left out: the dimmed card itself shares it again.
-    Restore(Box<dyn Fn(&mut App)>),
-}
-
-/// The frame context and file cards share: bounded width (the text inside cuts), the hairline
-/// border and the background at `fill` opacity.
-fn card_shell(tk: &Tk, key: String, fill: f32) -> El {
+/// Context and file cards share a bounded width and a hairline border.
+fn card_shell(tk: &Tk, key: String) -> El {
     row()
         .key(key)
         .max_w(tk.r(16.0))
@@ -1087,13 +945,13 @@ fn card_shell(tk: &Tk, key: String, fill: f32) -> El {
         .radius(tk.r(0.75))
         .border(1.0, tk.border.alpha(tk.border.a * 0.7))
         .border_layout()
-        .fill(tk.background.alpha(fill))
+        .fill(tk.background.alpha(0.6))
         .padding(tk.r(0.375))
         .pr(tk.r(0.75))
         .hover_group()
 }
 
-/// A card's second line (what it is, or that it is left out): cut at the end, whole on hover.
+/// The card's second line is shown in full on hover.
 fn card_caption(tk: &Tk, details: String) -> El {
     oneline::revealed(details, Cut::End)
         .font(tk.t2xs(400.0))
@@ -1107,117 +965,32 @@ fn context_card(
     glyph: &'static Icon,
     name: String,
     kind: String,
-    press: ContextPress,
+    part: tray::Part,
 ) -> El {
-    let off = matches!(press, ContextPress::Restore(_));
-    // Page titles and item labels read as prose: cut at the end, whole on hover.
-    let mut title = oneline::revealed(name.clone(), Cut::End)
+    let title = oneline::revealed(name.clone(), Cut::End)
         .font(tk.txs(500.0))
-        .color(if off { tk.muted_fg } else { tk.fg });
-    if off {
-        title = title.strike(0, name.len(), None);
-    }
-    let details = if off {
-        t("assistant:composer.contextLeftOut")
-    } else {
-        kind
-    };
-    let card = card_shell(tk, key.clone(), if off { 0.3 } else { 0.6 })
+        .color(tk.fg);
+    let remove = tr("assistant:panel.removeContext", &[("label", &name)]);
+    card_shell(tk, key.clone())
         .role("listitem")
-        .label(name.clone())
+        .label(name)
         .child(
             row()
                 .size(tk.r(2.25), tk.r(2.25))
                 .center()
                 .radius(tk.r(0.5))
-                .fill(tk.muted.alpha(if off { 0.5 } else { 1.0 }))
+                .fill(tk.muted)
                 .a11y_hidden()
                 .child(ic(glyph, tk.r(1.0), tk.muted_fg)),
         )
         .child(
             // `shrink`, not just `min_w(0)`: see `attachment_card`.
-            col().shrink().child(title).child(card_caption(tk, details)),
-        );
-    match press {
-        ContextPress::Restore(f) => card
-            .hover(tk.muted.alpha(0.6))
-            .role("button")
-            .label(tr("assistant:composer.sharePage", &[("page", &name)]))
-            .focusable(true)
-            .on_press(move |s: &mut App| f(s)),
-        ContextPress::Remove(f) => card.child(
-            remove_badge(
-                tk,
-                format!("{key}-remove"),
-                tr("assistant:panel.removeContext", &[("label", &name)]),
-                tr("assistant:panel.removeContext", &[("label", &name)]),
-            )
-            .on_press(move |s: &mut App| f(s)),
-        ),
-    }
-}
-
-/// A context part this chat already knows, as one line: the stock removable chip
-/// (`ui::filter_chip`'s 1.5 rem soft pill) with the part's icon. Shared, a press removes it
-/// from the next question; left out, it is dimmed with its name struck, and a press shares it
-/// again. Named as the card names the same two actions.
-fn context_pill(
-    tk: &Tk,
-    key: String,
-    glyph: &'static Icon,
-    name: String,
-    press: ContextPress,
-) -> El {
-    let off = matches!(press, ContextPress::Restore(_));
-    let h = tk.r(1.5);
-    let ink = if off { tk.muted_fg } else { tk.fg };
-    let fill = button::soft_fill(tk);
-    let mut title = oneline::revealed(name.clone(), Cut::End)
-        .font(tk.txs(500.0))
-        .color(ink);
-    if off {
-        title = title.strike(0, name.len(), None);
-    }
-    let label = if off {
-        tr("assistant:composer.sharePage", &[("page", &name)])
-    } else {
-        tr("assistant:panel.removeContext", &[("label", &name)])
-    };
-    let mut pill = row()
-        .key(format!("{key}-{}", if off { "restore" } else { "remove" }))
-        .h(h)
-        .min_w(0.0)
-        .pl(tk.r(0.5))
-        .pr(tk.r(if off { 0.625 } else { 0.375 }))
-        .gap(tk.r(0.375))
-        .center_y()
-        .radius(h / 2.0)
-        .fill(fill.alpha(fill.a * if off { 0.5 } else { 1.0 }))
-        .hover(tk.fg.alpha(if tk.dark { 0.06 } else { 0.05 }))
-        .hover_group()
-        .role("button")
-        .label(label.clone())
-        .help(label)
-        .focusable(true)
-        .child(ic(glyph, tk.r(0.75), tk.muted_fg).a11y_hidden())
-        .child(title);
-    if !off {
-        pill = pill.child(
-            ic(&I::X, tk.r(0.75), tk.muted_fg)
-                .group_color(tk.fg)
-                .a11y_hidden(),
-        );
-    }
-    let f = match press {
-        ContextPress::Remove(f) | ContextPress::Restore(f) => f,
-    };
-    row()
-        .key(key)
-        .max_w(tk.r(16.0))
-        .shrink()
-        .role("listitem")
-        .label(name)
-        .child(pill.on_press(move |s: &mut App| f(s)))
+            col().shrink().child(title).child(card_caption(tk, kind)),
+        )
+        .child(
+            remove_badge(tk, format!("{key}-remove"), remove.clone(), remove)
+                .on_press(move |s: &mut App| tray::remove(s, part)),
+        )
 }
 
 /// The × on a card's corner, shown while the card is hovered. It stays special: a 20 px badge
@@ -1282,7 +1055,7 @@ pub fn attachment_card(tk: &Tk, f: &AttachmentView, uploading: bool, remove: Opt
         "asst-file-{}",
         remove.clone().unwrap_or_else(|| f.filename.clone())
     );
-    let mut card = card_shell(tk, key.clone(), 0.6)
+    let mut card = card_shell(tk, key.clone())
         .role("group")
         .label(f.filename.clone())
         .child(tile.a11y_hidden())
@@ -1402,15 +1175,7 @@ pub fn attach_paths(app: &mut App, paths: &[std::path::PathBuf]) {
         let bytes = match read_bounded(p, MAX_UPLOAD) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => {
-                app.toast(
-                    ToastTone::Warning,
-                    &t("assistant:composer.attachmentTooLarge.title"),
-                    Some(tr(
-                        "assistant:composer.attachmentTooLarge.bodyNamed",
-                        &[("filename", &name)],
-                    )),
-                    Some("assistant-attachmentTooLarge"),
-                );
+                too_large(app, &name);
                 continue;
             }
             Err(_) => {
@@ -1426,26 +1191,7 @@ pub fn attach_paths(app: &mut App, paths: &[std::path::PathBuf]) {
         if bytes.is_empty() {
             continue;
         }
-        app.assistant.next_file += 1;
-        let key = format!("upload-{}", app.assistant.next_file);
-        let view = AttachmentView {
-            kind: kind_of(&name, None).map(str::to_owned),
-            size_bytes: Some(bytes.len() as u64),
-            filename: name,
-        };
-        app.assistant.files.push(ChatFile {
-            key: key.clone(),
-            view,
-            state: FileState::Uploading,
-            book: Some(book.clone()),
-        });
-        app.assistant.uploads.push(Upload {
-            key,
-            bytes,
-            offset: 0,
-            upload_id: None,
-            book: book.clone(),
-        });
+        enqueue(app, book.clone(), name, Arc::new(bytes));
     }
     if unsupported {
         app.toast(
@@ -1456,6 +1202,60 @@ pub fn attach_paths(app: &mut App, paths: &[std::path::PathBuf]) {
         );
     }
     start_queue(app);
+}
+
+fn too_large(app: &mut App, name: &str) {
+    app.toast(
+        ToastTone::Warning,
+        &t("assistant:composer.attachmentTooLarge.title"),
+        Some(tr(
+            "assistant:composer.attachmentTooLarge.bodyNamed",
+            &[("filename", name)],
+        )),
+        Some("assistant-attachmentTooLarge"),
+    );
+}
+
+/// The document tab supplies the exact bytes it rendered. Staging uses the same
+/// book, caps and local upload protocol as a file chosen in the picker.
+pub(super) fn attach_document(app: &mut App, name: String, bytes: Arc<Vec<u8>>) -> Option<String> {
+    let book = chat::book_now(app)?;
+    if chat::file_count(app) >= MAX_FILES {
+        limit_toast(app);
+        return None;
+    }
+    if bytes.len() > MAX_UPLOAD {
+        too_large(app, &name);
+        return None;
+    }
+    let key = enqueue(app, book, name, bytes);
+    start_queue(app);
+    Some(key)
+}
+
+fn enqueue(app: &mut App, book: chat::Book, name: String, bytes: Arc<Vec<u8>>) -> String {
+    app.assistant.pending_send = None;
+    app.assistant.next_file += 1;
+    let key = format!("upload-{}", app.assistant.next_file);
+    let view = AttachmentView {
+        kind: kind_of(&name, None).map(str::to_owned),
+        size_bytes: Some(bytes.len() as u64),
+        filename: name,
+    };
+    app.assistant.files.push(ChatFile {
+        key: key.clone(),
+        view,
+        state: FileState::Uploading,
+        book: Some(book.clone()),
+    });
+    app.assistant.uploads.push(Upload {
+        key: key.clone(),
+        bytes,
+        offset: 0,
+        upload_id: None,
+        book,
+    });
+    key
 }
 
 /// Starts the upload queue unless a chunk is in flight: re-sending the pending chunk (same id
@@ -1541,6 +1341,7 @@ pub fn on_upload_reply(app: &mut App, r: &crate::app::Reply) {
             send_chunk(app);
             return;
         }
+        super::pdf::staged(app, &u.key, &token);
         if chat::holds_file(app, &token) {
             app.assistant.files.retain(|f| f.key != u.key);
             send_chunk(app);
@@ -1627,7 +1428,7 @@ mod tests {
         });
         app.assistant.uploads.push(Upload {
             key: key.into(),
-            bytes: b"abc".to_vec(),
+            bytes: b"abc".to_vec().into(),
             offset: 0,
             upload_id: None,
             book,
@@ -1645,6 +1446,21 @@ mod tests {
         let sent = app.pending.len();
         start_queue(&mut app);
         assert_eq!(app.pending.len(), sent, "no duplicate chunk");
+    }
+
+    #[test]
+    fn pdf_attachment_respects_limits() {
+        let mut a = chat::tests::ready_app();
+        let name = "kassiber-test.pdf".to_owned();
+        assert!(attach_document(&mut a, name.clone(), Arc::new(vec![0; MAX_UPLOAD + 1])).is_none());
+        assert!(a.assistant.uploads.is_empty());
+        assert!(!has_pdf(&a));
+        let bytes = Arc::new(b"%PDF-1.7".to_vec());
+        for _ in 0..MAX_FILES {
+            assert!(attach_document(&mut a, name.clone(), bytes.clone()).is_some());
+        }
+        assert!(attach_document(&mut a, name, bytes).is_none());
+        assert!(has_pdf(&a));
     }
 
     fn staged(token: &str) -> crate::app::Reply {

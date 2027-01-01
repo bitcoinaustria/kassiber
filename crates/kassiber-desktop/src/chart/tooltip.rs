@@ -154,10 +154,11 @@ pub fn tooltip(c: &Ctx, env: &TipEnv) -> Option<Tip> {
     let v = c.view as usize;
     let geo = c.geo;
     let ui = &c.app.chart;
-    // No hover card under a drag, under an open menu, or on the card behind the full-window chart.
+    // Cover changes can render before the next poll clears the old pointer.
     if ui.gesture[v].is_some_and(|g| g.moved)
         || ui.popup.is_some()
         || (ui.expanded && c.view == View::Compact)
+        || crate::overview::chart_covered(c.app)
     {
         return None;
     }

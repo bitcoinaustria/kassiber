@@ -92,6 +92,38 @@ pub(super) fn more_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             false,
         ));
     }
+    if !super::chat::private(app)
+        && let Some((page, on)) = super::tray::page_option(app)
+    {
+        let key = "asst-menu-page";
+        let label = tr("assistant:composer.sharePage", &[("page", page)]);
+        let mut item = crate::shell::menu_row(tk, key, Some(&I::LAYOUT_DASHBOARD), &label, None)
+            .role("menuitemcheckbox")
+            .checked(on)
+            .on_press(super::tray::toggle_page);
+        if on {
+            item = item.child(ic(&I::CHECK, tk.r(1.0), tk.primary));
+        }
+        list = list.child(pp.prepare(item, key, label, true, false));
+    }
+    let files_open = a.menu == Some(Menu::Files) && !a.chat_files.is_empty();
+    if !a.chat_files.is_empty() {
+        let key = "asst-menu-files";
+        let title = t("assistant:composer.chatFiles.title");
+        let mut row = crate::shell::menu_row(tk, key, Some(&I::PAPERCLIP), &title, None).child(ic(
+            &I::CHEVRON_RIGHT,
+            tk.r(1.0),
+            tk.muted_fg,
+        ));
+        if files_open {
+            row = row.fill(tk.accent);
+        }
+        let trigger =
+            crate::ui::popup::sub_trigger(row, files_open, "asst-sent-file-0", |s: &mut App| {
+                s.assistant.menu = Some(Menu::Files);
+            });
+        list = list.child(pp.prepare(trigger, key, title, true, false));
+    }
     let history_open = a.menu == Some(Menu::History);
     let hist_l = t("assistant:history.trigger");
     let mut hist =
@@ -143,7 +175,55 @@ pub(super) fn more_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     ));
     if history_open {
         history_submenu(app, tk, layer);
+    } else if files_open {
+        files_submenu(app, tk, layer);
     }
+}
+
+fn files_submenu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
+    let mut popup = crate::ui::popup::Popup::sub(
+        crate::ui::popup::Kind::Menu,
+        "asst-more",
+        "asst-menu-files",
+        |s: &mut App| s.assistant.menu = None,
+        |s: &mut App| s.assistant.menu = Some(Menu::More),
+    );
+    let mut rows = col().w_full();
+    for (i, file) in app.assistant.chat_files.iter().enumerate() {
+        let label = tr(
+            "assistant:composer.chatFiles.removeNamed",
+            &[("filename", &file.view.filename)],
+        );
+        let id = file.key.clone();
+        let row = super::composer::chat_file_row(tk, &file.view, label)
+            .on_press(move |s: &mut App| super::chat::remove_chat_file(s, &id));
+        rows = rows.child(popup.prepare(
+            row,
+            format!("asst-sent-file-{i}"),
+            file.view.filename.clone(),
+            true,
+            false,
+        ));
+    }
+    let list = col()
+        .w(tk.r(20.))
+        .padding(tk.r(0.25))
+        .label(t("assistant:composer.chatFiles.title"))
+        .child(
+            col()
+                .w_full()
+                .max_h(tk.r(22.))
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(rows),
+        );
+    let (list, keys) = popup.finish_custom(list);
+    layer.push(
+        keys.attach_to_list(crate::shell::glass(tk, list))
+            .anchored("asst-menu-files", Side::Left, Align::Start, 4.)
+            .transition(crate::shell::popover_enter(tk, Side::Left, Align::Start)),
+    );
 }
 
 /// `DropdownMenuItem variant="destructive"`.

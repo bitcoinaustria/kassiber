@@ -1099,6 +1099,39 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn saved_assistant_waits_for_the_demo_instead_of_opening_the_default_book() {
+        for (panel, bar) in [(true, "hidden"), (false, "composer"), (false, "launcher")] {
+            let mut app = stub_app();
+            crate::onboarding::enter_welcome_with(&mut app, false);
+            app.prefs.ai_features = true;
+            app.prefs.right_panel_open = panel;
+            app.assistant.tab_open = panel;
+            app.settings.prefs.closed_bar = bar;
+            app.sent.clear();
+            let mut tx = Tx::default();
+            crate::assistant::poll(&mut app, &mut tx);
+            assert!(app.sent.is_empty() && !app.daemon.running());
+
+            let session = copy(bar);
+            open(&mut app, session.clone(), None);
+            crate::assistant::poll(&mut app, &mut tx);
+            assert!(app.sent.is_empty());
+            app.settle(Duration::from_secs(20));
+            assert_eq!(app.route.path(), "/overview");
+            assert_eq!(app.daemon.data_root(), Some(session.data_root.as_path()));
+            crate::assistant::poll(&mut app, &mut tx);
+            assert!(app.sent.iter().any(|(k, _)| k == "ai.providers.list"));
+            assert_eq!(
+                app.sent.iter().any(|(k, _)| k == "ui.chat.sessions.list"),
+                panel
+            );
+            drop(app);
+            remove_copy(&session.state_root);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_demo_started_from_welcome_leaves_no_launch_target() {
         let mut app = stub_app();
         app.onboarding.identity = None;

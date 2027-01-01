@@ -7,8 +7,10 @@ workflows. The desktop GUI covers most of the same flows with onboarding,
 forms, and inline review — use whichever surface fits the moment. For
 deeper per-topic detail, drill into the [reference docs](reference/).
 
-Examples use the installed `kassiber` binary. From a source checkout, run
-`cargo run -p kassiber -- ...` instead, or use `target/debug/kassiber` after
+Examples use the installed `kassiber` binary. From a source checkout, first run
+`cargo fetch --locked --target host-tuple --manifest-path crates/oi-worker/Cargo.toml`
+to cache the assistant worker's dependencies for its offline build.
+Then run `cargo run -p kassiber -- ...` or use `target/debug/kassiber` after
 `cargo build -p kassiber`. The desktop bundle forwards `--cli ...` to its
 bundled `kassiber` sidecar.
 

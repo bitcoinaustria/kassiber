@@ -1472,6 +1472,7 @@ dependencies = [
  "roxmltree",
  "rune",
  "rune-kit",
+ "rune-markdown",
  "rune-notify",
  "security-framework",
  "security-framework-sys",
@@ -2635,6 +2636,7 @@ dependencies = [
  "rune-core",
  "rune-headless",
  "rune-highlights",
+ "rune-markdown",
  "rune-motion",
  "rune-unicode",
 ]
@@ -2642,6 +2644,11 @@ dependencies = [
 [[package]]
 name = "rune-layout"
 version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=e63ebe867d439027cacc81372c9931802c8ef512#e63ebe867d439027cacc81372c9931802c8ef512"
+
+[[package]]
+name = "rune-markdown"
+version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=e63ebe867d439027cacc81372c9931802c8ef512#e63ebe867d439027cacc81372c9931802c8ef512"
 
 [[package]]

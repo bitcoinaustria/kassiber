@@ -1967,7 +1967,6 @@ mod tests {
         rt.update(|app, _| {
             app.assistant.synthetic = false;
             app.assistant.turn = Some(crate::assistant::chat::Turn {
-                previous_page: None,
                 request_id: "req-1".into(),
                 assistant_id: "a7".into(),
                 user_id: "u7".into(),

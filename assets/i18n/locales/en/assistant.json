@@ -33,6 +33,22 @@
     "recentChats": "Recent chats"
   },
   "pdf": {
+    "add": "Add to chat",
+    "addCsv": "Add {{name}} to chat",
+    "addWorkbook": "Add workbook to chat",
+    "left": "Scroll tabs left",
+    "right": "Scroll tabs right",
+    "others": "Close others",
+    "after": "Close to the right",
+    "all": "Close all",
+    "maximize": "Maximize document",
+    "restore": "Show chat alongside document",
+    "show": "Show document",
+    "external": "Open externally",
+    "tabs": "Saved documents",
+    "close": "Close {{name}}",
+    "resize": "Resize chat and document",
+    "failed": "Preview unavailable",
     "sheets": "Sheets"
   },
   "dock": {
@@ -54,6 +70,8 @@
     "addMessage": "Edit to add a message",
     "files_one": "{{count}} file",
     "files_other": "{{count}} files",
+    "quotes_one": "{{count}} quote",
+    "quotes_other": "{{count}} quotes",
     "sendNow": "Send now",
     "sendNowHelp": "Stop the current answer and send this message now",
     "sendFirstHelp": "Send this message first",
@@ -123,7 +141,7 @@
     "loadingBook": "Loading this book…",
     "queueMessage": "Queue message",
     "attach": "Attach a file",
-    "sharePage": "Share {{page}} with the next question",
+    "sharePage": "Include {{page}}",
     "removeAttachment": "Remove attachment",
     "removeAttachmentNamed": "Remove {{filename}}",
     "dropToAttach": "Drop to attach",
@@ -137,9 +155,9 @@
       "body": "Attach a CSV, TSV, XLSX, PDF or image file."
     },
     "attachmentTooLarge": {
-      "title": "This file is too large to paste",
-      "body": "Pasted files can be up to 25 MB. Attach larger ones with the + button.",
-      "bodyNamed": "{{filename}} is over 25 MB. Attach larger files with the + button."
+      "title": "This file is too large to attach",
+      "body": "Attachments can be up to 25 MiB.",
+      "bodyNamed": "{{filename}} exceeds the 25 MiB attachment limit."
     },
     "attachmentFailed": "The file couldn't be attached",
     "modelContext": "Model context",
@@ -202,17 +220,15 @@
       "body_other": "{{filenames}} were attached too long ago and the assistant could no longer read them, so they left this chat. Attach them again if they are still needed."
     },
     "contextLabel": "Shared with the next question",
-    "contextPage": "This page",
+    "quote": "Cite",
+    "shortenQuote": "Shorten selection",
+    "quoteComment": "Add an optional comment…",
+    "quoteSend": "Send",
     "contextPinned": "Asked about",
     "contextOpen": "Open now",
     "contextChart": "Chart selection",
-    "contextLeftOut": "Left out · click to share",
     "chatFiles": {
-      "count_one": "{{count}} file in this chat",
-      "count_other": "{{count}} files in this chat",
-      "help": "Files this chat sends with every question",
-      "title": "Files in this chat",
-      "hint": "Sent with every question. Remove one to stop sending it.",
+      "title": "Attachments",
       "remove": "Remove",
       "removeNamed": "Remove {{filename}} from this chat"
     },
@@ -240,6 +256,7 @@
   },
   "message": {
     "imageReference": "Image reference",
+    "copyLink": "Copy link",
     "openImage": "Open image: {{name}}",
     "imageOpenFailed": "The image could not be opened.",
     "thinking": "Thinking",
@@ -1562,9 +1579,6 @@
     "setUp": "Set up",
     "proxyLine": "One address for the subscriptions signed in to a CLIProxyAPI server.",
     "mapleLine": "Your Maple plan, through Maple Work's Local API and a key made there.",
-    "chooseModel": "Choose a model",
-    "useModel": "Use {{model}}",
-    "useModelEmpty": "Choose a model first",
     "savedUpdates": "{{name}} is already one of your providers; saving updates it."
   }
 }

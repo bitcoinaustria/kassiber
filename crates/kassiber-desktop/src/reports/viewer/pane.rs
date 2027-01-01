@@ -1,5 +1,11 @@
 //! Document controls shared by chat attachments and live report previews.
-use crate::{app::App, i18n::t, theme::Tk};
+use crate::{
+    app::App,
+    i18n::t,
+    icons as I,
+    theme::Tk,
+    ui::button::{Variant, icon_button},
+};
 use rune::{Drag, El, Key, KeyEvent, Phase, Tx, el, row};
 
 #[derive(Default)]
@@ -87,4 +93,21 @@ pub(crate) fn bar(tk: &Tk) -> El {
         .px(tk.r(0.5))
         .gap(tk.r(0.25))
         .border_sides([0., 0., 1., 0.], tk.border)
+}
+
+pub(crate) fn maximize(tk: &Tk, key: &'static str, maximized: bool, restore: &str) -> El {
+    let (glyph, label) = if maximized {
+        (&I::MINIMIZE_2, restore)
+    } else {
+        (&I::MAXIMIZE_2, "assistant:pdf.maximize")
+    };
+    icon_button(
+        tk,
+        key,
+        Variant::Ghost,
+        tk.r(1.75),
+        glyph,
+        tk.r(0.875),
+        t(label),
+    )
 }

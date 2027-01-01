@@ -180,7 +180,7 @@ pub fn skeleton(tk: &Tk, h: f32) -> El {
 
 /// A line over a soft area, `w` × `h`, scaled to its own range: the shape of a series, not its
 /// magnitude. Nothing with fewer than two values.
-pub fn spark(values: &[f64], w: f32, h: f32, ink: Color) -> El {
+pub fn spark(owner: &str, values: &[f64], w: f32, h: f32, ink: Color) -> El {
     let (w, h) = (w.max(0.0), h.max(0.0));
     if values.len() < 2 || w < 8.0 || h < 8.0 {
         return el().size(w, h);
@@ -225,12 +225,13 @@ pub fn spark(values: &[f64], w: f32, h: f32, ink: Color) -> El {
             ink.alpha(ink.a * 0.10),
         );
     }
-    // Another series is another drawing: it traces itself as its figure rolls. A resize is not.
+    // Equal series on different tiles need independent animations. Within a
+    // tile, retrace when the series changes and keep the drawing on resize.
     let drawing = values.iter().fold(values.len() as u64, |h, v| {
         (h.rotate_left(5) ^ v.to_bits()).wrapping_mul(0x9e37_79b9_7f4a_7c15)
     });
     canvas(shape.stroke_with(line, false, 1.75, LineCap::Round, ink))
-        .key(format!("spark-{drawing:x}"))
+        .key(format!("spark-{owner}-{drawing:x}"))
         .size(w, h)
         .transition(crate::ui::motion::trace())
         .inert()

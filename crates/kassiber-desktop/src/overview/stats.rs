@@ -173,7 +173,7 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
         let c = if app.prefs.hide_shares() {
             rune::el().size(slot.w, h)
         } else {
-            frame::spark(&s.balance_series, slot.w, h, ink)
+            frame::spark(&slot.key("stat-balance"), &s.balance_series, slot.w, h, ink)
         };
         let c = c.privacy(hide);
         col().w_full().grow(1.0).min_h(0.0).justify_end().child(c)

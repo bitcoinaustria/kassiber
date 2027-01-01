@@ -722,23 +722,9 @@ pub fn key_required(f: &AiForm) -> bool {
     })
 }
 
-/// The models the last test listed for the address and key as they are now, usable ones only.
-pub fn listed_models(f: &AiForm) -> Vec<String> {
-    if is_cli_url(f)
-        || !(f.test.state == "ok" || f.test.state == "no_model")
-        || f.test.listing != listing_fingerprint(f)
-    {
-        return vec![];
-    }
-    f.test.data["models"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|m| {
-            m["unsupported_reason"].is_null() && m["supports_tools"].as_bool() != Some(false)
-        })
-        .filter_map(|m| m["id"].as_str().map(str::to_owned))
-        .collect()
+/// A successful check of this endpoint and credential, even without a probe.
+pub fn current_listing(f: &AiForm) -> bool {
+    matches!(f.test.state, "ok" | "no_model") && f.test.listing == listing_fingerprint(f)
 }
 
 /// `handleTest` (egress: only from Test connection).
@@ -869,7 +855,8 @@ pub fn submit(app: &mut App, slot: Slot) {
                 .map(str::to_owned)
         })
         .flatten();
-    let listing = (!listed_models(f).is_empty()).then(|| f.test.data.clone());
+    let listing = (current_listing(f) && !is_cli_url(f) && f.test.data["models"].is_array())
+        .then(|| f.test.data.clone());
     let key = f.api_key.text.trim().to_owned();
     let proxy = kind == "cli_proxy";
     let access = if f.restrict { "restricted" } else { "full" };

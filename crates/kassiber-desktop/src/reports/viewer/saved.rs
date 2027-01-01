@@ -2,9 +2,8 @@
 //! The isolated PDF reader returns one raster at a time. Tables are read
 //! locally from bounded snapshots on the same background queue.
 use super::{Layout, Sheet, Viewer, Zoom, table};
-#[cfg(all(test, any(unix, windows)))]
+#[cfg(any(unix, windows))]
 use std::io::Read;
-#[cfg(test)]
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
@@ -21,7 +20,7 @@ struct Page {
     png: Vec<u8>,
 }
 
-#[cfg(all(test, any(unix, windows)))]
+#[cfg(any(unix, windows))]
 fn snapshot(path: PathBuf) -> Option<Bytes> {
     const LIMIT: u64 = 32 * 1024 * 1024;
     // Pin the entire directory chain. A replaced parent or a symlink must
@@ -56,7 +55,7 @@ fn snapshot(path: PathBuf) -> Option<Bytes> {
     .then(|| Arc::new(bytes))
 }
 
-#[cfg(all(test, not(any(unix, windows))))]
+#[cfg(not(any(unix, windows)))]
 fn snapshot(_: PathBuf) -> Option<Bytes> {
     // No confined document reader on this platform.
     None
@@ -186,6 +185,25 @@ pub(crate) struct Saved {
 }
 
 impl Saved {
+    #[cfg(test)]
+    pub(crate) fn fixture(bytes: &[u8]) -> Self {
+        let page = Page {
+            bytes: Arc::new(bytes.to_vec()),
+            number: 1,
+            pages: 1,
+            width: 612.,
+            png: include_bytes!("../../../packaging/icons/32x32.png").to_vec(),
+        };
+        let viewer = page.viewer(Zoom::Auto).unwrap();
+        viewer.sheets[0].image.wait().unwrap();
+        Self {
+            bytes: Some(page.bytes),
+            viewer: Some(viewer),
+            grid: None,
+            pending: None,
+        }
+    }
+
     // Live report forms only receive an in-memory workbook or CSV bundle.
     // They never grant file access or supply an attachment.
     pub(crate) fn preview(hex: String, csv: bool) -> Self {
@@ -206,7 +224,6 @@ impl Saved {
         doc
     }
 
-    #[cfg(test)]
     pub fn open(path: PathBuf) -> Self {
         let mut doc = Self::default();
         let ext = path
@@ -248,7 +265,6 @@ impl Saved {
     }
 
     /// Only offer a snapshot that the viewer successfully displayed.
-    #[cfg(test)]
     pub fn attachment(&self) -> Option<&Bytes> {
         if self.grid.is_none() {
             self.viewer.as_ref().filter(|v| v.ready())?;
@@ -259,7 +275,12 @@ impl Saved {
         })
     }
 
-    #[cfg(test)]
+    pub fn member_name(&self) -> Option<&str> {
+        let g = self.grid.as_ref()?;
+        let sheet = &g.sheets[g.selected];
+        sheet.source.as_ref().map(|_| sheet.name.as_str())
+    }
+
     pub fn request(&mut self, number: u64) {
         if let Some(v) = &mut self.viewer {
             v.select(number, true);

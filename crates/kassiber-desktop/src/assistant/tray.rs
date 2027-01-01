@@ -1,15 +1,6 @@
-//! What the next question shares, built from typed state so the context cards the composer
-//! shows and the `screen_context` the turn sends are one value.
-//!
-//! Every question shares the page it is asked on, shown as the page card beside the attached
-//! files; removing it leaves the page (and the chart selection on it) out of the next question.
-//! Once a question of this chat shared the page, later ones show it as a one-line pill instead
-//! of the card (`page_known`): the same page, sent the same way, removed and restored the same.
-//! Beyond the page, in order: the item (the pinned one, or else the transaction open in the
-//! detail panel, or else the custody gap under review on the Transfers page) and the
-//! Transactions chart selection as bounded filters; each has a removable card. Card labels name
-//! things in plain words and stay on this device; only the typed entity, the route's capability
-//! packs and bounded filters travel, and nothing travels before the user sends. Only a pinned
+//! Page context and the specific items and chart selections for the next
+//! question. The assistant menu controls page inclusion for one turn. The
+//! composer shows individual selections as removable cards. Only a pinned
 //! item's review packet is read for the model (`Focus::read`).
 
 use serde_json::{Map, Value, json};
@@ -61,19 +52,50 @@ fn current_item(app: &App) -> Option<(Part, Focus)> {
     }
 }
 
-/// Keep the components separate so Edit can still remove a pin or restore
-/// the original page after navigation.
-pub fn capture(app: &App, book: Book) -> Parked {
-    Parked {
-        context: screen::current(app),
-        book,
-        page_off: app.assistant.page_off,
-        file_check: false,
-        selection: Some(Selection {
+/// The document replaces the page behind the chat. An explicit pin is
+/// independent, but an open transaction, chart or route is incidental.
+fn document(app: &App) -> bool {
+    super::pdf::active(app)
+        || app.assistant.files.iter().any(|file| {
+            matches!(
+                super::composer::kind_of(&file.view.filename, file.view.kind.as_deref()),
+                Some("pdf" | "delimited" | "spreadsheet")
+            )
+        })
+}
+
+fn live(app: &App) -> (Value, Selection) {
+    if document(app) {
+        return (
+            Value::Null,
+            Selection {
+                item: app.assistant.focus.clone().map(|f| (Part::Pinned, f)),
+                chart: None,
+                hidden: None,
+            },
+        );
+    }
+    (
+        screen::current(app),
+        Selection {
             item: current_item(app),
             chart: chart(app).cloned(),
             hidden: app.assistant.hidden_open.clone(),
-        }),
+        },
+    )
+}
+
+/// Keep the components separate so Edit can still remove a pin or restore
+/// the original page after navigation.
+pub fn capture(app: &App, book: Book) -> Parked {
+    let (context, selection) = live(app);
+    Parked {
+        page_off: context.is_null() || app.assistant.page_off,
+        context,
+        book,
+        file_check: false,
+        quotes: vec![],
+        selection: Some(selection),
     }
 }
 
@@ -93,45 +115,38 @@ pub fn build(app: &App) -> Shared {
     if let Some(p) = &app.assistant.parked {
         return snapshot(p);
     }
+    let (context, selection) = live(app);
+    let page = !context.is_null() && !app.assistant.page_off;
     compose(
-        screen::current(app),
-        current_item(app),
-        chart(app),
-        app.assistant.hidden_open.as_ref(),
-        !app.assistant.page_off,
+        context,
+        selection.item,
+        selection.chart.as_ref(),
+        selection.hidden.as_ref(),
+        page,
     )
 }
 
-/// The page card: the page's title and whether the next question shares it. While a page's
-/// request waits for a model, the page it was asked on (which it shares).
-pub fn page_chip(app: &App) -> Option<(&'static str, bool)> {
+/// The More menu follows the original page for a parked question.
+pub fn page_option(app: &App) -> Option<(&'static str, bool)> {
     if let Some(p) = &app.assistant.parked {
+        if p.context.is_null() {
+            return None;
+        }
         let route = p.context["route"].as_str();
         return Some((
             crate::shell::page_title(route.unwrap_or("/overview")),
             !p.page_off,
         ));
     }
+    if document(app) {
+        return None;
+    }
     let page = screen::current(app);
     let route = page["route"].as_str().unwrap_or("/overview");
     Some((crate::shell::page_title(route), !app.assistant.page_off))
 }
 
-/// This chat already shared the open page with a question (`Ui::page_shared`): the composer
-/// draws it as a one-line pill, not the card. A page's request waiting for a model shows its
-/// own page as the card, whatever the chat shared before.
-pub fn page_known(app: &App) -> bool {
-    if app.assistant.parked.is_some() {
-        return false;
-    }
-    let page = screen::current(app);
-    let shared = app.assistant.page_shared.as_deref();
-    shared.is_some() && shared == page["route"].as_str()
-}
-
-/// The page card's remove or restore press: leave the page out of the next question, or share it
-/// again. A waiting request keeps the page it was asked on through both: removed, the draft
-/// shares no page; restored, it shares that page again, not the one open now.
+/// Apply to this draft only, including a queued question being edited.
 pub fn toggle_page(app: &mut App) {
     if let Some(p) = app.assistant.parked.as_mut() {
         p.page_off = !p.page_off;
@@ -212,8 +227,7 @@ fn chart_filters(c: &ChartSel) -> Vec<(&'static str, Value)> {
 /// The page's context with the item's entity and capability packs and the chart's filters
 /// added, and the chips that name each part. `hidden`: an item the user removed from the tray;
 /// a page whose own address names it (`/source-of-funds?tx=`, `/review?tx=`,
-/// `/transfers?…&gap=`) does not send it either. A transaction the page names that is still
-/// shared is said on the page card.
+/// `/transfers?…&gap=`) does not send it either.
 fn compose(
     mut screen: Value,
     item: Option<(Part, Focus)>,
@@ -484,7 +498,7 @@ mod tests {
         assert!(s.chips.is_empty());
     }
 
-    /// The page card removed: no route, filters or chart selection travel; a pinned item keeps
+    /// Page context off: no route, filters or chart selection travel; a pinned item keeps
     /// only its typed entity and capability packs, and with no item there is no context at all.
     #[test]
     fn an_unchecked_page_leaves_the_page_out() {
@@ -513,19 +527,18 @@ mod tests {
         assert_eq!(s.screen, Value::Null);
     }
 
-    /// The page card leaves out one question's page: the submitted question queues without it,
-    /// and the card is shared again for the next one.
+    /// Disabling the page in More affects one question, including when queued.
     #[test]
-    fn the_page_chip_applies_to_the_next_question() {
+    fn the_page_option_applies_to_the_next_question() {
         let mut app = crate::app::tests::quiet_app();
         open_book(&mut app, "p");
         app.prefs.ai_features = true;
         app.route = crate::app::Route("/reports".into());
         app.assistant.selection = Some(("stub".into(), "stub-model".into()));
         app.assistant.streaming = true;
-        assert_eq!(page_chip(&app).map(|(_, on)| on), Some(true));
+        assert_eq!(page_option(&app).map(|(_, on)| on), Some(true));
         toggle_page(&mut app);
-        assert_eq!(page_chip(&app).map(|(_, on)| on), Some(false));
+        assert_eq!(page_option(&app).map(|(_, on)| on), Some(false));
         assert_eq!(build(&app).screen, Value::Null);
         assert!(super::super::chat::send_prompt(
             &mut app,
@@ -537,49 +550,13 @@ mod tests {
             snapshot(&app.assistant.queued[0].parked).screen,
             Value::Null
         );
-        assert_eq!(page_chip(&app).map(|(_, on)| on), Some(true));
+        assert_eq!(page_option(&app).map(|(_, on)| on), Some(true));
         assert_eq!(build(&app).screen["route"], "/reports");
         assert!(super::super::chat::send_prompt(&mut app, "And now?", None));
         assert_eq!(
             snapshot(&app.assistant.queued[1].parked).screen["route"],
             "/reports"
         );
-    }
-
-    /// The page is a card while it is news to the chat and a pill once a question shared it:
-    /// the first question, another page, a page's own request and a fresh chat show the card.
-    /// Either way the question sends the page.
-    #[test]
-    fn the_page_is_a_card_when_new_and_a_pill_after() {
-        use super::super::chat::{remove_queued, send_prompt, tests::ready_app};
-        let mut app = ready_app();
-        assert!(!page_known(&app));
-        assert!(send_prompt(&mut app, "How am I doing?", None));
-        assert!(page_known(&app));
-        toggle_page(&mut app);
-        assert_eq!(page_chip(&app).map(|(_, on)| on), Some(false));
-        assert!(page_known(&app));
-        assert!(send_prompt(&mut app, "Without it", None));
-        assert_eq!(
-            snapshot(&app.assistant.queued[0].parked).screen,
-            Value::Null
-        );
-        assert!(page_known(&app));
-        app.route = crate::app::Route("/journals".into());
-        assert!(send_prompt(&mut app, "And here?", None));
-        let id = app.assistant.queued[1].id.clone();
-        assert!(!page_known(&app));
-        remove_queued(&mut app, &id);
-        assert!(!page_known(&app));
-        app.route = crate::app::Route("/reports".into());
-        assert!(page_known(&app));
-        // A page's own request shows its page as the card, whatever the chat shared.
-        app.assistant.parked = Some(Parked::page(screen::context_for("/reports", ""), book()));
-        assert!(!page_known(&app));
-        app.assistant.parked = None;
-        // A fresh conversation forgets it.
-        super::super::chat::clear_chat(&mut app);
-        assert!(!page_known(&app));
     }
 
     #[test]
@@ -608,8 +585,8 @@ mod tests {
         assert!(sent.screen.get("entity_id").is_none() && sent.chips.is_empty());
     }
 
-    /// A page's request waiting for a model, then a transaction pinned, then the page card
-    /// removed: the question shares nothing (as its cards show), never the pinned
+    /// A page's request waiting for a model, then a transaction pinned, then page context
+    /// disabled: the question shares nothing (as its cards show), never the pinned
     /// transaction, and it stays a page request (`handoff`), so a book switch does not hand its
     /// text to another book's draft.
     #[test]
@@ -773,9 +750,7 @@ mod tests {
                     .padding(tk.r(1.0))
                     .role("list")
                     .label("tray")
-                    .children(super::super::composer::context_cards(
-                        app, &tk, "panel", false,
-                    )),
+                    .children(super::super::composer::context_cards(app, &tk, "panel")),
                 vec![],
             )
         }
@@ -795,42 +770,8 @@ mod tests {
                 }
                 let found = crate::checks::a11y_findings(&rt, &rt.elements());
                 assert!(found.is_empty(), "{lang:?}: {found:?}");
-                // The page as the card, then as the pill and the left-out pill: each names
-                // the page and its one action.
-                let page = page_chip(&rt.state).expect("a page").0;
-                for (known, off) in [(false, false), (true, false), (true, true)] {
-                    rt.update(|s: &mut App, _tx: &mut rune::Tx| {
-                        let route = screen::current(s)["route"].as_str().map(str::to_owned);
-                        s.assistant.page_shared = route.filter(|_| known);
-                        s.assistant.page_off = off;
-                    });
-                    for _ in 0..3 {
-                        rt.frame(1.0 / 60.0);
-                    }
-                    let found = crate::checks::a11y_findings(&rt, &rt.elements());
-                    assert!(found.is_empty(), "{lang:?} {known} {off}: {found:?}");
-                    let tree = rt.accessibility_json().to_string();
-                    let action = if off {
-                        crate::i18n::tr("assistant:composer.sharePage", &[("page", page)])
-                    } else {
-                        crate::i18n::tr("assistant:panel.removeContext", &[("label", page)])
-                    };
-                    assert!(tree.contains(&action), "{lang:?} {known} {off}: {action}");
-                    assert_eq!(
-                        tree.contains(&crate::i18n::t("assistant:composer.contextPage")),
-                        !known
-                    );
-                    assert_eq!(
-                        rt.find("asst-context-page-panel-remove").is_some(),
-                        !off,
-                        "{lang:?} {known} {off}"
-                    );
-                    assert_eq!(
-                        rt.find("asst-context-page-panel-restore").is_some(),
-                        known && off,
-                        "{lang:?} {known} {off}"
-                    );
-                }
+                assert!(rt.find("asst-context-page-panel").is_none());
+                assert!(rt.find("asst-context-panel-0").is_some());
 
                 let missing: Vec<String> = crate::i18n::missing()
                     .into_iter()
