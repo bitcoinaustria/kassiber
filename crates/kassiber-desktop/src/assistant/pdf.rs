@@ -614,6 +614,7 @@ mod tests {
     fn navigating_from_a_document_restores_the_page_and_keeps_the_draft() {
         for action in 0..3 {
             let mut a = sample();
+            a.onboarding.identity = Some(Default::default());
             a.route = crate::app::Route("/overview".into());
             chat::replace_draft(&mut a, "Follow up", false);
             assert!(expanded(&a));
