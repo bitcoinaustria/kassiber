@@ -112,6 +112,19 @@ pub(super) fn rollback_summary(data: &Value) -> Value {
     out
 }
 
+// Derive the parameter from a fresh schema check, never from a backend
+// error path. Only literal top-level catalog keys may be returned.
+fn invalid_parameter(name: &str, args: &Value) -> Option<Value> {
+    let entry = crate::catalog::get_tool(name)?;
+    let crate::ToolError::App(error) = crate::validate::validate_arguments(entry, args).err()?
+    else {
+        return None;
+    };
+    let path = text(field(error.details.as_ref()?, "path"))?;
+    let key = path.strip_prefix(&entry.name)?.strip_prefix('.')?;
+    get(field(&entry.parameters, "properties"), key).map(|_| s(key))
+}
+
 fn withheld(reason: &str) -> String {
     model_copy(&dict([
         ("ok", Value::Bool(true)),
@@ -478,6 +491,11 @@ impl Disclosures {
         if headings.is_none() && !details {
             if let Some(mut summary) = automatic(name, safe) {
                 self.remember_undo(name, safe, &mut summary);
+                if get(&summary, "reason") == Some(&s("validation")) {
+                    if let Some(key) = invalid_parameter(name, args) {
+                        set(&mut summary, "parameter", key);
+                    }
+                }
                 if name == "ui.transactions.search"
                     && get(&summary, "reason") == Some(&s("validation"))
                 {
@@ -845,6 +863,37 @@ mod tests {
         let list = "ui.transactions.list";
         let wrong = ParsedCall::new("two", list, dict([("cursor", s(token))]));
         assert!(d.local_read(list, &wrong).is_none());
+    }
+
+    #[test]
+    fn private_failures_give_fixed_guidance_and_only_catalog_field_names() {
+        let args = dict([("which", s("private-marker"))]);
+        for (code, expected) in [
+            ("not_found", "lookup tool"),
+            ("year_handoff_quarantined", "ui_report_blockers"),
+            ("stale_plan", "fresh plan"),
+            ("validation", "RFC3339"),
+            ("private-marker", "tool_failed"),
+        ] {
+            let denied = dict([
+                ("ok", Value::Bool(false)),
+                ("reason", s(code)),
+                ("message", s("private-marker")),
+                ("hint", s("private-marker")),
+                ("details", dict([("path", s("private-marker"))])),
+                ("remediation", dict([("message", s("private-marker"))])),
+            ]);
+            let output = Disclosures::default()
+                .output::<()>("ui.transactions.extremes", &args, &denied, None, |_, _| {
+                    panic!("unexpected approval")
+                })
+                .unwrap();
+            assert!(output.contains(expected), "{output}");
+            assert!(!output.contains("private-marker"));
+            if code == "validation" {
+                assert!(output.contains("which"), "{output}");
+            }
+        }
     }
 
     #[test]

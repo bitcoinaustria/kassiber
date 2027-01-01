@@ -496,6 +496,9 @@ Native Electrum graph decoding also checks the computed transaction ID before
 using a response or caching a parent.
 
 [Desktop chat sharing](ai.md#sharing-in-desktop-chat) defaults to Auto.
+Minimized tool failures can include a recognized reason such as a missing
+reference or a report blocked by quarantine, fixed guidance and an invalid
+parameter name from the tool schema. Free-form error details stay local.
 Approval minimizes results everywhere. In Auto an unrestricted cloud, CLI
 or LAN provider can receive selected current-book financial data without
 another prompt. This includes wallet and account names, wallet and

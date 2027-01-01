@@ -342,9 +342,11 @@ Choose **Approval** for more review or **Full access** to trust the
 selected agent with sensitive data and all available actions. Saved Private
 settings migrate to Approval.
 
-**Auto** lets the selected model analyze the current book without asking
-you to approve each lookup. This includes remote models, LAN servers and
-CLI agents with unrestricted provider access. The model can receive wallet
+**Auto** shares selected fields for routine wallet, transaction, rate and
+report lookups without a prompt. Other results, including detailed transfers,
+loans, individual coins and journal entries, can still require separate
+previews even when requested together. These rules apply to remote models,
+LAN servers and CLI agents with unrestricted provider access. The model can receive wallet
 and account names, wallet and transaction IDs, dates, amounts, fees,
 balances, wallet groups, cached rates and financial report figures. A
 follow-up about a transaction’s value in euros can use its recorded EUR

@@ -544,6 +544,14 @@ pub(crate) fn automatic(name: &str, result: &Value) -> Option<Value> {
             "tool_not_advertised",
             "agent_access_restricted",
             "validation",
+            "not_found",
+            "ambiguous_reference",
+            "year_handoff_quarantined",
+            "export_blocked",
+            "database_busy",
+            "review_plan_stale",
+            "custody_review_plan_stale",
+            "stale_context",
             "tool_not_allowed",
             "stale_plan",
             "attachment_changed",
@@ -554,7 +562,21 @@ pub(crate) fn automatic(name: &str, result: &Value) -> Option<Value> {
         .into_iter()
         .find(|r| get(result, "reason") == Some(&s(*r)))
         .unwrap_or("tool_failed");
-        return Some(crate::executor::tool_result_denied(reason, None));
+        // Build guidance from constants only. The original message, details
+        // and even the remediation can contain private book or file text.
+        let mut failure = crate::executor::tool_result_denied(reason, None);
+        let hint = match reason {
+            "not_found" | "ambiguous_reference" => "Check the reference with the corresponding list or lookup tool. Ask the user if the intended match is unclear.",
+            "year_handoff_quarantined" => "The annual report is blocked by quarantined transactions. Check ui_report_blockers and ui_journals_quarantine_groups. Resolve the blockers and process journals before exporting.",
+            "export_blocked" => "Check report readiness and the requested export options before retrying. Do not claim a file was saved.",
+            "validation" => "Check required fields, types and allowed values against the tool schema. Use RFC3339 with an explicit offset for timestamps.",
+            "stale_plan" | "review_plan_stale" | "custody_review_plan_stale" | "import_plan_stale" => "Make a fresh plan, show the new effects and obtain any required approval again. Do not replay the old plan.",
+            "stale_context" => "Stop and ask the user to confirm the active book before continuing.",
+            "database_busy" => "The book is busy. Wait before retrying.",
+            _ => return Some(failure),
+        };
+        set(&mut failure, "next_step", s(hint));
+        return Some(failure);
     }
     let data = get(get(result, "envelope")?, "data")?;
     let summary = match name {
