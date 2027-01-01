@@ -3665,7 +3665,7 @@ mod tests {
         let mut app = crate::app::tests::quiet_app();
         open_add(&mut app, Some("bitcoin"));
         bind(&mut app, "main");
-        app.settings.backend.source = "custom".into();
+        app.settings.backend.source = "custom";
         apply_preset(&mut app);
         for host in [
             "node.example",
