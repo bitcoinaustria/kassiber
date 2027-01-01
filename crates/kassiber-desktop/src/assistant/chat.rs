@@ -1432,7 +1432,12 @@ fn kept(messages: &[Msg]) -> Vec<Msg> {
                     n.finish_reason = Some("error".into());
                 }
             }
-            (!n.content.is_empty() || n.provenance.is_some()).then_some(n)
+            // Match history::next_visible so a cancelled, receipt-only
+            // reply cannot shift the remaining saved branch out of sync.
+            let has_action = n.provenance.as_ref().is_some_and(|p| {
+                p.get("restore_point").is_some() || p.get("local_results").is_some()
+            });
+            (!n.content.is_empty() || has_action).then_some(n)
         })
         .collect()
 }
@@ -2230,6 +2235,24 @@ pub(super) mod tests {
                 ));
             }
             assert_eq!(chats(&app)[1]["resume_work"] == true, explicit);
+        }
+    }
+
+    #[test]
+    fn branching_skips_receipt_only_replies_but_keeps_receipts_with_cards_and_text() {
+        let mut empty = Msg::new("cancelled", Role::Assistant, "");
+        empty.provenance = Some(json!({"privacy_receipt":{"local":true}}));
+        let mut text = Msg::new("answer", Role::Assistant, "Ready");
+        text.provenance = empty.provenance.clone();
+        let mut card = Msg::new("card", Role::Assistant, "");
+        card.provenance =
+            Some(json!({"privacy_receipt":{"local":true},"local_results":[{"wallet":"local"}]}));
+        let entries = kept(&[empty, text, card]);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].content, "Ready");
+        assert!(entries[1].provenance.as_ref().unwrap()["local_results"].is_array());
+        for entry in entries {
+            assert_eq!(entry.provenance.unwrap()["privacy_receipt"]["local"], true);
         }
     }
 

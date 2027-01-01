@@ -1111,10 +1111,7 @@ fn stream_turn(
             .and_then(|v| get(v, "local_results"))
             .filter(|_| show.render);
         match kind.as_str() {
-            "error" => {
-                if let Some(cards) = cards {
-                    io.write(show.out, &render::local_results(cards));
-                }
+            "error" if cards.is_none() => {
                 return Err(error_from_envelope(&record, "chat failed", "chat_failed"));
             }
             "ai.chat.status" => {
@@ -1281,7 +1278,9 @@ fn stream_turn(
                     }
                 }
             }
-            "ai.chat" => {
+            "ai.chat" | "error" => {
+                // A failed answer can still have local results. Finish any
+                // buffered table and close styles before rendering them.
                 if let Some(markdown) = markdown.as_deref_mut() {
                     let rest = markdown.flush();
                     io.write(show.out, &rest);
@@ -1291,6 +1290,9 @@ fn stream_turn(
                 }
                 if let Some(cards) = cards {
                     io.write(show.out, &render::local_results(cards));
+                }
+                if kind == "error" {
+                    return Err(error_from_envelope(&record, "chat failed", "chat_failed"));
                 }
                 return Ok(TurnResult {
                     content: turn.content.clone(),
@@ -2130,6 +2132,46 @@ mod tests {
         render: true,
         stream_json: false,
     };
+
+    #[test]
+    fn error_cards_follow_the_buffered_answer_table() {
+        let (records, lines) = std::sync::mpsc::channel();
+        for line in [
+            r#"{"request_id":"turn","kind":"ai.chat.delta","data":{"delta":{"content":"| Wallet |\n| --- |\n| Reserve |"}}}"#,
+            r#"{"request_id":"turn","kind":"error","data":{"provenance":{"local_results":[{"largest":[{"principal":"1.25","asset":"BTC"}]}]}}}"#,
+        ] {
+            records.send(Some(format!("{line}\n"))).unwrap();
+        }
+        let mut client = DaemonClient::scripted(
+            lines,
+            Box::new(std::io::sink()),
+            Duration::from_secs(2),
+            None,
+        );
+        let mut turn = TurnState {
+            request_id: "turn".into(),
+            content: String::new(),
+            tool_calls: Vec::new(),
+            control: Vec::new(),
+            consented: Vec::new(),
+            session_allowed: None,
+        };
+        let mut streams = streams("");
+        let mut terminal = io(&mut streams, true, None);
+        terminal.stdout_is_tty = true;
+        assert!(stream_turn(
+            &mut client,
+            &args(),
+            &mut terminal,
+            &SHOW,
+            &mut turn,
+            Some(&mut MarkdownStream::default())
+        )
+        .is_err());
+        let output = String::from_utf8(streams.stdout).unwrap();
+        let (answer, _) = output.split_once("1.25 BTC").unwrap();
+        assert!(answer.contains("Reserve"), "{output}");
+    }
 
     #[test]
     fn ctrl_c_mid_turn_cancels_it_and_keeps_the_session() {

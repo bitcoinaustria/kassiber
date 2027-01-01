@@ -1594,8 +1594,9 @@ Repeat `--file` to attach several files (up to eight); the nth
 In the desktop Assistant, use **+**, drop the file on the assistant or
 paste it. Enter a question about the file and press **Send**.
 
-For a table-only check, an `ai.chat` client can set `analyze_tables` to
-`true`. Kassiber checks the new tables locally and asks the selected model
+For a table-only check, an `ai.chat` client must set both `tools_enabled`
+and `analyze_tables` to `true`. Tools are disabled by default.
+Kassiber checks the new tables locally and asks the selected model
 to explain the result. This turn can only run `ui.wallets.analyze_file`. It can test a
 `column_map` or a `type_map`. It cannot import rows. Check the original row
 numbers in `row_issues`, counting the header and blank rows. At most 25
