@@ -863,6 +863,11 @@ fn send_button(app: &App, tk: &Tk, host: &str) -> El {
             t("assistant:composer.newLine")
         )
     });
+    let tip = if can && chat::review_recipient(app) {
+        format!("{tip}\n{}", chat::disclosure_hint(app))
+    } else {
+        tip
+    };
     let (glyph, size): (&'static Icon, f32) = if queue {
         (&I::LIST_PLUS, tk.r(1.0))
     } else {
@@ -1601,7 +1606,7 @@ mod tests {
     }
 
     #[test]
-    fn reopened_auto_explains_the_cached_destination_before_releasing_history() {
+    fn reopened_auto_sends_once_to_the_current_destination_on_click() {
         use crate::assistant::{
             PermissionMode,
             model::Msg,
@@ -1629,8 +1634,6 @@ mod tests {
         );
         assert_eq!(app.assistant.permission, PermissionMode::Auto);
         chat::replace_draft(app, "Continue", false);
-        chat::submit(app);
-        let old = app.assistant.pending_send.clone().unwrap();
         let mut model = ModelRow::bare("stub-model");
         model.privacy_posture = Some("remote".into());
         app.assistant.picker.listings.insert(
@@ -1641,45 +1644,11 @@ mod tests {
                 ..Default::default()
             },
         );
-        old.confirm(app);
         assert!(!app.sent.iter().any(|(kind, _)| kind == "ai.chat"));
         rt.frame(0.);
-        let press = |rt: &mut rune::Runtime<App>, key: &str| {
-            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
-            rt.pointer_move(x, y);
-            rt.pointer_down(x, y);
-            rt.pointer_up(x, y);
-            rt.frame(1. / 60.);
-            rt.frame(0.3);
-            rt.frame(0.);
-        };
-        for choice in ["asst-cancel-send", "asst-send-reviewed"] {
-            press(&mut rt, "asst-send-panel");
-            assert!(
-                rt.state
-                    .assistant
-                    .pending_send
-                    .as_ref()
-                    .is_some_and(|p| p.current(&rt.state))
-            );
-            let hint = t("assistant:composer.autoBookHint");
-            assert_eq!(chat::disclosure_hint(&rt.state), hint);
-            assert!(
-                rt.find("asst-send-scope").is_some(),
-                "missing notice before {choice}: {}",
-                rt.accessibility_json()
-            );
-            assert!(
-                rt.accessibility_json().to_string().contains(&hint),
-                "{}",
-                rt.accessibility_json()
-            );
-            press(&mut rt, choice);
-            assert!(rt.state.assistant.pending_send.is_none());
-            if choice == "asst-cancel-send" {
-                assert_eq!(rt.state.assistant.draft.text, "Continue");
-            }
-        }
+        rt.try_click("asst-send-panel").unwrap();
+        assert!(rt.state.assistant.pending_send.is_none());
+        assert!(rt.find("asst-send-review").is_none());
         let sent: Vec<_> = rt
             .state
             .sent

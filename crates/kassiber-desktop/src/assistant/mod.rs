@@ -1952,7 +1952,7 @@ pub const SCENES: &[crate::app::Scene] = &[
         chat::accept_recipient(a);
         chat::set_permission_mode(a, PermissionMode::FullAccess);
     }),
-    // SYNTHETIC: review the destination of a restored Auto conversation.
+    // SYNTHETIC: a restored Auto conversation ready for a single Send.
     ("assistant-reopened-auto", |a| {
         choose_here(a, "claude", "opus");
         scene_page(a);
@@ -1967,7 +1967,6 @@ pub const SCENES: &[crate::app::Scene] = &[
         ];
         a.assistant.permission = PermissionMode::Auto;
         chat::replace_draft(a, "What were the five largest movements?", false);
-        chat::review_draft(a);
     }),
     // A short question typed with a model chosen: the send button is live.
     ("assistant-typed-send", |a| {
@@ -2337,18 +2336,6 @@ pub const SCENES: &[crate::app::Scene] = &[
         let call = &mut a.assistant.messages[1].tool_calls[1];
         call.name = card.name.clone();
         call.arguments = card.arguments_preview.clone();
-    }),
-    ("assistant-send-review", |a| {
-        scene_model(a);
-        scene_page(a);
-        // Bind the chosen model to its loaded provider row before the
-        // simulated click, just as the first interactive frame would.
-        picker::poll(a, &mut Tx::default());
-        synthetic::load_worked(a);
-        a.assistant.book = chat::book_now(a);
-        a.assistant.draft = TextEdit::new("Continue");
-        // Exercise the same pre-send check as the composer without ever sending.
-        chat::review_draft(a);
     }),
     ("assistant-panel-recipient", |a| {
         scene_model(a);

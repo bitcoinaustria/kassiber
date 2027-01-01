@@ -659,7 +659,7 @@ pub fn execute_read_only(
     result
 }
 
-/// Terminal calculation reads use the same authorization and projections,
+/// Calculation reads use the same authorization and projections,
 /// but their failures must never enter a later diagnostics tool response.
 pub(crate) fn execute_calculation_read(
     call: &ParsedCall,

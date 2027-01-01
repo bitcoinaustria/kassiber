@@ -296,7 +296,7 @@
     "calculationOutput": "Das Ergebnis lässt sich nicht anzeigen. Bitte um eine kurze Antwort mit beschrifteten Dezimalwerten.",
     "calculationStopped": "Die Berechnung wurde ohne Ergebnis beendet. Versuch es mit weniger Zeilen oder Spalten.",
     "calculationLimit": "Die Berechnung überschreitet das Größenlimit. Versuch es mit weniger Zeilen oder Spalten.",
-    "calculationPrivacy": "Die Berechnung läuft lokal und kann das Buch nicht ändern. Ergebnis und Skriptfehler bleiben auf diesem Gerät.",
+    "calculationPrivacy": "Berechnungen laufen lokal und können das Buch nicht ändern. Das Modell kann Ergebnisse erhalten, die deine Freigaben erlauben.",
     "workerUnavailable": "Der isolierte Prozess des Assistenten wurde beendet oder konnte nicht starten. Starte Kassiber neu und versuch es noch einmal.",
     "unavailable": "Claude ist vorübergehend nicht verfügbar. Versuch es später erneut oder wechsle das Modell.",
     "noAnswer": "Keine Antwort erhalten. Prüfe das gewählte Modell und versuche es erneut.",

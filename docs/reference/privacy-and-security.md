@@ -531,8 +531,10 @@ the proposed column names. The check rejects apparent preambles and
 data-shaped headers. Ordinary text in a header can still identify people
 or accounts. Read the actual list before sharing. Declining also blocks
 further detailed table reads from reaching the provider in this answer.
-Sharing a detailed result once lets the model quote it in subsequent chat history. Review
-the recipient before carrying history or attachments to another model.
+Sharing a detailed result once lets the model quote it in subsequent chat history.
+Send and Enter submit directly to the selected model. Check the destination
+and mode before sending history or attachments, including in restored chats.
+Switching models alone sends nothing and holds previously queued questions.
 A local AI endpoint can itself forward data off the device.
 
 Private summaries can include counts for a selected subset, quarantine
@@ -613,16 +615,22 @@ read results from HTTP replay. It cannot supply replacement text, drop
 receipts or alter provider IDs. The selected model can still see the results
 permitted by the sharing settings. Launch or sandbox failure stops the turn.
 
-For [local calculations](ai.md#local-calculations) the normal chat
-disclosure rules still apply. The model can choose other tools first.
-Before any local read, the host may return fixed guidance for a malformed
-request, a syntax error in the model's own code, a mixed batch or a
-failed calculation with no inputs. The syntax check parses source in
-a separate sandbox without evaluating it or loading local data. It never
-returns interpreter messages. The host ends inference before reading
-local inputs. No success or failure signal from those inputs goes back.
-Local error messages distinguish the failing step with fixed codes. They
-exclude exceptions, program source and workbook values.
+[Local calculations](ai.md#local-calculations) use the ordinary tool loop
+for arithmetic on model-supplied values and previously shared results.
+With an unrestricted provider, Auto and Full access also allow results
+from permitted book, worksheet and cached price inputs. When Auto limits
+a read, the host applies the same field selection, disclosure preview and
+refusal rules as a direct read before the program sees any values.
+Any permitted value could appear in the result. The host redacts the
+result before returning it to the provider. Correctable errors return
+fixed guidance without interpreter messages or cell contents.
+
+For new inputs under Approval, explicit private sharing or a restricted
+provider, and for signing rules, charts and documents in every mode,
+the host ends inference before collecting the inputs. No result or
+failure signal from that step goes back. Syntax checks run separately
+without loading those inputs.
+
 A fresh, pipe-only Boa process sees the generated program. It can receive
 the last read already sent to the model, up to four redacted local book
 projections, or aliases, counts and key slots for local signing-rule
@@ -637,9 +645,8 @@ access and a scoped or full tool profile. The host rejects wallet material
 and never runs workbook formulas. The same access allows a separate sandbox
 to return timestamps for a single declared price pair. The host supplies
 local cache observations to the final program. No read can write, refresh,
-access the network, cross books or require separate consent. The program has no
-live access to the book. Its inputs, return value and errors never go back
-to the provider through the calculation.
+access the network or cross books. The program has no live access to
+the book. It cannot grant permissions or invoke tools.
 
 On macOS, Linux and Windows, the interpreter exposes no file, socket or
 process API. The host gives each invocation five seconds and accepts up to

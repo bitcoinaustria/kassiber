@@ -889,6 +889,44 @@ fn export_consent_never_carries_over_to_a_different_artifact() {
 }
 
 #[test]
+fn auto_calculation_returns_exact_totals_and_continues_without_a_second_send() {
+    let (sandbox, provider, big, small) = fixture();
+    let mut live = start(&sandbox, &provider);
+    let job = json!({
+        "input":"book_reads",
+        "reads":[
+            {"name":"ui_transactions_list","arguments":{"view":"count","direction":"outbound"}},
+            {"name":"ui_transactions_list","arguments":{"view":"summary","direction":"outbound","asset":"BTC"}}
+        ],
+        "body":"return [reads[0].total, BigInt(reads[1].groups[0].walletDeltaMsat)/1000n]"
+    });
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            call("calc", "execute_javascript", &job.to_string()),
+            answer("Checked."),
+        ],
+    );
+    run(
+        &mut live,
+        "compute",
+        auto_book("Calculate net withdrawals."),
+        &[],
+    );
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let output = shared_result(&requests[1].body, "calc");
+    assert_eq!(output["result"], r#"["2","-2327325"]"#, "{output}");
+    let wire = String::from_utf8_lossy(&requests[1].body);
+    for marker in [big.as_str(), small.as_str(), "canary-"] {
+        assert!(!wire.contains(marker));
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
 fn private_calculation_combines_book_reads_after_the_last_provider_request() {
     let (sandbox, provider, big, small) = fixture();
     let mut live = start(&sandbox, &provider);
@@ -933,7 +971,7 @@ fn private_calculation_combines_book_reads_after_the_last_provider_request() {
             _ => {}
         }
     }
-    assert_eq!(receipts, 3);
+    assert_eq!(receipts, 4); // Three reads and one calculation.
     let requests = provider.requests();
     assert_eq!(requests.len(), 1);
     let wire = String::from_utf8_lossy(&requests[0].body);

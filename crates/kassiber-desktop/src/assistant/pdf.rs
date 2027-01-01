@@ -765,12 +765,7 @@ mod tests {
         assert!(a.assistant.uploads.is_empty());
         assert!(!a.sent.iter().any(|(k, _)| k == "ai.chat"));
         chat::submit(&mut a);
-        // Synthetic history has no prior recipient. The existing handoff
-        // confirmation still protects both the history and the new file.
-        let pending = a.assistant.pending_send.clone().unwrap();
-        assert!(pending.includes_files(&a));
-        assert!(!a.sent.iter().any(|(k, _)| k == "ai.chat"));
-        pending.confirm(&mut a);
+        assert!(a.assistant.pending_send.is_none());
         let (_, args) = a.sent.iter().find(|(k, _)| k == "ai.chat").unwrap();
         assert!(args["screen_context"].is_null());
         assert_eq!(

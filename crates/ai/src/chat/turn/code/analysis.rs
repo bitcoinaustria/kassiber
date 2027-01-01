@@ -1,4 +1,4 @@
-//! Optional detached inputs and outputs for the terminal JavaScript call.
+//! Optional detached inputs and outputs for sandboxed JavaScript.
 //! The model declares the price pair and document type before either sandbox
 //! starts. No guest can request tools, a save, or a destination.
 use super::*;
@@ -81,6 +81,10 @@ pub(super) struct Options {
 }
 
 impl Options {
+    pub(super) fn is_artifact(&self) -> bool {
+        self.chart.is_some() || self.document.is_some()
+    }
+
     pub(super) fn needs_syntax_check(&self) -> bool {
         self.prices.is_some() || self.document.is_some()
     }

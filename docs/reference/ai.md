@@ -410,14 +410,12 @@ shows its privacy receipt.
 Every mode normally sends your messages and conversation text to the
 chosen provider. Pasted text and details repeated in an answer can travel
 again. A provider can retain them. Start a new chat to leave them behind.
-After reopening history or changing the recipient, pressing Send offers
-the destination in a small menu. Choose it to send or cancel to keep your
-draft. Use **… → Clear chat** to leave the previous conversation behind.
-Changing permissions in a text chat with the same model needs no confirmation.
-Reopening a saved chat keeps its mode. The Send menu names the destination
-and explains the mode's sharing rules before the first follow-up.
-If the next message could send previously withheld attachments, the Send
-menu shows the destination and says the chat includes attachments.
+**Send** and Enter submit the draft directly to the selected model, including
+after reopening a chat or switching models. Check the model and sharing mode
+before sending. Saved chats keep their mode. A follow-up can include earlier
+messages and previously withheld attachments under the current permissions.
+Use **… → Clear chat** to leave the previous conversation behind.
+Previously queued questions stay on hold when the recipient changes.
 When page sharing is available, **More actions → Include [page name]**
 controls it for the next question. Changing mode alone sends nothing and
 holds queued work.
@@ -612,8 +610,7 @@ require clarification. A stale plan cannot run in any mode.
 The [provider access limit](#agent-access) applies in every mode. A
 restricted provider or the daemon option `sharing=private` gets summaries in
 Full access. Withheld details stay local without an offer to widen access.
-The review before carrying a conversation to a different recipient or
-sharing previously withheld files is separate from tool approvals.
+Submitting a draft does not approve any tool calls that require review.
 
 The CLI option `--permission-mode approval|auto|full_access` and daemon
 `permission_mode` argument on a new chat default to `approval`.
@@ -1784,39 +1781,43 @@ still stream directly.
 
 ### Local calculations
 
-Ask a question in the Assistant or `kassiber chat`, for example “How many
-keys can each wallet lose before it loses quorum?” On macOS, Linux and
-Windows the assistant can choose a local calculation as the last step of
-an ordinary answer.
-There is no command or switch. The built-in prompt offers this tool during
-tool-enabled chat, except during an attachment-only check. A calculation
-must be the only call in its batch. A mixed batch runs nothing. The
-model gets up to two chances to correct an invalid request or an error
-in arithmetic using only values it supplied. Kassiber checks the syntax
-of both the calculation and any price timestamp code before reading the
-book or worksheet, so the model can correct either. Once a calculation uses
-local inputs, any error ends the turn. Work steps show the input reads
-and a separate local calculation with its status. These steps omit the
-program, arguments and computed values. The local error identifies failures
-reading book or worksheet data, preparing dates, running JavaScript or
-displaying the result. The calculator cannot apply edits. Ask for a
-reviewed change using the book tools when you want to update records.
-A displayed calculation is unavailable to the model on the next turn.
-In desktop chat the model's introduction comes first. The desktop can
-display a flat set of named numbers and flags as a table. Other structured
-output can be expanded locally. The model chose the calculation and its
-labels. Check them against the source before relying on a result.
+On macOS, Linux and Windows, Assistant and `kassiber chat` can run
+`execute_javascript` in a local sandbox during tool-enabled chat with
+the built-in prompt. Work steps show the reads and the calculation status.
+They omit the program, arguments and computed values.
 
-The provider receives the normal conversation and any other context and
-tool results permitted by the sharing settings. **A local calculation does
-not make the conversation private.** The model chooses which tools to use.
-It can also ask for a direct read. In Full access that can send book data
-to the provider. Even Private sharing can send counts. Asking the model
-to keep data local does not enforce a disclosure limit. Use an on-device
-provider if counts must stay on the device. Kassiber closes the provider connection before reading any local inputs. Its result and the local wallet
-legend appear separately in chat
-and follow the normal history setting. Use Incognito to avoid saving them.
-Neither is automatically included in the next provider request.
+**Who receives the result depends on the chat's permissions.**
+
+- Arithmetic on values the model supplied or the previous read it already
+  received returns a normal tool result. The model can correct a mistake,
+  explain the result or continue to a book tool in the same turn.
+- **Auto** uses the same financial fields and disclosure previews as direct
+  reads. For example, an unrestricted remote provider can calculate with
+  wallet names and balances. A calculation that needs worksheet cells can
+  trigger the usual sharing preview. If you decline, the script cannot use
+  those cells. In **Full access**, an unrestricted provider can use redacted
+  book and worksheet data directly. Both modes can use cached rates.
+  **The result can include any of the permitted input values.**
+- With Approval, a restricted provider or explicit private sharing, new
+  book, worksheet and price inputs produce a local answer that ends the turn.
+  Signing-rule analysis, custom charts and document output always finish
+  locally. Kassiber closes the connection before collecting these inputs.
+  Neither results nor failures from this step return to the provider.
+  A local answer and any wallet legend follow the chat history setting.
+  Incognito avoids saving them.
+
+The calculation must be the only call in its batch. A mixed batch runs
+nothing. Invalid calls and correctable errors use the usual tool round
+limit. The model receives fixed guidance without interpreter messages.
+A local-only failure after reading inputs ends the turn. Attachment-only
+checks do not offer the calculator. Calculations cannot edit the book.
+Any follow-up action uses the ordinary book tools and their permissions.
+
+**Local execution does not make chat private.** The provider receives
+the conversation and other context allowed by your settings. Even private
+sharing can send counts through direct reads. Choose an on-device provider
+if counts must stay on the device. Check calculated labels and results
+against the source before relying on them.
 
 The model declares its inputs before the program runs. The JavaScript
 function receives `reads`, `quotes` and `decimal`. The `reads` array is empty for arithmetic
@@ -2780,8 +2781,8 @@ sharing its detailed result. Full access can send the extracted rows
 and summary directly to an unrestricted model. The original stays local.
 Editing a queued check or retrying a failed send restores the files
 with an empty message. Sending again without typing keeps the check read-only.
-A later turn that widens sharing requires recipient review before the
-original can travel with the conversation.
+A later explicit Send can include the original when the selected sharing
+mode allows it.
 
 Click a live XLSX attachment to [preview it beside chat](desktop.md).
 **Ask about selection** adds a reference to the current file, sheet number
@@ -2793,8 +2794,8 @@ pressing Send without a message checks the newly attached tables locally
 and asks the model to explain the result. All modes withhold filenames and
 sample cell values for this check. If a mapping is unclear, the model can
 request filtered column names. Approval and Auto ask before sharing them.
-Full access can share them directly. If a typed follow-up would share more
-file details, the desktop asks you to confirm the recipient first. The only
+Full access can share them directly. Check the selected model and mode before sending a typed follow-up that
+could share more file details. The only
 tool available during the initial check is the table analyzer. It can test a proposed column mapping on the
 file. No rows are imported. Follow up to resolve ambiguous fees or request
 a reviewed import. The generic ledger

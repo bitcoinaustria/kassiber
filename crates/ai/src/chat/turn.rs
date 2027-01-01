@@ -573,14 +573,13 @@ struct ToolSession {
     last_read: Option<String>,
     finish_reason: Option<String>,
     batch: Batch,
-    calculation_retries: u8,
 }
 
 #[derive(Default)]
 struct Batch {
     count: usize,
     mixed_calculation: bool,
-    calculation_output: Vec<Value>,
+    previous: Option<(String, String)>,
     group_reads: bool,
     read_slots: Vec<usize>,
     transaction_slots: Vec<usize>,
@@ -993,18 +992,20 @@ impl Worker {
             }
             if code::available(&validated) {
                 instructions.push_str(concat!(
-                    "Use execute_javascript for custom calculations and simulations. For book data declare the required reads in one input=book_reads call. For arbitrary tables, historical prices or custom files use its detached inputs and document option when offered. Use row_wise=true for independent sheet-to-document row conversions so large sheets can be batched. Use decimal strings for money. The program cannot invoke tools. ",
+                    "Use execute_javascript alone for calculations. With values you already know use input=none, or use input=last_read for the previous shared tool result. Both return ordinary tool results so you can continue. For multi-step work use permitted read tools first, then calculate, then use the corresponding review and write tools. Never report a change without its receipt. ",
+                    "Charts and documents finish locally and end the turn. Use row_wise=true for independent sheet-to-document row conversions. Use decimal strings for money. ",
                     "For charts use ui_visuals_render when offered and it fits the requested book view. For custom charts (pasted data, sheets, cached prices, calculations or custom groupings), use execute_javascript with chart, never an image URL or markup. Use only supplied or retrieved observations, group and order them in the body, and leave missing values null. ",
-                    "It displays the answer locally and ends the turn. Do not mix it with other calls or predict its output. ",
-                    "For requested edits, use the book's review and write tools directly with permitted inputs. Never use execute_javascript as an intermediate step toward a write. You cannot see or reuse its result on a follow-up. Never promise to act after it. ",
                     "Label each result with its units. A fee in BTC is not a fiat price per BTC. Distinguish a payment's effective rate from a market quote. ",
                     "Direct reads can send data to the model, including counts even with private sharing. ",
-                    "When the user wants book results kept off the model, use execute_javascript to calculate locally. ",
-                    "Never fetch those inputs first. If the needed tools cannot run locally, explain the limitation. ",
                     "Use authoritative book tools for accounting facts.\n"
                 ));
+                if code::share_book_results(&validated, &self.turn.state) {
+                    instructions.push_str("Use book_reads (including worksheet ranges) and cached prices for multi-step work. They return ordinary tool results under the same sharing rules as direct reads. If the user requires local-only analysis, do not request these inputs. Explain that this requires private sharing.\n");
+                } else {
+                    instructions.push_str("With book_reads or cached prices, the result stays on this device and ends the turn. Use these for private answers without fetching the data first.\n");
+                }
                 if code::extended_access(&validated, &self.turn.state) {
-                    instructions.push_str("For signing thresholds, spare key slots or quorum scenarios, prefer execute_javascript with wallet_signing_rules directly. Do not fetch the wallets or signers first. For per-wallet answers return a string with one line per wallet in inventory order: W1 | answer in the user's language. Use the actual aliases and keep the answer short.\n");
+                    instructions.push_str("Signing rule calculations always finish locally. For signing thresholds, spare key slots or quorum scenarios, prefer execute_javascript with wallet_signing_rules directly. Do not fetch the wallets or signers first. For per-wallet answers return a string with one line per wallet in inventory order: W1 | answer in the user's language. Use the actual aliases and keep the answer short.\n");
                 }
             }
             if validated.permission_mode == "full_access" {
@@ -1311,7 +1312,6 @@ impl Worker {
             last_read: None,
             finish_reason: None,
             batch: Batch::default(),
-            calculation_retries: 0,
         })
     }
 
@@ -1324,10 +1324,10 @@ impl Worker {
             match session.agent.next()? {
                 Event::Infer => self.infer(host, content, &mut session)?,
                 Event::Call(dispatch) if session.batch.mixed_calculation => {
-                    session.reject_calculation(
+                    session.calculation_reply(
                         &self.turn.chat,
                         dispatch,
-                        "No calls ran. Send execute_javascript alone as the final step.",
+                        Err("No calls ran. Send execute_javascript alone."),
                     )?;
                 }
                 Event::Call(mut dispatch)
@@ -1337,26 +1337,18 @@ impl Worker {
                     if !dispatch.offered {
                         return Err(code::error().into());
                     }
-                    // Snapshot only the exact projection used by the last request.
-                    let previous = session
-                        .agent
-                        .context
-                        .input_items
-                        .last()
-                        .and_then(|item| get(item, "output"))
-                        .and_then(|v| match v {
-                            Value::Str(t) => t.as_str(),
-                            _ => None,
-                        })
-                        .filter(|s| s.len() <= 24000)
-                        .map(str::to_owned)
-                        .zip(session.last_read.take());
+                    let previous = session.batch.previous.take();
                     match self.prepare_calculation(&mut dispatch.call, &session.refused, previous) {
+                        Ok(job) if job.returns_to_model(&self.turn) => {
+                            self.calculate_for_model(host, &mut session, dispatch, job)?;
+                        }
                         Ok(job) => {
                             drop(session.agent);
                             return self.calculate(host, content, job);
                         }
-                        Err(hint) => session.reject_calculation(&self.turn.chat, dispatch, hint)?,
+                        Err(hint) => {
+                            session.calculation_reply(&self.turn.chat, dispatch, Err(hint))?
+                        }
                     }
                 }
                 Event::Call(dispatch) => self.execute_call(host, &mut session, dispatch)?,
@@ -1413,10 +1405,17 @@ impl Worker {
         // cannot conceal a write or an egress.
         if code::available(validated) && agent.pending().any(|c| c.name.is(code::EXECUTE)) {
             session.batch.mixed_calculation = session.batch.count != 1;
-            session.batch.calculation_output = leg.response_output;
-            return Ok(());
+            // Capture the exact projection the model received, before adding
+            // this round's provider items. Never reconstruct it from the book.
+            session.batch.previous = session.last_read.take().and_then(|revision| {
+                let item = agent.context.input_items.last()?;
+                let Value::Str(output) = get(item, "output")? else {
+                    return None;
+                };
+                let shared = output.as_str().filter(|s| s.len() <= 24000)?;
+                Some((shared.to_owned(), revision))
+            });
         }
-        // Replay the provider's typed output verbatim.
         agent.context.input_items.extend(leg.response_output);
         // Only independent transaction lookups may share a decision.
         // Never delay an approval past a write or network request.

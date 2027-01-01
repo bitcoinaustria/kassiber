@@ -296,7 +296,7 @@
     "calculationOutput": "The result couldn’t be displayed. Ask for a short answer with labelled decimal values.",
     "calculationStopped": "The calculator stopped before returning a result. Try fewer rows or columns.",
     "calculationLimit": "The calculation exceeded its size limit. Try fewer rows or columns.",
-    "calculationPrivacy": "The calculation runs locally and can’t edit the book. Its result and any script errors stay on this device.",
+    "calculationPrivacy": "Calculations run locally and can’t edit the book. The model can receive results allowed by your sharing settings.",
     "workerUnavailable": "The isolated assistant process stopped or could not start. Restart Kassiber and try again.",
     "unavailable": "Claude is temporarily unavailable. Try again later or switch models.",
     "noAnswer": "No reply received. Check the selected model and try again.",
