@@ -356,7 +356,12 @@ selected agent with sensitive data and all available actions. Saved Private
 settings migrate to Approval.
 
 **Auto** shares selected fields for routine wallet, transaction, rate and
-report lookups without a prompt. Other results, including detailed transfers,
+report lookups without a prompt. With book sharing, Auto defaults to
+review counts and the journal input version. Current quarantine pages
+include counts by reason for that page only and indicate whether more
+cases exist. Individual cases and worklist items still require a detailed
+view and disclosure review.
+Other results, including detailed transfers,
 loans, individual coins and journal entries, can still require separate
 previews even when requested together. These rules apply to remote models,
 LAN servers and CLI agents with unrestricted provider access. The model can receive wallet

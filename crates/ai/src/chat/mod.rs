@@ -77,6 +77,14 @@ pub(crate) fn definition(entry: &crate::catalog::ToolEntry) -> Value {
     let choices = |names: &[&str]| Value::List(names.iter().copied().map(s).collect());
     let string_enum = |names: &[&str]| dict([("type", s("string")), ("enum", choices(names))]);
     let description = match entry.name.as_str() {
+        "ui.review.cases" | "ui.review.worklist" => {
+            parameter(&mut tool, "view", string_enum(&["summary", "details"]), &[]);
+            if entry.name == "ui.review.cases" {
+                "Auto defaults to page counts by reason and input_version. Use view=details for individual cases and pagination. Follow next_cursor until null before claiming complete coverage. Supported operations do not establish a suitable repair."
+            } else {
+                "Auto defaults to review counts. Use view=details only for individual worklist items."
+            }
+        }
         "ui.report.blockers" => {
             parameter(&mut tool, "view", string_enum(&["summary", "price_count", "details"]), &["view"]);
             "Only readiness flags, counts and current quarantine reason codes are in summary. price_count gives the missing price count alone. Use details for a drill-down."

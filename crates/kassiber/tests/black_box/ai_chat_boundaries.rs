@@ -3351,12 +3351,21 @@ fn auto_prices_sixteen_transactions_in_one_review() {
         args["tool_profile"] = json!("scoped");
         provider.queue("POST","responses",vec![
         call("more","load_tools",r#"{"areas":["transactions"]}"#),
-        responses(vec![function_call("state","ui_workspace_health","{}"),function_call("rows","ui_transactions_list",r#"{"limit":30}"#)],None),
-        Reply::computed(|body|{
+        responses(vec![function_call("work","ui_review_worklist","{}"),function_call("cases","ui_review_cases","{}"),function_call("rows","ui_transactions_list",r#"{"limit":30}"#)],None),
+        Reply::computed(move |body|{
             let rows=shared_result(body,"rows");
-            let health=shared_result(body,"state");
+            let work=shared_result(body,"work");
+            let cases=shared_result(body,"cases");
+            let page=&cases["summary"];
+            assert!(!cases.to_string().contains("item-"));
+            assert!(!work.to_string().contains("item-"));
+            if !existing {
+                assert_eq!(work["summary"]["quarantine"],16,"{work}");
+                assert_eq!(page["page_by_reason"][0]["reason"],"missing_spot_price","{page}");
+                assert_eq!(page["freshness"]["is_current"],true);
+            }
             let ops=rows["envelope"]["data"]["txs"].as_array().unwrap().iter().map(|t|json!({"type":"price_override","transaction_id":t["id"],"fiat_value":"100","reason":"Reviewed invoice"})).collect::<Vec<_>>();
-            call("plan","ui_review_plan",&json!({"operations":ops,"expected_input_version":health["summary"]["journals"]["journal_input_version"]}).to_string())
+            call("plan","ui_review_plan",&json!({"operations":ops,"expected_input_version":page["input_version"]}).to_string())
         }),
         Reply::computed(|body|{
             let plan=shared_result(body,"plan");
@@ -3383,6 +3392,31 @@ fn auto_prices_sixteen_transactions_in_one_review() {
         live.finish();
         assert_eq!(sandbox.query_strings("SELECT CAST(count(*) AS TEXT) FROM transactions WHERE fiat_value=100 AND pricing_source_kind='manual_override'"), ["16"]);
     }
+}
+
+#[test]
+fn private_review_summary_asks_only_for_counts() {
+    let sandbox = euro_book();
+    let provider = ScriptedProvider::new().unwrap();
+    let mut live = start(&sandbox, &provider);
+    let mut args = auto_book("Check my review queue.");
+    args["sharing"] = json!("private");
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            call("cases", "ui_review_cases", r#"{"view":"summary"}"#),
+            answer("Done."),
+        ],
+    );
+    let (cards, _) = run(&mut live, "summary", args, &["allow_once"]);
+    assert_eq!(cards[0]["name"], "ai.share_result");
+    let requests = provider.requests();
+    let result = shared_result(&requests.last().unwrap().body, "cases");
+    assert!(result["summary"]["input_version"].is_number(), "{result}");
+    assert!(result.get("envelope").is_none());
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
 }
 
 #[test]

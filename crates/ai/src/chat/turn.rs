@@ -1015,7 +1015,7 @@ impl Worker {
                 if validated.auto_book(self.turn.provider.full_access) {
                     instructions.push_str(concat!(
                         "Auto can read attached spreadsheet rows and apply price-only plans directly. A manifest is an index, not an access denial. Once the user supplies the price basis, match the transactions and apply all supported prices together, including replacements for existing market quotes. Keep actual transaction dates. Do not invent splits or ask again. Verify the receipt and briefly report the count, totals and exceptions. ",
-                        "Auto allows ordinary financial reads for this book. Use ui_wallets_list for inventory, ui_transactions_list for entries and ui_transactions_extremes for ranked amounts. Repeat the same filters and order for follow-ups. ",
+                        "Auto allows ordinary financial reads for this book. For reconciliation, read the sheet and transactions together when possible. Use ui_review_cases summary.input_version or the health version. Skip redundant worklist and health checks. A verified apply receipt confirms the write. Use ui_wallets_list for inventory, ui_transactions_list for entries and ui_transactions_extremes for ranked amounts. Repeat the same filters and order for follow-ups. ",
                         "Financial views omit notes and private references. Request include_evidence=true only when needed.\n"
                     ));
                 }
@@ -1511,6 +1511,13 @@ impl Worker {
                     if display_name.is(rank::UPDATE) {
                         by_reference = self.display.resolve(&self.turn.state, args)?;
                     }
+                }
+                if validated.auto_book(self.turn.provider.full_access)
+                    && matches!(name.as_str(), "ui.review.cases" | "ui.review.worklist")
+                    && get(args, "view").is_none()
+                    && get(args, "cursor").is_none()
+                {
+                    set(args, "view", s("summary"));
                 }
                 projection = super::private::read_view(&name, args)?;
                 if name == "ui.transactions.review_context" && validated.permission_mode == "auto" {
@@ -2063,6 +2070,19 @@ impl Worker {
         {
             batch.read_slots.push(slot);
         }
+        // A requested summary must stay a summary even when it needs
+        // disclosure review. Never substitute the underlying case rows.
+        if matches!(projection, Some(super::private::ReadView::ReviewCounts)) && succeeded {
+            let data = field(field(&safe, "envelope"), "data");
+            safe = dict([
+                ("ok", Value::Bool(true)),
+                ("summary", super::private::review_counts(&name, data)),
+                ("details_withheld", Value::Bool(true)),
+            ]);
+            if validated.private && !validated.auto_book(self.turn.provider.full_access) {
+                projection = None;
+            }
+        }
         let transaction_rows = validated.private
             && succeeded
             && entry.is_some_and(|e| e.kind_class == KindClass::ReadOnly)
@@ -2087,6 +2107,9 @@ impl Worker {
             ]))
         } else if let Some(receipt) = local_plan {
             receipt
+        } else if matches!(projection, Some(super::private::ReadView::ReviewCounts)) && succeeded {
+            *report_pending = true;
+            model_copy(&safe)
         } else if let Some(view) = projection {
             view.output(&name, &safe, report_pending)
         } else if local && transaction_rows && disclosures.transactions_declined() {
