@@ -306,6 +306,10 @@ seed, test clock and reported-version hooks.
 - `KASSIBER_RUST_TEST_UNSTAMPED_REPORTS=1` replays the AI export recordings
   made before reports carried version and commit labels or a check code. Their file sizes and snapshot
   digests stay reproducible. Only `kassiber-reports/test-harness` reads it.
+- `KASSIBER_RUST_TEST_PROOF_WAIT_RELEASE` holds a rendered report before
+  proving until the named file exists or the worker is cancelled. The
+  black-box tests use an empty file in the disposable book's sandbox.
+  A missing release fails the test after 60 seconds.
 - `KASSIBER_RUST_TEST_OWNER_ROOT` gives book ownership an isolated namespace
   in an existing disposable directory, for tests that migrate or encrypt
   books. Production ownership uses the stable account-home namespace,

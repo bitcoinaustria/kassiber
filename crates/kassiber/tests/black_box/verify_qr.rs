@@ -422,6 +422,15 @@ fn a_proven_report_opens_again_and_a_changed_one_does_not() {
     assert_eq!(open(&book, &[], &file)["unfinished"], true);
 }
 
+fn hold_proof(book: &mut Sandbox) -> PathBuf {
+    let release = book.path("release-proof");
+    book.set(
+        "KASSIBER_RUST_TEST_PROOF_WAIT_RELEASE",
+        release.to_str().unwrap(),
+    );
+    release
+}
+
 /// The desktop leaves names out by default. The three totals are still
 /// compared, and the proof is made beside everything else.
 #[test]
@@ -430,9 +439,9 @@ fn a_desktop_proof_leaves_the_daemon_free_and_ends_with_a_lock() {
     if !prover(&mut book) {
         return;
     }
+    let release = hold_proof(&mut book);
     let exports = book.path("exports/reports");
     let mut desk = Live::start(&book);
-    let next = |desk: &mut Live| serde_json::from_str::<Value>(&desk.read()).unwrap();
     let export = |desk: &mut Live, id: &str, kind: &str| {
         let args = json!({"privacy_mode": true, "proof": true});
         desk.write(&json!({"request_id": id, "kind": kind, "args": args}));
@@ -445,16 +454,17 @@ fn a_desktop_proof_leaves_the_daemon_free_and_ends_with_a_lock() {
         export(&mut desk, "made", kind);
         desk.write(&json!({"request_id": "read", "kind": "status"}));
         export(&mut desk, "second", kind);
-        // The answers of the two short requests come first.
-        assert_eq!(next(&mut desk)["request_id"], "read");
-        let second = next(&mut desk);
+        let [read, second] = replies(&mut desk, ["read", "second"]);
+        assert!(read["error"].is_null(), "{read}");
         assert_eq!(second["error"]["code"], "proof_busy", "{second}");
         // Another window saves something the report does not depend on.
         book.with_book(true, |conn| {
             conn.execute("INSERT INTO settings(key,value) VALUES(?1,'')", [kind])
                 .unwrap();
         });
-        let made = next(&mut desk);
+        std::fs::write(&release, []).unwrap();
+        let made = response(&mut desk);
+        std::fs::remove_file(&release).unwrap();
         assert_eq!(made["request_id"], "made");
         let data = &made["data"];
         let name = data["filename"]
@@ -484,10 +494,415 @@ fn a_desktop_proof_leaves_the_daemon_free_and_ends_with_a_lock() {
     let before = names(&exports);
     export(&mut desk, "late", "ui.reports.export_pdf");
     desk.write(&json!({"request_id": "lock", "kind": "daemon.lock"}));
-    let late = next(&mut desk);
+    let [late, lock] = replies(&mut desk, ["late", "lock"]);
     assert_eq!(late["error"]["code"], "proof_stopped", "{late}");
-    assert_eq!(next(&mut desk)["request_id"], "lock");
+    assert_eq!(lock["data"]["locked"], true, "{lock}");
     assert_eq!(names(&exports), before);
+}
+
+fn response(desk: &mut Live) -> Value {
+    serde_json::from_str(&desk.read()).unwrap()
+}
+
+fn replies(desk: &mut Live, ids: [&str; 2]) -> [Value; 2] {
+    let mut pair = [response(desk), response(desk)];
+    if pair[0]["request_id"] == ids[1] {
+        pair.swap(0, 1);
+    }
+    for (reply, id) in pair.iter().zip(ids) {
+        assert_eq!(reply["request_id"], id, "{pair:?}");
+    }
+    pair
+}
+
+fn report_scope(book: &Sandbox) -> Value {
+    book.with_book(true, |conn| {
+        conn.query_row("SELECT workspace_id,id FROM profiles LIMIT 1", [], |row| {
+            Ok(json!({"workspace_id":row.get::<_,String>(0)?, "profile_id":row.get::<_,String>(1)?}))
+        }).unwrap()
+    })
+}
+
+#[test]
+fn a_background_proof_requires_scope_and_only_accepts_local_reports() {
+    let book = german_book();
+    let mut desk = Live::start(&book);
+    let scope = report_scope(&book);
+    let pdf = "ui.reports.export_pdf";
+    for args in [
+        json!({"export":pdf,"options":{"proof":true}}),
+        json!({"expected_scope":scope,"export":pdf,"options":{"proof":false}}),
+        json!({"expected_scope":scope,"export":pdf,"options":{"proof":true,"file":"other.pdf"}}),
+        json!({"expected_scope":scope,"export":pdf,"options":{"proof":true,"year":2024}}),
+        json!({"expected_scope":scope,"export":"ui.source_funds.export_pdf","options":{"proof":true}}),
+    ] {
+        desk.write(&json!({"request_id":"reject","kind":"ui.reports.prepare_proof","args":args}));
+        let reply = response(&mut desk);
+        assert_eq!(reply["error"]["code"], "validation", "{reply}");
+    }
+    assert!(!book.path("exports/reports").exists());
+}
+
+fn background() -> Option<(Sandbox, Live, Value)> {
+    background_for(german_book())
+}
+
+fn held_background() -> Option<(Sandbox, Live, Value, PathBuf)> {
+    let mut book = german_book();
+    let release = hold_proof(&mut book);
+    let (book, desk, save) = background_for(book)?;
+    Some((book, desk, save, release))
+}
+
+fn background_for(mut book: Sandbox) -> Option<(Sandbox, Live, Value)> {
+    if !prover(&mut book) {
+        return None;
+    }
+    let scope = report_scope(&book);
+    let mut desk = Live::start(&book);
+    start_preparation(&mut desk, &scope);
+    let save = json!({"request_id":"save","kind":"ui.reports.export_pdf","args":{
+        "expected_scope":scope,"privacy_mode":true,"proof":true,"proof_preview":"prep"}});
+    Some((book, desk, save))
+}
+
+fn start_preparation(desk: &mut Live, scope: &Value) {
+    desk.write(
+        &json!({"request_id":"prep", "kind":"ui.reports.prepare_proof",
+        "args":{"expected_scope":scope,"export":"ui.reports.export_pdf",
+        "options":{"privacy_mode":true,"proof":true}}}),
+    );
+}
+
+fn assert_ready(reply: &Value) {
+    assert_eq!(reply["request_id"], "prep", "{reply}");
+    assert!(reply["error"].is_null(), "{reply}");
+    assert_eq!(reply["data"], json!({"ready":true}), "{reply}");
+}
+
+#[test]
+fn a_background_proof_rejects_corrected_report_text_before_save() {
+    let mut book = demo_book("at", ROWS);
+    if !prover(&mut book) {
+        return;
+    }
+    let scope = report_scope(&book);
+    let mut desk = Live::start(&book);
+    let kind = "ui.reports.export_austrian_e1kv_pdf";
+    for (id, edit) in [
+        (
+            "reference",
+            "UPDATE transactions SET external_id='Corrected reference' WHERE external_id='a6'",
+        ),
+        ("rename", "UPDATE workspaces SET label='Corrected name'"),
+    ] {
+        desk.write(&json!({"request_id":id, "kind":"ui.reports.prepare_proof",
+            "args":{"expected_scope":scope,"export":kind,"options":{"proof":true,"year":2024}}}));
+        let reply = response(&mut desk);
+        assert_eq!(reply["request_id"], id, "{reply}");
+        assert_eq!(reply["data"], json!({"ready":true}), "{reply}");
+        book.with_book(false, |conn| assert_eq!(conn.execute(edit, []).unwrap(), 1));
+        desk.write(
+            &json!({"request_id":format!("save-{id}"),"kind":kind,"args":{
+            "expected_scope":scope,"proof":true,"year":2024,"proof_preview":id}}),
+        );
+        let answer = response(&mut desk);
+        assert_eq!(answer["error"]["code"], "proof_stale", "{edit} {answer}");
+        assert!(!book.path("exports/reports").exists());
+    }
+}
+
+#[test]
+fn a_background_proof_can_finish_before_publication() {
+    let Some((book, mut desk, save)) = background() else {
+        return;
+    };
+    let start = std::time::Instant::now();
+    desk.write(&json!({"request_id":"read","kind":"status"}));
+    // The main loop and preparation worker can reply in either order.
+    let mut replies = [(); 2].map(|_| (response(&mut desk), start.elapsed()));
+    if replies[0].0["request_id"] == "prep" {
+        replies.swap(0, 1);
+    }
+    let [(read, status_time), (prep, proof_time)] = replies;
+    assert_eq!(read["request_id"], "read", "{read}");
+    assert!(read["error"].is_null(), "{read}");
+    assert_ready(&prep);
+    eprintln!("Status during proof took {status_time:?}");
+    eprintln!("Background generation and check took {proof_time:?}");
+    let exports = book.path("exports/reports");
+    assert!(!exports.exists());
+    // A rejected Save for an older selection must leave this one usable.
+    let mut old = save.clone();
+    old["args"]["proof_preview"] = json!("old");
+    old["args"]["expected_scope"]["profile_id"] = json!("another-book");
+    desk.write(&old);
+    assert_eq!(response(&mut desk)["error"]["code"], "stale_context");
+    let start = std::time::Instant::now();
+    desk.write(&save);
+    let answer = response(&mut desk);
+    eprintln!("Recheck and publication took {:?}", start.elapsed());
+    assert_eq!(answer["request_id"], "save", "{answer}");
+    let name = answer["data"]["filename"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{answer}"));
+    let file = std::fs::read(exports.join(name)).unwrap();
+    let claims = open(&book, &[], &file);
+    assert_eq!(claims["checked"]["amounts"], json!(GERMAN), "{claims}");
+    assert_eq!(claims["checked"]["financial_rows"]["transactions"], 7);
+    assert!(!claims.to_string().contains("Savings"));
+    desk.write(&save);
+    assert_eq!(response(&mut desk)["error"]["code"], "proof_stale");
+}
+
+#[test]
+fn a_background_proof_can_be_claimed_while_running() {
+    let Some((book, mut desk, save, release)) = held_background() else {
+        return;
+    };
+    desk.write(&save);
+    desk.write(
+        &json!({"request_id":"cancel","kind":"ui.reports.proof.cancel","args":{"id":"prep"}}),
+    );
+    let cancel = response(&mut desk);
+    assert_eq!(cancel["request_id"], "cancel", "{cancel}");
+    assert!(cancel["error"].is_null(), "{cancel}");
+    assert!(!book.path("exports/reports").exists());
+    std::fs::write(release, []).unwrap();
+    let [prep, saved] = replies(&mut desk, ["prep", "save"]);
+    assert_ready(&prep);
+    let name = saved["data"]["filename"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{saved}"));
+    assert!(book.path("exports/reports").join(name).is_file());
+}
+
+#[test]
+fn a_background_proof_dismissal_stops_the_job_and_retires_its_ticket() {
+    let Some((book, mut desk, save, _)) = held_background() else {
+        return;
+    };
+    desk.write(
+        &json!({"request_id":"cancel","kind":"ui.reports.proof.cancel","args":{"id":"prep"}}),
+    );
+    let [prep, cancel] = replies(&mut desk, ["prep", "cancel"]);
+    assert_eq!(prep["error"]["code"], "proof_stopped", "{prep}");
+    assert!(cancel["error"].is_null(), "{cancel}");
+    desk.write(&save);
+    assert_eq!(response(&mut desk)["error"]["code"], "proof_stale");
+    assert!(!book.path("exports/reports").exists());
+}
+
+#[test]
+fn a_background_proof_rejects_changed_disclosure() {
+    let Some((book, mut desk, mut save, _)) = held_background() else {
+        return;
+    };
+    save["args"]["privacy_mode"] = json!(false);
+    desk.write(&save);
+    let [prep, rejected] = replies(&mut desk, ["prep", "save"]);
+    assert_eq!(prep["error"]["code"], "proof_stopped", "{prep}");
+    assert_eq!(rejected["error"]["code"], "proof_stale", "{rejected}");
+    assert!(!book.path("exports/reports").exists());
+}
+
+#[test]
+fn a_background_proof_is_retired_when_save_is_rejected_before_dispatch() {
+    let Some((book, mut desk, save)) = background() else {
+        return;
+    };
+    assert_ready(&response(&mut desk));
+    // Both scope and sync checks run before the report handler. A failed
+    // Save still consumes its own ticket, never a different selection.
+    let mut rejected = save.clone();
+    rejected["args"]["expected_scope"]["profile_id"] = json!("another-book");
+    desk.write(&rejected);
+    let reply = response(&mut desk);
+    assert_eq!(reply["error"]["code"], "stale_context", "{reply}");
+    desk.write(&save);
+    let reply = response(&mut desk);
+    assert_eq!(reply["error"]["code"], "proof_stale", "{reply}");
+    assert!(!book.path("exports/reports").exists());
+}
+
+#[test]
+fn a_background_proof_rejected_during_sync_cannot_be_saved_afterwards() {
+    let mut book = german_book();
+    book.set("KASSIBER_RUST_TEST_JOURNAL_WAIT_PHASE", "storing");
+    let Some((book, mut desk, save)) = background_for(book) else {
+        return;
+    };
+    assert_ready(&response(&mut desk));
+    desk.write(&json!({"request_id":"sync","kind":"ui.journals.process","args":{}}));
+    loop {
+        let progress = response(&mut desk);
+        assert_eq!(
+            progress["kind"], "ui.journals.process.progress",
+            "{progress}"
+        );
+        if progress["data"]["phase"] == "storing" {
+            break;
+        }
+    }
+    desk.write(&save);
+    let busy = response(&mut desk);
+    assert_eq!(
+        busy["error"]["code"], "project_operation_in_progress",
+        "{busy}"
+    );
+
+    // Cancel the paused sync so it cannot change the book revision and
+    // invalidate the ticket on its own.
+    desk.write(
+        &json!({"request_id":"cancel","kind":"test.freshness.request.cancel",
+        "args":{"target_request_id":"sync"}}),
+    );
+    let [cancel, sync] = replies(&mut desk, ["cancel", "sync"]);
+    assert_eq!(cancel["data"]["cancelled"], true, "{cancel}");
+    assert_eq!(sync["error"]["code"], "cancelled", "{sync}");
+    desk.write(&save);
+    let reply = response(&mut desk);
+    assert_eq!(reply["error"]["code"], "proof_stale", "{reply}");
+    assert!(!book.path("exports/reports").exists());
+}
+
+#[test]
+fn onboarding_another_book_retires_the_previous_proof() {
+    let Some((book, mut desk, _, _)) = held_background() else {
+        return;
+    };
+    let created = replace_book(
+        &mut desk,
+        "ui.onboarding.complete",
+        json!({"workspace_label":"Second","profile_label":"New book","backend_setup_mode":"skip"}),
+    );
+    assert_eq!(created["existing_installation"], true, "{created}");
+    desk.write(&json!({"request_id":"check","kind":"status"}));
+    let status = response(&mut desk);
+    assert_eq!(status["data"]["current_profile"], "New book", "{status}");
+    assert!(!book.path("exports/reports").exists());
+}
+
+#[test]
+fn selecting_an_existing_project_retires_the_old_books_proof() {
+    let Some((book, mut desk, _, _)) = held_background() else {
+        return;
+    };
+    // Adding an unselected project leaves the current book open.
+    desk.write(&json!({"request_id":"create","kind":"ui.projects.create",
+        "args":{"name":"Next","select":false}}));
+    let created = response(&mut desk);
+    assert_eq!(created["data"]["project"]["id"], "next", "{created}");
+
+    let selected = replace_book(
+        &mut desk,
+        "ui.projects.select",
+        json!({"project_id":"next"}),
+    );
+    assert_eq!(selected["project"]["id"], "next", "{selected}");
+    assert!(!book.path("exports/reports").exists());
+}
+
+// Book replacement joins the old worker before reporting success.
+fn replace_book(desk: &mut Live, kind: &str, args: Value) -> Value {
+    desk.write(&json!({"request_id":"replace","kind":kind,"args":args}));
+    let stopped = response(desk);
+    assert_eq!(stopped["request_id"], "prep", "{stopped}");
+    assert_eq!(stopped["error"]["code"], "proof_stopped", "{stopped}");
+    let reply = response(desk);
+    assert_eq!(reply["request_id"], "replace", "{reply}");
+    assert_eq!(reply["kind"], kind, "{reply}");
+    assert!(reply["error"].is_null(), "{reply}");
+    reply["data"].clone()
+}
+
+#[test]
+fn encryption_passphrase_rotation_and_restore_stop_the_old_proof_worker() {
+    let Some((book, mut desk, save, _)) = held_background() else {
+        return;
+    };
+    let auth = json!({"passphrase_secret":"synthetic book passphrase"});
+    replace_book(
+        &mut desk,
+        "ui.secrets.init",
+        json!({
+            "auth_response":auth,"migrate_credentials":false
+        }),
+    );
+    let scope = &save["args"]["expected_scope"];
+    let rotated = "synthetic replacement passphrase";
+    start_preparation(&mut desk, scope);
+    replace_book(
+        &mut desk,
+        "ui.secrets.change_passphrase",
+        json!({
+            "auth_response":auth,"new_passphrase_secret":rotated
+        }),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let mut args = json!({"path":dir.path().join("test.kassiber"),
+        "backup_passphrase_secret":"synthetic archive passphrase"});
+    desk.write(&json!({"request_id":"export","kind":"ui.backup.export","args":args}));
+    let exported = response(&mut desk);
+    assert!(exported["error"].is_null(), "{exported}");
+    args["database_passphrase_secret"] = json!(rotated);
+    desk.write(&json!({"request_id":"preview","kind":"ui.backup.preview","args":args}));
+    let preview = response(&mut desk);
+    let token = preview["data"]["token"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{preview}"));
+    start_preparation(&mut desk, scope);
+    replace_book(
+        &mut desk,
+        "ui.backup.apply",
+        json!({"token":token,"confirm":"RESTORE"}),
+    );
+    assert!(!book.path("exports/reports").exists());
+}
+
+#[test]
+fn a_background_proof_is_discarded_on_lock_even_after_verification() {
+    let Some((book, mut desk, save)) = background() else {
+        return;
+    };
+    assert_ready(&response(&mut desk));
+    desk.write(&json!({"request_id":"lock", "kind":"daemon.lock"}));
+    let lock = response(&mut desk);
+    assert_eq!(lock["request_id"], "lock", "{lock}");
+    assert_eq!(lock["data"]["locked"], true, "{lock}");
+    desk.write(&json!({"request_id":"unlock", "kind":"daemon.unlock"}));
+    let unlock = response(&mut desk);
+    assert_eq!(unlock["request_id"], "unlock", "{unlock}");
+    assert_eq!(unlock["data"]["unlocked"], true, "{unlock}");
+    desk.write(&save);
+    let rejected = response(&mut desk);
+    assert_eq!(rejected["request_id"], "save", "{rejected}");
+    assert_eq!(rejected["error"]["code"], "proof_stale", "{rejected}");
+    assert!(!book.path("exports/reports").exists());
+}
+
+/// Even identical totals must not publish the old snapshot.
+#[test]
+fn a_background_proof_cannot_publish_after_journal_replacement() {
+    let Some((book, mut desk, save)) = background() else {
+        return;
+    };
+    assert_ready(&response(&mut desk));
+    // Reprocess the very same inputs. Only the processing identity changes.
+    desk.write(&json!({"request_id":"new", "kind":"ui.journals.process", "args":{}}));
+    loop {
+        let updated: Value = serde_json::from_str(&desk.read()).unwrap();
+        assert_eq!(updated["request_id"], "new", "{updated}");
+        if updated["kind"] != "ui.journals.process.progress" {
+            assert_eq!(updated["kind"], "ui.journals.process", "{updated}");
+            assert!(updated["error"].is_null(), "{updated}");
+            break;
+        }
+    }
+    desk.write(&save);
+    let answer: Value = serde_json::from_str(&desk.read()).unwrap();
+    assert_eq!(answer["error"]["code"], "proof_stale", "{answer}");
+    assert!(!book.path("exports/reports").exists());
 }
 
 /// The form an Austrian hands in is about one year. Its proof says nothing

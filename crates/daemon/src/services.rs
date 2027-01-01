@@ -51,7 +51,7 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
     {
         return book.service(kind, args);
     }
-    if crate::workspaces::KINDS.contains(&kind) {
+    if kind == crate::workspaces::ONBOARDING_KIND || crate::workspaces::KINDS.contains(&kind) {
         return book.service(kind, args);
     }
     if crate::profiles::KINDS.contains(&kind) {

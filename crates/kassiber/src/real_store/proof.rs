@@ -3,6 +3,7 @@
 use super::*;
 use kassiber_envelope::{get, py_str, truthy};
 use kassiber_reports::export_request::{prepare_proof, proof_snapshot};
+use kassiber_runtime::store::ProofExportJob;
 use kassiber_setup::Sources;
 use kassiber_verify::proof::Statement;
 use kassiber_wallets::payment_path;
@@ -41,15 +42,14 @@ pub(super) struct Export {
     pub data_root: String,
     pub passphrase: Option<Secret>,
     pub identity: String,
-    pub backends: kassiber_setup::backends::Config,
+    pub backends: Option<kassiber_setup::backends::Config>,
     pub command: String,
     pub args: Value,
 }
 
-impl kassiber_runtime::store::ProofExportJob for Export {
-    fn run(self: Box<Self>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Value, AppError> {
-        use kassiber_reports::verify_qr;
-        let book = StoredBook::open(
+impl Export {
+    fn open(&self) -> Result<StoredBook, AppError> {
+        StoredBook::open(
             Path::new(&self.data_root),
             OpenOptions {
                 passphrase: self.passphrase.as_ref().map(Secret::expose),
@@ -57,21 +57,78 @@ impl kassiber_runtime::store::ProofExportJob for Export {
                 expected_project: None,
             },
         )
-        .map_err(error)?;
-        let conn = book.connection();
+        .map_err(error)
+    }
+
+    fn root(&self) -> Result<PathBuf, AppError> {
         let paths = context()?
             .resolve(&ResolveOptions {
                 data_root: Some(PathBuf::from(&self.data_root)),
                 ..Default::default()
             })
             .map_err(error)?;
+        Ok(paths.exports_root)
+    }
+
+    fn options(&self) -> Value {
         let mut args = self.args.clone();
         if let Value::Dict(fields) = &mut args {
-            fields.retain(|(key, _)| *key != verify_qr::OPT_IN.into());
+            fields.retain(|(key, _)| *key != kassiber_reports::verify_qr::OPT_IN.into());
         }
-        let (command, root) = (self.command.as_str(), &paths.exports_root);
-        let mut result = if is_funds(command) {
-            funds(conn, &self.backends, command, &args, root, cancelled)?
+        args
+    }
+}
+
+struct Prepared {
+    export: Box<Export>,
+    report: Verified<'static>,
+}
+
+impl ProofExportJob for Prepared {
+    fn run(self: Box<Self>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Value, AppError> {
+        let Self { export, report } = *self;
+        let book = export.open()?;
+        let conn = book.connection();
+        let mut result = report.publish(conn, &export.command, &export.options(), cancelled)?;
+        kassiber_reports::verify_qr::attach(conn, &export.command, &export.args, &mut result);
+        Ok(result)
+    }
+}
+
+impl ProofExportJob for Export {
+    fn prepare(
+        self: Box<Self>,
+        scope: &kassiber_runtime::store::BookContext,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Box<dyn ProofExportJob>, AppError> {
+        let command = kassiber_runtime::store::PREPARABLE_REPORTS
+            .iter()
+            .copied()
+            .find(|kind| *kind == self.command)
+            .ok_or_else(|| AppError::new("validation", "Expected a report proof"))?;
+        let book = self.open()?;
+        let report = prove_report(
+            book.connection(),
+            command,
+            &self.options(),
+            &self.root()?,
+            cancelled,
+            Some(scope),
+        )?;
+        Ok(Box::new(Prepared {
+            export: self,
+            report,
+        }))
+    }
+
+    fn run(self: Box<Self>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Value, AppError> {
+        use kassiber_reports::verify_qr;
+        let book = self.open()?;
+        let conn = book.connection();
+        let args = self.options();
+        let (command, root) = (self.command.as_str(), &self.root()?);
+        let mut result = if let Some(backends) = &self.backends {
+            funds(conn, backends, command, &args, root, cancelled)?
         } else {
             report(conn, command, &args, root, cancelled)?
         };
@@ -349,6 +406,25 @@ fn prove_report<'a>(
         )?;
         Ok((baseline, pending))
     })?;
+    // Let the black-box harness hold a rendered report until it submits
+    // Save, cancellation or lock. No transaction is open at this point.
+    #[cfg(feature = "test-harness")]
+    if let Some(release) = std::env::var_os("KASSIBER_RUST_TEST_PROOF_WAIT_RELEASE") {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !Path::new(&release).exists() {
+            if stop() {
+                return Err(stopped());
+            }
+            if Instant::now() >= deadline {
+                return Err(AppError::new(
+                    "internal_error",
+                    "Test proof barrier timed out",
+                ));
+            }
+            std::thread::park_timeout(Duration::from_millis(5));
+        }
+    }
     let statement = Statement::Report {
         code: pending.code().into(),
         year,

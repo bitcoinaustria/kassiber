@@ -690,6 +690,8 @@
       "proofProgressTitle": "Kassiber Proof",
       "proofProgress": "Generating locally…",
       "proofReady": "Proof ready",
+      "proofPreparing": "Generating proof locally…",
+      "proofRetry": "Retry on save",
       "proofShow": "Show proof animation",
       "proofHide": "Hide proof animation",
       "proofSigned": "Program approved by Kassiber",
@@ -746,7 +748,7 @@
       "proofNewer": "This proof is newer than your Kassiber",
       "proofNoProgram": "This build cannot check proofs",
       "proofUpdate": "Update Kassiber and check again.",
-      "proofInfoReport": "Kassiber checks the figures in a full PDF including tax schedules, the totals in spreadsheet exports or the fields of a tax form. The proof is made on this device.",
+      "proofInfoReport": "Kassiber checks the figures in a full PDF including tax schedules, the totals in spreadsheet exports or the fields of a tax form. Selecting this option starts the proof on this device. Only Save writes the files.",
       "proofInfoFunds": "Proves the path of the coins in the blockchain. The proof shows only the deposit's transaction ID. Asks your wallet's server for missing transactions and blocks."
     },
     "causeCount": "{{cause}} ({{count}})",

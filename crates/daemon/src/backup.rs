@@ -93,7 +93,7 @@ impl Host for Daemon {
         self.end_live_updates();
         self.stop_watch_worker(true)?;
         self.finish_connections(kassiber_runtime::store::FinishRead::Cancel)?;
-        self.previews.stop();
+        self.stop_previews_and_proofs();
         self.analysis.clear();
         self.document_sessions.clear();
         self.book

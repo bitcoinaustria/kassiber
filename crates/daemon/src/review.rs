@@ -314,6 +314,7 @@ impl Previews {
                 done(outcome)
             })
             .map_err(|_| AppError::new("internal_error", "Could not start the request"))?;
+        self.running.retain(|run| !run.worker.is_finished());
         self.running.push(Running {
             cancelled,
             ended,
@@ -341,6 +342,12 @@ impl Daemon {
                 "proof_busy",
                 "Another Kassiber Proof is being made. Try again when it is done.",
             ));
+        }
+        // An explicit export takes precedence over speculative work. Join
+        // the producer before starting another prover. A finished preview
+        // stays usable, including one that finished as we cancelled it.
+        if self.preparations.busy() {
+            self.preparations.stop();
         }
         Ok(Some(Box::new(move |cancelled| job.run(cancelled))))
     }

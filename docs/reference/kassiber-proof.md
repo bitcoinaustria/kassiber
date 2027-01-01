@@ -246,10 +246,30 @@ about that wallet's transactions and the coins the path takes. A path through a
 wallet that has never synced gets no proof, because no other server may learn of
 it. Everything else is offline.
 
-The desktop makes a proof beside everything else it does, one at a time.
-Locking or quitting stops it, and then no file is saved. The chat's "allow for
-this chat" on an ordinary export does not cover one with a proof that asks a
-server.
+For a full report or an Austrian E 1kv PDF, ticking **Include Kassiber
+Proof** starts the calculation on this device while you review the report.
+The desktop keeps one result in memory. **Proof ready** means you can
+save it. If you save sooner, Kassiber waits for that same calculation.
+Only Save writes files. Untick the option or dismiss the dialog to
+discard the work before saving. Changing which names appear requires a
+fresh proof. Select the option again after changing the form year.
+
+If you see **Retry on save**, choose **Save** to try generating the proof
+again. This can happen if another proof export interrupts the background
+calculation. If you already chose **Save** while the proof was running
+and it then fails, Kassiber shows the error and saves no file. To retry, open
+the export dialog again, select **Include Kassiber Proof** and save.
+
+If the book or its readiness changes during review, the dialog closes
+so you can start again.
+If another process updates the book before Save, you may need to reopen
+the report and prepare it again, even if the totals stayed the same.
+
+Kassiber checks the book again before writing. If you replace the journals,
+export again, even if the totals look unchanged. Locking the book, switching
+books or quitting stops pending work. A source-of-funds proof starts on
+export because it can involve a wallet server. The chat's "allow for this
+chat" on an ordinary export does not cover one that asks a server.
 
 ## How it works
 

@@ -251,10 +251,28 @@ pub trait ReviewPlanJob: Send {
     fn run(self: Box<Self>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Value, AppError>;
 }
 
+/// Desktop exports that can be prepared entirely from local book data.
+pub const PREPARABLE_REPORTS: &[&str] = &[
+    "ui.reports.export_pdf",
+    "ui.reports.export_csv",
+    "ui.reports.export_xlsx",
+    "ui.reports.export_austrian_e1kv_pdf",
+];
+
 /// An export with a Kassiber Proof, which takes seconds to minutes. It has a
 /// connection of its own, so it runs on a worker while the daemon answers
 /// other requests.
 pub trait ProofExportJob: Send {
+    /// Compute an optional desktop preview without publishing anything. The
+    /// returned one-shot job rechecks the book and publishes only on Save.
+    fn prepare(
+        self: Box<Self>,
+        _scope: &BookContext,
+        _cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Box<dyn ProofExportJob>, AppError> {
+        Err(AppError::new("validation", "This proof cannot be prepared"))
+    }
+
     /// The export's reply, or `proof_stopped` once `cancelled` holds. Nothing
     /// is saved after that.
     fn run(self: Box<Self>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Value, AppError>;

@@ -1237,8 +1237,18 @@ fn an_assistant_proof_leaves_the_request_loop_free_and_ends_with_the_book() {
         other => panic!("{other:?}"),
     };
 
-    // Asking returns at once, and a second one has to wait its turn.
+    // A speculative report must yield the prover to a requested export.
+    let preview = Box::new(Slow(finish.clone(), Arc::new(AtomicUsize::new(0))));
+    let result = daemon
+        .preparations
+        .keep(Box::new(move |stop| preview.run(stop)))
+        .unwrap();
     let first = start(&mut daemon);
+    assert_eq!(
+        result.try_recv().unwrap().unwrap_err().code,
+        "proof_stopped"
+    );
+    // Asking returns at once, and a second export has to wait its turn.
     assert_eq!(step(&mut daemon, JobStep::Ask(first)), Ok(Err(first)));
     let second = step(&mut daemon, JobStep::Start(&args));
     assert_eq!(second, Err("proof_busy".into()));

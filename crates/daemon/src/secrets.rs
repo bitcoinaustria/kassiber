@@ -113,7 +113,7 @@ pub(super) fn handle(
     // failed close preserves the connection and its lease for a later retry.
     daemon.stop_watch_worker(true)?;
     daemon.finish_connections(kassiber_runtime::store::FinishRead::Cancel)?;
-    daemon.previews.stop();
+    daemon.stop_previews_and_proofs();
     if let Some(mut book) = daemon.book.take() {
         if let Err(error) = book.close() {
             daemon.book = Some(book);
@@ -206,7 +206,7 @@ fn init(daemon: &mut Daemon, args: Option<&Value>, request_id: &RequestId) -> Ha
         let maintenance = daemon.store.restore_maintenance(&daemon.data_root)?;
         daemon.reap_freshness(true)?;
         daemon.finish_connections(kassiber_runtime::store::FinishRead::Cancel)?;
-        daemon.previews.stop();
+        daemon.stop_previews_and_proofs();
         if let Some(mut book) = daemon.book.take() {
             if let Err(error) = book.close() {
                 daemon.book = Some(book);

@@ -731,7 +731,7 @@ fn native_read(
     if kind == crate::transactions::GRAPH_KIND {
         return crate::transactions::execute(daemon.book_mut()?.as_mut(), kind, args);
     }
-    if crate::workspace_reads::handles(kind) && kind != crate::workspace_reads::ONBOARDING_KIND {
+    if crate::workspace_reads::handles(kind) {
         return crate::workspace_reads::execute(daemon.book_mut()?.as_mut(), kind, args);
     }
     if (crate::journals::KINDS.contains(&kind) && kind != "ui.journals.quarantine.resolve")

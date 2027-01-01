@@ -1828,6 +1828,8 @@ impl App {
     /// and the shell's reads load again. The daemon, its unlock, the preferences, the identity
     /// and the Logs ring stay; requests in flight finish unheard.
     pub fn reload_ui(&mut self) {
+        // The daemon survives a UI reload. Release any unsaved report it holds.
+        crate::reports::report::preparation::cancel(self);
         self.reset_book_state_with(true);
         self.toasts.clear();
         // Holdings' view and the widget layout are preferences, not screen state.
@@ -2499,6 +2501,8 @@ pub fn switch_root(
     };
     match app.daemon.begin_switch(root, env) {
         Ok(true) => {
+            // The old daemon still serves requests and survives a failed switch.
+            crate::reports::report::preparation::cancel(app);
             app.session += 1;
             app.encrypted = false;
             app.daemon_auth_required = false;

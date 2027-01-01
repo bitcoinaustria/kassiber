@@ -1519,6 +1519,25 @@ fn desktop_quit_retires_its_broker_and_bridge_even_with_host_stdin_open() {
 }
 
 #[test]
+fn onboarding_another_book_ends_the_desktop_agent_session() {
+    let broker = Broker::start();
+    let (book, ..) = plaintext_book(&broker);
+    let data_root = root(&book);
+    let mut daemon = DesktopDaemon::start(&broker, &data_root, &broker.agent_access_file());
+    daemon.data("status", "{}");
+    daemon.data("ui.agent_access.configure", r#"{"mcp_enabled":true}"#);
+    let granted = daemon.data("ui.agent_access.unlock", "{}");
+    assert_eq!(get(get(&granted, "session"), "active"), &Value::Bool(true));
+
+    daemon.data(
+        "ui.onboarding.complete",
+        r#"{"workspace_label":"Second","profile_label":"New book","backend_setup_mode":"skip"}"#,
+    );
+    let state = broker.client().status(Some(&data_root)).unwrap();
+    assert_eq!(text(&state, "lease"), "locked", "{state:?}");
+}
+
+#[test]
 fn mcp_serve_desktop_governs_plaintext_books_ends_on_book_switch_and_isolates_demo_preferences() {
     let broker = Broker::start();
     let (plain_dir, _workspace, _profile_a, profile_b) = plaintext_book(&broker);
