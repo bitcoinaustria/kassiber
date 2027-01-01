@@ -1019,6 +1019,19 @@ impl Viewer {
         .stacked(tk)
     }
 
+    // Fit and percentage zoom follow the selected page. Keep the document
+    // layout stable for scrolling and as a fallback for unloaded sheets.
+    pub(super) fn page_geometry(&self) -> (f32, f32) {
+        if let Some(sheet) = self.sheets.iter().find(|s| s.number == self.page) {
+            return (sheet.aspect, sheet.natural_width);
+        }
+        self.layout
+            .as_ref()
+            .map_or((210. / 297., 210. * 96. / 25.4), |layout| {
+                (layout.aspect, layout.natural_width)
+            })
+    }
+
     pub fn paper(
         &self,
         tk: &Tk,
@@ -1057,14 +1070,7 @@ impl Viewer {
             };
         }
 
-        // The report template starts on portrait A4. Use only its paper
-        // geometry until the service returns the actual page dimensions.
-        let (aspect, natural_width) = self
-            .layout
-            .as_ref()
-            .map_or((210. / 297., 210. * 96. / 25.4), |layout| {
-                (layout.aspect, layout.natural_width)
-            });
+        let (aspect, natural_width) = self.page_geometry();
         let pad = if width < tk.r(54.) {
             tk.r(0.875)
         } else {
