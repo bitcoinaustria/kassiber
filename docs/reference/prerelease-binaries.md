@@ -221,7 +221,8 @@ OS's per-attempt `kassiber-desktop-sidecar-<triple>-attempt-<N>` artifact right
 before packaging. They package it around that exact sidecar:
 
 - macOS (`macos-latest`, arm64 only): `crates/kassiber-desktop/packaging/macos/build-app.sh`
-  writes `Kassiber.app` and `kassiber-macos-arm64.app.zip`; the DMG is a plain
+  places the separately signed `kassiber-oi` worker beside the CLI and
+  writes `Kassiber.app` and `kassiber-macos-arm64.app.zip`. The DMG is a plain
   `hdiutil` image of that app.
 - Linux (`ubuntu-22.04`, the glibc floor): `crates/kassiber-desktop/packaging/linux/build-packages.sh`
   writes the deb and the AppImage; `scripts/package-desktop-rpm.sh` repacks the
@@ -362,7 +363,7 @@ with `crates/kassiber-desktop/packaging/macos/build-app.sh --identity dev`,
 which places the binary at the sidecar location,
 `Resources/binaries/kassiber-cli/kassiber-cli-aarch64-apple-darwin`, so the
 supervisor, the bundled CLI launcher and the Touch ID helper's identity check
-find it unchanged, signs both Mach-Os and then the bundle ad hoc under their
+find it unchanged, signs the Mach-Os and then the bundle ad hoc under their
 release identifiers, and checks that both terminal entry points reach the
 sidecar. The DMG is a plain `hdiutil` image of the sealed app. It probes the
 freshly built bundles and only reads installed apps' build records, never

@@ -23,6 +23,10 @@ kassiber-envelope = { path = "../envelope" }
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", features = ["signal", "user", "fs"] }
 
+[target.'cfg(windows)'.dependencies]
+# Assign the broker to a non-breakaway job at process creation.
+kassiber-ipc = { path = "../ipc" }
+
 [dev-dependencies]
 kassiber-test-support = { path = "../test-support" }
 tempfile = "3"

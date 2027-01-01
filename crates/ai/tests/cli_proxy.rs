@@ -736,13 +736,14 @@ fn streamed_tool_calls_and_efforts_go_out_in_each_models_format() {
         key: Some(KEY.into()),
         ..Default::default()
     });
-    for (format, model, effort, path, sent) in [
+    for (format, model, effort, path, sent, fast) in [
         (
             "chat_completions",
             "claude-sonnet-5-5",
             "xhigh",
             "/v1/chat/completions",
             "xhigh",
+            true,
         ),
         (
             "chat_completions",
@@ -750,12 +751,31 @@ fn streamed_tool_calls_and_efforts_go_out_in_each_models_format() {
             "ultra",
             "/v1/chat/completions",
             "max",
+            true,
         ),
-        ("responses", "gpt-6.1-sol", "max", "/v1/responses", "max"),
+        (
+            "responses",
+            "gpt-6.1-sol",
+            "max",
+            "/v1/responses",
+            "max",
+            false,
+        ),
+        (
+            "responses",
+            "work/gpt-6.1-sol",
+            "max",
+            "/v1/responses",
+            "max",
+            true,
+        ),
     ] {
         let mut client = proxied_client(&proxy, format);
         let mut calls = Vec::new();
-        let options = dict([("reasoning_effort", s(effort))]);
+        let options = dict([
+            ("reasoning_effort", s(effort)),
+            ("fast_mode", Value::Bool(fast)),
+        ]);
         client
             .stream_tools(
                 &user("status?"),
@@ -789,6 +809,12 @@ fn streamed_tool_calls_and_efforts_go_out_in_each_models_format() {
             field(&request.body, "reasoning_effort").clone()
         };
         assert_eq!(effort_sent, s(sent), "{model}");
+        assert!(get(&request.body, "fast_mode").is_none());
+        assert_eq!(
+            get(&request.body, "service_tier").cloned(),
+            (fast && format == "responses").then(|| s("priority")),
+            "{model}"
+        );
         assert_eq!(*field(&request.body, "stream"), Value::Bool(true));
     }
 }

@@ -237,16 +237,40 @@ fn get<'a>(value: &'a Value, key: &str) -> &'a Value {
 }
 
 /// Whether `pid` still runs; a zombie awaiting its reaper does not.
+#[cfg(target_os = "linux")]
 fn process_running(pid: u32) -> bool {
     match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
         Ok(stat) => stat
             .rsplit_once(')')
             .is_some_and(|(_, rest)| rest.split_whitespace().next() != Some("Z")),
-        Err(_) => false,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => panic!("checking the test process: {e}"),
     }
 }
 
+// macOS has no /proc. Check only the fixture's state, never its command line.
+// A signal-zero probe would also count the exited broker awaiting its reaper.
+#[cfg(not(target_os = "linux"))]
+fn process_running(pid: u32) -> bool {
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "stat="])
+        .output()
+        .expect("query the test process state");
+    if output.status.code() == Some(1) && output.stdout.is_empty() && output.stderr.is_empty() {
+        return false;
+    }
+    assert!(
+        output.status.success(),
+        "checking the test process: {output:?}"
+    );
+    let state = std::str::from_utf8(&output.stdout).unwrap().trim();
+    assert!(!state.is_empty(), "missing test process state");
+    !state.starts_with('Z')
+}
+
 fn wait_until_gone(pid: u32) -> bool {
+    // An unavailable process observer must never look like successful cleanup.
+    assert!(process_running(std::process::id()));
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         if !process_running(pid) {
@@ -607,6 +631,84 @@ fn kassiber_typed_tools_cross_the_chat_only_broker() {
             r#"{"command": "tool_results", "results": [{"call_id": "native-call-1", "output": "{\"ok\":true}"}]}"#
         )
     );
+}
+
+#[test]
+fn reused_tool_ids_only_return_the_current_read() {
+    let fake = Fake::new(
+        r#"
+IFS= read -r request
+for leg in first second; do
+    emit '{"type":"tool_call","call_id":"same","name":"status","arguments":{}}'
+    IFS= read -r request
+    printf '%s\n' "$request" >> "$LOG"
+done
+emit '{"type":"done","finish_reason":"stop"}'
+"#,
+    );
+    let mut client = fake.client("codex-cli://default");
+    let mut context = RequestContext::default();
+    let mut chunks = collect(
+        &mut client,
+        &chat(None, Some(&context), "model", &Value::Null, &[]),
+    )
+    .unwrap();
+    for output in ["old", "current"] {
+        context
+            .input_items
+            .extend(chunks.last().unwrap().response_output.clone().unwrap());
+        context.input_items.push(dict([
+            ("type", s("function_call_output")),
+            ("call_id", s("same")),
+            ("output", s(output)),
+        ]));
+        chunks = collect(
+            &mut client,
+            &chat(None, Some(&context), "model", &Value::Null, &[]),
+        )
+        .unwrap();
+    }
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        *get(&requests[1], "results"),
+        json(r#"[{"call_id":"same","output":"current"}]"#)
+    );
+}
+
+#[test]
+fn an_exited_broker_cannot_replay_a_completed_action() {
+    let fake = Fake::new(
+        r#"
+IFS= read -r request
+printf '%s\n' "$$" > "$LOG"
+emit '{"type":"tool_call","call_id":"write","name":"ui_journals_process","arguments":{}}'
+"#,
+    );
+    let mut client = fake.client("codex-cli://default");
+    let none = Value::Null;
+    let request = chat(None, None, "write", &none, &[]);
+    let chunks = collect(&mut client, &request).unwrap();
+    assert_eq!(
+        chunks.last().unwrap().finish_reason.as_deref(),
+        Some("tool_calls")
+    );
+    let pid = std::fs::read_to_string(&fake.log).unwrap();
+    assert!(wait_until_gone(pid.trim().parse().unwrap()));
+    let receipt = RequestContext {
+        instructions: None,
+        input_items: vec![dict([
+            ("type", s("function_call_output")),
+            ("call_id", s("write")),
+            ("output", s(r#"{"ok":true}"#)),
+        ])],
+    };
+    let next = chat(None, Some(&receipt), "write", &none, &[]);
+    let err = collect(&mut client, &next).unwrap_err();
+    assert_eq!(err.code, "ai_unavailable");
+    assert!(!err.retryable);
+    assert_eq!(fake.launches(), 1);
+    assert!(!client.has_process());
 }
 
 #[test]

@@ -555,9 +555,16 @@ It exports the chosen scope, not the screen's
 transient view filters. Fiat columns reflect the currency each transaction was
 priced in (shown in `fiat_currency`), not a forced conversion.
 
-### Self-verifying XLSX (default)
+### Self-verifying XLSX
 
-`reports export-xlsx` appends a verification layer so the reader can reproduce
+The AI tool `ui.reports.export` defaults to `verify=false` for full XLSX.
+Keep that setting for a single-wallet export. The verification appendix
+includes the ledger of all wallets even when the main sheets are filtered.
+Use `verify=true` only for an explicitly requested whole-book appendix.
+It cannot be combined with privacy mode. Approval and Auto ask once per
+sensitive export. The capital-gains CSV writer rejects draft requests.
+
+The direct CLI command `reports export-xlsx` defaults to a verification layer so the reader can reproduce
 every figure in Excel/LibreOffice rather than trusting the static numbers:
 
 - **Acquisitions** / **Disposals** — the raw journal ledger. Only the

@@ -245,6 +245,9 @@
     "rateLimit": "Nutzungslimit erreicht. Warte, bis es zurückgesetzt wird, oder wechsle das Modell.",
     "modelUnavailable": "Modell oder Endpunkt nicht gefunden. Prüfe den Anbieter oder wechsle das Modell.",
     "contextLimit": "Diese Anfrage ist zu lang. Kürze sie oder starte einen neuen Chat.",
+    "chartFailed": "Das Diagramm konnte nicht erstellt werden. Versuche es mit weniger Gruppen und prüfe, ob die Werte Zahlen sind.",
+    "calculationFailed": "Die lokale Berechnung ist fehlgeschlagen. Versuch es mit einer einfacheren Frage.",
+    "workerUnavailable": "Der isolierte Prozess des Assistenten wurde beendet oder konnte nicht starten. Starte Kassiber neu und versuch es noch einmal.",
     "unavailable": "Claude ist vorübergehend nicht verfügbar. Versuch es später erneut oder wechsle das Modell.",
     "noAnswer": "Keine Antwort erhalten. Prüfe das gewählte Modell und versuche es erneut.",
     "stoppedByUser": "Von dir gestoppt.",
@@ -327,6 +330,10 @@
     "note": "Zwischenstand"
   },
   "facts": {
+    "localSimulation": "Auf diesem Gerät berechnet",
+    "walletRules": "Signaturregeln der Wallets",
+    "simulationCaution": "Prüfe die Annahmen, bevor du dich auf das Ergebnis verlässt.",
+    "ruleCaution": "Prüfe die Signer in jeder Wallet. Die Berechnung kann nicht bestätigen, dass ein Backup funktioniert.",
     "payments": "Zahlungen",
     "localPrincipal": "Beträge ohne Gebühren · lokal angezeigt",
     "largest": "Größter Betrag",

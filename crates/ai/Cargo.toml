@@ -17,6 +17,7 @@ name = "kassiber_ai"
 test-harness = ["kassiber-net/test-support"]
 
 [dependencies]
+kassiber-ipc = { path = "../ipc" }
 kassiber-envelope = { path = "../envelope" }
 # Provider configuration, discovery and the HTTP client (R6-6a), and the
 # provider broker's process route (R6-6b).
@@ -32,6 +33,9 @@ kassiber-credentials = { path = "../credentials" }
 # Python `re` patterns (schema `pattern`, the planner's word rules and the
 # result path/URL scrubbers), as kassiber-envelope's redaction compiles them.
 fancy-regex = "0.20"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tempfile = "3"
 
 [lints.rust]
 unsafe_code = "forbid"

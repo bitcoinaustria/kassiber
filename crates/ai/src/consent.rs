@@ -153,6 +153,20 @@ struct State {
     pending_risk: Vec<(String, (bool, bool))>,
 }
 
+impl State {
+    // A recorded choice remains an audit fact even if execution is stopped.
+    // Consume it without ever extending a grant to another turn.
+    fn cancelled_decision(&mut self, call_id: &str) -> String {
+        self.pending.remove(call_id);
+        match self.decisions.remove(call_id).as_deref() {
+            Some("allow_once" | "allow_session") => "allow_once",
+            Some("deny") => "deny",
+            _ => "cancelled",
+        }
+        .to_owned()
+    }
+}
+
 /// One chat's consent state, with its permission mode.
 pub struct ConsentState {
     state: Mutex<State>,
@@ -250,6 +264,10 @@ impl ConsentState {
         self.lock().pending.insert(call_id.to_owned());
     }
 
+    pub(crate) fn cancel_before_card(&self, call_id: &str) -> String {
+        self.lock().cancelled_decision(call_id)
+    }
+
     /// `record(call_id, decision)`: `false` when nobody waits on the call.
     pub fn record(&self, call_id: &str, decision: &str) -> bool {
         let mut state = self.lock();
@@ -306,6 +324,9 @@ impl ConsentState {
         }
         let outcome = loop {
             if cancelled.load(Ordering::SeqCst) {
+                if crate::mutate::CUSTODY_GAP_MUTATING_KINDS.contains(&tool) {
+                    break state.cancelled_decision(call_id);
+                }
                 break "cancelled".to_owned();
             }
             if let Some(decision) = state.decisions.remove(call_id) {

@@ -2587,6 +2587,7 @@ dependencies = [
  "fancy-regex 0.20.0",
  "kassiber-credentials",
  "kassiber-envelope",
+ "kassiber-ipc",
  "kassiber-net",
  "kassiber-paths",
  "kassiber-pyjson",
@@ -2595,6 +2596,7 @@ dependencies = [
  "kassiber-store",
  "kassiber-test-support",
  "sha2 0.11.1",
+ "tempfile",
 ]
 
 [[package]]
@@ -2861,6 +2863,7 @@ dependencies = [
  "httparse",
  "idna_adapter",
  "kassiber-envelope",
+ "kassiber-ipc",
  "kassiber-test-support",
  "nix 0.30.1",
  "rustls",

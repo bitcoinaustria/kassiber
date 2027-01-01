@@ -214,6 +214,23 @@ fn test_formerly_refused_tools_match_python() {
 #[test]
 fn test_mutating_tools_match_python_on_every_fixture() {
     let mut t = transcript("ai_tools/mutating_tools");
+    // The frozen rejection predates the report selector guidance. Require
+    // that exact hint on both copies of this error in all three books.
+    let invalid = kassiber_pytext::loads(r#"{"report":"full","format":"package"}"#).unwrap();
+    let hint = kassiber_ai::mutate::report_export_target(&invalid)
+        .unwrap_err()
+        .hint
+        .unwrap();
+    assert!(hint.contains("report=austrian_e1kv") && hint.contains("format=all"));
+    t.mask(move |text| {
+        let message = r#""message":"Unsupported full / package export combination""#;
+        let nested = message.replace('"', "\\\"");
+        let wire = format!(r#"{message},"hint":"{hint}""#);
+        let output = format!(r#"\"hint\":\"{hint}\",{nested}"#);
+        assert_eq!(text.matches(&wire).count(), 3);
+        assert_eq!(text.matches(&output).count(), 3);
+        text.replace(&wire, message).replace(&output, &nested)
+    });
     let results = run_all(
         &mut t,
         include_str!("ai/mutating_tools_match_python_on_every_fixture.json"),

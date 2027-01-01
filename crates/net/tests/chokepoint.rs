@@ -447,6 +447,51 @@ fn the_proof_program_has_no_network_client() {
     }
 }
 
+// Only this isolated build can depend on Goose. Its optional runtime has
+// network and process dependencies even with TLS off. No feature or target
+// table may extend the reviewed dependency set. Runtime entry is sandboxed
+// before reading stdin. Worker source still passes the normal source scan.
+fn worker_manifest_invalid(source: &str) -> bool {
+    let source = source.replace("\r\n", "\n");
+    let reviewed = r#"[dependencies]
+oi-kit-agent = { git = "https://github.com/aaif-goose/goose", rev = "1e8021b9d08d997240476e260dbf1ffa71e63626", default-features = false }
+oi-kit-provider-types = { git = "https://github.com/aaif-goose/goose", rev = "1e8021b9d08d997240476e260dbf1ffa71e63626", default-features = false }
+tokio = { version = "1", features = ["rt", "sync"] }
+tokio-util = "0.7"
+async-trait = "0.1"
+anyhow = "1"
+rmcp = { version = "3.9", default-features = false, features = ["server"] }
+serde_json = "1"
+futures = "0.3"
+boa_engine = { version = "=0.21.1", default-features = false }
+kassiber-ipc = { path = "../ipc" }
+"#;
+    let Some((before, after)) = source.split_once(reviewed) else {
+        return true;
+    };
+    unreviewed_dependencies(&format!("{before}[dependencies]\n{after}"))
+        || source.parse::<DocumentMut>().is_err()
+}
+
+#[test]
+fn goose_and_boa_are_confined_to_the_sandbox_build() {
+    let source = include_str!("../../oi-worker/Cargo.toml");
+    assert!(!worker_manifest_invalid(source));
+    assert!(!worker_manifest_invalid(
+        &source.replace("\r\n", "\n").replace('\n', "\r\n")
+    ));
+    assert!(unreviewed_dependencies(source));
+    assert!(worker_manifest_invalid(
+        &source.replace("default-features = false", "default-features = true")
+    ));
+    assert!(worker_manifest_invalid(
+        &source.replace("1e8021b9", "11111111")
+    ));
+    assert!(worker_manifest_invalid(&format!(
+        "{source}\n[target.'cfg(unix)'.dependencies]\nreqwest='0.13'"
+    )));
+}
+
 fn dependency_invalid(name: &str, item: &Item, own: bool, desktop: bool) -> bool {
     const NET_ONLY: &[&str] = &[
         "httparse",
@@ -737,6 +782,7 @@ fn walk(
         ".git",
         ".venv",
         "target",
+        "crates/oi-worker/target",
         // The desktop app's own Cargo workspace: its build output, and its packaged apps,
         // which bundle the built `kassiber` binary; not checked-in source.
         "crates/kassiber-desktop/target",
@@ -809,6 +855,10 @@ fn walk(
             if manifest && relative.starts_with(PROOF) {
                 let parsed = source.parse::<DocumentMut>();
                 if parsed.map_or(true, |doc| proof_sources_invalid(doc.as_table())) {
+                    failures.push(path.display().to_string());
+                }
+            } else if relative == Path::new("crates/oi-worker/Cargo.toml") {
+                if worker_manifest_invalid(&source) {
                     failures.push(path.display().to_string());
                 }
             } else if manifest_invalid(

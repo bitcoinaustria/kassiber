@@ -3,7 +3,9 @@
 #
 #   <name>/kassiber[.exe]
 #   <name>/kassiber-proof[.exe]   with --proof
+#   <name>/kassiber-oi            macOS preview, before the sealed app replaces it
 #   <name>/BUILD_INFO.json
+#   <name>/GOOSE-LICENSE
 #
 # GNU tar archives are byte-reproducible for a fixed SOURCE_DATE_EPOCH.
 set -euo pipefail
@@ -68,8 +70,13 @@ trap 'rm -rf "$staging"' EXIT
 mkdir -p "$staging/$name"
 cp "$binary" "$staging/$name/$exe_name"
 cp "$build_info" "$staging/$name/BUILD_INFO.json"
+install -m 644 "$(dirname "$0")/../crates/kassiber-desktop/packaging/licenses/GOOSE-LICENSE" "$staging/$name/GOOSE-LICENSE"
 chmod 755 "$staging/$name" "$staging/$name/$exe_name"
 chmod 644 "$staging/$name/BUILD_INFO.json"
+
+if [ "$name" = kassiber-cli-macos-arm64 ]; then
+  install -m 755 "$(dirname "$binary")/kassiber-oi" "$staging/$name/kassiber-oi"
+fi
 
 if [ -n "$proof" ]; then
   # kassiber looks for it under this name, beside itself.

@@ -263,6 +263,51 @@ mod tests {
         }
     }
     #[test]
+    fn a_filtered_workbook_includes_other_wallet_transactions_only_with_verification() {
+        use std::io::{Cursor, Read};
+
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+             VALUES('extra','ws','p','Outside wallet','custom','{}','fixed');
+             INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,created_at,kind)
+             VALUES('outside-transaction','ws','p','extra','extra-input','BTC','inbound',55555555000,0,'2025-03-16T00:00:00Z','fixed','deposit');
+             INSERT INTO journal_entries(id,workspace_id,profile_id,transaction_id,wallet_id,occurred_at,entry_type,asset,quantity,fiat_value,created_at)
+             VALUES('extra-acquisition','ws','p','outside-transaction','extra','2025-03-16T00:00:00Z','acquisition','BTC',55555555000,100,'fixed');",
+        ).unwrap();
+        for verify in [false, true] {
+            let args = dict([
+                ("wallet", s("Cold")),
+                ("draft", Value::Bool(true)),
+                ("verify", Value::Bool(verify)),
+            ]);
+            let saved = prepare(conn, &args, &Fixed).unwrap();
+            // Read the actual worksheet cells and shared strings. The
+            // filename and the visible value sheets alone cannot prove scope.
+            let mut workbook = zip::ZipArchive::new(Cursor::new(&saved.files[0].bytes)).unwrap();
+            let mut xml = String::new();
+            for index in 0..workbook.len() {
+                let mut part = workbook.by_index(index).unwrap();
+                if part.name().unwrap().ends_with(".xml") {
+                    part.read_to_string(&mut xml).unwrap();
+                }
+            }
+            assert!(xml.contains("Cold"));
+            for marker in ["Outside wallet", "outside-transaction", "55555555"] {
+                assert_eq!(
+                    xml.contains(marker),
+                    verify,
+                    "{marker} with verify={verify}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn full_xlsx_export_hashes_actual_bytes_and_saves_without_filing() {
         let root = tempfile::tempdir().unwrap();
         let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();

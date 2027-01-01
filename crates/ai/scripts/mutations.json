@@ -477,8 +477,8 @@
   {
     "id": "R67-cross-book-consent",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "return book_decision;",
-    "replace": "return book_decision.or(Some(\"allow_once\"));",
+    "find": "return *book_decision;",
+    "replace": "return (*book_decision).or(Some(\"allow_once\"));",
     "expect_failing": [
       "book_scope_is_bound_to_the_turn_and_permission_mode"
     ],
@@ -537,7 +537,7 @@
   {
     "id": "R67-advertised",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "let advertised = entry.is_some_and(|entry| is_advertised(entry, &self.turn.state));",
+    "find": "let advertised =\n            offered && entry.is_some_and(|entry| is_advertised(entry, &self.turn.state));",
     "replace": "let advertised = entry.is_some();",
     "expect_failing": [
       "a_tool_not_offered_this_turn_never_runs"
@@ -867,8 +867,8 @@
   {
     "id": "R66b-cancel-signals",
     "file": "crates/ai/src/broker/mod.rs",
-    "find": "            if signal.running() {\n                signal.terminate();\n            }",
-    "replace": "            if signal.running() {}",
+    "find": "            signal.cancel();",
+    "replace": "            drop(signal);",
     "expect_failing": [
       "cancel_terminates_active_broker_process_group",
       "cancellation_does_not_wait_for_a_blocked_prompt_writer"
@@ -889,8 +889,8 @@
   {
     "id": "R66b-every-result",
     "file": "crates/ai/src/broker/mod.rs",
-    "find": "            if answered != self.pending_call_ids {",
-    "replace": "            if answered.is_empty() && false {",
+    "find": "                .ok_or_else(|| {\n                    request_invalid(\"Kassiber did not provide every pending CLI tool result\")\n                })?;",
+    "replace": "                .unwrap_or(&Value::Null);",
     "expect_failing": [
       "missing_tool_results_keep_the_broker_waiting"
     ],
@@ -1119,8 +1119,8 @@
   {
     "id": "S12-chat-whole-answer",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "            let leg = stream_leg(",
-    "replace": "            content.clear();\n            let leg = stream_leg(",
+    "find": "        let leg = stream_leg(",
+    "replace": "        content.clear();\n        let leg = stream_leg(",
     "expect_failing": [
       "a_tool_turn_saves_every_leg_of_its_answer"
     ],
@@ -1129,8 +1129,8 @@
   {
     "id": "S12-chat-summary-refusal",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "                        && entry.requires_consent()\n                        && call.argument_error.is_none()\n                        && summary_refusal.is_none()\n                });",
-    "replace": "                        && entry.requires_consent()\n                        && call.argument_error.is_none()\n                });",
+    "find": "                && entry.requires_consent()\n                && call.argument_error.is_none()\n                && summary_refusal.is_none()\n        });",
+    "replace": "                && entry.requires_consent()\n                && call.argument_error.is_none()\n        });",
     "expect_failing": [
       "a_call_the_consent_card_cannot_describe_is_refused_before_any_card"
     ],
@@ -1681,8 +1681,8 @@
   {
     "id": "C-chat-write-binds-consent",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "                            self.bind_consent(&call.call_id);\n                            if entry.kind_class == KindClass::Mutating {",
-    "replace": "                            if entry.kind_class == KindClass::Mutating {",
+    "find": "                    self.bind_consent(&call.call_id);\n                    if entry.kind_class == KindClass::Mutating {",
+    "replace": "                    if entry.kind_class == KindClass::Mutating {",
     "expect_failing": [
       "an_allowed_write_runs_through_the_mutating_executor"
     ],
@@ -1691,8 +1691,8 @@
   {
     "id": "C-chat-write-runs-executor",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "                                execute_mutating(&call, &mut runtime, host.reads(), Some(&audit))",
-    "replace": "                                tool_result_denied(\"not_implemented\", None)",
+    "find": "                        execute_mutating(&call, &mut runtime, host.reads(), Some(&audit))",
+    "replace": "                        tool_result_denied(\"not_implemented\", None)",
     "expect_failing": [
       "an_allowed_write_runs_through_the_mutating_executor",
       "an_allowed_custody_write_carries_its_consent_audit"
@@ -1713,7 +1713,7 @@
   {
     "id": "C-chat-deny-audited",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "                            self.record_unexecuted(\n                                &call,\n                                host,\n                                &decision,\n                                &proposal_seen_at,\n                                &decided_at,\n                                (\"denied\", \"user_denied\"),\n                            );\n",
+    "find": "                    self.record_unexecuted(\n                        &call,\n                        host,\n                        &decision,\n                        &proposal_seen_at,\n                        &decided_at,\n                        (\"denied\", \"user_denied\"),\n                    );\n",
     "replace": "",
     "expect_failing": [
       "denied_and_timed_out_custody_proposals_are_audited"
@@ -1723,7 +1723,7 @@
   {
     "id": "C-chat-timeout-audited",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "                            self.record_unexecuted(\n                                &call,\n                                host,\n                                &decision,\n                                &proposal_seen_at,\n                                &decided_at,\n                                (\"denied\", \"consent_timeout\"),\n                            );\n",
+    "find": "                    self.record_unexecuted(\n                        &call,\n                        host,\n                        &decision,\n                        &proposal_seen_at,\n                        &decided_at,\n                        (\"denied\", \"consent_timeout\"),\n                    );\n",
     "replace": "",
     "expect_failing": [
       "denied_and_timed_out_custody_proposals_are_audited"
@@ -1733,8 +1733,8 @@
   {
     "id": "C-chat-cancel-audited",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "                            (\"cancelled\", \"cancelled\"),",
-    "replace": "                            (\"cancelled\", \"cancelled_while_waiting\"),",
+    "find": "                    (\"cancelled\", \"cancelled\"),",
+    "replace": "                    (\"cancelled\", \"cancelled_while_waiting\"),",
     "expect_failing": [
       "cancelled_custody_proposals_are_audited"
     ],
@@ -1743,8 +1743,8 @@
   {
     "id": "C-chat-cancel-before-card-audited",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "                            (\"cancelled\", \"cancelled_before_consent\"),",
-    "replace": "                            (\"cancelled\", \"cancelled\"),",
+    "find": "                    (\"cancelled\", \"cancelled_before_consent\"),",
+    "replace": "                    (\"cancelled\", \"cancelled\"),",
     "expect_failing": [
       "cancelled_custody_proposals_are_audited"
     ],
@@ -1753,8 +1753,8 @@
   {
     "id": "C-chat-review-card",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "                            set(&mut card, \"review_preview\", review);",
-    "replace": "                            let _ = review;",
+    "find": "                    set(&mut card, \"review_preview\", review);",
+    "replace": "                    let _ = review;",
     "expect_failing": [
       "consent_cards_show_what_the_book_recomputes"
     ],
@@ -1763,8 +1763,8 @@
   {
     "id": "C-chat-plan-card",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "                    preview = plan;",
-    "replace": "                    let _ = plan;",
+    "find": "            preview = plan;",
+    "replace": "            let _ = plan;",
     "expect_failing": [
       "consent_cards_show_what_the_book_recomputes"
     ],
@@ -1773,8 +1773,8 @@
   {
     "id": "C-chat-acquisition-card",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "                        preview_arguments(entry, &call.arguments, &mut runtime, host.reads())",
-    "replace": "                        { let _ = (entry, &mut runtime); redact_tool_arguments(&call.arguments) }",
+    "find": "                    preview_arguments(entry, &call.arguments, &mut runtime, host.reads())",
+    "replace": "                    { let _ = (entry, &mut runtime); redact_tool_arguments(&call.arguments) }",
     "expect_failing": [
       "consent_cards_show_what_the_book_recomputes"
     ],

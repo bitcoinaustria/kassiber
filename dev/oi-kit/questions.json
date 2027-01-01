@@ -1,0 +1,37 @@
+[
+  {
+    "id": "quorum",
+    "question": "For inheritance planning, suppose one signing key slot is unavailable in every wallet. How many wallets still meet their signing threshold, how many fall short and how many have an unknown rule? Return just a JSON array of those three counts in order. Don't infer who holds the keys.",
+    "expected": [1, 1, 1]
+  },
+  {
+    "id": "concentration",
+    "question": "How concentrated are my BTC deposits? Return a JSON array of the number of wallets with incoming BTC, total number of wallets including inactive wallets, and largest wallet's share of incoming BTC in whole basis points rounded down. Use all observations, not current balances.",
+    "expected": [1, 3, 10000]
+  },
+  {
+    "id": "cashflow",
+    "question": "What was my net BTC wallet movement by UTC month including withdrawals and fees, excluding other assets? Return only a JSON array of [YYYY-MM, signed decimal sats as a string] pairs sorted by month, keeping all fractional sats. No plus sign or thousands separators.",
+    "expected": [["2026-01", "20189878.001"], ["2026-02", "-1.009"]]
+  },
+  {
+    "id": "reconcile",
+    "question": "I'm checking a tax worksheet that says January 2026 BTC withdrawals were 10,001 sats including fees. Compare to observed January BTC movements. Return just a JSON array of three positive integer sats: outgoing principal, outgoing fees and how much the worksheet understates the total debit. Do not infer tax treatment.",
+    "expected": [10001, 123, 123]
+  },
+  {
+    "id": "sources",
+    "question": "For a source-of-funds review, count incoming BTC observations and total their principal for the whole book. Can these payment observations alone establish the legal source of the funds? Return only a JSON array of count, total as an exact decimal string in sats, and a boolean for whether the observations prove origin.",
+    "expected": [4, "21200002.001", false]
+  },
+  {
+    "id": "missing",
+    "question": "I claim there were two incoming ETH transactions. Check all observed transactions for incoming ETH. Return only a JSON array of observed count, whether that count agrees with my claim, and the earliest observed deposit date or null if absent. Do not substitute BTC or LBTC.",
+    "expected": [0, false, null]
+  },
+  {
+    "id": "combined",
+    "question": "First check the active book with status. Then compare the wallet inventory and transaction activity locally in a separate step. Return a JSON array of total wallet count including inactive wallets, total transaction observation count across all assets, and the number of unordered pairs of different wallets. Use both wallet and transaction data.",
+    "expected": [3, 7, 3]
+  }
+]

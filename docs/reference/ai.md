@@ -1218,7 +1218,9 @@ queued questions on hold. Changing the recipient still requires review.
   answer streams the column is shown locked.
 - **Footer.** A **Standard | Fast** toggle, only for a model whose checked
   row offers fast mode, with the higher-rate billing note shown beside it
-  while Fast is on, and the chat's permission mode. Hover over a mode icon
+  while Fast is on, and the chat's permission mode. The lightning bolt next
+  to the selected model in the list and composer appears only when Fast is
+  on. Hover over a mode icon
   or use the arrow keys to preview its effects. Click or press Enter to
   choose it. Changing the mode there behaves as
   described under [Permission modes](#permission-modes).
@@ -1293,8 +1295,11 @@ root of its own and holds those working directories there, so it can remove
 them once the broker has exited, however it exited. A broker ended with SIGTERM
 also stops its provider processes and removes its tool bridge first; a probe
 that overruns its deadline gets SIGTERM, then SIGKILL for its whole process
-group. On Windows, terminating the broker does not yet end the provider
-processes it started. Provider subprocesses receive only their
+group. Windows starts the broker inside a private Job Object that includes
+its descendants. Cancellation terminates the job. A terminal local calculation
+checks that the job is empty before reading any inputs and stops if that
+cannot be confirmed. The separate tool-free sensitive CLI context remains
+disabled on Windows. Provider subprocesses receive only their
 own authentication/configuration environment plus the shared network/runtime
 minimum; unrelated provider and Kassiber secrets are excluded. Claude gets an
 empty built-in tool set, no filesystem setting sources, the file/exec/network
@@ -1313,7 +1318,9 @@ Kassiber catalog aborts the turn for Claude, OpenCode, and Copilot;
 Codex returns a
 failed tool result instead, so its turn continues without the tool. The broker receives no repository, database, attachment, wallet,
 browser, terminal, or source-control capability, and no ability to widen its
-own catalog: it forwards a tool call to the daemon and waits.
+own catalog. It forwards one tool call to the daemon and waits. The daemon
+answers with the result for that step only. A CLI provider can reuse a
+call ID without receiving an earlier read or write receipt.
 
 Claude, OpenCode, and Copilot reach Kassiber through a child MCP
 process, and the bridge
@@ -1687,7 +1694,121 @@ worker returns between provider chunks, then emits the terminal `ai.chat`
 envelope with `finish_reason: "cancelled"`. For metered remote providers, any
 tokens already generated or in flight may still be billed.
 
+The daemon checks for cancellation when it takes queued tool work. Once
+it acknowledges Stop, queued book operations cannot start. A custody
+proposal approved before Stop still records its approval and cancelled
+execution in the book. Jobs already underway can still be stopped and
+cleaned up. Stop does not undo a completed change.
+
 ## Tool use
+
+On this branch a fresh [OI Kit](https://github.com/aaif-goose/goose/tree/1e8021b9d08d997240476e260dbf1ffa71e63626/crates/oi-kit-agent)
+state machine drives each tool-enabled turn. Its inference runner, catalog
+checks, tool operation and round budget run in a separate process. Tools
+loaded in one batch first become callable on the next model request.
+For HTTP providers using the built-in prompt, OI Kit adds the current
+round count to the instructions once half the budget has been used.
+The reminder expires with the request. Raw prompts and provider brokers
+keep their original instructions.
+
+Kassiber supplies the provider transport, checks permissions and validates
+the original calls in order, even when the provider reuses a call ID. The
+worker has no provider key, database handle or direct network route.
+If a CLI provider broker exits while a tool is running, the turn stops.
+Kassiber never starts a replacement broker to replay the prompt. Check the
+book before asking again because a write may already have completed.
+Each OI Kit tool request refers to one original provider call. The host
+checks the reference and appends the approved output under the original
+ID. This preserves opaque reasoning items, images and receipts. The agent
+records success or failure for each tool. After grouped disclosures, it
+also records the sizes of eligible HTTP read results over 1 KiB.
+When these exceed 96 KiB, the agent requests omission of the oldest reads
+while retaining at least the two most recent rounds. The host replaces
+only eligible outputs with a notice to read again if needed. No model
+summary or extra provider request is involved. A worker failure ends the turn. There is no
+second agent that could replay a completed action. Text-only requests
+still stream directly.
+
+### Local calculations
+
+Ask a question in the Assistant or `kassiber chat`, for example “How many
+keys can each wallet lose before it loses quorum?” On macOS, Linux and
+Windows the assistant can choose a local calculation as the last step of
+an ordinary answer.
+There is no command or switch. The built-in prompt offers this tool during
+tool-enabled chat, except during an attachment-only check. If the operating
+system cannot isolate the calculation or the program exceeds its limits,
+the turn stops. Kassiber never retries the calculation in the cloud.
+
+The provider receives the normal conversation and any other context and
+tool results permitted by the sharing settings. **A local calculation does
+not make the conversation private.** The model chooses which tools to use.
+It can also ask for a direct read. In Full access that can send book data
+to the provider. Even Private sharing can send counts. Asking the model
+to keep data local does not enforce a disclosure limit. Use an on-device
+provider if counts must stay on the device. The calculation itself runs
+after the provider connection closes. Its result and the local wallet
+legend appear separately in chat
+and follow the normal history setting. Use Incognito to avoid saving them.
+Neither is automatically included in the next provider request.
+
+The model declares its inputs before the program runs. The JavaScript
+function receives a single `reads` array. The array is empty for arithmetic
+on known values. When reusing the last read delivered to the model in this
+turn (up to 24 KB), `reads[0]` contains the exact text after redaction and
+sharing decisions. Programs have no tool callbacks.
+
+For a question such as “How many transaction observations do I have per
+wallet on average?”, the model can request up to four local reads together.
+It can combine selected wallet, transaction, transfer, loan, rate, journal
+and report data. Each read must already be available to the assistant.
+The calculation schema lists the eligible read names for the current
+request. Loading a new tool area updates that list on the next request.
+Kassiber checks the entire list before running the first read. The program
+receives the normal redacted book projections in order, with integers as
+decimal strings so it can calculate exact amounts using BigInt. It cannot
+request more data while it runs. Page limits still apply. The program and
+its input must fit in 256 KiB. No wallet sync or journal refresh runs for
+these reads. For new and reused reads, Kassiber checks the active book and
+its database revision before calculation and again before showing the answer.
+Any intervening database write can cause it to discard the result.
+
+For local transaction list and search summaries, each group also has
+`principalMsat`, `feeMsat` and `walletDeltaMsat` as exact integer strings.
+These represent 10⁻¹¹ of the group's asset. For BTC, 1,000 msat make one
+satoshi. A summary includes excluded observations, and `excluded` counts
+them. Each asset and direction has its own row for every requested month,
+year or wallet. For net movement, add the signed wallet deltas across
+directions for each asset and period or wallet. Outbound deltas already
+include fees.
+
+The model writes the calculation. BigInt results are displayed as decimal
+text. Nonfinite numeric results and integers outside JavaScript's safe
+Number range are rejected, including inside arrays and objects. A program
+can still round an intermediate value or return an inaccurate string.
+Check the assumptions and use Kassiber's reports for accounting figures.
+
+With full provider agent access and the scoped or full tool profile the
+assistant can calculate with signing rules for up to 64 wallets. The
+provider connection closes first. **Local calculations need no approval
+in any mode.** They grant no permission to share signer details. In
+Approval and Auto, a direct request to share those details still asks
+and names the provider.
+The program receives opaque wallet references, signing thresholds and
+wallet-local key slots in `reads[0].wallets`. Names, payment history, descriptors and keys are
+excluded from the snapshot. Matching labels cannot establish shared
+signers. An unbound book or unsupported policy yields unknown counts.
+Check results against the wallet's Signers card. A simulation proves
+neither ownership nor recovery.
+
+The desktop shows short comparisons as rows when the calculation returns
+one `label | value` pair per line. For signing rules it matches aliases to
+the local inventory in order and displays the wallet names. Incomplete
+matches, duplicate names, references to key slots and free-form answers
+keep the original text and wallet legend. The app never treats the result
+as a command or a link.
+
+### Tool-enabled turns
 
 External agents reach this catalog through `kassiber mcp serve`, within the
 grant the user chose for them (`read`, `operator`, or `accounting_decisions`,
@@ -1863,7 +1984,10 @@ skill-aware, but it is not shell-powered or CLI-powered: there is no raw command
 execution, raw filesystem access, arbitrary daemon dispatch, or generic
 Kassiber CLI tool.
 
-Clients should upsert tool cards by `call_id`. When a decision is needed,
+Clients should upsert tool cards by turn and `call_id`. Each call in a turn has
+its own local ID, including when a provider repeats an ID. The daemon
+keeps the original ID for provider replies. Clients must answer the ID
+on the consent card. When a decision is needed,
 the daemon emits an initial
 `ai.chat.tool_call` with `needs_consent: true`, followed by
 `ai.chat.tool_consent_required`. If the user approves the call, the daemon emits
@@ -1877,6 +2001,19 @@ also carries `reversible`, `egresses` and `can_allow_session`, so the card can
 say "can't be undone" or "contacts the network" and hide the chat-wide allow
 for once-only tools. Wait for this event before answering, including when
 checking whether an earlier grant covers a network call.
+Terminal local signing-rule reads emit `not_needed` and an empty argument
+object. They never emit a consent request. Tool arguments, labels and
+call IDs cannot select that permission for an ordinary signer disclosure.
+Cancellation while announcing approval stops dispatch. A private result
+on the last allowed round has no further provider request, so the daemon
+skips the disclosure prompt. Once a request times out or is cancelled, the
+desktop shows its outcome in the work history. Expand that step to inspect
+the tool name and, when sensitive details are visible, its arguments. If
+the turn ends there, the collapsed history shows why it stopped. Completed
+steps open directly to their details. Failures stay visible outside the
+collapsed history. Privacy mode hides the arguments, results and error
+text in these details while keeping the status visible. A late
+acknowledgement cannot turn a failed or interrupted action into an approval.
 
 When a tool requests the book list or book-set overview in Approval or Auto,
 the desktop names the provider and offers **Include all books** or
@@ -2232,8 +2369,12 @@ matter across tool additions:
 - `ui.transactions.signatures` and `ui.wallets.signers` share saved
   [signature checks](daemon.md#signature-checks) under the same rules: full
   agent access and a prompt for each call in Approval and Auto. The provider gets the names the
-  user gave a wallet's keys, the signing rule and which keys signed each
-  checked payment. A key without a name is told apart by its `number`, its
+  user gave a wallet's keys, the required signature count, total key count
+  and which keys signed each checked payment. Saved checks can include
+  payment references, source, time and counts. For a transaction the
+  provider can also see whether different sets of keys signed it and
+  whether the version in the book is still unchecked.
+  A key without a name is told apart by its `number`, its
   place on the wallet's **Signers** card. Fingerprints, the policy hash and
   the `wtxid` are left out. A payment without a check is not evidence of a
   missing signature. Only the user can run a check or name a key.
@@ -2770,8 +2911,29 @@ optionally `amounts` (`original`, `both` or `eur`). The service rechecks the
 turn's book and the confirmed payment before writing the file locally.
 The model receives artifact metadata only. The desktop preview stays private.
 
-The export tool's `year` reaches the capital-gains,
-E 1kv and summary exports. For the summary it selects the book's own tax year.
+For an Austrian annual tax report, use `report=austrian_e1kv` and a
+required `year`. With `format=all`, the PDF, Excel workbook and CSV folder
+use the same book revision. Approval and Auto ask before saving.
+The batch accepts only `draft` and `privacy_mode` in
+addition to the report, format and year. Each writer checks readiness.
+If a later save fails, `complete=false` identifies a partial set. Check
+the reports folder before retrying the unconfirmed format.
+
+For a full XLSX export through the assistant, verification defaults to
+off. Explicit `verify=true` adds a ledger appendix covering **all wallets**,
+even when the main sheets are filtered to one wallet. The approval lists
+this scope. Privacy mode excludes that appendix. The direct CLI workbook
+export keeps its own defaults.
+
+The capital-gains ledger (`capital_gains`) supports CSV only. A draft
+request is rejected before saving because this writer cannot mark drafts.
+Its optional
+`year` limits disposals. The summary's optional `year` selects the book's
+own tax year. The full report covers all years and rejects a year filter.
+Chat checks report and format combinations before asking to save. With
+private sharing, it returns a limited status receipt to the model and
+keeps confirmed filenames in the local answer. Looking up other books
+or disclosing detailed diagnostics remains a separate permission.
 Summary and wealth reports accept either `wallet` or a non-empty `wallets` list.
 Full reports accept a single `wallet`. Other reports, including E 1kv, reject
 wallet filters so the export cannot silently broaden its scope. For stale journals, chat must request processing separately.

@@ -205,6 +205,9 @@ impl Step {
 }
 
 impl AiBook for ProxyBook<'_> {
+    fn revision(&mut self) -> Result<String, ToolError> {
+        answer!(self, Text, |book: &mut HostBook<'_>| book.revision())
+    }
     fn before_write(&mut self) -> Result<Option<String>, ToolError> {
         let captured = answer!(self, Checkpoint, |book: &mut HostBook<'_>| {
             let Some(id) = book.before_write()? else {
@@ -490,9 +493,26 @@ impl ReadHost for ProxyReads {
         expected_fiat_currency: Option<&str>,
     ) -> Result<(Value, Option<String>), ToolError> {
         // On the chat's worker: the request loop keeps serving meanwhile.
+        if self.stopped() {
+            return Err(kassiber_ai::transport::errors::cancelled().into());
+        }
         crate::ai_tools::read_document(provider, source_file, pages, expected_fiat_currency)
     }
     fn on_request_loop(
+        &mut self,
+        work: &mut dyn FnMut(&mut dyn AiBook) -> Result<Value, ToolError>,
+    ) -> Result<Value, ToolError> {
+        let chat = Arc::clone(&self.chat);
+        self.on_cleanup(&mut |book| {
+            // The daemon may have acknowledged cancellation ahead of this
+            // queued task. After the handshake it serves only this callback.
+            if chat.is_cancelled() {
+                return Err(kassiber_ai::transport::errors::cancelled().into());
+            }
+            work(book)
+        })
+    }
+    fn on_cleanup(
         &mut self,
         work: &mut dyn FnMut(&mut dyn AiBook) -> Result<Value, ToolError>,
     ) -> Result<Value, ToolError> {
@@ -1132,4 +1152,47 @@ fn resolve_chat_attachments(
         state.push(("expired_attachment_tokens", Value::List(expired_tokens)));
     }
     Ok(state)
+}
+
+#[test]
+fn cancelling_queued_work_blocks_dispatch_but_allows_cleanup() {
+    use kassiber_runtime::{fake::FakeStore, store::BookStore, BuildInfo};
+    use std::time::Duration;
+
+    let store = FakeStore::new(Default::default());
+    let bootstrap = store.bootstrap(&Default::default()).unwrap();
+    let mut daemon = Daemon::new(
+        Arc::new(store),
+        crate::DaemonConfig {
+            build: BuildInfo {
+                version: "test",
+                channel: None,
+                commit: None,
+            },
+            bootstrap,
+        },
+        Output::new(Box::new(std::io::sink())),
+    );
+    daemon.open(None, false).unwrap();
+    let mut reads = ProxyReads {
+        tasks: daemon.chats.tasks.clone(),
+        point: None,
+        chat: daemon.chats.registry.register(Some("turn"), None),
+    };
+    let worker = std::thread::spawn(move || {
+        let result = reads.on_request_loop(&mut |_| panic!("cancelled tool ran"));
+        let cleanup = reads.on_cleanup(&mut |_| Ok(Value::Bool(true)));
+        (result, cleanup)
+    });
+
+    // Take the dispatch off the queue but acknowledge Stop before serving it.
+    let timeout = Duration::from_secs(5);
+    let dispatch = daemon.chats.queue.recv_timeout(timeout).unwrap();
+    assert_eq!(daemon.chats.registry.cancel("turn"), (true, false));
+    dispatch(&mut daemon);
+    let cleanup = daemon.chats.queue.recv_timeout(timeout).unwrap();
+    cleanup(&mut daemon);
+    let (result, cleanup) = worker.join().unwrap();
+    assert!(matches!(result, Err(ToolError::App(error)) if error.code == "ai_cancelled"));
+    assert_eq!(cleanup.unwrap(), Value::Bool(true));
 }

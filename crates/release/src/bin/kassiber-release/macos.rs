@@ -35,6 +35,7 @@ const INPUT_DMG: &str = "kassiber-macos-signing-input.dmg";
 // and the team, and Keychain items the signed Python sidecar wrote stay
 // readable without a prompt only for the same identifier and team.
 const SIDECAR: &str = "Contents/Resources/binaries/kassiber-cli/kassiber-cli-aarch64-apple-darwin";
+const OI_WORKER: &str = "Contents/Resources/binaries/kassiber-cli/kassiber-oi";
 const NOTARY_POLL: Duration = Duration::from_secs(30);
 const NOTARY_TIMEOUT_SECONDS: u64 = 50 * 60;
 const SIGNING_WORKFLOW_REF: &str =
@@ -121,15 +122,24 @@ fn run(args: &[std::ffi::OsString]) -> Result<String> {
 
 /// `(stdout, stderr)` of a tool that must succeed.
 fn capture(args: &[std::ffi::OsString]) -> Result<(String, String)> {
+    capture_with_input(args, None)
+}
+
+fn capture_with_input(
+    args: &[std::ffi::OsString],
+    input: Option<std::io::PipeReader>,
+) -> Result<(String, String)> {
     #[cfg(test)]
     if let Some(result) = tests::fake_run(args) {
         return result;
     }
-    let output = Command::new(&args[0])
-        .args(&args[1..])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(os)?;
+    let mut command = Command::new(&args[0]);
+    if let Some(reader) = input {
+        command.env_clear().current_dir("/").stdin(reader);
+    } else {
+        command.stdin(Stdio::null());
+    }
+    let output = command.args(&args[1..]).output().map_err(os)?;
     if !output.status.success() {
         // The tool's name only: its arguments may name an identity or a path.
         let tool = Path::new(&args[0]).file_name().unwrap_or_default();
@@ -513,6 +523,24 @@ fn walk(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
+// Published alpha tags can be reverified with today's tools. Bind the
+// exception to their source commits so a new draft reusing the checkout's
+// version cannot omit the worker.
+fn predates_worker(version: &str, commit: &str) -> bool {
+    [
+        ("1.0.0-alpha.0", "57a300d9f070329b90e7677b8aef438c4a52db58"),
+        ("1.0.0-alpha.1", "a0640feb8ee5610939b5bd4a16b6bbb364fa651c"),
+        ("1.0.0-alpha.2", "1884b512d4b20dd0d0331c69479f0c1c7112fbb1"),
+        ("1.0.0-alpha.3", "d863dc09ea3c608e9225676c8d06815327fa07ba"),
+        ("1.0.0-alpha.4", "64f1276bdd368c08654aa082ecb9874614e668c4"),
+        ("1.0.0-alpha.5", "85c4b57699887b3cecf0f8789bb730675b652971"),
+        ("1.0.0-alpha.6", "deeafb90c8e32483b2ca76c0fc993e8d2c4c19a0"),
+        ("1.0.0-alpha.7", "981ecea8bbf5df8974f470392173a817a8af5b20"),
+        ("1.0.0-alpha.8", "4a15efe79e4d1269dc0e08a947caf6f6568953b2"),
+    ]
+    .contains(&(version, commit))
+}
+
 /// `validate_app(app, commit, version)`.
 pub fn validate_app(app: &Path, commit: &str, version: &str) -> Result<()> {
     if !lower_hex(commit, 40) {
@@ -554,6 +582,10 @@ pub fn validate_app(app: &Path, commit: &str, version: &str) -> Result<()> {
         ) {
             return fail("Development artifact cannot be released");
         }
+    }
+    let code = code_files(app)?;
+    if !code.contains(&app.join(OI_WORKER)) && !predates_worker(version, commit) {
+        return fail("Missing assistant worker in the Mach-O signing inventory");
     }
     Ok(())
 }
@@ -1675,6 +1707,21 @@ pub fn verify(args: &VerifyArgs) -> Result<()> {
             return fail("Packaged CLI reported a different build");
         }
         run(&[arg(&launcher), "--help".into()])?;
+        if !predates_worker(&args.version, &args.commit) {
+            // This fixed input fits in an empty pipe and needs no book or model.
+            let (reader, mut writer) = std::io::pipe().map_err(os)?;
+            std::io::Write::write_all(
+                &mut writer,
+                include_bytes!("../../../../oi-worker/smoke.json"),
+            )
+            .map_err(os)?;
+            drop(writer);
+            let (answer, _) =
+                capture_with_input(&[arg(&app.join(OI_WORKER)), "compute".into()], Some(reader))?;
+            if answer.trim() != r#""42""# {
+                return fail("Packaged assistant failed the sandboxed calculation");
+            }
+        }
         // Starting the entitled outer executable also exercises the OS
         // provisioning-profile launch check (the CLI sidecar is unentitled).
         run(&[

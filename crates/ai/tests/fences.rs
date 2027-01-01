@@ -1692,9 +1692,21 @@ fn report_exports_never_silently_drop_wallet_filters() {
         r#"{"report":"wealth","format":"pdf","wallets":["a"," "]}"#,
         r#"{"report":"full","format":"csv","wallet":""}"#,
         r#"{"report":"full","format":"pdf","wallets":["a","b"]}"#,
-        r#"{"report":"austrian_e1kv","format":"xlsx","wallets":["a"]}"#,
-        r#"{"report":"austrian_e1kv","format":"pdf","wallet":"a"}"#,
+        r#"{"report":"austrian_e1kv","year":2025,"format":"xlsx","wallets":["a"]}"#,
+        r#"{"report":"austrian_e1kv","year":2025,"format":"pdf","wallet":"a"}"#,
+        r#"{"report":"austrian_e1kv","year":2025,"format":"all","wallet":"a"}"#,
+        r#"{"report":"austrian_e1kv","year":2025,"format":"all","proof":true}"#,
+        r#"{"report":"austrian_e1kv","year":2025,"format":"all","as_of":"2025-01-01"}"#,
+        r#"{"report":"austrian_e1kv","format":"all"}"#,
+        r#"{"report":"full","format":"all"}"#,
+        r#"{"report":"full","format":"xlsx","year":2025}"#,
         r#"{"report":"capital_gains","format":"csv","wallet":"a"}"#,
+        r#"{"report":"capital_gains","format":"csv","draft":true}"#,
+        r#"{"report":"full","format":"pdf","transaction":"tx1"}"#,
+        r#"{"report":"summary","format":"pdf","year":2024,"wallet":"w","verify":true}"#,
+        r#"{"report":"audit_package","format":"package","privacy_mode":true}"#,
+        r#"{"report":"full","format":"csv","as_of":"2025-01-02"}"#,
+        r#"{"report":"full","format":"xlsx","verify":true,"privacy_mode":true}"#,
         r#"{"report":"audit_package","format":"package","wallet":"a"}"#,
     ] {
         let args = kassiber_pytext::loads(raw).unwrap();
@@ -1706,6 +1718,21 @@ fn report_exports_never_silently_drop_wallet_filters() {
         );
     }
     assert!(fake.writes.is_empty());
+    for (flag, expected) in [(None, false), (Some(false), false), (Some(true), true)] {
+        let mut args = dict([
+            ("report", s("full")),
+            ("format", s("xlsx")),
+            ("wallet", s("cold")),
+        ]);
+        if let Some(flag) = flag {
+            kassiber_envelope::set(&mut args, "verify", Value::Bool(flag));
+        }
+        let result = write(&mut fake, &mut state, tool, args, None);
+        assert_eq!(get(&result, "ok"), Some(&Value::Bool(true)), "{result:?}");
+        let written = fake.written.pop().unwrap();
+        assert_eq!(get(&written, "wallet"), Some(&s("cold")));
+        assert_eq!(get(&written, "verify"), Some(&Value::Bool(expected)));
+    }
     for report in ["summary", "wealth"] {
         let wallets = Value::List(vec![s("cold"), s("savings")]);
         let args = dict([
@@ -2155,6 +2182,55 @@ fn custody_writes_need_full_agent_access_and_are_audited() {
         ("execution_code", Value::Null),
     ]);
     assert_eq!(fake.audits, vec![expected]);
+}
+
+#[test]
+fn cancelled_dispatch_only_audits_the_approved_custody_proposal() {
+    struct Cancelled(FakeBook);
+    impl ReadHost for Cancelled {
+        fn on_request_loop(
+            &mut self,
+            _: &mut dyn FnMut(&mut dyn Book) -> Result<Value, ToolError>,
+        ) -> Result<Value, ToolError> {
+            Err(kassiber_ai::transport::errors::cancelled().into())
+        }
+        fn on_cleanup(
+            &mut self,
+            work: &mut dyn FnMut(&mut dyn Book) -> Result<Value, ToolError>,
+        ) -> Result<Value, ToolError> {
+            work(&mut self.0)
+        }
+    }
+
+    let mut host = Cancelled(book());
+    let mut state = consented();
+    kassiber_envelope::set(&mut state, "provider_full_access", Value::Bool(true));
+    kassiber_envelope::set(&mut state, "scope_workspace_id", s("w1"));
+    kassiber_envelope::set(&mut state, "scope_profile_id", s("p1"));
+    let mut runtime = Runtime {
+        data_root: "/data",
+        state: &mut state,
+    };
+    let call = ParsedCall::new(
+        "call_1",
+        "ui.custody.review.apply",
+        dict([
+            ("action", s("reopen")),
+            ("gap_id", s("gap-1")),
+            ("expected_input_version", Value::from(0)),
+        ]),
+    );
+    let result = execute_mutating(&call, &mut runtime, &mut host, Some(&audit()));
+    assert_eq!(get(&result, "ok"), Some(&Value::Bool(false)));
+    assert!(host.0.writes.is_empty());
+    assert_eq!(host.0.audits.len(), 1);
+    let record = &host.0.audits[0];
+    assert_eq!(get(record, "consent_decision"), Some(&s("allow_once")));
+    assert_eq!(get(record, "execution_status"), Some(&s("cancelled")));
+    assert_eq!(
+        get(record, "execution_code"),
+        Some(&s("cancelled_after_consent"))
+    );
 }
 
 #[test]

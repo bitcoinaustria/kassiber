@@ -2,6 +2,9 @@
 //! Call before reading the first byte of untrusted input.
 use std::io;
 
+mod allocation;
+pub use allocation::WorkerAllocator;
+
 #[cfg(all(
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64"),
@@ -58,7 +61,7 @@ mod linux {
             code.extend([eq(number as u32, 4), arg(0), eq(fd, 1), allow, deny]);
         }
         let bit = |mask| instruction(libc::BPF_JMP | libc::BPF_JSET | libc::BPF_K, mask, 0, 1);
-        // Wasmi interprets code. The allocator needs anonymous, non-executable
+        // Wasmi and Boa interpret code. The allocator needs anonymous, non-executable
         // memory only. Do not admit file-backed mappings or executable pages.
         code.extend([
             eq(libc::SYS_mmap as u32, 7),
@@ -169,6 +172,36 @@ pub fn restrict_worker() -> io::Result<()> {
     {
         Err(io::ErrorKind::Unsupported.into())
     }
+}
+
+/// Execute the exact worker built into the Linux binary. CLOEXEC drops the
+/// descriptor on exec and seals prevent modification between spawn and exec.
+#[cfg(target_os = "linux")]
+pub fn worker_image(image: &[u8]) -> io::Result<std::fs::File> {
+    use std::{io::Write, os::fd::FromRawFd};
+    let create = |flags| {
+        // SAFETY: the name is NUL-terminated. File takes the descriptor once.
+        unsafe { libc::memfd_create(c"kassiber-oi".as_ptr(), flags) }
+    };
+    // vm.memfd_noexec=1 requires explicit executable intent. Older kernels
+    // reject the flag with EINVAL. Never retry a policy denial.
+    let flags = libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING;
+    let mut fd = create(flags | libc::MFD_EXEC);
+    if fd < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EINVAL) {
+        fd = create(flags);
+    }
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: checked above. File closes the descriptor even on error.
+    let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+    file.write_all(image)?;
+    let seals = libc::F_SEAL_WRITE | libc::F_SEAL_GROW | libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL;
+    // SAFETY: the live descriptor accepts the integer F_ADD_SEALS argument.
+    if unsafe { libc::fcntl(fd, libc::F_ADD_SEALS, seals) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(file)
 }
 
 #[cfg(all(

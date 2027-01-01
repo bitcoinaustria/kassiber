@@ -93,6 +93,14 @@ fn resolved(path: &Path) -> std::path::PathBuf {
 }
 
 impl AiBook for HostBook<'_> {
+    fn revision(&mut self) -> Result<String, ToolError> {
+        self.daemon
+            .book_mut()
+            .map_err(tool_error)?
+            .revision()
+            .map_err(tool_error)?
+            .ok_or(ToolError::Unexpected)
+    }
     fn before_write(&mut self) -> Result<Option<String>, ToolError> {
         self.daemon
             .book_mut()
@@ -492,7 +500,7 @@ fn native_mutate(
         "ui.wallets.sync" => return ai_wallets_sync(daemon, args),
         // Internal target of the consented report tool. Keep the desktop
         // preview and its document bytes out of the AI tool catalog.
-        "ui.reports.export_transaction_confirmation_pdf" => {
+        "ui.reports.export_transaction_confirmation_pdf" | kassiber_ai::mutate::E1KV_ALL => {
             return daemon.book_mut()?.reports(kind, args);
         }
         "ui.journals.process" => {

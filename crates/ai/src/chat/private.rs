@@ -556,6 +556,74 @@ pub(crate) fn automatic(name: &str, result: &Value) -> Option<Value> {
     let data = get(get(result, "envelope")?, "data")?;
     let summary = match name {
         "read_skill_reference" | "load_tools" => return Some(result.clone()),
+        crate::failures::RECENT_FAILURES_TOOL if get(data, "scope") == Some(&s("chat_turn")) => {
+            // Repeat only the static guidance already given to this model.
+            // Never disclose stored hints, arguments, diagnostics or past turns.
+            let Value::List(failures) = get(data, "failures")? else {
+                return None;
+            };
+            if failures.is_empty()
+                || !failures.iter().all(|f| {
+                    get(f, "tool") == Some(&s("ui_reports_export"))
+                        && get(f, "code") == Some(&s("validation"))
+                })
+            {
+                return None;
+            }
+            dict([
+                ("reason", s("validation")),
+                ("next_step", s(crate::mutate::EXPORT_GUIDE)),
+            ])
+        }
+        "ui.reports.export" if get(data, "saved_locally") == Some(&Value::Bool(true)) => {
+            // The desktop links local filenames independently of the model.
+            let mut receipt = dict([("saved_locally", Value::Bool(true))]);
+            for key in [
+                "draft",
+                "is_draft",
+                "missing_rates",
+                "provisional",
+                "proof",
+                "has_warnings",
+            ] {
+                if let Some(value @ Value::Bool(_)) = get(data, key) {
+                    set(&mut receipt, key, value.clone());
+                }
+            }
+            let check = field(data, "verify_qr");
+            if [data, check].iter().any(
+                |d| matches!(get(d, "warnings"), Some(Value::List(items)) if !items.is_empty()),
+            ) {
+                set(&mut receipt, "has_warnings", Value::Bool(true));
+            }
+            if let Some(status) = text(field(check, "status"))
+                .filter(|v| matches!(v.as_str(), "created" | "failed" | "skipped" | "disabled"))
+            {
+                set(&mut receipt, "check_code", s(status));
+            }
+            let format = |item: &Value| {
+                text(field(item, "format"))
+                    .filter(|f| matches!(f.as_str(), "pdf" | "xlsx" | "csv"))
+                    .map(s)
+            };
+            if let Some(Value::List(items)) = get(data, "artifacts") {
+                let formats = items.iter().filter_map(format).collect();
+                set(&mut receipt, "saved_formats", Value::List(formats));
+                let complete = get(data, "complete") == Some(&Value::Bool(true));
+                set(&mut receipt, "complete", Value::Bool(complete));
+                if !complete {
+                    if let Some(f) = text(field(data, "unconfirmed_format"))
+                        .filter(|f| matches!(f.as_str(), "pdf" | "xlsx" | "csv"))
+                    {
+                        set(&mut receipt, "unconfirmed_format", s(f));
+                    }
+                    set(&mut receipt, "next_step", s("Only the listed saves were confirmed. Check the reports folder before retrying."));
+                }
+            } else if let Some(f) = format(data) {
+                set(&mut receipt, "format", f);
+            }
+            receipt
+        }
         "ui.wallets.sync" => sync_receipt(data),
         "ui.journals.process" => journal_receipt(data),
         "ui.maintenance.run" => {
@@ -803,6 +871,24 @@ pub(super) fn transfer_review(result: &Value) -> Option<Value> {
     ]))
 }
 
+/// Exact decimal text emitted by the transaction summary. A group can
+/// exceed i64 even when every observation fits.
+pub(super) fn summary_amount(amount: &str) -> Option<(&str, &str, &str)> {
+    let (sign, unsigned) = amount.strip_prefix('-').map_or(("", amount), |n| ("-", n));
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    if whole.is_empty()
+        || whole.len() > 28
+        || fraction.len() > 11
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((sign, whole, fraction))
+}
+
 /// Build the projection from scratch so a future summary
 /// cannot silently add filter text, account IDs, dates or individual rows.
 /// The preview includes amounts even for a group of one.
@@ -852,18 +938,7 @@ pub(super) fn totals(name: &str, result: &Value) -> Option<Value> {
         }
         for key in ["principal", "fee", "walletDelta"] {
             let amount = text(field(group, key))?;
-            let unsigned = amount.strip_prefix('-').unwrap_or(&amount);
-            let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
-            if whole.is_empty()
-                || whole.len() > 28
-                || fraction.len() > 11
-                || !whole
-                    .bytes()
-                    .chain(fraction.bytes())
-                    .all(|b| b.is_ascii_digit())
-            {
-                return None;
-            }
+            summary_amount(&amount)?;
             set(&mut row, key, s(amount));
         }
         totals.push(row);
@@ -934,6 +1009,31 @@ mod tests {
                 dict([("data", kassiber_pytext::loads(data).unwrap())]),
             ),
         ])
+    }
+
+    #[test]
+    fn export_receipts_preserve_warnings_and_partial_status_without_details() {
+        for data in [
+            r#"{"saved_locally":true,"format":"csv","filename":"canary","draft":true,"missing_rates":true,"warnings":["canary"],"verify_qr":{"status":"failed","error":"canary"}}"#,
+            r#"{"saved_locally":true,"artifacts":[{"format":"pdf","filename":"canary"}],"complete":false,"unconfirmed_format":"xlsx","has_warnings":true,"next_step":"canary"}"#,
+        ] {
+            let receipt = automatic("ui.reports.export", &result(data)).unwrap();
+            let summary = field(&receipt, "summary");
+            assert!(!format!("{receipt:?}").contains("canary"));
+            assert_eq!(field(summary, "has_warnings"), &Value::Bool(true));
+            if get(summary, "complete").is_some() {
+                assert_eq!(field(summary, "complete"), &Value::Bool(false));
+                assert_eq!(
+                    field(summary, "saved_formats"),
+                    &Value::List(vec![s("pdf")])
+                );
+                assert_eq!(field(summary, "unconfirmed_format"), &s("xlsx"));
+            } else {
+                assert_eq!(field(summary, "draft"), &Value::Bool(true));
+                assert_eq!(field(summary, "missing_rates"), &Value::Bool(true));
+                assert_eq!(field(summary, "check_code"), &s("failed"));
+            }
+        }
     }
 
     #[test]

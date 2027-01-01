@@ -62,6 +62,9 @@ elif [ "$(uname -s)" = Linux ]; then
   echo "warning: pkg-config not found; the desktop app's Linux build needs it (see crates/kassiber-desktop/README.md)" >&2
 fi
 
+# The separate worker graph is built offline by crates/ai/build.rs.
+cargo fetch --locked --target host-tuple --manifest-path crates/oi-worker/Cargo.toml
+
 # The regtest and demo harnesses are standard-library Python run with
 # `python3 -I` (no virtual environment, no packages).
 if command -v python3 >/dev/null 2>&1 \

@@ -168,6 +168,13 @@ HTTP clamp: `low`, `medium`, `high`, `xhigh` and `max` as chosen, `ultra` as
 Completions and `reasoning.effort` on the Responses API. The usual one-time
 retry without the effort applies if the proxy refuses it.
 
+**Fast mode.** For checked Codex chat rows routed to Responses, selecting
+**Fast** sends `service_tier: "priority"` on that turn, including tool follow-ups.
+Standard omits the tier. CLIProxyAPI's Codex translator accepts priority.
+Availability and additional usage depend on the upstream account and model.
+The proxy's listing does not advertise per-account entitlements. Other
+families use Chat Completions and have no speed toggle.
+
 **Connection test.** `ai.test_connection` with `kind: "cli_proxy"`, or a
 saved CLI proxy, lists the models strictly: a 401 or an unreadable list is
 an error, never an empty list. With a model (the form's default model, else
@@ -271,8 +278,8 @@ the proxy refuses it, and a new one is refused with
    `https://cli-proxy.<tailnet>.ts.net/v1`, and the client key if the proxy
    has one.
 4. Acknowledge that prompts leave this device.
-5. Press **Test & discover**. The models are listed, each with its family
-   and format. Choose a default model and save.
+5. Press **Test & discover**, then **Add provider**. A default model is optional.
+   Use the model picker in chat to switch models.
 6. Later, **Refresh models** in the provider row reads the list again, for
    example after signing another subscription in to the proxy.
 

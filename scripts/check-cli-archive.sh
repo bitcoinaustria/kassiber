@@ -62,9 +62,11 @@ cat > "$work/tools/7z" <<'SH'
 [ "$1 $2" = "a -tzip" ] || exit 9
 case "$3" in /*) ;; *) exit 8 ;; esac
 [ -d "$4" ] || exit 7
+cmp "$4/GOOSE-LICENSE" "$EXPECTED_LICENSE" || exit 10
 printf zip > "$3"
 SH
 chmod 755 "$work/tools/7z"
+export EXPECTED_LICENSE="$ROOT/crates/kassiber-desktop/packaging/licenses/GOOSE-LICENSE"
 
 for spec in zip:zip tar:tar.gz; do
   format="${spec%%:*}"
@@ -81,6 +83,15 @@ for spec in zip:zip tar:tar.gz; do
     { echo "check-cli-archive: $format printed $printed, not $archive" >&2; exit 1; }
 done
 echo "check-cli-archive: both formats land in a relative output directory"
+
+# The macOS preview needs a separate executable next to the CLI.
+cp "$work/kassiber" "$work/kassiber-oi"
+preview="$("$ROOT/scripts/package-cli-archive.sh" --binary "$work/kassiber" \
+  --build-info "$work/BUILD_INFO.json" --name kassiber-cli-macos-arm64 \
+  --format tar --output-dir "$work/preview")"
+tar -xzf "$preview" -C "$work/preview"
+test -x "$work/preview/kassiber-cli-macos-arm64/kassiber-oi"
+cmp "$EXPECTED_LICENSE" "$work/preview/kassiber-cli-macos-arm64/GOOSE-LICENSE"
 
 # The desktop package ships a second copy of the CLI. A good standalone
 # archive and UI must not mask a different backend in the deb.

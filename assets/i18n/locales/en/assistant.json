@@ -245,6 +245,9 @@
     "rateLimit": "Usage limit reached. Wait for it to reset or switch models.",
     "modelUnavailable": "The model or endpoint wasn’t found. Check the provider or switch models.",
     "contextLimit": "This request is too long. Shorten it or start a new chat.",
+    "chartFailed": "Couldn’t draw this chart. Try fewer groups and check that the values are numeric.",
+    "calculationFailed": "The local calculation failed. Try asking for one calculation at a time.",
+    "workerUnavailable": "The isolated assistant process stopped or could not start. Restart Kassiber and try again.",
     "unavailable": "Claude is temporarily unavailable. Try again later or switch models.",
     "noAnswer": "No reply received. Check the selected model and try again.",
     "stoppedByUser": "Stopped by user.",
@@ -327,6 +330,10 @@
     "note": "Progress note"
   },
   "facts": {
+    "localSimulation": "Calculated on this device",
+    "walletRules": "Wallet signing rules",
+    "simulationCaution": "Check the assumptions before relying on this result.",
+    "ruleCaution": "Check the signers in each wallet. This calculation cannot confirm that a backup works.",
     "payments": "Payments",
     "localPrincipal": "Principal amounts · shown locally",
     "largest": "Largest",

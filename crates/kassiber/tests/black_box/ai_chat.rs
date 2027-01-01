@@ -465,7 +465,7 @@ fn frozen_chat_catalog(body: &[u8], minimized: Option<&[Value]>) -> String {
     assert_eq!(*tool, review.to_responses_tool());
     // The frozen catalog predates mode-specific cross-book consent.
     for (name, guidance, original) in [
-        ("ui_profiles_snapshot", "according to the chat mode", "Ask to include other books in this answer. After approval, read the current workspace's profiles and active profile summary."),
+        ("ui_profiles_snapshot", "only when the user asks about multiple books", "Ask to include other books in this answer. After approval, read the current workspace's profiles and active profile summary."),
         ("ui_workspace_overview_snapshot", "Full access already grants permission", "Request the overview across books in this chat's workspace. Kassiber asks once per answer before reading other books. Preserves per-book boundaries and never sums mixed fiat currencies. Each fiat row and the rollup carry completeness."),
     ] {
         let tool = tools.iter_mut().find(|t| get(t, "name") == Some(&s(name))).unwrap();
@@ -473,6 +473,36 @@ fn frozen_chat_catalog(body: &[u8], minimized: Option<&[Value]>) -> String {
         assert!(text.as_str().unwrap().contains(guidance));
         set(tool, "description", s(original));
     }
+    // The full catalog now offers the Austrian bundle, states the scope
+    // of verification and explains when a year is accepted. Check those
+    // changes before comparing the unchanged portion of the old request.
+    let export = kassiber_ai::get_tool("ui.reports.export").unwrap();
+    let tool = tools
+        .iter_mut()
+        .find(|t| get(t, "name") == Some(&s(export.provider_name())))
+        .unwrap();
+    assert_eq!(tool, &export.to_responses_tool());
+    set(tool, "description", s("Export a deterministic report or advisor handoff artifact after explicit consent. The AI receives only artifact metadata, never the managed local path."));
+    let props = field(field(tool, "parameters"), "properties");
+    for (name, scope) in [
+        ("format", "austrian_e1kv"),
+        ("year", "austrian_e1kv"),
+        ("verify", "ALL wallets"),
+    ] {
+        let prop = field(props, name);
+        assert!(
+            matches!(get(prop,"description"),Some(Py::Str(v)) if v.as_str().unwrap().contains(scope))
+        );
+        let Py::Dict(fields) = prop else {
+            panic!("property")
+        };
+        fields.retain(|(k, _)| *k != Key::from("description"));
+    }
+    let Py::List(formats) = field(field(props, "format"), "enum") else {
+        panic!("formats")
+    };
+    assert!(formats.contains(&s("all")));
+    formats.retain(|f| f != &s("all"));
     for (name, description) in [
         ("ui_transactions_list", "Read a bounded list of transactions or aggregate the filtered history by UTC period. Timeline buckets count observations and documented gaps, not balances or wallet coverage."),
         ("ui_transactions_search", "Search transactions by id, txid, wallet, note, description, counterparty, kind, or tag with safe bounded filters."),

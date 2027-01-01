@@ -152,15 +152,17 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
         "ui.transactions.signatures" | "ui.wallets.signers" => {
             let invalid = || AppError::new("validation", "Invalid signature request");
             crate::validate::validate_arguments(tool, arguments).map_err(|_| invalid())?;
-            let (field, prefix) = if name == "ui.wallets.signers" {
-                ("wallet", "Share the signer names and which of them signed the checked payments with the provider for wallet ")
+            let (field, subject) = if name == "ui.wallets.signers" {
+                ("wallet", "wallet ")
             } else {
-                ("transaction", "Share the names of the keys that signed with the provider for transaction ")
+                ("transaction", "transaction ")
             };
             let id = string(arguments, field)
                 .filter(|id| id.as_str().is_some_and(|id| !id.chars().any(char::is_control)))
                 .ok_or_else(invalid)?;
-            Text::default().push(prefix).py(id).done()
+            Text::default()
+                .push("Share signer names and key numbers, required signatures, total keys and saved checks (payment references, who signed, source, time and counts) with the provider for ")
+                .push(subject).py(id).done()
         }
         "ui.source_funds.evidence.inspect" => Text::default()
             .push("Compare the managed document locally and share matches and conflicts with the assistant. Attachment ")
@@ -557,6 +559,11 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
             }
         }
         "ui.reports.export" => match (string(arguments, "report"), string(arguments, "format")) {
+            (Some(report), Some(format)) if report.is("austrian_e1kv") && format.is("all") => {
+                let year = get(arguments, "year").map(py_str).unwrap_or_default();
+                let draft = if boolean(arguments, "draft") == Some(true) { " draft" } else { "" };
+                text(&format!("Save the {year} Austrian E 1kv{draft} as PDF, Excel and a CSV folder"))
+            }
             (Some(report), Some(format)) if report.is("transaction_confirmation") && format.is("pdf") => {
                 let amounts = match string(arguments, "amounts").and_then(PyStr::as_str) {
                     Some("eur") => "EUR only",
@@ -578,6 +585,11 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
                         " with a Kassiber Proof. It discloses the totals of all years and wallets"
                     }
                     false => "",
+                })
+                .push(if report.is("full") && format.is("xlsx") && boolean(arguments, "verify") == Some(true) {
+                    ". Verification sheets include transactions from all wallets in this book"
+                } else {
+                    ""
                 })
                 .done(),
             _ => text("Export report artifact"),

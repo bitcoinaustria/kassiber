@@ -584,6 +584,140 @@ fn facts(m: &Msg) -> Vec<(String, String, Option<String>)> {
     out
 }
 
+// A flat text convention only. Never interpret guest HTML, Markdown or JSON.
+// Substitute names only for a complete match against the local inventory.
+fn comparison_rows<'a>(output: &'a str, wallets: &'a [Value]) -> Option<Vec<(&'a str, &'a str)>> {
+    let mut rows = Vec::new();
+    for line in output.lines() {
+        let (key, value) = line.split_once(" | ")?;
+        if key.trim().is_empty()
+            || value.trim().is_empty()
+            || value.contains(" | ")
+            || rows.len() == 64
+        {
+            return None;
+        }
+        let label = if wallets.is_empty() {
+            key
+        } else {
+            let (alias, name) = wallets.get(rows.len())?.as_str()?.split_once(" = ")?;
+            // A reference such as W2-K1 in an answer still needs the legend.
+            if key != alias
+                || name.trim().is_empty()
+                || rows.iter().any(|&(n, _)| n == name)
+                || value
+                    .as_bytes()
+                    .windows(2)
+                    .any(|w| w[0] == b'W' && w[1].is_ascii_digit())
+            {
+                return None;
+            }
+            name
+        };
+        rows.push((label, value));
+    }
+    (if wallets.is_empty() {
+        rows.len() >= 2
+    } else {
+        rows.len() == wallets.len()
+    })
+    .then_some(rows)
+}
+
+fn calculation_result(tk: &Tk, output: &str, wallets: &[Value]) -> El {
+    let local = row()
+        .gap(tk.r(0.375))
+        .center_y()
+        .child(ic(&I::MONITOR, tk.r(0.875), tk.muted_fg).a11y_hidden())
+        .child(
+            text(t("assistant:facts.localSimulation"))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap()
+                .shrink(),
+        );
+    let mut body = col().w_full().min_w(0.0).mt(tk.r(0.75)).gap(tk.r(0.75));
+    if let Some(rows) = comparison_rows(output, wallets) {
+        let mut table = col()
+            .w_full()
+            .min_w(0.0)
+            .radius(tk.r(0.5))
+            .border(1.0, tk.border)
+            .border_layout();
+        if !wallets.is_empty() {
+            body = body.child(
+                text(t("assistant:facts.walletRules"))
+                    .font(tk.tbase(500.0))
+                    .color(tk.fg)
+                    .wrap(),
+            );
+        }
+        for (i, (name, value)) in rows.into_iter().enumerate() {
+            let mut line = row()
+                .w_full()
+                .min_w(0.0)
+                .center_y()
+                .gap(tk.r(0.75))
+                .px(tk.card_pad())
+                .py(tk.r(0.75));
+            if i > 0 {
+                line = line.border_sides([1.0, 0.0, 0.0, 0.0], tk.border);
+            }
+            if !wallets.is_empty() {
+                line = line.child(ic(&I::WALLET, tk.r(1.0), tk.muted_fg).a11y_hidden());
+            }
+            table = table.child(
+                line.child(
+                    text(name.to_owned())
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg)
+                        .w(0.0)
+                        .min_w(0.0)
+                        .grow(1.0)
+                        .wrap_anywhere(),
+                )
+                .child(
+                    text(value.to_owned())
+                        .font(tk.tsm(400.0).features("'tnum' 1"))
+                        .color(tk.fg)
+                        .w(0.0)
+                        .min_w(0.0)
+                        .grow(1.5)
+                        .align(rune::Align::End)
+                        .wrap_anywhere(),
+                ),
+            );
+        }
+        body = body.child(table);
+    } else {
+        body = body.child(
+            text(output.to_owned())
+                .font(tk.tbase(400.0))
+                .color(tk.fg)
+                .wrap_anywhere(),
+        );
+        if !wallets.is_empty() {
+            body = body.child(
+                text(
+                    wallets
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                )
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+                .wrap_anywhere(),
+            );
+        }
+    }
+    body.child(local.help(t(if wallets.is_empty() {
+        "assistant:facts.simulationCaution"
+    } else {
+        "assistant:facts.ruleCaution"
+    })))
+}
+
 fn local_card_date(value: &str) -> String {
     let Some(day) = crate::format::Day::parse(value) else {
         return value.to_owned();
@@ -634,6 +768,13 @@ fn local_card_filters_distinguish_searches_and_preserve_utc() {
 
 /// Local cards are never interpolated into Markdown or conversation content.
 fn local_result(tk: &Tk, result: &Value) -> El {
+    if let Some(output) = result["calculation"].as_str() {
+        return calculation_result(
+            tk,
+            output,
+            result["wallets"].as_array().map_or(&[], Vec::as_slice),
+        );
+    }
     let mut card = crate::ui::surface(tk)
         .w_full()
         .mt(tk.r(0.75))
@@ -936,6 +1077,9 @@ fn failure(app: &App, tk: &Tk, m: &Msg, key: &str) -> El {
         "ai_rate_limited" => t("assistant:message.rateLimit"),
         "ai_model_unavailable" => t("assistant:message.modelUnavailable"),
         "ai_context_limit" => t("assistant:message.contextLimit"),
+        "ai_calculation" => t("assistant:message.calculationFailed"),
+        "ai_chart" => t("assistant:message.chartFailed"),
+        "ai_worker" => t("assistant:message.workerUnavailable"),
         "ai_unavailable" if claude => t("assistant:message.unavailable"),
         "provider_unreachable" => t("assistant:message.unreachable"),
         _ => m
@@ -1168,7 +1312,11 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>) -> El {
             );
         } else {
             for result in results {
-                c = c.child(local_result(tk, result));
+                if let Some(name) = result["report_filename"].as_str() {
+                    c = c.child(text(name.to_owned()).font(tk.tsm(400.0)).wrap_anywhere());
+                } else {
+                    c = c.child(local_result(tk, result));
+                }
             }
         }
     }
@@ -1583,6 +1731,36 @@ fn change_history(app: &App, tk: &Tk, key: &str, writes: &[Value]) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calculation_rows_only_resolve_complete_unambiguous_wallet_labels() {
+        let wallets = [Value::from("W1 = Summit"), Value::from("W2 = Reserve")];
+        assert_eq!(
+            comparison_rows("W1 | One spare\nW2 | Unknown", &wallets).unwrap(),
+            [("Summit", "One spare"), ("Reserve", "Unknown")]
+        );
+        for output in [
+            "W1 | One spare",
+            "W2 | One spare\nW1 | Unknown",
+            "W1 | One\nW1 | Unknown",
+            "W1 | One\nW2 | Two | Three",
+            "W1 | Depends on W2-K1\nW2 | One",
+            "W1 can lose a key.",
+        ] {
+            assert!(comparison_rows(output, &wallets).is_none());
+        }
+        assert!(
+            comparison_rows(
+                "W1 | One\nW2 | Two",
+                &[Value::from("W1 = Same"), Value::from("W2 = Same")]
+            )
+            .is_none()
+        );
+        assert_eq!(
+            comparison_rows("Jan | 1.001\nFeb | -1.009", &[]).unwrap()[1],
+            ("Feb", "-1.009")
+        );
+    }
 
     #[test]
     fn edit_waits_for_recipient_review_before_rewinding() {

@@ -10,10 +10,13 @@ reads its translation bundles and integration logos from `assets/` at the
 repository root.
 
 ```bash
+cargo fetch --locked --target host-tuple --manifest-path crates/oi-worker/Cargo.toml
 cargo build --release -p kassiber                       # the daemon, from the root
 crates/kassiber-desktop/scripts/run.sh --data-root <a disposable book>/data
 crates/kassiber-desktop/packaging/ci/rune-checks.sh --skip-scenes   # fmt, clippy, tests
-crates/kassiber-desktop/packaging/macos/build-app.sh --kassiber-bin target/release/kassiber --unsigned --output <dir>
+# macOS packaging needs the CLI and its separately signed worker.
+scripts/build-rust-cli.sh --target aarch64-apple-darwin --output target/mac-cli
+crates/kassiber-desktop/packaging/macos/build-app.sh --kassiber-bin target/mac-cli/kassiber --unsigned --output <dir>
 ```
 
 The crate's [README](../../crates/kassiber-desktop/README.md) covers headless

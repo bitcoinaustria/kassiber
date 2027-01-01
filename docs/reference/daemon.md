@@ -1944,7 +1944,15 @@ with the turn's workspace and profile. It saves the confirmation under the
 managed reports directory and returns only artifact metadata. The internal
 export target has no public JSONL route.
 
-Other report replies contain document language, draft and provisional flags, the reasons
+The table variants `full_xlsx`, `full_csv`, `austrian_e1kv_xlsx`,
+`austrian_e1kv_csv`, `wealth_xlsx`, `wealth_csv` and `year_handoff` require
+page 1. They return `report`, `draft` and `table_hex` (an XLSX workbook or a
+ZIP of CSV tables, up to 4 MiB decoded). The service prepares the tables
+under a read snapshot without publishing files, registering a completed
+export or creating a check code. The Austrian CSV folder is zipped in
+memory for preview only.
+
+Other PDF replies contain document language, draft and provisional flags, the reasons
 for provisional figures (`period_open` and `incomplete_coverage`), missing
 rate status, page count and generated
 page drawings (up to five pages within a 4 MiB drawing budget, otherwise

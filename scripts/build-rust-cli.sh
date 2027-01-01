@@ -20,7 +20,8 @@ Usage: scripts/build-rust-cli.sh --target TRIPLE --output DIR
 
 Builds `cargo build --release --locked -p kassiber --bin kassiber --target TRIPLE`
 without the test-harness feature, strips symbols, and copies the executable to
-DIR/kassiber (DIR/kassiber.exe on Windows). Linux targets must stay at or below
+DIR/kassiber (DIR/kassiber.exe on Windows). macOS also needs DIR/kassiber-oi
+beside the executable for signing. Linux targets must stay at or below
 the glibc floor (default 2.35, the Ubuntu 22.04 AppImage baseline).
 EOF
 }
@@ -110,13 +111,14 @@ if [ "$platform" = macos ]; then
   # rustc strips Mach-O through rustup's rust-objcopy, which cannot load
   # libLLVM.dylib from a minimal toolchain and then only warns. Link unstripped
   # and strip with Xcode's strip below.
-  build_env+=(CARGO_PROFILE_RELEASE_STRIP=false)
+  build_env+=(CARGO_PROFILE_RELEASE_STRIP=false KASSIBER_BUNDLED_OI=1)
   # SQLCipher uses CommonCrypto on macOS unless an OpenSSL location is set,
   # in which case it would link that (typically Homebrew's) libcrypto. The
   # otool check below refuses such a binary; this keeps it from being built.
   unset_env=(-u OPENSSL_DIR -u OPENSSL_LIB_DIR -u OPENSSL_INCLUDE_DIR -u OPENSSL_STATIC)
 else
   build_env+=(CARGO_PROFILE_RELEASE_STRIP=symbols)
+  cargo fetch --locked --target "$target" --manifest-path crates/oi-worker/Cargo.toml
 fi
 if [ "$platform" = windows ] && [ -z "${OPENSSL_SRC_PERL:-}" ]; then
   # Vendored OpenSSL's Configure needs a full Perl. Git Bash puts its own
@@ -160,6 +162,15 @@ case "$platform" in
     "$ROOT/scripts/check-linux-glibc-floor.sh" "$binary" "$glibc_floor"
     ;;
   macos)
+    # Keep Goose's dependency features in its own Cargo graph. Stage it
+    # separately so the release signer can see and sign the inner Mach-O.
+    env "${unset_env[@]}" "${build_env[@]}" cargo build --locked --release \
+      --manifest-path crates/oi-worker/Cargo.toml --target "$target" --target-dir "$target_dir/oi-worker"
+    worker="$output/kassiber-oi"
+    cp "$target_dir/oi-worker/$target/release/kassiber-oi" "$worker"
+    chmod 755 "$worker"
+    /usr/bin/strip -x "$worker"
+    /usr/bin/codesign --force --sign - --options runtime --identifier kassiber-oi "$worker"
     # Stripping invalidates the linker's ad-hoc signature, which arm64 needs to
     # run at all. Re-sign ad hoc under the sidecar's signing identifier: the
     # release signer keeps that identifier (the file name), and the Touch ID

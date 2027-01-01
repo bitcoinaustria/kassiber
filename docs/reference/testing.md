@@ -8,8 +8,10 @@ regtest infrastructure.
 
 The repository root is one Cargo workspace: the backend crates under
 `crates/` and the tax engine under `tax-engine/core`, with one `Cargo.lock`
-and one `target/`. The desktop app (`crates/kassiber-desktop`) is its own
-workspace with its own lockfile. `rust-toolchain.toml` pins one Rust release
+and one `target/`. The desktop app (`crates/kassiber-desktop`) and assistant
+worker (`crates/oi-worker`) each have a separate workspace and lockfile.
+The AI crate builds the worker offline. Fetch its locked dependencies on
+first setup and after its lockfile changes. `rust-toolchain.toml` pins one Rust release
 for every crate, the desktop app's included. rustup selects it inside the
 checkout; with mise, run cargo as `mise exec rust@<pinned release> -- cargo …`.
 `./scripts/bootstrap-dev-env.sh` installs that release through rustup, checks
@@ -22,6 +24,8 @@ SQLCipher, or OpenSSL system package is needed, only a C compiler.
 
 ```bash
 scripts/fetch-test-data.sh
+cargo fetch --locked --target host-tuple --manifest-path crates/oi-worker/Cargo.toml
+cargo test --locked --manifest-path crates/oi-worker/Cargo.toml
 cargo test --workspace --features kassiber-journals/test-harness --locked
 cargo test -p kassiber --features test-harness --locked
 cargo test -p kassiber-wallets --features test-harness --locked --test freshness
@@ -496,6 +500,12 @@ labels on the pull request's head at that moment:
   `linux-packaging.yml` and `prerelease-binaries.yml` (each within its path
   filter). The Windows credential job also tests write-through file creation,
   collision handling, cleanup and replacement using the native filesystem.
+  The macOS and Windows jobs run the local assistant calculation tests
+  with a scripted loopback provider and each platform's worker sandbox.
+  To check a built package locally, set `KASSIBER_PACKAGED_CLI` to the
+  product executable (on macOS, the CLI beside `kassiber-oi` inside the app)
+  and run `cargo test --locked -p kassiber-net --features test-support --test packaged_assistant -- --ignored`.
+  This uses a temporary book and a loopback provider.
 
 The run takes the label off again, so adding it once more requests the next
 run, for example after new commits: `gh pr edit <number> --add-label ci` (or

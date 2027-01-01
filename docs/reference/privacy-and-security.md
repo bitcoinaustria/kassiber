@@ -561,6 +561,58 @@ reason codes. The model can request details under the active sharing
 policy. Transaction count requests return no rows. A summary can reveal
 individual amounts when only one transaction matches.
 
+
+Linux runs a sealed in-memory copy of the embedded OI Kit worker.
+It requests an executable memfd and stops if kernel policy forbids it.
+OI Kit includes transitive HTTP dependencies. The worker enters the OS
+sandbox before reading its first request and receives no provider credentials.
+Only the host can use the configured provider through the network gate.
+Packaged macOS builds launch the separately signed `kassiber-oi` beside
+the CLI. Missing files and symlinks stop launch. Windows and unbundled
+macOS builds stage the embedded executable alone in a temporary directory
+and remove it after the process exits.
+The agent receives the round limit, offered tool names, turn-local call
+references, success flags and byte lengths for eligible reads through pipes.
+The host substitutes a fixed rejection name for unoffered tools. It keeps
+the provider settings, tool schemas, prompt, conversation text, original
+call IDs, arguments and result payloads. The provider still receives the
+schemas and conversation allowed by the user's settings.
+The host checks each request against the original call and the tools
+offered for that request. The agent can request omission of old eligible
+read results from HTTP replay. It cannot supply replacement text, drop
+receipts or alter provider IDs. The selected model can still see the results
+permitted by the sharing settings. Launch or sandbox failure stops the turn.
+
+For [local calculations](ai.md#local-calculations) the normal chat
+disclosure rules still apply. The model can choose other tools first.
+The host ends inference before reading any inputs for a local calculation.
+A fresh, pipe-only Boa process sees the generated program. It can receive
+the last read already sent to the model, up to four redacted local book
+projections, or aliases, counts and key slots for local signing-rule
+analysis. The latter requires full provider agent access and a scoped or
+full tool profile. It runs without a prompt even in Approval and Auto.
+Kassiber reads the counts under the frozen book scope, after closing the
+provider, without granting consent to share signer details. The four-read
+option accepts only reviewed read tools in the
+current catalog. It excludes files, writes, network operations, refreshes,
+cross-book reads and tools requiring separate consent. The program has no
+live access to the book. Its inputs, return value and errors never go back
+to the provider through the calculation.
+
+On macOS, Linux and Windows, the interpreter exposes no file, socket or
+process API. The host gives it five seconds and accepts up to 8 KiB of
+result text. Each calculation has a 512 MiB cumulative Rust allocation
+budget, including a charge for alignment and small objects. Freeing memory
+does not replenish it. A caught allocation failure still invalidates the
+answer. This budget does not measure total process memory.
+
+The worker also requires the [platform sandbox](extensions.md#worker-isolation).
+Linux restricts system calls with seccomp and caps address space at 768 MiB.
+macOS uses a deny-by-default Seatbelt profile and CPU and file limits.
+Windows uses a fresh capability-free AppContainer and a single-process job
+with a 768 MiB process memory limit. The local wallet
+legend and calculation can appear in saved chat provenance. They never enter
+provider history automatically. No model or worker runs at startup.
 Chat Markdown never loads remote images. Image references stay inert until
 the user explicitly opens the link in the browser, including in restored chat
 history. Checking models for one provider, or checking one

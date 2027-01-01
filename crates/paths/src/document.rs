@@ -2,9 +2,10 @@
 //! over stdin and consumes bounded stdout. Never mount a book or output
 //! directory, expose the source path, or retry a failed launch unconfined.
 use std::{
-    io,
+    io::{self, Read, Write},
     path::Path,
     process::{Command, Stdio},
+    time::{Duration, Instant},
 };
 
 /// Prefer the distribution package when it is on PATH. The Linux reader
@@ -66,6 +67,79 @@ pub fn reader(program: &Path) -> io::Result<Command> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     Ok(command)
+}
+
+/// Run a fixed local reader over pipes. Never pass a source path or allow
+/// arguments chosen by the document. Stop if the requesting view closes.
+pub fn run_reader(
+    tool: &str,
+    args: &[&str],
+    bytes: &[u8],
+    limit: usize,
+    deadline: Instant,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<Vec<u8>> {
+    if cancelled() || Instant::now() >= deadline {
+        return None;
+    }
+    let program = search_dirs(&std::env::var_os("PATH").unwrap_or_default())
+        .into_iter()
+        .chain(crate::tool_fallback_dirs())
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX)))
+        .find(|p| {
+            let Ok(meta) = p.metadata() else { return false };
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if meta.permissions().mode() & 0o111 == 0 {
+                    return false;
+                }
+            }
+            meta.is_file()
+        })?;
+    let mut child = reader(&program)
+        .ok()?
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut input = child.stdin.take()?;
+    let output = child.stdout.take()?;
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let _ = input.write_all(bytes);
+        });
+        let reader = scope.spawn(move || {
+            let mut buf = Vec::new();
+            output
+                .take((limit as u64).checked_add(1)?)
+                .read_to_end(&mut buf)
+                .ok()?;
+            (buf.len() <= limit).then_some(buf)
+        });
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    return if status.success() {
+                        reader.join().ok()?
+                    } else {
+                        None
+                    }
+                }
+                Ok(None) if !cancelled() && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(15))
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+            }
+        }
+    })
 }
 
 #[cfg(target_os = "linux")]

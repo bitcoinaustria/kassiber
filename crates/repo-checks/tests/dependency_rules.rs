@@ -4,7 +4,7 @@
 //!   storage, network, clock or logging dependency;
 //! - domain crates stay independent of the CLI and daemon layers;
 //! - logs stay in the bounded, redacted RAM ring, so no file-logging crate;
-//! - every direct third-party dependency of either workspace has a row in
+//! - every direct third-party dependency of each workspace has a row in
 //!   THIRD_PARTY_LICENSES.md.
 
 use std::collections::BTreeSet;
@@ -13,6 +13,8 @@ use std::process::Command;
 
 use kassiber_repo_checks::root;
 use serde_json::Value;
+
+const WORKSPACES: [&str; 3] = [".", "crates/kassiber-desktop", "crates/oi-worker"];
 
 /// `cargo metadata --no-deps` for one workspace manifest.
 fn metadata(manifest: &str) -> Value {
@@ -122,8 +124,9 @@ fn no_file_logging_crate_is_locked() {
         "file-rotate",
         "rolling-file",
     ];
-    for lock in ["Cargo.lock", "crates/kassiber-desktop/Cargo.lock"] {
-        let text = fs::read_to_string(root().join(lock)).expect("lockfile");
+    for workspace in WORKSPACES {
+        let lock = format!("{workspace}/Cargo.lock");
+        let text = fs::read_to_string(root().join(&lock)).expect("lockfile");
         for line in text.lines() {
             let Some(package) = line
                 .strip_prefix("name = \"")
@@ -169,8 +172,8 @@ fn license_rows() -> BTreeSet<String> {
 fn every_direct_dependency_has_a_license_row() {
     let listed = license_rows();
     let mut missing = BTreeSet::new();
-    for manifest in ["Cargo.toml", "crates/kassiber-desktop/Cargo.toml"] {
-        let metadata = metadata(manifest);
+    for directory in WORKSPACES {
+        let metadata = metadata(&format!("{directory}/Cargo.toml"));
         let workspace: BTreeSet<&str> = packages(&metadata).iter().map(name).collect();
         for package in packages(&metadata) {
             for dependency in package["dependencies"].as_array().expect("dependencies") {

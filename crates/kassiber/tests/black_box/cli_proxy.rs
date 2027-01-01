@@ -9,7 +9,7 @@ use crate::support::{Live, Sandbox};
 
 const KEY: &str = "sk-proxy-0123456789abcdef";
 
-fn models() -> Reply {
+pub(super) fn models() -> Reply {
     Reply::json(
         200,
         &json!({"object": "list", "data": [
@@ -22,13 +22,13 @@ fn models() -> Reply {
 }
 
 /// One Chat Completions stream chunk with a single choice.
-fn chunk(delta: Value, finish: Option<&str>) -> String {
+pub(super) fn chunk(delta: Value, finish: Option<&str>) -> String {
     json!({"id": "chatcmpl-1", "object": "chat.completion.chunk",
         "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
     .to_string()
 }
 
-fn chat_stream(chunks: &[String]) -> Reply {
+pub(super) fn chat_stream(chunks: &[String]) -> Reply {
     let events: Vec<&str> = chunks.iter().map(String::as_str).collect();
     Reply::sse(&events, true)
 }

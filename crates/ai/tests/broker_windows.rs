@@ -1,6 +1,6 @@
 //! `test_sensitive_windows_provider_fails_before_resolution_or_spawn`
-//! (`tests/test_ai_broker.py`): Windows has no process-group kill, so a
-//! private CLI turn is refused before the broker is looked up or started.
+//! Tool-free sensitive CLI turns remain unavailable on Windows, independent
+//! of process-tree cleanup for ordinary assistant turns.
 #![cfg(windows)]
 
 use std::sync::atomic::{AtomicBool, Ordering};

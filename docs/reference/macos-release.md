@@ -135,7 +135,19 @@ Preview the changelog section locally with `target/release/kassiber-release rele
    Also test a quarantined browser download/drag-to-Applications install,
    first launch, CLI `--version` and an isolated empty-book smoke on a machine
    without the signing key or a prior Gatekeeper exception. Test offline after
-   download. Automated `codesign`, `stapler` and `spctl` checks are necessary,
+   download. On that disposable verification Mac, add `--smoke` to the
+   verification command to exercise the signed assistant worker. The check
+   runs a fixed calculation without a provider or a book and expects 42.
+   When rechecking the original 1.0.0-alpha.0 through alpha.8 releases,
+   the verifier skips the worker requirement and calculation only for
+   the recorded version and source commit pairs that predate the worker.
+   Repeat it from the quarantined installation after first launch.
+
+   ```sh
+   /Applications/Kassiber.app/Contents/Resources/binaries/kassiber-cli/kassiber-oi compute < crates/oi-worker/smoke.json
+   ```
+
+   Automated `codesign`, `stapler` and `spctl` checks are necessary,
    not a substitute for this installation test; never clear quarantine to
    make a release pass. Notarization is not a guarantee of bug-free software.
    Also exercise both Homebrew installation routes with the candidate assets

@@ -590,7 +590,12 @@ pub fn surface_of(state: &Value, planned_auto_read: bool) -> Surface {
 }
 
 /// Codes that are a user's decision rather than a failure.
-const NOT_FAILURES: [&str; 3] = ["user_denied", "consent_timeout", "cancelled"];
+const NOT_FAILURES: [&str; 4] = [
+    "user_denied",
+    "consent_timeout",
+    "cancelled",
+    "ai_cancelled",
+];
 
 /// Records one failed call; returns its trace id.
 pub fn record(
@@ -1028,6 +1033,23 @@ mod tests {
             .into_iter()
             .map(|f| f.trace_id)
             .collect()
+    }
+
+    #[test]
+    fn cancellation_during_dispatch_leaves_no_diagnostic() {
+        let state = state("w", "p", Some("queued"), Some("chat"));
+        for code in ["cancelled", "ai_cancelled"] {
+            let error = ToolError::App(kassiber_envelope::AppError::new(code, "stopped"));
+            assert!(record(
+                crate::catalog::get_tool("ui.review.plan"),
+                &Value::Null,
+                "/tmp/cancelled-dispatch",
+                &state,
+                Surface::Chat,
+                Outcome::Error(&error),
+            )
+            .is_none());
+        }
     }
 
     #[test]

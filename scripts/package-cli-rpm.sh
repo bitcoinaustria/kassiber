@@ -83,6 +83,7 @@ mkdir -p "$topdir/BUILD" "$topdir/BUILDROOT" "$topdir/RPMS" \
 install -m 0755 "$binary" "$topdir/SOURCES/kassiber"
 install -m 0755 "$proof" "$topdir/SOURCES/kassiber-proof"
 install -m 0644 "$license" "$topdir/SOURCES/LICENSE"
+install -m 0644 "$root/crates/kassiber-desktop/packaging/licenses/GOOSE-LICENSE" "$topdir/SOURCES/GOOSE-LICENSE"
 rendered_spec="$topdir/SPECS/kassiber-cli.spec"
 {
   printf '%%global kassiber_version %s\n' "$rpm_version"

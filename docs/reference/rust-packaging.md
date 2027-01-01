@@ -32,6 +32,16 @@ on Linux that it opens no network socket (`scripts/check-packaged-cli-no-egress.
 packages it as the CLI artifact and stages the same bytes as the desktop
 sidecar. There is no separate sidecar build and no one-dir payload.
 
+The same packaging job runs a scripted assistant turn against that binary
+on each OS. To repeat it against an extracted CLI, point
+`KASSIBER_PACKAGED_CLI` at its executable and run
+`cargo test --locked -p kassiber-net --features test-support --test packaged_assistant -- --ignored`.
+The test uses disposable books with external egress disabled. Its loopback
+provider requests a local calculation before and after a signet binding.
+It checks the signing rules, device-only wallet legend and single provider
+request per turn. The fixture lives in the test runner. The product CLI
+contains no test hooks.
+
 The production binary serves the assistant's chat (`ai.chat`, its controls
 and history), the `chat`/`chats` leaves and the tool-running `mcp serve`/`mcp
 call` leaves; the `native-chat` and `native-mcp` gates are gone
@@ -60,10 +70,12 @@ references (`crates/ai/skill_references`), the pairing-service catalog, the
 OCR prompt, and the WebPKI roots used when the host has no CA bundle. The AI
 provider broker is the binary itself (`kassiber --provider-broker`,
 [plan 23](../plan/23-rust-provider-broker.md)); no script or runtime ships
-beside it. Two things are not compiled in:
+beside it. The following files are supplied separately:
 
 | File | Where | Why |
 | --- | --- | --- |
+| `kassiber-oi` | beside the CLI in macOS packages | The isolated assistant worker needs its own signature. Linux and Windows embed it. |
+| `GOOSE-LICENSE` | standalone CLI archives, Debian documentation and RPM license directory | The worker includes Apache-2.0 code. Desktop bundles include the same license in `ThirdPartyNotices.txt`. |
 | `BUILD_INFO.json` | beside the executable in archives and sidecar directories | Readable build provenance; `kassiber-release macos sign` refuses to sign an app without one. The binary itself carries channel and commit from compile time. |
 | Host CA bundle | the system store | `SSL_CERT_FILE` when set, else the first loadable Linux host bundle, else the embedded WebPKI roots (`TlsTrust::python_default`; [Linux packaging](linux-packaging.md#frozen-tls-trust)). |
 
@@ -304,6 +316,15 @@ missing from that location or signed under another identifier.
 `build-rust-cli.sh` ad-hoc signs the binary under that identifier after
 stripping, and the desktop packaging (`crates/kassiber-desktop/packaging/macos/build-app.sh`)
 re-signs it under the same identifier after its own `strip -x`, then seals the bundle.
+
+On macOS `scripts/build-rust-cli.sh` sets `KASSIBER_BUNDLED_OI=1` at build
+time and builds `crates/oi-worker` separately with its locked dependencies.
+Keep `kassiber-oi` beside the CLI in the preview archive and the app.
+The app packager checks its architecture, linkage and minimum OS, signs it
+ad hoc and runs a sandboxed calculation. The release signer requires it
+in the Mach-O inventory and signs it with hardened runtime and no entitlements.
+The installed CLI and desktop daemon both use that copy. Ordinary Cargo
+builds embed the worker for development.
 
 Rust's own Mach-O stripping goes through rustup's `rust-objcopy`, which in a
 minimal toolchain cannot load `libLLVM.dylib` and only warns. The build

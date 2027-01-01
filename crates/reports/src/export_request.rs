@@ -4,6 +4,7 @@ use kassiber_setup::Sources;
 use std::path::{Path, PathBuf};
 
 pub(crate) const CONFIRMATION: &str = "ui.reports.export_transaction_confirmation_pdf";
+const E1KV_ALL: &str = "ui.reports.export_austrian_e1kv_all";
 
 pub fn handles(command: &str) -> bool {
     matches!(
@@ -33,6 +34,7 @@ pub fn handles(command: &str) -> bool {
             | "ui.reports.export_pdf"
             | "ui.reports.export_summary_pdf"
             | CONFIRMATION
+            | E1KV_ALL
             | "ui.reports.export_exit_tax_pdf"
             | "reports.export-year-handoff"
             | "ui.reports.export_year_handoff"
@@ -87,7 +89,7 @@ pub fn managed(root: &Path, stem: &str, suffix: &str, stamp: &str) -> Result<Pat
     Ok(managed_name(&root, stem, suffix, stamp))
 }
 
-fn managed_name(root: &Path, stem: &str, suffix: &str, stamp: &str) -> PathBuf {
+pub(super) fn managed_name(root: &Path, stem: &str, suffix: &str, stamp: &str) -> PathBuf {
     let stamp = stamp
         .get(..19)
         .unwrap_or(stamp)
@@ -324,6 +326,9 @@ pub fn execute_with_page(
     if verification == verify_qr::Verification::Prove {
         return Err(validation("A proof needs its own export path"));
     }
+    if command == E1KV_ALL {
+        return annual_exports(verification, conn, args, exports_root, sources);
+    }
     export::admitted(conn, || {
         let mut target = resolve_target(conn, command, args, exports_root, sources)?;
         target.comparison(verification != verify_qr::Verification::Omit);
@@ -331,6 +336,85 @@ pub fn execute_with_page(
         target.decorate(&mut result);
         Ok(result)
     })
+}
+
+/// Keep all three exports on the same book revision. Each existing writer
+/// runs under a savepoint. Files already published cannot be rolled back.
+fn annual_exports(
+    verification: verify_qr::Verification,
+    conn: &Connection,
+    args: &Value,
+    exports_root: &Path,
+    sources: &dyn Sources,
+) -> Result<Value> {
+    const KINDS: [(&str, &str); 3] = [
+        ("pdf", "ui.reports.export_austrian_e1kv_pdf"),
+        ("xlsx", "ui.reports.export_austrian_e1kv_xlsx"),
+        ("csv", "ui.reports.export_austrian_e1kv_csv"),
+    ];
+    let Value::Dict(fields) = args else {
+        return Err(validation("Expected report options"));
+    };
+    if !matches!(get(args, "year"), Some(Value::Int(_)))
+        || !fields.iter().all(|(k, v)| {
+            let kassiber_pyjson::Key::Str(key) = k else {
+                return false;
+            };
+            match key.as_str() {
+                Some("year") => matches!(v, Value::Int(_)),
+                Some("draft" | "privacy_mode") => matches!(v, Value::Bool(_)),
+                _ => false,
+            }
+        })
+    {
+        return Err(validation(
+            "Expected a tax year and optional draft and privacy flags",
+        ));
+    }
+    let saved = export::admitted(conn, || {
+        let mut saved = Vec::new();
+        for (_, kind) in KINDS {
+            match execute_with_page(verification, conn, kind, args, exports_root, sources) {
+                Ok(receipt) => saved.push((kind, receipt)),
+                Err(error) if saved.is_empty() => return Err(error),
+                // A failed writer may already have published a file. Only
+                // acknowledge confirmed exports and do not retry the rest.
+                Err(_) => break,
+            }
+        }
+        Ok(saved)
+    })?;
+    let unconfirmed = KINDS.get(saved.len());
+    let mut artifacts = Vec::new();
+    let mut warnings = false;
+    for (kind, mut receipt) in saved {
+        if verification == verify_qr::Verification::Compare {
+            verify_qr::attach(conn, kind, args, &mut receipt);
+        }
+        let check = value(&receipt, "verify_qr");
+        warnings |= truthy(value(&receipt, "warnings"))
+            || truthy(value(check, "warnings"))
+            || text(check, "status") == "failed";
+        artifacts.push(dict([
+            ("format", value(&receipt, "format").clone()),
+            ("filename", value(&receipt, "filename").clone()),
+        ]));
+    }
+    let mut result = dict([
+        ("complete", Value::Bool(unconfirmed.is_none())),
+        ("draft", Value::Bool(draft_mode(args))),
+        ("has_warnings", Value::Bool(warnings)),
+        ("artifacts", Value::List(artifacts)),
+    ]);
+    if let Some((format, _)) = unconfirmed {
+        replace(&mut result, "unconfirmed_format", s(*format));
+        replace(
+            &mut result,
+            "next_step",
+            s("Check the reports folder before retrying. Later formats were not attempted."),
+        );
+    }
+    Ok(result)
 }
 
 fn published_error() -> AppError {
@@ -1111,14 +1195,14 @@ fn resolve(
     })
 }
 
-/// Desktop print preview only accepts the options its PDF forms expose.
+/// Desktop preview only accepts the options its report forms expose.
 /// There is no filesystem target, completion marker, or general command dispatch.
 pub(super) fn preview_layout(
     conn: &Connection,
     request: &Value,
     sources: &dyn Sources,
 ) -> Result<Value> {
-    let invalid = || validation("Invalid PDF preview options or page");
+    let invalid = || validation("Invalid report preview options or page");
     let Value::Int(number) = value(request, "page") else {
         return Err(invalid());
     };
@@ -1174,7 +1258,22 @@ pub(super) fn preview_layout(
         ]);
         return report_design::preview(&report_design::source_funds(&model), page, &model);
     }
-    let (kind, allowed): (&str, &[&str]) = match text(request, "report").as_str() {
+    let report = text(request, "report");
+    let wealth = &[
+        "as_of",
+        "include_regime",
+        "include_valuation",
+        "include_wallets",
+        "wallets",
+    ];
+    let (kind, allowed): (&str, &[&str]) = match report.as_str() {
+        "full_xlsx" => ("ui.reports.export_xlsx", &[]),
+        "full_csv" => ("ui.reports.export_csv", &[]),
+        "austrian_e1kv_xlsx" => ("ui.reports.export_austrian_e1kv_xlsx", &["year"]),
+        "austrian_e1kv_csv" => ("ui.reports.export_austrian_e1kv_csv", &["year"]),
+        "year_handoff" => ("ui.reports.export_year_handoff", &["year"]),
+        "wealth_xlsx" => ("ui.reports.export_wealth_xlsx", wealth),
+        "wealth_csv" => ("ui.reports.export_wealth_csv", wealth),
         "full" => ("ui.reports.export_pdf", &[]),
         "austrian_e1kv" => (
             "ui.reports.export_austrian_e1kv_pdf",
@@ -1184,16 +1283,7 @@ pub(super) fn preview_layout(
             "ui.reports.export_summary_pdf",
             &["year", "start", "end", "wallets", "include_snapshot"],
         ),
-        "wealth" => (
-            "ui.reports.export_wealth_pdf",
-            &[
-                "as_of",
-                "include_regime",
-                "include_valuation",
-                "include_wallets",
-                "wallets",
-            ],
-        ),
+        "wealth" => ("ui.reports.export_wealth_pdf", wealth),
         "exit_tax" => (
             "ui.reports.export_exit_tax_pdf",
             &["departure_date", "destination"],
@@ -1220,7 +1310,46 @@ pub(super) fn preview_layout(
             return Err(invalid());
         }
     }
-    let Resolved { native, args, .. } = resolve(conn, kind, options, sources)?;
+    let Resolved {
+        native, args, xlsx, ..
+    } = resolve(conn, kind, options, sources)?;
+    if xlsx || native.ends_with("-csv") {
+        if page != 1 {
+            return Err(invalid());
+        }
+        // Prepare the actual tables under the caller's read snapshot. Never
+        // publish, register completion or build a companion check code here.
+        let prepared = if xlsx {
+            artifact_xlsx::prepare(conn, native, &args, sources)?
+        } else {
+            artifact_csv::prepare(conn, native, &args, sources)?
+        };
+        let bytes = if native == "reports.export-austrian-e1kv-csv" {
+            let members: Vec<_> = prepared
+                .files
+                .into_iter()
+                .map(|f| (f.name, f.bytes))
+                .collect();
+            kassiber_xlsx::archive(&members)
+                .map_err(|e| AppError::new("internal_error", e.to_string()))?
+        } else {
+            let [file] = <[_; 1]>::try_from(prepared.files).map_err(|_| invalid())?;
+            file.bytes
+        };
+        if bytes.len() > 4 * 1024 * 1024 {
+            return Err(validation("Report exceeds the table preview limit"));
+        }
+        use std::fmt::Write;
+        let mut hex = String::with_capacity(bytes.len() * 2);
+        for b in bytes {
+            write!(hex, "{b:02x}").expect("write to string");
+        }
+        return Ok(dict([
+            ("report", s(report)),
+            ("table_hex", s(hex)),
+            ("draft", Value::Bool(draft_mode(&args))),
+        ]));
+    }
     let (workspace, profile) = kassiber_setup::references::scope(conn, &args)?;
     let (model, document) = match native {
         "reports.export-exit-tax-pdf" => exit_pdf::pdf_document(conn, &args, sources)?,
@@ -1268,6 +1397,86 @@ pub fn proof_snapshot<T>(
 mod tests {
     use super::*;
     struct Fixed;
+    #[test]
+    fn table_previews_are_read_only_and_the_annual_save_publishes_all_three_formats() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        let dir = root.path().join("exports");
+        let year = dict([("year", Value::from(2025))]);
+        assert!(execute(conn, E1KV_ALL, &year, &dir, &Fixed).is_err());
+        conn.execute_batch("UPDATE profiles SET tax_country='at' WHERE id='p'")
+            .unwrap();
+        let before = conn.total_changes();
+        let preview = |report: &str, options: Value, page: usize| {
+            execute_with_sources(
+                conn,
+                "ui.reports.preview_layout",
+                &dict([
+                    ("report", s(report)),
+                    ("options", options),
+                    ("page", Value::from(page)),
+                ]),
+                &Fixed,
+            )
+        };
+        for report in [
+            "austrian_e1kv_xlsx",
+            "austrian_e1kv_csv",
+            "year_handoff",
+            "full_xlsx",
+            "full_csv",
+            "wealth_xlsx",
+            "wealth_csv",
+        ] {
+            let args = if report.starts_with("full") {
+                dict::<&str>([])
+            } else if report == "year_handoff" {
+                assert_eq!(
+                    preview(report, year.clone(), 1).unwrap_err().code,
+                    "year_handoff_quarantined"
+                );
+                dict([("year", Value::from(2024))])
+            } else if report.starts_with("wealth") {
+                dict([("as_of", s("2025-12-31"))])
+            } else {
+                year.clone()
+            };
+            let view = preview(report, args, 1).unwrap_or_else(|e| panic!("{report}: {e:?}"));
+            assert!(text(&view, "table_hex").starts_with("504b0304"), "{report}");
+            assert_eq!(text(&view, "report"), report);
+        }
+        assert!(preview("full_xlsx", year.clone(), 1).is_err());
+        assert!(preview("austrian_e1kv_csv", year.clone(), 2).is_err());
+        assert!(preview("full_csv", dict([("file", s("untrusted"))]), 1).is_err());
+        assert_eq!(conn.total_changes(), before);
+        // Reusing a filing ID fails on the second writer after the first
+        // save. Do not lose that link or claim a complete set.
+        let partial = execute(conn, E1KV_ALL, &year, &dir, &Fixed).unwrap();
+        assert_eq!(get(&partial, "complete"), Some(&Value::Bool(false)));
+        assert_eq!(text(&partial, "unconfirmed_format"), "xlsx");
+        let confirmed = artifact_csv::list(value(&partial, "artifacts"));
+        assert_eq!(confirmed.len(), 1);
+        assert!(dir
+            .join("reports")
+            .join(text(&confirmed[0], "filename"))
+            .is_file());
+        let saved = execute(conn, E1KV_ALL, &year, &dir, &kassiber_setup::SystemSources).unwrap();
+        assert_eq!(get(&saved, "complete"), Some(&Value::Bool(true)));
+        let rows = artifact_csv::list(value(&saved, "artifacts"));
+        assert_eq!(rows.len(), 3);
+        for (row, format) in rows.iter().zip(["pdf", "xlsx", "csv"]) {
+            assert_eq!(text(row, "format"), format);
+            let file = dir.join("reports").join(text(row, "filename"));
+            assert!(if format == "csv" {
+                file.join("manifest.json").is_file()
+            } else {
+                file.is_file()
+            });
+        }
+    }
     impl Sources for Fixed {
         fn uuid(&self, _: &Connection) -> Result<String> {
             Ok("00000000-0000-0000-0000-000000000001".into())

@@ -27,6 +27,7 @@ it matches other apps in the Dock; the other formats fill the canvas.
 ## Run it
 
 ```bash
+cargo fetch --locked --target host-tuple --manifest-path crates/oi-worker/Cargo.toml
 cargo build --release -p kassiber              # from the repository root: the daemon
 cp -a <a disposable book>/ /tmp/rune-try/       # see docs/reference/testing.md
 crates/kassiber-desktop/scripts/run.sh --data-root /tmp/rune-try/data

@@ -610,6 +610,11 @@ impl HttpClient {
         }
         // The Responses API never goes without `store: false`.
         let mut body = wire::responses_options_with(request.options, self.config.effort_levels());
+        // The saved proxy listing routes only Codex chat models to Responses.
+        // CLIProxyAPI accepts the priority tier here, never our internal flag.
+        if self.config.cli_proxy && *field(request.options, "fast_mode") == Value::Bool(true) {
+            set(&mut body, "service_tier", s("priority"));
+        }
         if !self.compat.effort {
             crate::pyval::pop(&mut body, "reasoning");
         }
