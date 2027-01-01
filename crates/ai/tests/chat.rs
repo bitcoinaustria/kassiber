@@ -3605,11 +3605,7 @@ mod local_book_calculations {
 
     #[test]
     fn worksheet_calculation_respects_the_normal_auto_disclosure_decision() {
-        for (mode, decision) in [
-            ("auto", "allow_once"),
-            ("auto", "deny"),
-            ("full_access", "allow_once"),
-        ] {
+        for mode in ["auto", "full_access"] {
             let provider = ScriptedProvider::new().unwrap();
             let calc = function_call_with(
                 "calc",
@@ -3623,16 +3619,6 @@ mod local_book_calculations {
             );
             let registry = ActiveChats::default();
             let mut host = Host::new();
-            let answering = registry.clone();
-            host.on_record = Some(Box::new(move |record| {
-                if get(record, "kind") == Some(&s("ai.chat.tool_consent_required")) {
-                    assert_eq!(mode, "auto");
-                    let card = get(record, "data").unwrap();
-                    assert!(dumps(card).contains("125000"));
-                    let id = kassiber_envelope::py_str(get(card, "call_id").unwrap());
-                    assert!(answering.record_consent(KEY, &id, decision));
-                }
-            }));
             let args = format!(
                 r#"{{"model":"test-model","permission_mode":"{mode}","tools_enabled":true,"system_prompt_kind":"kassiber","messages":[{{"role":"user","content":"Calculate the rate."}}]}}"#
             );
@@ -3647,14 +3633,11 @@ mod local_book_calculations {
             );
             Worker::new(task).run(&mut host);
             assert_eq!(provider.requests().len(), 2);
-            assert_eq!(
-                host.kinds()
-                    .contains(&"ai.chat.tool_consent_required".into()),
-                mode == "auto"
-            );
+            assert!(!host
+                .kinds()
+                .contains(&"ai.chat.tool_consent_required".into()));
             let reply = dumps(&calculation_reply(&provider, 1));
-            assert_eq!(reply.contains("80000"), decision == "allow_once", "{reply}");
-            assert_eq!(reply.contains("withheld"), decision == "deny");
+            assert!(reply.contains("80000"), "{reply}");
             assert!(!reply.contains("125000"));
         }
     }

@@ -306,7 +306,8 @@ Propose unpairing a pair only after the user explicitly confirms that pair is
 not one movement. Name the wallet or evidence the user has to
 provide from `evidence`, and do not present an assumption as proven. In chat,
 submit supported fixes together in one `ui.review.plan` (up to 50 operations)
-and use its `apply_with` once. For a combined receipt use `fiat_value` equal
+and use its `apply_with` once. Existing market quotes can be replaced even
+when there are no quarantine cases. Use the actual amount paid when supplied. For a combined receipt use `fiat_value` equal
 to the sum of only the payments it settles. Check that the component amounts
 match the deposit. Never price an unrelated withdrawal from a receipt on the
 same day without evidence. Leave unsupported rows open and state what is missing.

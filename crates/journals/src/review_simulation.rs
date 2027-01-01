@@ -202,7 +202,9 @@ fn metadata_operation(
         }
         update.kind = Some(value(operation, "kind"));
     } else {
-        if !before.get()?.quarantined.contains(&id) {
+        // A cached market quote can be replaced by the actual purchase
+        // value even when there is no missing-price quarantine.
+        if kind != "price_override" && !before.get()?.quarantined.contains(&id) {
             return Err(AppError::new(
                 "review_case_changed",
                 "Review transaction is not quarantined",

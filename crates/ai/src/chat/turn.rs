@@ -1014,6 +1014,7 @@ impl Worker {
                 instructions.push_str(super::private::INSTRUCTIONS);
                 if validated.auto_book(self.turn.provider.full_access) {
                     instructions.push_str(concat!(
+                        "Auto can read attached spreadsheet rows and apply price-only plans directly. A manifest is an index, not an access denial. Once the user supplies the price basis, match the transactions and apply all supported prices together, including replacements for existing market quotes. Keep actual transaction dates. Do not invent splits or ask again. Verify the receipt and briefly report the count, totals and exceptions. ",
                         "Auto allows ordinary financial reads for this book. Use ui_wallets_list for inventory, ui_transactions_list for entries and ui_transactions_extremes for ranked amounts. Repeat the same filters and order for follow-ups. ",
                         "Financial views omit notes and private references. Request include_evidence=true only when needed.\n"
                     ));
@@ -1178,6 +1179,9 @@ impl Worker {
         }
         if table {
             supplemental.extend(crate::workbook::TOOL_NAMES);
+            if validated.auto_book(self.turn.provider.full_access) {
+                supplemental.extend([super::plans::REVIEW_PLAN, super::plans::REVIEW_APPLY]);
+            }
         } else {
             // The full profile also includes tools that require a staged file.
             entries.retain(|entry| !crate::workbook::TOOL_NAMES.contains(&entry.name.as_str()));
@@ -1684,7 +1688,11 @@ impl Worker {
                 && self.turn.provider.full_access
                 && !validated.file_check()
                 && !entry.egresses_with(&call.arguments)
-                && crate::consent::local_report(&consent_name, &call.arguments)
+                && (crate::consent::local_report(&consent_name, &call.arguments)
+                    || (validated.auto_book(self.turn.provider.full_access)
+                        && chat.consent.permission_mode() == "auto"
+                        && consent_name == super::plans::REVIEW_APPLY
+                        && super::plans::prices_only(&call.arguments)))
             {
                 return Some("mode_auto");
             }

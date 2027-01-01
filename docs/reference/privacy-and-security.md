@@ -518,6 +518,11 @@ or LAN provider can receive selected current-book financial data without
 another prompt. This includes wallet and account names, wallet and
 transaction IDs, dates, amounts, fees, balances, cached prices and report
 figures. Ordinary results omit notes, counterparties and attachment contents.
+For a question with a staged spreadsheet, Auto with book sharing can also
+send filtered column headings and rows to the selected unrestricted model
+without a separate prompt. This includes text and formulas in those rows.
+Auto may apply a price-only plan to the active book, including replacing
+existing prices. Choose Approval to inspect disclosures and writes first.
 The model may get the count of matches for a private-text search. On
 these routes sharing matching rows or totals requires a separate review.
 An ordinary Auto transaction question skips evidence checks. Adding a file

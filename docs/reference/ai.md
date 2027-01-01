@@ -571,12 +571,13 @@ the recipient and the book before releasing data or applying a change.
   exports need a separate decision for each call. Success or failure of a
   previous export gives no authority for another. A general refresh can also
   use the book's existing report refresh permission as described below.
-  Accounting classifications, rollbacks, review batches, configuration,
+  Accounting classifications, rollbacks, mixed review batches, configuration,
   and other network actions still need review.
-  For missing prices, chat offers a batch plan and apply in place of the
-  individual quarantine write. Auto with book sharing includes the current
-  journal input version in the health summary. Each batch of up to 50
-  operations has one approval. The verified reply shares the operation
+  With book sharing and an unrestricted provider, Auto can read filtered
+  cells from a spreadsheet attached to a question and apply up to 50 price
+  overrides together without a prompt. This includes replacing existing
+  prices. The book checks the input version and records the changes in
+  transaction history. Choose Approval to review a batch before it runs. The verified reply shares the operation
   count and status. Check report readiness separately.
 - `full_access` authorizes every available tool without approval prompts.
   Choose it only for an agent you trust with sensitive data, changes and

@@ -243,7 +243,7 @@ pub(super) fn definition(extended: bool, tools: &[Value]) -> Value {
         "Kassiber collects the declared inputs before execution. Parameters are reads, quotes and decimal. decimal.add/sub/mul(x,y) and decimal.div(x,y,places) take plain signed decimal strings and return strings. Division rounds half-even. ",
         "There is no tool API inside JavaScript. Use none or last_read for ordinary tool results. The turn's sharing rules determine whether book_reads and cached prices return results. Charts and documents finish locally. ",
         "Use input=none only for known values. It provides an empty array. ",
-        "With input=last_read, reads[0] is the exact shared text of the immediately preceding successful read (up to 24 KB). ",
+        "Prefer book_reads for transactions: use reads[0].txs directly. Only input=last_read gives text (up to 24 KB): parse with JSON.parse(reads[0]) and inspect its keys. ",
         "For input=book_reads only, include reads=[{name,arguments}, ...] for 1-4 reads. Names in the enum are ready now. ",
         "Use their exact function names and arguments, no cursor or display_locally. No refresh. ",
         "In the body reads[0], reads[1], ... are the returned data objects in order, not envelopes. ",

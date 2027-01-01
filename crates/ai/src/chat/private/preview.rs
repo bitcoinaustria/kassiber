@@ -486,7 +486,8 @@ impl Disclosures {
         };
         // Summary views are handled before this point. A detailed view
         // still needs disclosure review, even on a previously summarized read.
-        let details = matches!(name, "ui.report.blockers" | "ui.journals.quarantine.groups")
+        let details = !self.auto_book
+            && matches!(name, "ui.report.blockers" | "ui.journals.quarantine.groups")
             && get(safe, "ok") == Some(&Value::Bool(true));
         if headings.is_none() && !details {
             if let Some(mut summary) = automatic(name, safe) {
@@ -558,6 +559,75 @@ impl Disclosures {
         };
         if self.declined.contains(purpose) {
             return Ok(withheld("sharing_declined"));
+        }
+        if self.auto_book && get(safe, "ok") == Some(&Value::Bool(true)) {
+            let data = field(field(safe, "envelope"), "data");
+            match name {
+                // Both the staged sheet reader and the calculation reader
+                // have already filtered wallet material and credentials.
+                "ui.chat_files.inspect" if matches!(get(data, "rows"), Some(Value::List(_))) => {
+                    let rows = only(
+                        data,
+                        &[
+                            "kind",
+                            "file_id",
+                            "sheet",
+                            "rows",
+                            "returned",
+                            "truncated",
+                            "next_start_row",
+                            "reading",
+                        ],
+                    );
+                    return Ok(model_copy(&dict([
+                        ("ok", Value::Bool(true)),
+                        ("envelope", dict([("data", rows)])),
+                    ])));
+                }
+                "ui.wallets.analyze_file" => {
+                    if let Some(labels) = &headings {
+                        return Ok(model_copy(labels));
+                    }
+                }
+                "ui.review.worklist" => {
+                    let badges = counts(
+                        field(data, "badges"),
+                        &[
+                            "journals_needs_processing",
+                            "quarantine",
+                            "quarantine_attention",
+                            "review",
+                            "swaps",
+                        ],
+                    );
+                    if get(&badges, "review") == Some(&Value::from(0))
+                        && get(&badges, "quarantine") == Some(&Value::from(0))
+                    {
+                        return Ok(model_copy(&dict([
+                            ("ok", Value::Bool(true)),
+                            ("summary", badges),
+                        ])));
+                    }
+                }
+                "ui.review.cases" if matches!(get(data, "cases"), Some(Value::List(rows)) if rows.is_empty()) =>
+                {
+                    let page = only(
+                        data,
+                        &[
+                            "input_version",
+                            "fiat_currency",
+                            "cases",
+                            "waiting_count",
+                            "next_cursor",
+                        ],
+                    );
+                    return Ok(model_copy(&dict([
+                        ("ok", Value::Bool(true)),
+                        ("envelope", dict([("data", page)])),
+                    ])));
+                }
+                _ => {}
+            }
         }
         // In Approval mode, reuse only the identity already shared. Auto
         // must still project the signed leg and valuation below, or ask
@@ -924,6 +994,50 @@ mod tests {
             .unwrap();
         assert!(output.contains("without the column_map"));
         assert!(!output.contains("hidden"));
+    }
+
+    #[test]
+    fn only_auto_book_shares_filtered_sheet_rows_without_a_decision() {
+        let result = kassiber_pytext::loads(
+            r#"{"ok":true,"envelope":{"data":{"file":{"name":"private-name"},"kind":"workbook_rows","rows":[["sample-row"]]}}}"#,
+        ).unwrap();
+        for (mode, sharing, unrestricted, automatic) in [
+            ("auto", "book", true, true),
+            ("auto", "private", true, false),
+            ("auto", "book", false, false),
+            ("approval", "private", true, false),
+        ] {
+            let args = crate::chat::args::validate(&dict([
+                ("model", s("m")),
+                (
+                    "messages",
+                    Value::List(vec![dict([
+                        ("role", s("user")),
+                        ("content", s("Check my sheet")),
+                    ])]),
+                ),
+                ("tools_enabled", Value::Bool(true)),
+                ("permission_mode", s(mode)),
+                ("sharing", s(sharing)),
+            ]))
+            .unwrap();
+            let mut asked = false;
+            let output = Disclosures::new(&args, unrestricted)
+                .output::<()>(
+                    "ui.chat_files.inspect",
+                    &Value::Null,
+                    &result,
+                    None,
+                    |_, _| {
+                        asked = true;
+                        Ok(false)
+                    },
+                )
+                .unwrap();
+            assert_eq!(asked, !automatic);
+            assert_eq!(output.contains("sample-row"), automatic);
+            assert!(!output.contains("private-name"));
+        }
     }
 
     #[test]

@@ -3333,19 +3333,23 @@ fn detached_sheet_analysis_uses_cached_quotes_without_import_or_disclosure() {
 
 #[test]
 fn auto_prices_sixteen_transactions_in_one_review() {
-    let sandbox = euro_book();
-    sandbox.sql("DELETE FROM transactions;
+    for existing in [false, true] {
+        let sandbox = euro_book();
+        sandbox.sql("DELETE FROM transactions;
     WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<16)
     INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,confirmed_at,direction,asset,amount,fee,kind,fiat_currency,raw_json,created_at)
     SELECT 'item-'||i,'w','p','cold','batch-'||i,printf('2025-01-%02dT12:15:00Z',i),printf('2025-01-%02dT12:35:00Z',i),'inbound','BTC',100000000+i,0,'buy','EUR','{}','2025' FROM seq;
     UPDATE profiles SET journal_input_version=journal_input_version+1;");
-    let process = sandbox.machine(&["journals", "process"]);
-    assert_eq!(process.code, 0, "{}", process.text());
-    let provider = ScriptedProvider::new().unwrap();
-    let mut live = start(&sandbox, &provider);
-    let mut args = auto_book("Apply the agreed prices to all deposits.");
-    args["tool_profile"] = json!("scoped");
-    provider.queue("POST","responses",vec![
+        if existing {
+            sandbox.sql("UPDATE transactions SET fiat_value=99, fiat_value_exact='99', fiat_rate=99000, fiat_rate_exact='99000',pricing_source_kind='fmv_provider', pricing_quality='provider_sample';");
+        }
+        let process = sandbox.machine(&["journals", "process"]);
+        assert_eq!(process.code, 0, "{}", process.text());
+        let provider = ScriptedProvider::new().unwrap();
+        let mut live = start(&sandbox, &provider);
+        let mut args = auto_book("Apply the agreed prices to all deposits.");
+        args["tool_profile"] = json!("scoped");
+        provider.queue("POST","responses",vec![
         call("more","load_tools",r#"{"areas":["transactions"]}"#),
         responses(vec![function_call("state","ui_workspace_health","{}"),function_call("rows","ui_transactions_list",r#"{"limit":30}"#)],None),
         Reply::computed(|body|{
@@ -3360,29 +3364,64 @@ fn auto_prices_sixteen_transactions_in_one_review() {
         }),
         answer("Done.")
     ]);
-    let (cards, results) = run(&mut live, "batch", args, &["allow_once"]);
-    assert_eq!(cards[0]["name"], "ui.review.apply");
-    assert_eq!(
-        cards[0]["review_preview"]["artifact"]["operations"]
+        let (_, results) = run(&mut live, "batch", args, &[]);
+        assert_eq!(results["save"]["ok"], true, "{results:?}");
+        let requests = provider.requests();
+        let receipt = shared_result(&requests.last().unwrap().body, "save");
+        assert_eq!(
+            receipt["summary"],
+            json!({"status":"verified","operation_count":16})
+        );
+        assert!(receipt.get("envelope").is_none());
+        let tools: Value = serde_json::from_slice(&requests[1].body).unwrap();
+        assert!(!tools["tools"]
             .as_array()
             .unwrap()
-            .len(),
-        16
+            .iter()
+            .any(|t| t["name"] == "ui_journals_quarantine_resolve"));
+        live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+        live.finish();
+        assert_eq!(sandbox.query_strings("SELECT CAST(count(*) AS TEXT) FROM transactions WHERE fiat_value=100 AND pricing_source_kind='manual_override'"), ["16"]);
+    }
+}
+
+#[test]
+fn auto_reconciles_attached_rows_and_checks_readiness_without_share_cards() {
+    let sandbox = euro_book();
+    let file = sandbox.path("payments.csv");
+    std::fs::write(&file, "Payment,EUR\npaid,100\ncatchup,400\n").unwrap();
+    let provider = ScriptedProvider::new().unwrap();
+    let mut live = start(&sandbox, &provider);
+    let mut t = Transcript::new("ai_chat/reconciliation");
+    let staged = live.send(&mut t, &sandbox, json!({"kind":"internal.document_import.stage","args":{"source_file":file,"purpose":"chat_attachment"}}));
+    let token = staged["data"]["document_token"].as_str().unwrap();
+    let mut args = auto_book("Check these payments against my book.");
+    args["attachments"] = json!([{"token":token,"new":true}]);
+    let sheet = r#"{"file":"file-1","sheet":1}"#;
+    let job = json!({
+        "input":"book_reads","reads":[{"name":"ui_chat_files_inspect","arguments":{"file":"file-1","sheet":1}}],
+        "body":"return decimal.add(reads[0].rows[1][1],reads[0].rows[2][1]);"
+    });
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            call("sheet", "ui_chat_files_inspect", sheet),
+            call("sum", "execute_javascript", &job.to_string()),
+            call("ready", "ui_report_blockers", "{}"),
+            call("work", "ui_review_worklist", "{}"),
+            call("cases", "ui_review_cases", "{}"),
+            answer("Done."),
+        ],
     );
-    assert_eq!(results["save"]["ok"], true, "{results:?}");
+    run(&mut live, "sheet", args, &[]);
     let requests = provider.requests();
-    let receipt = shared_result(&requests.last().unwrap().body, "save");
-    assert_eq!(
-        receipt["summary"],
-        json!({"status":"verified","operation_count":16})
-    );
-    assert!(receipt.get("envelope").is_none());
-    let tools: Value = serde_json::from_slice(&requests[1].body).unwrap();
-    assert!(!tools["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|t| t["name"] == "ui_journals_quarantine_resolve"));
+    let body = &requests.last().unwrap().body;
+    assert!(shared_result(body, "sheet").to_string().contains("catchup"));
+    assert_eq!(shared_result(body, "sum")["result"], "500");
+    assert_eq!(shared_result(body, "ready")["ok"], true);
+    assert_eq!(shared_result(body, "work")["ok"], true);
+    assert_eq!(shared_result(body, "cases")["ok"], true);
     live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
     live.finish();
 }
