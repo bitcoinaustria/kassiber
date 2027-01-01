@@ -304,7 +304,7 @@ pub(crate) fn method(data: &Value, lang: Lang) -> Vec<Fact> {
         fact(
             "long_term_rule",
             t("method.long_term_rule"),
-            Cell::Text(t("de.holding_rule").into()),
+            Cell::Text(t("de.long_term_rule").into()),
         ),
         fact(
             "pool_scope",
