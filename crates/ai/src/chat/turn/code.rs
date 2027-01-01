@@ -456,6 +456,25 @@ impl Worker {
             }
             _ => return Err(ARGS),
         };
+        // Check the provider's source while a correction is still possible.
+        // Never send this worker any local input, even for the timestamp pass.
+        if !matches!(input, Input::Ready(_) | Input::None) || options.needs_syntax_check() {
+            let check = |source: &str| {
+                let job = dict([("mode", s("syntax")), ("body", s(source))]);
+                Pipe::new(true)
+                    .and_then(|pipe| pipe.exchange(job, &self.turn.chat))
+                    .is_ok_and(|result| result == Value::Bool(true))
+            };
+            if !check(&body) {
+                return Err("Check JavaScript syntax in body. Supply a synchronous function body.");
+            }
+            if options
+                .timestamp_body()
+                .is_some_and(|source| !check(source))
+            {
+                return Err("Check JavaScript syntax in prices.timestamps. Supply a synchronous function body.");
+            }
+        }
         Ok(Calculation {
             body,
             input,

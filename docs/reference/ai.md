@@ -1772,7 +1772,9 @@ There is no command or switch. The built-in prompt offers this tool during
 tool-enabled chat, except during an attachment-only check. A calculation
 must be the only call in its batch. A mixed batch runs nothing. The
 model gets up to two chances to correct an invalid request or an error
-in arithmetic using only values it supplied. Once a calculation uses
+in arithmetic using only values it supplied. Kassiber checks the syntax
+of both the calculation and any price timestamp code before reading the
+book or worksheet, so the model can correct either. Once a calculation uses
 local inputs, any error ends the turn. All calculations run locally.
 
 The provider receives the normal conversation and any other context and

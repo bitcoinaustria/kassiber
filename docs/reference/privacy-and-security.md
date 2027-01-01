@@ -611,7 +611,9 @@ permitted by the sharing settings. Launch or sandbox failure stops the turn.
 For [local calculations](ai.md#local-calculations) the normal chat
 disclosure rules still apply. The model can choose other tools first.
 Before any local read, the host may return fixed guidance for a malformed
-request, a mixed batch or a failed calculation with no inputs. It never
+request, a syntax error in the model's own code, a mixed batch or a
+failed calculation with no inputs. The syntax check parses source in
+a separate sandbox without evaluating it or loading local data. It never
 returns interpreter messages. The host ends inference before reading
 local inputs. No success or failure signal from those inputs goes back.
 A fresh, pipe-only Boa process sees the generated program. It can receive

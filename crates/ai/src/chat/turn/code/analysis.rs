@@ -81,6 +81,14 @@ pub(super) struct Options {
 }
 
 impl Options {
+    pub(super) fn needs_syntax_check(&self) -> bool {
+        self.prices.is_some() || self.document.is_some()
+    }
+
+    pub(super) fn timestamp_body(&self) -> Option<&str> {
+        self.prices.as_ref().map(|(_, source)| source.as_str())
+    }
+
     pub(super) fn count(&self) -> usize {
         usize::from(self.chart.is_some())
             + usize::from(self.prices.is_some())

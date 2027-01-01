@@ -15,11 +15,18 @@ pub(super) fn run() -> Option<Value> {
     if body.len() > 12000 {
         return None;
     }
+    let script = format!("(function(reads, quotes, decimal){{'use strict';\n{body}\n}})");
+    let mut cx = Context::builder().can_block(false).build().ok()?;
+    if job["mode"] == "syntax" {
+        // Parse the exact same wrapper without evaluating any guest code.
+        return Some(Value::Bool(
+            boa_engine::Script::parse(Source::from_bytes(&script), None, &mut cx).is_ok(),
+        ));
+    }
     // Parse the detached data in a separate evaluation. Book fields are
     // JSON data, never JavaScript object literal syntax or live callbacks.
     let json = serde_json::to_string(&(job["reads"].as_array()?, &job["quotes"])).ok()?;
     let src = format!("JSON.parse({})", serde_json::to_string(&json).ok()?);
-    let mut cx = Context::builder().can_block(false).build().ok()?;
     let limits = cx.runtime_limits_mut();
     limits.set_loop_iteration_limit(50000);
     limits.set_recursion_limit(64);
@@ -30,7 +37,6 @@ pub(super) fn run() -> Option<Value> {
     let decimal = cx
         .eval(Source::from_bytes(include_str!("decimal.js")))
         .ok()?;
-    let script = format!("(function(reads, quotes, decimal){{'use strict';\n{body}\n}})");
     // Capture intrinsics before the guest runs. Plain JSON would silently
     // replace nonfinite results with null and throw on exact integers.
     let stringify = cx

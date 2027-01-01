@@ -3449,6 +3449,50 @@ mod local_book_calculations {
     }
 
     #[test]
+    fn syntax_errors_can_be_corrected_before_any_book_input_is_read() {
+        let provider = ScriptedProvider::new().unwrap();
+        let calc = |id, source, times| {
+            let args = dict([
+                ("input", s("book_reads")),
+                ("reads", Value::List(vec![load(WALLETS)])),
+                ("body", s(source)),
+                ("prices", times),
+            ]);
+            responses(
+                &[function_call_with(id, "execute_javascript", &dumps(&args))],
+                None,
+            )
+        };
+        let ok = "return reads[0].wallets.length";
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                calc("body", "return reads[", Value::Null),
+                calc(
+                    "dates",
+                    ok,
+                    dict([("pair", s("BTC-EUR")), ("timestamps", s("return ["))]),
+                ),
+                calc("fixed", ok, Value::Null),
+            ],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        let request = r#"{"model":"test-model","tools_enabled":true,"tool_profile":"full","system_prompt_kind":"kassiber","messages":[{"role":"user","content":"Calculate locally."}]}"#;
+        Worker::new(turn(&provider, &registry, request)).run(&mut host);
+        assert_eq!(host.reads.log.operations(), ["read:ui.wallets.list"]);
+        let bodies = provider.bodies("responses");
+        assert_eq!(bodies.len(), 3);
+        for (index, field) in [(1, "body"), (2, "prices.timestamps")] {
+            let wire = String::from_utf8_lossy(&bodies[index]);
+            assert!(wire.contains(&format!("Check JavaScript syntax in {field}")));
+            assert!(!wire.contains("local-vault"));
+        }
+        assert!(dumps(host.terminal()).contains(r#""calculation": "1""#));
+    }
+
+    #[test]
     fn exact_combined_read_is_local_and_never_refreshes() {
         let mut host = Host::new();
         let body = "const [w,r]=reads;
