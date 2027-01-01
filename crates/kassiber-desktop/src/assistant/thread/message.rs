@@ -351,7 +351,7 @@ pub(super) fn work_log(m: &Msg) -> Log<'_> {
             }
         }
     }
-    if !recorded && !m.content.is_empty() {
+    if !recorded && !m.content.trim().is_empty() {
         items.push(Item::Text(0, &m.content));
     }
     let trailing = matches!(items.last(), Some(Item::Text(..)));
@@ -1440,29 +1440,30 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>) -> El {
     if !visuals.is_empty() && !streaming {
         c = c.child(visual::reply_footer(tk, &key, &visuals));
     }
-    if let Some(answer) = answer.filter(|_| !streaming) {
+    if streaming {
+        return c;
+    }
+    let receipt = provenance(m);
+    if answer.is_none() && receipt.is_none() {
+        return c;
+    }
+    let mut actions = row().mt(tk.r(0.375)).gap(tk.r(0.375)).center_y();
+    if let Some(answer) = answer {
         let copy_key = format!("{key}-copy");
         let copied = button::copied(&app.assistant.thread.copied, &copy_key, app.clock);
         let mark_key = copy_key.clone();
-        let mut actions = row()
-            .mt(tk.r(0.375))
-            .gap(tk.r(0.375))
-            .center_y()
-            .group_opacity(0.0, 1.0)
-            .child(button::copy_button(
-                tk,
-                copy_key,
-                Variant::Ghost,
-                tk.r(1.75),
-                t("assistant:message.copy"),
-                copied,
-                // What the reply shows as its answer; the notes it wrote while working stay
-                // in its work.
-                answer.to_owned(),
-                move |a: &mut App, until| {
-                    a.assistant.thread.copied = Some((mark_key.clone(), until))
-                },
-            ));
+        actions = actions.group_opacity(0.0, 1.0).child(button::copy_button(
+            tk,
+            copy_key,
+            Variant::Ghost,
+            tk.r(1.75),
+            t("assistant:message.copy"),
+            copied,
+            // What the reply shows as its answer; the notes it wrote while working stay
+            // in its work.
+            answer.to_owned(),
+            move |a: &mut App, until| a.assistant.thread.copied = Some((mark_key.clone(), until)),
+        ));
         actions = actions.child(read_aloud(app, tk, &key, answer));
         let id = m.id.clone();
         actions = actions.child(
@@ -1475,31 +1476,30 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>) -> El {
             )
             .on_press(move |a: &mut App| crate::assistant::chat::branch(a, &id)),
         );
-        let info = format!("{key}-info");
-        let open = super::is_open(app, &info, false);
-        let receipt = provenance(m);
-        if receipt.is_some() {
-            actions = actions.child(
-                round_action(
-                    tk,
-                    info.clone(),
-                    &I::INFO,
-                    t("assistant:provenance.details"),
-                    true,
-                )
-                .expanded(open)
-                .on_press(move |a: &mut App| super::toggle(a, &info, false)),
-            );
-        }
-        c = c.child(actions);
-        if open && let Some(details) = receipt {
-            c = c.child(
-                text(details)
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .wrap_anywhere(),
-            );
-        }
+    }
+    let info = format!("{key}-info");
+    let open = super::is_open(app, &info, false);
+    if receipt.is_some() {
+        actions = actions.child(
+            round_action(
+                tk,
+                info.clone(),
+                &I::INFO,
+                t("assistant:provenance.details"),
+                true,
+            )
+            .expanded(open)
+            .on_press(move |a: &mut App| super::toggle(a, &info, false)),
+        );
+    }
+    c = c.child(actions);
+    if open && let Some(details) = receipt {
+        c = c.child(
+            text(details)
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap_anywhere(),
+        );
     }
     c
 }
@@ -1610,6 +1610,40 @@ mod tests {
             assert_eq!(app.assistant.turn.as_ref().unwrap().prompt, "Revised");
             assert!(app.assistant.thread.editing.is_none());
         }
+    }
+
+    #[test]
+    fn a_paused_turn_without_text_can_open_its_privacy_receipt() {
+        fn view(app: &App, _: &mut rune::Cx<App>) -> El {
+            let mut msg = Msg::new("paused", crate::assistant::model::Role::Assistant, "");
+            msg.finish_reason = Some("tool_loop_max_iterations".into());
+            msg.provenance = Some(serde_json::json!({"privacy_receipt":{
+                "remote_provider":true,"tools_denied":2,"cross_book_data_disclosed":true
+            }}));
+            assistant(app, &app.tk(), &msg, &mut vec![])
+        }
+        let size = (580.0, 260.0);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "receipt",
+            size,
+            crate::app::tests::quiet_app,
+            view,
+        ))
+        .headless_runtime(size, rune::Env::new(true, 1.0));
+        rt.frame(0.);
+        assert!(rt.find("asst-msg-paused-copy").is_none());
+        assert!(rt.find("asst-msg-paused-speak").is_none());
+        assert!(rt.find("asst-msg-paused-info").is_some());
+        rt.click("asst-msg-paused-info");
+        rt.frame(0.);
+        let disclosure = t("assistant:provenance.crossBookRead");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref().is_some_and(|s| s.contains(&disclosure)))
+        );
+        let blank = Msg::new("restored", crate::assistant::model::Role::Assistant, " \n");
+        assert!(work_log(&blank).answer.is_none());
     }
 
     #[test]
