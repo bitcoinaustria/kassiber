@@ -5,7 +5,7 @@ use crate::icons as I;
 use crate::provenance::sof;
 use crate::reports::{
     ledger::exit_tax,
-    viewer::{Chrome, Controls, Viewer, Zoom},
+    viewer::{Chrome, Controls, Paper, Viewer, Zoom},
 };
 use crate::toastopen::Saved;
 use crate::ui::button::{Size, Variant, button, icon_button};
@@ -21,11 +21,11 @@ enum Form {
     Funds(sof::Stage),
 }
 #[derive(Clone, PartialEq)]
-struct Selection {
+pub(super) struct Selection {
     form: Form,
-    report: &'static str,
-    original: Value,
-    scope: Value,
+    pub(super) report: &'static str,
+    pub(super) original: Value,
+    pub(super) scope: Value,
     generation: u64,
     route: String,
     year: i32,
@@ -351,6 +351,9 @@ fn busy(app: &App, form: Form) -> bool {
             .is_some_and(|c| c.exporting.is_some()),
     }
 }
+pub(super) fn table_selection(app: &App, fmt: Fmt) -> Option<Selection> {
+    selection(app, Form::Report(fmt, false))
+}
 fn selection(app: &App, form: Form) -> Option<Selection> {
     if app.locked || app.switching() || app.prefs.hide_sensitive() || app.journals_updating() {
         return None;
@@ -371,6 +374,13 @@ fn selection(app: &App, form: Form) -> Option<Selection> {
             let year = super::effective_year(app)?;
             let (kind, options) = super::form_request(app, fmt, year, draft);
             let report = match kind {
+                "ui.reports.export_xlsx" => "full_xlsx",
+                "ui.reports.export_csv" => "full_csv",
+                "ui.reports.export_austrian_e1kv_xlsx" => "austrian_e1kv_xlsx",
+                "ui.reports.export_austrian_e1kv_csv" => "austrian_e1kv_csv",
+                "ui.reports.export_wealth_xlsx" => "wealth_xlsx",
+                "ui.reports.export_wealth_csv" => "wealth_csv",
+                "ui.reports.export_year_handoff" => "year_handoff",
                 "ui.reports.export_summary_pdf" => "summary",
                 "ui.reports.export_pdf" => "full",
                 "ui.reports.export_austrian_e1kv_pdf" => "austrian_e1kv",
@@ -481,10 +491,6 @@ fn show(app: &mut App, form: Form) {
     }
 }
 pub(super) fn open(app: &mut App, fmt: Fmt, draft: bool) {
-    if !draft && embedded(app).is_some_and(|p| p.selection.form == Form::Report(fmt, false)) {
-        app.reports.print.as_mut().unwrap().embedded = false;
-        return;
-    }
     show(app, Form::Report(fmt, draft));
 }
 pub(crate) fn open_exit(app: &mut App) {
@@ -531,22 +537,19 @@ fn sync_dialog(app: &mut App) -> bool {
         return false;
     }
     let ui = &app.reports.report;
-    let desired = ui
-        .dialog
-        .filter(|fmt| fmt.pdf_preview().is_some())
-        .and_then(|fmt| {
-            let data = ui.current()?.ready()?;
-            let austrian = super::model::region(data["jurisdictionCode"].as_str().unwrap_or(""))
-                == super::model::Region::At;
-            if super::waiting_for_journals(app)
-                || ui.year.is_some_and(|year| data["year"] != year)
-                || busy(app, Form::Report(fmt, false))
-                || (fmt == Fmt::Pdf && austrian && !ui.full_report && data["e1kvApplies"] == false)
-            {
-                return None;
-            }
-            selection(app, Form::Report(fmt, false))
-        });
+    let desired = ui.dialog.filter(|fmt| fmt.pdf_preview()).and_then(|fmt| {
+        let data = ui.current()?.ready()?;
+        let austrian = super::model::region(data["jurisdictionCode"].as_str().unwrap_or(""))
+            == super::model::Region::At;
+        if super::waiting_for_journals(app)
+            || ui.year.is_some_and(|year| data["year"] != year)
+            || busy(app, Form::Report(fmt, false))
+            || (fmt == Fmt::Pdf && austrian && !ui.full_report && data["e1kvApplies"] == false)
+        {
+            return None;
+        }
+        selection(app, Form::Report(fmt, false))
+    });
     if app.reports.print.as_ref().map(|p| &p.selection) == desired.as_ref() {
         return false;
     }
@@ -561,26 +564,30 @@ fn sync_dialog(app: &mut App) -> bool {
     true
 }
 
-pub(super) fn inline_page(app: &App, tk: &Tk, width: f32, height: f32) -> El {
+pub(super) fn inline_page(app: &App, tk: &Tk, width: f32, height: f32) -> Paper {
     let Some(p) = embedded(app) else {
-        return col().size(width, height).center().fill(tk.chrome).child(
-            text(t(
-                if app
-                    .reports
-                    .report
-                    .dialog
-                    .is_some_and(|fmt| !app.reports.report.valid_selection(fmt))
-                {
-                    "reports:files.walletPicker.choose"
-                } else {
-                    "reports:print.loading"
-                },
-            ))
-            .font(tk.tsm(500.))
-            .color(tk.muted_fg),
-        );
+        return Paper {
+            toolbar: None,
+            body: col().size(width, height).center().fill(tk.chrome).child(
+                text(t(
+                    if app
+                        .reports
+                        .report
+                        .dialog
+                        .is_some_and(|fmt| !app.reports.report.valid_selection(fmt))
+                    {
+                        "reports:files.walletPicker.choose"
+                    } else {
+                        "reports:print.loading"
+                    },
+                ))
+                .font(tk.tsm(500.))
+                .color(tk.muted_fg),
+            ),
+        };
     };
-    p.viewer.embedded(tk, controls(), width, height)
+    p.viewer
+        .paper(tk, controls(), [width, height], p.viewer.ready())
 }
 
 pub(super) fn inline_notice(app: &App, tk: &Tk) -> Option<El> {
@@ -638,11 +645,6 @@ pub(super) fn inline_action(app: &App, tk: &Tk, enabled: bool) -> Option<El> {
     Some(button)
 }
 
-pub(super) fn page_count(app: &App) -> Option<u64> {
-    let p = embedded(app)?;
-    p.viewer.ready().then(|| p.viewer.pages()).flatten()
-}
-
 pub(crate) fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
     if let Some(key) = app.reports.return_to_export.take()
         && app.reports.print.is_none()
@@ -695,6 +697,18 @@ pub(crate) fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
         close(app);
         return true;
     }
+    if let Some(p) = active(app)
+        && let Some(page) = p.viewer.needed()
+    {
+        let args = json!({"report":p.selection.report,"options":p.options,"page":page,"expected_scope":p.selection.scope});
+        let ticket = app.send_ticket("ui.reports.preview_layout", args, "reports.print.layout");
+        app.reports
+            .print
+            .as_mut()
+            .unwrap()
+            .viewer
+            .fetch(page, ticket);
+    }
     let Some(p) = app.reports.print.as_mut() else {
         return false;
     };
@@ -710,10 +724,11 @@ pub(crate) fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
     changed
 }
 pub(crate) fn reply(app: &mut App, r: &Reply) {
+    super::sheets::reply(app, r);
     if let Some(viewer) = active(app).and_then(|p| p.viewer.response(app, r))
         && let Some(p) = app.reports.print.as_mut()
     {
-        p.viewer = viewer;
+        p.viewer.receive(viewer);
     }
 }
 fn request(app: &mut App, page: u64) {
@@ -721,11 +736,7 @@ fn request(app: &mut App, page: u64) {
         return;
     }
     if let Some(p) = app.reports.print.as_mut() {
-        if p.viewer.select(page, true) {
-            return;
-        }
-        let (s, options, zoom) = (p.selection.clone(), p.options.clone(), p.viewer.zoom);
-        load(app, s, options, page, zoom);
+        p.viewer.select(page, true);
     }
 }
 fn toggle_option(app: &mut App, field: &str) {
@@ -1324,7 +1335,7 @@ pub(crate) fn on_key(app: &mut App, ev: &rune::KeyEvent) -> bool {
             return false;
         }
         if ev.key == rune::Key::Escape {
-            super::files::dismiss(app);
+            super::files::escape(app);
             return true;
         }
     }
@@ -1353,22 +1364,9 @@ pub(crate) fn on_key(app: &mut App, ev: &rune::KeyEvent) -> bool {
         back(app);
         return true;
     }
-    if let Some(p) = active(app)
-        && p.viewer.ready()
-    {
-        if let Some(n) = p.viewer.key(&ev.key) {
-            request(app, n);
-            return true;
-        }
-        let increase = ev.is_command('+') || ev.is_command('=');
-        if increase || ev.is_command('-') {
-            zoom(app, Zoom::Percent(p.viewer.step(increase)));
-            return true;
-        }
-        if ev.is_command('0') {
-            zoom(app, Zoom::Auto);
-            return true;
-        }
+    if let Some(action) = active(app).and_then(|p| p.viewer.shortcut(ev)) {
+        action.apply(app, controls());
+        return true;
     }
     false
 }
@@ -2370,11 +2368,7 @@ fn controls() -> Controls {
     Controls {
         close: back,
         request,
-        visible: |a, n| {
-            if let Some(p) = a.reports.print.as_mut() {
-                p.viewer.select(n, false);
-            }
-        },
+        viewer: |a| Some(&mut a.reports.print.as_mut()?.viewer),
         zoom,
     }
 }
@@ -2540,11 +2534,12 @@ mod tests {
         use super::super::{WalletChoice, files, model::Report};
         use crate::app::Load;
 
-        for (entry, key, report) in [
-            ("rep-file-tax", "rep-fmt-tax-preview", "austrian_e1kv"),
-            ("rep-file-wealth", "rep-fmt-wealth-preview", "wealth"),
-            ("rep-file-summary", "rep-fmt-summary_pdf", "summary"),
+        for (entry, report) in [
+            ("rep-file-tax", "austrian_e1kv"),
+            ("rep-file-wealth", "wealth"),
+            ("rep-file-summary", "summary"),
         ] {
+            let key = "rep-document-max";
             let size = if report == "summary" {
                 (1200., 800.)
             } else {
@@ -2570,14 +2565,24 @@ mod tests {
                     |app, cx| {
                         let data = app.reports.report.current().unwrap().ready().unwrap();
                         let mut layers = Vec::new();
-                        let panel = files::panel(
-                            app,
-                            cx,
-                            &app.tk(),
-                            &mut layers,
-                            &Report::parse(data),
-                            2026,
-                        );
+                        let report = Report::parse(data);
+                        let tk = app.tk();
+                        let panel = app
+                            .reports
+                            .report
+                            .dialog
+                            .and_then(|fmt| {
+                                files::export_view(
+                                    app,
+                                    cx,
+                                    &tk,
+                                    &mut layers,
+                                    &report,
+                                    report.year,
+                                    fmt,
+                                )
+                            })
+                            .unwrap_or_else(|| files::panel(app, &tk, &mut layers, &report, 2026));
                         col()
                             .key("sh-root")
                             .w_full()
@@ -2613,6 +2618,11 @@ mod tests {
                 rt.state.reports.report.dialog
             );
             assert!(rt.state.reports.report.active.is_none());
+            let heading = files::document_title(&rt.state).unwrap();
+            assert!(!heading.contains("2026"));
+            let (_, tools_y) = rt.find("print-page-number").unwrap();
+            let (_, save_y) = rt.find("rep-export-confirm").unwrap();
+            assert!((tools_y - save_y).abs() < 1.);
             if report == "summary" {
                 rt.update(|app, _| {
                     app.reports.report.update_wallets(
@@ -2625,7 +2635,8 @@ mod tests {
                             .to_vec(),
                     );
                 });
-                click(&mut rt, "rep-names-1");
+                click(&mut rt, "rep-names");
+                click(&mut rt, "rep-names-opt-once");
                 assert!(single_names(&rt.state));
                 click(&mut rt, "rep-wallets");
                 click(&mut rt, "rep-pick-clear");
@@ -2646,22 +2657,72 @@ mod tests {
                 );
                 assert!(!single_names(&rt.state));
             } else {
+                if report == "austrian_e1kv" {
+                    assert!(rt.find("rep-austrian-holdings").is_some());
+                    click(&mut rt, "rep-names");
+                    click(&mut rt, "rep-names-opt-once");
+                    assert!(single_names(&rt.state));
+                    click(&mut rt, "rep-export-year");
+                    click(&mut rt, "rep-export-year-opt-all");
+                    let full = embedded(&rt.state).unwrap();
+                    assert_eq!(full.selection.report, "full");
+                    assert!(!full.shows_identifiers());
+                    assert!(rt.find("rep-austrian-holdings").is_none());
+                    click(&mut rt, "rep-names");
+                    click(&mut rt, "rep-names-opt-visit");
+                    assert!(rt.state.reports.report.include_identifiers);
+                    click(&mut rt, "rep-export-year");
+                    click(&mut rt, "rep-export-year-opt-2026");
+                    let annual = embedded(&rt.state).unwrap();
+                    assert_eq!(annual.selection.report, report);
+                    assert_eq!(annual.options["year"], 2026);
+                    assert!(!annual.shows_identifiers());
+                    assert!(rt.find("rep-austrian-holdings").is_some());
+                }
+                let tab = rt.find("rep-format-CSV").unwrap();
+                click(&mut rt, key);
+                for choice in ["rep-format-CSV", "rep-format-XLSX", "rep-format-PDF"] {
+                    click(&mut rt, choice);
+                    assert!(rt.state.reports.report.split.maximized);
+                    assert!(rt.find("rep-options").is_none());
+                    assert!(files::document_title(&rt.state).unwrap().contains("2026"));
+                    assert_eq!(rt.find("rep-format-CSV").unwrap(), tab);
+                }
+                click(&mut rt, key);
                 for choice in ["rep-format-CSV", "rep-format-XLSX"] {
                     click(&mut rt, choice);
-                    assert!(rt.find(key).is_none());
+                    click(&mut rt, key);
+                    assert!(rt.state.reports.report.split.maximized);
+                    assert!(rt.find("rep-options").is_none());
+                    click(&mut rt, key);
+                    assert!(rt.find("rep-options").is_some());
+                    click(&mut rt, "rep-names");
+                    assert!(rt.find("rep-names-opt-once").is_none());
+                    click(&mut rt, "rep-names-opt-hidden");
                     assert!(rt.state.reports.print.is_none());
                     assert!(rt.state.reports.report.active.is_none());
                 }
                 click(&mut rt, "rep-format-PDF");
             }
+            rt.update(|app, _| zoom(app, Zoom::Percent(125)));
+            let requests = rt.state.sent.len();
             click(&mut rt, key);
-            let p = active(&rt.state).filter(|p| !p.embedded).expect(key);
+            assert_eq!(rt.state.sent.len(), requests);
+            assert!(rt.state.reports.report.split.maximized);
+            assert!(rt.find("rep-options").is_none());
+            assert!(rt.find("rep-export-modal").is_none());
+            let collapsed = files::document_title(&rt.state).unwrap();
+            assert!(collapsed.starts_with(&heading) && collapsed.contains("2026"));
+            let p = embedded(&rt.state).expect(key);
+            assert!(p.viewer.zoom == Zoom::Percent(125));
             assert_eq!(p.selection.report, report);
             assert!(!p.shows_identifiers());
             assert!(rt.state.reports.report.active.is_none());
             assert!(rt.state.reports.report.popup.is_none());
             rt.update(|app, _| {
-                back(app);
+                files::escape(app);
+                assert!(!app.reports.report.split.maximized);
+                assert!(embedded(app).is_some());
                 let ui = &mut app.reports.report;
                 ui.reports.insert(
                     2026,
@@ -2680,9 +2741,45 @@ mod tests {
                 );
                 ui.summary_wallets.clear();
                 ui.wealth.wallets.clear();
+                sync_dialog(app);
             });
-            click(&mut rt, key);
-            assert!(rt.state.reports.print.is_none());
+            rt.frame(1. / 60.);
+            assert!(active(&rt.state).is_none());
+            assert!(rt.find("print-paper").is_none());
+            if report == "austrian_e1kv" {
+                assert!(rt.find("rep-unavailable-year").is_some());
+                rt.update(|app, _| {
+                    app.reports.report.reports.insert(
+                        2018,
+                        Load::Ready(json!({
+                            "year": 2018, "jurisdictionCode": "AT", "e1kvApplies": false
+                        })),
+                    );
+                    super::super::set_year(app, 2018);
+                });
+                for fmt in [Fmt::Pdf, Fmt::Csv, Fmt::Xlsx] {
+                    rt.update(|app, _| {
+                        app.reports.report.dialog = Some(fmt);
+                        sync_dialog(app);
+                    });
+                    rt.frame(1. / 60.);
+                    assert!(rt.find("rep-unavailable-year").is_some());
+                    assert!(rt.find("rep-export-modal").is_none());
+                    assert!(rt.find("rep-export-confirm").is_none());
+                    assert!(rt.find("rep-names").is_none());
+                    assert!(rt.find("rep-format-PDF").is_none());
+                    assert!(rt.state.reports.print.is_none());
+                }
+                click(&mut rt, "rep-export-year");
+                assert!(rt.find("rep-export-year-opt-all").is_some());
+                click(&mut rt, "rep-export-year-opt-2018");
+                click(&mut rt, "rep-open-handoff");
+                assert_eq!(rt.state.reports.report.dialog, Some(Fmt::YearHandoff));
+                let handoff = table_selection(&rt.state, Fmt::YearHandoff).unwrap();
+                assert_eq!(handoff.original["year"], 2018);
+                assert!(rt.state.reports.report.active.is_none());
+                assert!(rt.find("rep-unavailable-year").is_none());
+            }
             rt.update(|app, _| app.prefs.privacy = Privacy::HideAmounts);
             rt.frame(1. / 60.);
             assert!(rt.find(key).is_none());
@@ -2723,10 +2820,35 @@ mod tests {
         assert!(sync_dialog(&mut app));
         // The tax report leaves today's balances out, whatever the summary shows.
         assert_eq!(embedded(&app).unwrap().options["include_snapshot"], false);
+        toggle_names(&mut app);
+        assert!(single_names(&app));
         app.reports.report.dialog = Some(Fmt::Csv);
         assert!(sync_dialog(&mut app));
         assert!(app.reports.print.is_none());
         assert!(app.reports.report.active.is_none());
+        let mut tx = rune::Tx::default();
+        use super::super::sheets;
+        assert!(sheets::poll(&mut app, &mut tx));
+        let selected = table_selection(&app, Fmt::Csv).unwrap();
+        assert_eq!(selected.report, "austrian_e1kv_csv");
+        assert_eq!(selected.original, json!({"year":2026,"privacy_mode":true}));
+        assert!(app.reports.report.tables.is_some());
+        app.reports.report.dialog = Some(Fmt::Xlsx);
+        assert!(sheets::poll(&mut app, &mut tx));
+        assert_eq!(
+            table_selection(&app, Fmt::Xlsx).unwrap().report,
+            "austrian_e1kv_xlsx"
+        );
+        app.prefs.privacy = Privacy::HideAmounts;
+        assert!(sheets::poll(&mut app, &mut tx));
+        assert!(app.reports.report.tables.is_none());
+        app.prefs.privacy = Privacy::Normal;
+        app.reports.report.dialog = Some(Fmt::YearHandoff);
+        assert!(sheets::poll(&mut app, &mut tx));
+        assert!(app.reports.report.tables.is_some());
+        app.locked = true;
+        assert!(sheets::poll(&mut app, &mut tx));
+        assert!(app.reports.report.tables.is_none());
     }
 
     #[test]
@@ -2919,6 +3041,117 @@ mod tests {
     }
 
     #[cfg(feature = "tooling")]
+    #[test]
+    fn long_preview_scrolls_across_pages_without_replacing_the_viewer() {
+        let size = (1440., 800.);
+        let spec = rune::AppSpec::new("Preview", size, summary_app, |app, cx| {
+            let ui = &app.reports.report;
+            let mut root = col().key("app-main").w_full().h_full();
+            if let Some(fmt) = ui.dialog {
+                let report =
+                    super::super::model::Report::parse(ui.current().unwrap().ready().unwrap());
+                root = root.children(super::super::files::export_view(
+                    app,
+                    cx,
+                    &app.tk(),
+                    &mut Vec::new(),
+                    &report,
+                    2026,
+                    fmt,
+                ));
+            }
+            root
+        });
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        let answer = |rt: &mut rune::Runtime<App>, page: u64| {
+            let id = rt.state.pending.keys().next().unwrap().clone();
+            rt.state.pending.remove(&id);
+            assert_eq!(rt.state.sent.last().unwrap().1["page"], page);
+            rt.update(|app, _| app.deliver_as("reports.print.layout", &id, Reply {
+                kind: "ui.reports.preview_layout".into(),
+                data: json!({"language":"de", "pages":15, "sheets":[{"page":page,
+                    "svg":r#"<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800"><rect width="600" height="800" fill="red"/></svg>"#}]}),
+                error: None, error_detail: Value::Null, elapsed: Default::default()
+            }));
+            active(&rt.state).unwrap().viewer.wait_decoded();
+        };
+        let settle = |rt: &mut rune::Runtime<App>| {
+            for _ in 0..6 {
+                rt.frame(1. / 60.);
+            }
+        };
+        rt.update(|a, tx| {
+            tx.instant();
+            a.reports.report.reports.insert(
+                2026,
+                crate::app::Load::Ready(json!({"year":2026,"jurisdictionCode":"AT"})),
+            );
+            a.reports.report.dialog = Some(Fmt::SummaryPdf);
+            assert!(sync_dialog(a));
+        });
+        answer(&mut rt, 1);
+        settle(&mut rt);
+        rt.update(|a, tx| {
+            poll(a, tx);
+        });
+        answer(&mut rt, 2);
+        settle(&mut rt);
+        let page = |rt: &rune::Runtime<App>| active(&rt.state).unwrap().viewer.page();
+        let stride = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("print-sheet-1"))
+            .unwrap()
+            .rect[3];
+        rt.update(|_, tx| tx.scroll_to_instant("print-paper", 0., stride * 0.8));
+        settle(&mut rt);
+        assert_eq!(page(&rt), 2);
+        assert!(rt.find("print-sheet-1").is_some() && rt.find("print-sheet-2").is_some());
+        rt.update(|_, tx| tx.scroll_to_instant("print-paper", 0., stride * 8.1));
+        settle(&mut rt);
+        assert_eq!(page(&rt), 9);
+        rt.update(|a, tx| {
+            poll(a, tx);
+        });
+        answer(&mut rt, 9);
+        settle(&mut rt);
+        assert_eq!(page(&rt), 9);
+        assert!(rt.find("print-sheet-1").is_none());
+        let (x, y) = rt.find("print-page-number").unwrap();
+        assert!(rt.find("print-prev").unwrap().0 < x && x < rt.find("print-next").unwrap().0);
+        assert!((rt.find("rep-export-confirm").unwrap().1 - y).abs() < 1.);
+        let sheet = |rt: &rune::Runtime<App>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("print-sheet-9"))
+                .unwrap()
+                .rect
+        };
+        let before = sheet(&rt);
+        for hidden in [true, false] {
+            rt.click("rep-document-max");
+            settle(&mut rt);
+            assert_eq!(rt.state.reports.report.split.maximized, hidden);
+            assert!(active(&rt.state).unwrap().viewer.zoom == Zoom::Auto);
+            assert_eq!(page(&rt), 9);
+            let after = sheet(&rt);
+            assert_eq!(after[3], before[3]);
+            assert!((after[1] - before[1]).abs() < 1.);
+        }
+        rt.update(|a, _| zoom(a, Zoom::Percent(150)));
+        settle(&mut rt);
+        assert_eq!(page(&rt), 9);
+        rt.click("print-next");
+        settle(&mut rt);
+        assert_eq!(page(&rt), 10);
+        rt.update(|a, _| zoom(a, Zoom::Fit));
+        settle(&mut rt);
+        assert_eq!(page(&rt), 10);
+        rt.update(|_, tx| tx.scroll_to_instant("print-paper", 0., 1_000_000.));
+        settle(&mut rt);
+        assert_eq!(page(&rt), 15);
+    }
+
     #[test]
     fn withdrawing_identifiers_removes_the_page_in_the_first_paint_pass() {
         let size = (1440., 1000.);

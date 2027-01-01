@@ -142,7 +142,7 @@ can access only bundled resources and data supplied in memory. Rendering
 runs with the service's permissions, without a separate OS sandbox or
 container. **PDF preview** uses this same layout step. The service supplies
 freshly drawn pages to the desktop, which displays them as inert images.
-The preview accepts only report selections. It cannot open PDF bytes, file
+The live preview accepts only report selections. It cannot open PDF bytes, file
 paths, URLs or attached invoices. The page images stay in memory and leave
 the view when the book changes, the app locks or masking is enabled.
 
@@ -151,6 +151,11 @@ wealth previews and exports use only the confirmed wallet IDs. Changing
 that selection clears permission to show names and IDs for a single PDF.
 The separate **This visit** permission lasts until revoked or you leave
 Reports. Austrian filing PDFs cover the whole book.
+
+Live Excel and CSV previews in Reports use the same book and disclosure
+choices as the export form. The desktop decodes the service's in-memory
+tables locally. Switching formats discards any permission specific to a
+single PDF. Previewing a table neither saves it nor attaches it to chat.
 
 For a transaction receipt the service also returns the PDF it just generated
 in memory. **Save PDF…** writes it only to a new file chosen by the user.

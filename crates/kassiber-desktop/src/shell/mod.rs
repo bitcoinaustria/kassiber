@@ -450,6 +450,11 @@ fn current_page_title(app: &App) -> String {
     if crate::assistant::expanded(app) {
         return page_title("/assistant").to_owned();
     }
+    if app.route.path() == "/reports"
+        && let Some(title) = crate::reports::report::document_title(app)
+    {
+        return title;
+    }
     if app.route.0 == crate::custody::route::PAYMENTS {
         t("review:payments.title")
     } else if crate::custody::owns(app.route.path()) && app.route.0 != crate::custody::route::HOME {
@@ -1112,6 +1117,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
             // offset while it is unmounted, including when a menu opened it.
             let main = if matches!(app.route.path(), "/reports" | "/exit-tax")
                 && app.reports.print.is_none()
+                && app.reports.report.dialog.is_none()
                 && app.reports.return_to_export.is_none()
             {
                 let offset = app.reports.form_scroll.clone();

@@ -134,6 +134,26 @@ fn tax_note(note: &str) -> String {
     .unwrap_or_else(|| note.to_owned())
 }
 
+fn tax_year_start(data: &Value) -> Option<(u32, u32)> {
+    let start = data["taxYear"]["taxYearStart"].as_str()?;
+    let month = start.get(0..2)?.parse().ok()?;
+    let day = start.get(3..5)?.parse().ok()?;
+    ((1..=12).contains(&month) && (1..=31).contains(&day)).then_some((month, day))
+}
+
+fn year_label(year: i32, start: Option<(u32, u32)>) -> String {
+    if start.is_some_and(|date| date != (1, 1)) {
+        format!("{year}-{:02}", (year + 1).rem_euclid(100))
+    } else {
+        year.to_string()
+    }
+}
+
+/// The title bar needs the same period without parsing the report tables again.
+pub(super) fn period_label(data: &Value, year: i32) -> String {
+    year_label(year, tax_year_start(data))
+}
+
 impl Report {
     pub fn parse(d: &Value) -> Report {
         let tax = d.get("indicativeTax").filter(|t| t.is_object()).map(|t| {
@@ -149,20 +169,15 @@ impl Report {
             (est, prog, notes)
         });
         Report {
-            tax_year: d["taxYear"]["taxYearStart"]
-                .as_str()
-                .and_then(|t| {
-                    Some((
-                        (t.get(0..2)?.parse().ok()?, t.get(3..5)?.parse().ok()?),
-                        d["taxYear"]["timezone"]
-                            .as_str()
-                            .unwrap_or("UTC")
-                            .to_owned(),
-                    ))
-                })
-                .filter(|((m, dd), _): &((u32, u32), String)| {
-                    (1..=12).contains(m) && (1..=31).contains(dd)
-                }),
+            tax_year: tax_year_start(d).map(|date| {
+                (
+                    date,
+                    d["taxYear"]["timezone"]
+                        .as_str()
+                        .unwrap_or("UTC")
+                        .to_owned(),
+                )
+            }),
             year: d["year"].as_i64().unwrap_or(0) as i32,
             available_years: d["availableYears"]
                 .as_array()
@@ -350,10 +365,7 @@ impl Report {
     /// A year's name in the picker: `2025`, or `2025-26` for a book whose tax year doesn't
     /// start on 1 January (named by its first day's year).
     pub fn year_label(&self, y: i32) -> String {
-        match self.offset_start() {
-            Some(_) => format!("{y}-{:02}", (y + 1).rem_euclid(100)),
-            None => y.to_string(),
-        }
+        year_label(y, self.offset_start())
     }
 
     /// The trigger's period: `1 Jan – 31 Dec 2025`, or the book's own year

@@ -2100,17 +2100,33 @@ Readiness and coverage warnings remain visible when the rows are closed.
 - **Evidence** offers the audit package and **Source of funds**. Each has
   its own selection and disclosure controls.
 
-Selecting a PDF shows a live preview beside the options or below them in
-a narrow window. **Enlarge** opens the full viewer. Changing options or
-formats writes no file. Selecting XLSX or CSV for tax or wealth closes
-the preview. The ledger's own exports stay on Transactions.
+Open a report to see its options beside the document. For an Austrian tax
+report, choose a year under **Tax year** for the E 1kv or **All years and
+wallets** for the full history. For years before 2022, the E 1kv had no
+crypto fields. The report view lets you change the year or open that year's
+bookkeeping workbook. Opening it does not export a file.
+
+The report name appears in the window title bar. Use the sliders beside
+the format to hide the options and give the
+document more room. The year or cutoff date moves beside the report name.
+The PDF keeps your place and zoom setting. Switching between PDF, XLSX
+and CSV keeps the options hidden until you use the same button or Escape.
+Drag the divider to resize the options or double-click to reset. Narrow
+windows wrap the header and stack the panes.
+
+Tax and wealth tables and the annual bookkeeping workbook use the same scrollable
+grid as chat. Use the tabs to switch worksheets or CSV tables. Changing
+options or formats writes no file. A table preview larger than 4 MiB is
+unavailable, but you can still export it if the report is ready. The audit
+package keeps its evidence checklist. Source of funds has its own review
+and PDF preview. The ledger's own exports stay on Transactions.
 
 For portfolio and wealth exports, search wallets by name or chain. **Select
 matches** adds the visible wallets to the checklist. **Apply** confirms the
 selection and updates the preview. If a refresh removes all selected wallets,
-choose at least one again before previewing or saving. The summary and the
-Austrian tax report PDF also let you choose whether to include current
-balances; the tax report leaves them out unless you turn them on.
+choose at least one again before previewing or saving. **Today’s balances**
+adds a current snapshot to the summary or Austrian tax PDF, separate from
+the selected period. The tax PDF leaves it out by default.
 
 The wealth statement defaults to December 31 of the selected year or
 today's UTC date, whichever comes
@@ -2123,22 +2139,22 @@ missing rates in saved wealth and exit-tax PDFs.
 Other export results appear at the top of the panel.
 
 **PDF preview** uses one viewer for the summary, wealth, tax, exit-tax and
-source-of-funds reports. The toolbar keeps the report title, any warnings,
-active disclosures and the main action in view. The sliders open options
-for the current report. For source of funds, **Edit selection** returns to
+source-of-funds reports. Report settings sit beside the preview. The document bar holds the save action.
+In standalone PDF previews, the sliders open options for the current report. For source of funds, **Edit selection** returns to
 the disclosure form. The book's tax country determines the PDF language.
 The last page shows **Kassiber Proof** with a blurred **Preview only**
 placeholder. Exporting the PDF creates the scannable code and, when enabled,
 the proof. The one-page transaction confirmation keeps its separate code.
 The preview opens at 100% when the page fits horizontally
-and at **Fit width** in narrower windows. Use **Fit page** to see a whole
-sheet, the zoom percentage to return to 100%, and the
-arrows or Page Up and Page Down to turn pages. At page width, reports
-of up to five pages scroll continuously within the 4 MiB drawing limit. Use
-the arrows for longer reports. At an explicit zoom above 180%, the desktop
+and at **Fit width** in narrower windows. Automatic zoom stops at 100%
+as the pane grows. Use **Fit page** to see a whole sheet. The page number
+and total sit between the navigation arrows beside the zoom controls.
+Use the up and down chevrons, arrow keys or Page Up and Page Down to
+turn pages. Minus and plus change zoom by 25 percentage points.
+Click the percentage to fit the width, then **Fit width** to return to
+100%. The viewer scrolls continuously, loading nearby pages as you go. At an explicit zoom above 180%, the desktop
 renders an additional, sharper image of the current page from the same
-in-memory drawing. When you open a PDF from an export dialog, Escape
-returns to that dialog before saving. After saving, it returns to the
+in-memory drawing. Escape closes the split preview. After saving, it returns to the
 page with the confirmation.
 
 Names and IDs are off by default. In Reports choose **This PDF** for a
@@ -2164,8 +2180,7 @@ which can appear on a later page. A disclosure change removes the
 old pages immediately. An A4 placeholder and the zoom controls appear
 on first opening. The save action stays unavailable while the report loads.
 The header calls out a PDF language that differs from the interface.
-Page and zoom controls float over the scrollable paper. Fit page keeps
-the full sheet above the controls.
+Page and zoom controls sit above the scrollable paper.
 During updates, the placeholder follows the previous
 paper dimensions without using any of the report content. Masking hides the preview.
 The toolbar flags an open period, incomplete source coverage or missing rates.

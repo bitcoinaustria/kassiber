@@ -48,6 +48,13 @@ pub fn owns(path: &str) -> bool {
 
 /// The page for a route this area owns. Overlays (menus, dialogs, sheets) go into `layer`.
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
+    // Keep a suspended preview's state, but mount only one paper viewport
+    // and one set of keyboard and scroll targets at a time.
+    if (app.reports.print.is_some() || app.reports.report.dialog.is_some())
+        && crate::assistant::expanded(app)
+    {
+        return rune::el();
+    }
     if let Some(view) = report::print::view(app, cx, tk, layer) {
         return view;
     }

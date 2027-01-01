@@ -18,8 +18,10 @@ pub(super) mod country;
 pub(crate) use country::disclosure;
 pub mod extra;
 mod files;
+pub(crate) use files::document_title;
 pub mod model;
 pub(crate) mod print;
+mod sheets;
 mod view;
 mod widgets;
 
@@ -38,6 +40,7 @@ use crate::theme::Tk;
 pub enum Popup {
     Year,
     ExportYear,
+    NameScope,
     AuditScope,
     AuditCase,
     /// The wealth statement's cutoff-date calendar popover.
@@ -245,6 +248,8 @@ pub struct Ui {
     pub popup: Option<Popup>,
     /// Selected format while the export dialog is open.
     pub dialog: Option<Fmt>,
+    tables: Option<sheets::Preview>,
+    pub(crate) split: super::viewer::pane::Split,
     pub no_cover: bool,
     /// Current holdings in the Austrian PDF, which covers the tax year alone.
     pub austrian_holdings: bool,
@@ -338,6 +343,8 @@ impl Ui {
         self.show_rules = false;
         self.popup = None;
         self.dialog = None;
+        self.tables = None;
+        self.split = Default::default();
         self.status = None;
         self.funds_pdf = None;
         self.dialog_press = None;
@@ -536,6 +543,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= coverage_step(app) | step(app);
+    changed |= sheets::poll(app, tx);
     let waiting = owns(app.route.path()) && waiting_for_journals(app);
     let wait = &mut app.reports.report.journal_wait;
     changed |= wait.update(waiting, app.clock);
@@ -937,6 +945,7 @@ fn send_export(
     ui.funds_pdf = None;
     ui.dialog_press = None;
     ui.dialog = None;
+    ui.split.maximized = false;
     ui.active = Some(fmt);
     ui.export_is_draft = draft;
     ui.export_full_report = supports_totals(kind);
@@ -1553,6 +1562,10 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         app.reports.report.popup = None;
         return true;
     }
+    if matches!(ev.key, rune::Key::Escape) && app.reports.report.dialog.is_some() {
+        files::escape(app);
+        return true;
+    }
     false
 }
 
@@ -1686,9 +1699,26 @@ pub const SCENES: &[super::Scene] = &[
             d["status"]["quarantines"] = json!(2);
         })
     }),
+    ("reports-excel", |a| {
+        open(a, "/reports");
+        a.reports.report.dialog = Some(Fmt::Xlsx);
+    }),
+    ("reports-csv", |a| {
+        open(a, "/reports");
+        a.reports.report.dialog = Some(Fmt::Csv);
+    }),
+    ("reports-handoff-preview", |a| {
+        open(a, "/reports");
+        a.reports.report.dialog = Some(Fmt::YearHandoff);
+    }),
     ("reports-reports-formats", |a| {
         open(a, "/reports");
         a.reports.report.dialog = Some(Fmt::Pdf);
+    }),
+    ("reports-document-max", |a| {
+        open(a, "/reports");
+        a.reports.report.dialog = Some(Fmt::Pdf);
+        a.reports.report.split.maximized = true;
     }),
     ("reports-reports", |a| open(a, "/reports")),
     ("reports-proof-report", |a| {

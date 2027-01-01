@@ -273,18 +273,7 @@ pub fn file_saved(app: &mut App, path: &Path, key: &'static str) {
 /// `handleOpenExport`): through the managed-export checks, then the same runner.
 pub fn open_managed(app: &mut App, path: &str) {
     match crate::reports::report::managed(app, Path::new(path)) {
-        Ok(p) => {
-            let dir = p.is_dir();
-            run(
-                app,
-                &Saved {
-                    path: p,
-                    dir,
-                    managed: true,
-                },
-                Act::Open,
-            );
-        }
+        Ok(p) => open_managed_path(app, p),
         Err(e) => app.toast(
             ToastTone::Error,
             &t("chrome:notifications.feedback.reportOpenFailed"),
@@ -292,6 +281,23 @@ pub fn open_managed(app: &mut App, path: &str) {
             Some("report-open"),
         ),
     }
+}
+
+pub(crate) fn open_managed_path(app: &mut App, path: PathBuf) {
+    managed_action(app, path, Act::Open);
+}
+
+pub(crate) fn managed_action(app: &mut App, path: PathBuf, act: Act) {
+    let dir = path.is_dir();
+    run(
+        app,
+        &Saved {
+            path,
+            dir,
+            managed: true,
+        },
+        act,
+    );
 }
 
 // ---- The commands -------------------------------------------------------------------------

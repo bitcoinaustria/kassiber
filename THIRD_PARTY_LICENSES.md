@@ -170,11 +170,11 @@ third-party package or runtime requirement is added.
 | `regex` | `1` | Bounded non-backtracking descriptor token and wallet-export syntax normalization; already used transitively by backend redaction | MIT OR Apache-2.0 |
 | `rust_xlsxwriter` | `0.102.0` (exact, optional features off) | In-memory native XLSX reports, styles and cached formulas; OOXML rendering is unavailable in the standard library | MIT OR Apache-2.0 |
 | `csv` | `1.4` (already locked through Typst) | Parse quoted records and multiline fields in a verified summary. The export writer only encodes CSV and Rust's standard library has no CSV reader. | Unlicense OR MIT |
-| `zip` | `9.1.3` (exact, default features off, `deflate`) | Workbook container, in-memory repair of row heights and bounded reading of verified CSV and XLSX archives. The proof reader reuses roxmltree for numeric cells and base64 and miniz_oxide for PDF replay. | MIT |
+| `zip` | `9.1.3` (exact, default features off, `deflate`) | Workbook container, in-memory repair of row heights and bounded reading of verified CSV and XLSX archives and desktop workbook previews. The proof reader reuses roxmltree for numeric cells and base64 and miniz_oxide for PDF replay. | MIT |
 | `zlib-rs` / `zopfli` | locked transitive `0.6.8` / `0.8.4` | Writer's pure Rust DEFLATE backends; no system zlib dependency | Zlib / Apache-2.0 |
 | `typed-path` / `nix` | locked transitive `0.13.0` / `0.31.3` | ZIP path types and platform support; renderer uses only RAM buffers | MIT OR Apache-2.0 / MIT |
 | `crc32fast` / `simd-adler32` | locked transitive `1.5.3` / `0.3.10` | ZIP/compression checksums; updates required by the cached Zopfli dependency | MIT OR Apache-2.0 / MIT |
-| `roxmltree` | `0.21` (already locked through Typst) | Read-only parsing of ISO 20022 camt.053 bank statements with DTDs refused and a node limit; no entity resolver, no file or network access. The standard library has no XML parser | MIT OR Apache-2.0 |
+| `roxmltree` | `0.21` (already locked through Typst) | Read-only parsing of saved desktop workbook previews and ISO 20022 camt.053 bank statements with DTDs refused and a node limit; no entity resolver, no file or network access. The standard library has no XML parser | MIT OR Apache-2.0 |
 | `typst` / `typst-layout` / `typst-pdf` / `typst-svg` | `=0.15.1` (exact, default features off) | Layout, PDF output and in-memory page previews for the shared report design (plan 21). A sealed in-memory world: embedded templates and fonts, no package resolver, system font scan, file access or network; the standard library has no layout or PDF engine | Apache-2.0 |
 | `time` | 0.3 (already locked) | Calendar validation for host-rendered documents and RFC 3339 parsing for the host. Rust std lacks these calendar and timestamp parsers. | MIT OR Apache-2.0 |
 | `chacha20poly1305` | 0.10.1 (already locked) | XChaCha20-Poly1305 authenticates each extension record under an independent random key. The standard library provides no authenticated cipher. The host reuses base64 for binary fields. | Apache-2.0 OR MIT |
@@ -266,6 +266,8 @@ It also holds the notices of `minicbor`, `async-hwi`, `serialport` and of the HI
 | --- | --- | --- | --- |
 | `rune` / `rune-kit` / `rune-notify` | git `e63ebe8` (exact) | Windowing, layout, text, GPU rendering, accessibility, widgets, file dialogs and OS notifications | MIT |
 | `bytemuck` | `1.25` | Vertex and uniform uploads for the transaction graph on Rune's compositor device | Zlib OR Apache-2.0 OR MIT |
+| `csv-core` | `0.1.13` | The report reader's CSV parser with fixed field buffers so preview limits apply before allocating a row | Unlicense OR MIT |
+| `zip` / `roxmltree` | `=9.1.3` / `0.21` | Reuse the report libraries for bounded local CSV bundles and Excel sheets. The standard library has no ZIP or XML parser. | MIT / MIT OR Apache-2.0 |
 | `serde` / `serde_json` | `1` | The daemon's JSONL protocol and the app's preference files | MIT OR Apache-2.0 |
 | `base64` | `0.22` | The shared extension SDK encodes package and form bytes for the daemon | MIT OR Apache-2.0 |
 | `keyring-core`, `apple-native-keyring-store`, `windows-native-keyring-store`, `zbus-secret-service-keyring-store` / `zeroize` | `1.0` / `1.8` | The same native credential stores and versions as the backend and the earlier Tauri desktop, so items they wrote keep working; passphrase buffers are cleared | MIT OR Apache-2.0 |
@@ -279,34 +281,35 @@ It also holds the notices of `minicbor`, `async-hwi`, `serialport` and of the HI
 | `objc2` / `objc2-foundation` / `block2` / `dispatch2` / `core-foundation` / `security-framework` | macOS only | Touch ID, Keychain access control and the QR scanner's camera queue | MIT / Zlib OR Apache-2.0 OR MIT / MIT OR Apache-2.0 |
 
 Across macOS arm64, Linux x86-64 and arm64, and Windows x86-64, the shipped
-desktop uses 331 third-party packages including build dependencies.
+desktop uses 356 third-party packages including build dependencies.
 
 | License expression | Packages |
 | --- | ---: |
-| MIT OR Apache-2.0 | 144 |
-| MIT | 84 |
-| Apache-2.0 OR MIT | 45 |
+| MIT OR Apache-2.0 | 152 |
+| MIT | 91 |
+| Apache-2.0 OR MIT | 51 |
 | CC0-1.0 | 15 |
-| Apache-2.0 | 11 |
-| BSD-3-Clause | 4 |
+| Apache-2.0 | 12 |
+| BSD-3-Clause | 5 |
+| Unlicense OR MIT | 4 |
 | Zlib OR Apache-2.0 OR MIT | 4 |
-| Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 4 |
-| Unlicense OR MIT | 3 |
-| Unlicense | 2 |
+| Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 3 |
 | BSD-2-Clause OR MIT OR Apache-2.0 | 2 |
+| MIT OR Zlib OR Apache-2.0 | 2 |
+| Unlicense | 2 |
 | 0BSD OR MIT OR Apache-2.0 | 1 |
 | BSD-2-Clause | 1 |
 | MITNFA | 1 |
-| MIT OR Zlib OR Apache-2.0 | 1 |
+| BlueOak-1.0.0 | 1 |
 | MIT OR Apache-2.0 OR Zlib | 1 |
 | MIT AND Apache-2.0 | 1 |
 | MIT AND BSD-3-Clause | 1 |
 | MIT AND OFL-1.1 | 1 |
-| (MIT OR Apache-2.0) AND Unicode-3.0 | 1 |
-| BSD-2-Clause OR Apache-2.0 OR MIT | 1 |
-| BlueOak-1.0.0 | 1 |
 | MPL-2.0 | 1 |
 | MIT OR GPL-3.0-only | 1 |
+| (MIT OR Apache-2.0) AND Unicode-3.0 | 1 |
+| BSD-2-Clause OR Apache-2.0 OR MIT | 1 |
+| Zlib | 1 |
 
 `serialport` is the one copyleft package compiled into the desktop app. The
 MPL-2.0 covers its own files only, which are unmodified. No GPL or LGPL package is. `unescaper`, which
@@ -315,7 +318,7 @@ under MIT OR Apache-2.0 OR LGPL-2.1-or-later) is listed but never built; should
 it ever be, it is used under MIT OR Apache-2.0.
 
 <details>
-<summary>Third-party packages for the shipped targets (331, from <code>cargo tree --no-default-features --edges normal,build</code> and <code>cargo metadata</code> per target)</summary>
+<summary>Third-party packages for the shipped targets (356, from <code>cargo tree --no-default-features --edges normal,build</code> and <code>cargo metadata</code> per target)</summary>
 
 | Package | Version | License | Source |
 | --- | --- | --- | --- |
@@ -348,6 +351,7 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `base58ck` | 0.1.101 | CC0-1.0 | crates.io |
 | `base64` | 0.21.7 | MIT OR Apache-2.0 | crates.io |
 | `base64` | 0.22.1 | MIT OR Apache-2.0 | crates.io |
+| `base64ct` | 1.8.3 | Apache-2.0 OR MIT | crates.io |
 | `bech32` | 0.11.1 | MIT | crates.io |
 | `bitbox-api` | 0.9.0 | Apache-2.0 | crates.io |
 | `bitcoin` | 0.32.102 | CC0-1.0 | crates.io |
@@ -367,6 +371,7 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `block-padding` | 0.4.2 | MIT OR Apache-2.0 | crates.io |
 | `block2` | 0.6.2 | MIT | crates.io |
 | `blocking` | 1.7.0 | Apache-2.0 OR MIT | crates.io |
+| `bumpalo` | 3.20.4 | MIT OR Apache-2.0 | crates.io |
 | `bytemuck` | 1.25.2 | Zlib OR Apache-2.0 OR MIT | crates.io |
 | `bytemuck_derive` | 1.12.1 | Zlib OR Apache-2.0 OR MIT | crates.io |
 | `byteorder` | 1.5.0 | Unlicense OR MIT | crates.io |
@@ -374,6 +379,7 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `cbc` | 0.2.1 | MIT OR Apache-2.0 | crates.io |
 | `cc` | 1.11.2 | MIT OR Apache-2.0 | crates.io |
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | crates.io |
+| `cfg_aliases` | 0.2.2 | MIT | crates.io |
 | `chacha20` | 0.9.1 | Apache-2.0 OR MIT | crates.io |
 | `chacha20poly1305` | 0.10.1 | Apache-2.0 OR MIT | crates.io |
 | `chrono` | 0.4.46 | MIT OR Apache-2.0 | crates.io |
@@ -391,10 +397,12 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `cpufeatures` | 0.3.1 | MIT OR Apache-2.0 | crates.io |
 | `crc` | 3.4.0 | MIT OR Apache-2.0 | crates.io |
 | `crc-catalog` | 2.5.0 | MIT OR Apache-2.0 | crates.io |
+| `crc32fast` | 1.5.6 | MIT OR Apache-2.0 | crates.io |
 | `crossbeam-utils` | 0.8.23 | MIT OR Apache-2.0 | crates.io |
 | `crypto-bigint` | 0.5.5 | Apache-2.0 OR MIT | crates.io |
 | `crypto-common` | 0.1.7 | MIT OR Apache-2.0 | crates.io |
 | `crypto-common` | 0.2.2 | MIT OR Apache-2.0 | crates.io |
+| `csv-core` | 0.1.13 | Unlicense OR MIT | crates.io |
 | `ctr` | 0.9.2 | MIT OR Apache-2.0 | crates.io |
 | `ctutils` | 0.4.8 | Apache-2.0 OR MIT | crates.io |
 | `curve25519-dalek` | 4.1.3 | BSD-3-Clause | crates.io |
@@ -405,6 +413,8 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `dispatch2` | 0.3.1 | Zlib OR Apache-2.0 OR MIT | crates.io |
 | `doc-comment` | 0.3.4 | MIT | crates.io |
 | `ecdsa` | 0.16.9 | Apache-2.0 OR MIT | crates.io |
+| `ed25519` | 2.2.3 | Apache-2.0 OR MIT | crates.io |
+| `ed25519-dalek` | 2.2.0 | BSD-3-Clause | crates.io |
 | `either` | 1.19.0 | MIT OR Apache-2.0 | crates.io |
 | `elliptic-curve` | 0.13.8 | Apache-2.0 OR MIT | crates.io |
 | `endi` | 1.1.1 | MIT | crates.io |
@@ -415,9 +425,11 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `event-listener` | 5.4.2 | Apache-2.0 OR MIT | crates.io |
 | `event-listener-strategy` | 0.5.4 | Apache-2.0 OR MIT | crates.io |
 | `fastrand` | 2.5.0 | Apache-2.0 OR MIT | crates.io |
+| `fdeflate` | 0.3.7 | MIT OR Apache-2.0 | crates.io |
 | `ff` | 0.13.1 | MIT OR Apache-2.0 | crates.io |
 | `find-msvc-tools` | 0.1.15 | MIT OR Apache-2.0 | crates.io |
 | `fixedbitset` | 0.4.2 | MIT OR Apache-2.0 | crates.io |
+| `flate2` | 1.1.11 | MIT OR Apache-2.0 | crates.io |
 | `futures` | 0.3.34 | MIT OR Apache-2.0 | crates.io |
 | `futures-channel` | 0.3.34 | MIT OR Apache-2.0 | crates.io |
 | `futures-core` | 0.3.34 | MIT OR Apache-2.0 | crates.io |
@@ -463,7 +475,6 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `ledger_bitcoin_client` | 0.6.2 | Apache-2.0 | crates.io |
 | `libc` | 0.2.191 | MIT OR Apache-2.0 | crates.io |
 | `linux-raw-sys` | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | crates.io |
-| `linux-raw-sys` | 0.4.15 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | crates.io |
 | `log` | 0.4.35 | MIT OR Apache-2.0 | crates.io |
 | `mach2` | 0.4.3 | BSD-2-Clause OR MIT OR Apache-2.0 | crates.io |
 | `mach2` | 0.5.0 | BSD-2-Clause OR MIT OR Apache-2.0 | crates.io |
@@ -471,15 +482,19 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `minicbor` | 2.3.1 | BlueOak-1.0.0 | crates.io |
 | `miniscript` | 12.3.8 | CC0-1.0 | crates.io |
 | `miniz_oxide` | 0.8.9 | MIT OR Zlib OR Apache-2.0 | crates.io |
+| `miniz_oxide` | 0.9.1 | MIT OR Zlib OR Apache-2.0 | crates.io |
 | `mio` | 1.2.5 | MIT | crates.io |
 | `multimap` | 0.8.3 | MIT OR Apache-2.0 | crates.io |
 | `nix` | 0.26.4 | MIT | crates.io |
+| `nix` | 0.30.1 | MIT | crates.io |
+| `nix` | 0.31.4 | MIT | crates.io |
 | `no-std-compat` | 0.4.1 | MIT | crates.io |
 | `noise-protocol` | 0.2.1 | Unlicense | crates.io |
 | `noise-rust-crypto` | 0.6.2 | Unlicense | crates.io |
 | `num` | 0.4.3 | MIT OR Apache-2.0 | crates.io |
 | `num-bigint` | 0.4.8 | MIT OR Apache-2.0 | crates.io |
 | `num-complex` | 0.4.6 | MIT OR Apache-2.0 | crates.io |
+| `num-derive` | 0.4.2 | MIT OR Apache-2.0 | crates.io |
 | `num-integer` | 0.1.47 | MIT OR Apache-2.0 | crates.io |
 | `num-iter` | 0.1.46 | MIT OR Apache-2.0 | crates.io |
 | `num-rational` | 0.4.2 | MIT OR Apache-2.0 | crates.io |
@@ -493,11 +508,13 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `opaque-debug` | 0.3.1 | MIT OR Apache-2.0 | crates.io |
 | `ordered-stream` | 0.2.0 | MIT OR Apache-2.0 | crates.io |
 | `parking` | 2.2.1 | Apache-2.0 OR MIT | crates.io |
+| `pem-rfc7468` | 0.7.0 | Apache-2.0 OR MIT | crates.io |
 | `petgraph` | 0.6.5 | MIT OR Apache-2.0 | crates.io |
 | `pin-project-lite` | 0.2.17 | Apache-2.0 OR MIT | crates.io |
 | `piper` | 0.2.5 | MIT OR Apache-2.0 | crates.io |
 | `pkcs8` | 0.10.2 | Apache-2.0 OR MIT | crates.io |
 | `pkg-config` | 0.3.34 | MIT OR Apache-2.0 | crates.io |
+| `png` | 0.18.1 | MIT OR Apache-2.0 | crates.io |
 | `polling` | 3.11.0 | Apache-2.0 OR MIT | crates.io |
 | `poly1305` | 0.8.0 | Apache-2.0 OR MIT | crates.io |
 | `polyval` | 0.6.2 | Apache-2.0 OR MIT | crates.io |
@@ -513,6 +530,7 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `prost-derive` | 0.13.5 | Apache-2.0 | crates.io |
 | `prost-types` | 0.11.9 | Apache-2.0 | crates.io |
 | `qr_code` | 2.0.0 | MIT OR Apache-2.0 | crates.io |
+| `quircs` | 0.10.3 | MIT | crates.io |
 | `quote` | 1.0.47 | MIT OR Apache-2.0 | crates.io |
 | `rand` | 0.8.8 | MIT OR Apache-2.0 | crates.io |
 | `rand_chacha` | 0.3.1 | MIT OR Apache-2.0 | crates.io |
@@ -524,6 +542,7 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `regex-automata` | 0.4.18 | MIT OR Apache-2.0 | crates.io |
 | `regex-syntax` | 0.8.11 | MIT OR Apache-2.0 | crates.io |
 | `rfc6979` | 0.4.0 | Apache-2.0 OR MIT | crates.io |
+| `roxmltree` | 0.21.2 | MIT OR Apache-2.0 | crates.io |
 | `rune` | 0.0.1 | MIT | git (Rune) |
 | `rune-a11y` | 0.0.1 | MIT | git (Rune) |
 | `rune-alloc` | 0.1.0 | MIT | git (Rune) |
@@ -601,11 +620,15 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `shlex` | 2.0.1 | MIT OR Apache-2.0 | crates.io |
 | `signal-hook-registry` | 1.4.8 | MIT OR Apache-2.0 | crates.io |
 | `signature` | 2.2.0 | Apache-2.0 OR MIT | crates.io |
+| `simd-adler32` | 0.3.10 | MIT | crates.io |
 | `slab` | 0.4.12 | MIT | crates.io |
 | `snafu` | 0.7.5 | MIT OR Apache-2.0 | crates.io |
 | `snafu-derive` | 0.7.5 | MIT OR Apache-2.0 | crates.io |
 | `socket2` | 0.6.5 | MIT OR Apache-2.0 | crates.io |
 | `spki` | 0.7.3 | Apache-2.0 OR MIT | crates.io |
+| `ssh-cipher` | 0.2.0 | Apache-2.0 OR MIT | crates.io |
+| `ssh-encoding` | 0.2.0 | Apache-2.0 OR MIT | crates.io |
+| `ssh-key` | 0.6.7 | Apache-2.0 OR MIT | crates.io |
 | `subtle` | 2.6.1 | BSD-3-Clause | crates.io |
 | `syn` | 1.0.109 | MIT OR Apache-2.0 | crates.io |
 | `syn` | 2.0.119 | MIT OR Apache-2.0 | crates.io |
@@ -623,6 +646,7 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `tracing` | 0.1.44 | MIT | crates.io |
 | `tracing-attributes` | 0.1.31 | MIT | crates.io |
 | `tracing-core` | 0.1.36 | MIT | crates.io |
+| `typed-path` | 0.13.0 | MIT OR Apache-2.0 | crates.io |
 | `typenum` | 1.20.1 | MIT OR Apache-2.0 | crates.io |
 | `unescaper` | 0.1.10 | MIT OR GPL-3.0-only | crates.io |
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | crates.io |
@@ -647,7 +671,10 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `zerocopy` | 0.8.63 | BSD-2-Clause OR Apache-2.0 OR MIT | crates.io |
 | `zeroize` | 1.9.1 | Apache-2.0 OR MIT | crates.io |
 | `zeroize_derive` | 1.5.0 | Apache-2.0 OR MIT | crates.io |
+| `zip` | 9.1.3 | MIT | crates.io |
+| `zlib-rs` | 0.6.10 | Zlib | crates.io |
 | `zmij` | 1.0.23 | MIT | crates.io |
+| `zopfli` | 0.8.4 | Apache-2.0 | crates.io |
 | `zvariant` | 5.15.1 | MIT | crates.io |
 | `zvariant_derive` | 5.15.1 | MIT | crates.io |
 | `zvariant_utils` | 4.2.0 | MIT | crates.io |
