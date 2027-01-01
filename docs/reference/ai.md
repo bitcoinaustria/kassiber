@@ -386,7 +386,9 @@ If the next message could send previously withheld attachments, the Send
 menu shows the destination and says the chat includes attachments.
 The page chip shows context for the next send. Changing mode alone sends
 nothing and holds queued work.
-Saving evidence with a file waits for an explicit continuation.
+Saving evidence with a file waits for an explicit continuation. In Private,
+the continuation reports the outcome, including when you mark evidence
+unavailable, without adding case IDs to the message.
 
 When the model asks to analyze the largest withdrawal in Private,
 Kassiber can ask to share one result with its ID, timestamp, direction, asset and

@@ -74,7 +74,7 @@
     "shareBatch": "{{count}} Ergebnisse zu Buchungen mit {{provider}} teilen?",
     "analyzeTableHint": "Zum Prüfen senden oder eine Frage stellen",
     "analyzeTable": "Prüfe die angehängten Tabellen lokal. Was kann ich importieren, welche Zeilen muss ich prüfen und was ist der nächste Schritt? Ändere nichts im Buch.",
-    "resumeEvidence": "Setze die Belegprüfung fort. Frag nach, bevor du Details teilst.",
+    "resumeEvidence": "Setze die Belegprüfung fort. {{outcome}} Frag nach, bevor du Details teilst.",
     "shareAll": "Alle {{count}} teilen",
     "previousRows": "Vorherige Zeilen",
     "nextRows": "Nächste Zeilen",

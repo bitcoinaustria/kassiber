@@ -443,31 +443,7 @@ pub fn resume(app: &mut App, req: Value, unavailable: bool) {
     let attachment = pending.and_then(|p| p.attachment);
     app.assistant.evidence.continued.insert(id.clone());
     set(app, &id, "continuing", None);
-    let cases: Vec<&str> = req["cases"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|c| c["case_id"].as_str())
-        .collect();
-    let key = if req["domain"] == "source_funds" {
-        "assistant:evidence.sourceFundsContinuePrompt"
-    } else {
-        "assistant:evidence.continuePrompt"
-    };
-    let prompt = if chat::private(app) {
-        t("assistant:composer.resumeEvidence")
-    } else {
-        crate::i18n::tr(
-            key,
-            &[
-                (
-                    "outcome",
-                    &t(&format!("assistant:evidence.outcome.{outcome}")),
-                ),
-                ("cases", &cases.join(", ")),
-            ],
-        )
-    };
+    let prompt = continuation_prompt(&req, outcome, chat::private(app));
     let context = (req["domain"] == "source_funds").then(|| {
         json!({"route": "/source-of-funds", "capabilities": ["source_funds"], "entity_type": "transaction", "entity_id": req["target_transaction"], "filters": {"source_funds_recipe": req["recipe"]}})
     });
@@ -486,6 +462,28 @@ pub fn resume(app: &mut App, req: Value, unavailable: bool) {
         None,
         &[],
     );
+}
+
+fn continuation_prompt(req: &Value, outcome: &str, private: bool) -> String {
+    let outcome = t(&format!("assistant:evidence.outcome.{outcome}"));
+    if private {
+        return crate::i18n::tr(
+            "assistant:composer.resumeEvidence",
+            &[("outcome", &outcome)],
+        );
+    }
+    let cases: Vec<&str> = req["cases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c["case_id"].as_str())
+        .collect();
+    let key = if req["domain"] == "source_funds" {
+        "assistant:evidence.sourceFundsContinuePrompt"
+    } else {
+        "assistant:evidence.continuePrompt"
+    };
+    crate::i18n::tr(key, &[("outcome", &outcome), ("cases", &cases.join(", "))])
 }
 
 /// Every frame: stamp new requests, open a requested picker, and follow the dialogs.
@@ -722,4 +720,37 @@ pub fn wallet_card_state(app: &App, call_id: &str) -> &'static str {
         .get(call_id)
         .copied()
         .unwrap_or("idle")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::{Lang, lang, set_lang};
+
+    #[test]
+    fn private_continuations_keep_the_outcome_without_case_ids() {
+        let original = lang();
+        for language in [Lang::En, Lang::De] {
+            set_lang(language);
+            for domain in ["quarantine", "source_funds"] {
+                let id = format!("{domain}:private-tx");
+                let req = json!({"domain": domain, "cases": [{"case_id": id}]});
+                for outcome in [
+                    "unavailable",
+                    "received",
+                    "partial",
+                    "attached",
+                    "attachedNotInChat",
+                ] {
+                    let status = t(&format!("assistant:evidence.outcome.{outcome}"));
+                    let private = continuation_prompt(&req, outcome, true);
+                    assert!(private.contains(&status));
+                    assert!(!private.contains("private-tx"));
+                    let detailed = continuation_prompt(&req, outcome, false);
+                    assert!(detailed.contains(&status) && detailed.contains(&id));
+                }
+            }
+        }
+        set_lang(original);
+    }
 }

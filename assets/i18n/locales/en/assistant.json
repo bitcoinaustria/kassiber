@@ -74,7 +74,7 @@
     "shareBatch": "Share {{count}} transaction results with {{provider}}?",
     "analyzeTableHint": "Send to check the file, or ask a question",
     "analyzeTable": "Check the attached tables locally. Tell me what can be imported, which rows need attention and what to do next. Don’t change the book.",
-    "resumeEvidence": "Continue the evidence review. Ask before sharing details.",
+    "resumeEvidence": "Continue the evidence review. {{outcome}} Ask before sharing details.",
     "shareAll": "Share all {{count}}",
     "previousRows": "Previous rows",
     "nextRows": "Next rows",
