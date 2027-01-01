@@ -18,6 +18,7 @@
     "messageCount_other": "{{count}} Nachrichten",
     "incognito": "Inkognito",
     "incognitoTitle": "Inkognito: Diese Unterhaltung wird nicht gespeichert.",
+    "exportTrace": "Verlauf als JSONL",
     "exportChat": "Exportieren",
     "clearChat": "Chat leeren",
     "moreActions": "Weitere Aktionen",
@@ -33,6 +34,12 @@
     "recentChats": "Letzte Chats"
   },
   "pdf": {
+    "openSheet": "{{name}} neben dem Chat öffnen",
+    "askRange": "Auswahl besprechen",
+    "range": "Blatt {{sheet}} · {{range}}",
+    "expiredRange": "Die Arbeitsmappe dieser Auswahl ist nicht mehr angehängt. Wähle die Zellen erneut aus.",
+    "zoomIn": "Vergrößern",
+    "zoomOut": "Verkleinern",
     "add": "Zum Chat hinzufügen",
     "addCsv": "{{name}} zum Chat hinzufügen",
     "addWorkbook": "Arbeitsmappe zum Chat hinzufügen",
@@ -45,7 +52,7 @@
     "restore": "Chat neben dem Dokument anzeigen",
     "show": "Dokument anzeigen",
     "external": "Extern öffnen",
-    "tabs": "Gespeicherte Dokumente",
+    "tabs": "Dokumente",
     "close": "{{name}} schließen",
     "resize": "Größe von Chat und Dokument ändern",
     "failed": "Vorschau nicht verfügbar",
@@ -85,7 +92,8 @@
     }
   },
   "composer": {
-    "autoBookHint": "Auto kann Wallet-Namen, Transaktions-IDs, Zeitpunkte, Beträge und Salden aus diesem Buch mit deinem Modell teilen.",
+    "reviewHistory": "Bestätige, wer diesen Chatverlauf erhalten soll.",
+    "autoBookHint": "Auto teilt Buchdaten und Belege mit deinem Modell und kann Transaktionen ohne Rückfrage ändern.",
     "privateHint": "Dein Modell erhält den Chat und Zusammenfassungen. Kassiber fragt nach, bevor es Details aus Buch oder Dateien teilt.",
     "fullHint": "Dein Modell kann Buch- und Dateidetails lesen, Änderungen vornehmen und das Netzwerk nutzen, ohne nachzufragen.",
     "restrictedFullHint": "Dieser Anbieter hat eingeschränkten Zugriff. Bei Vollzugriff laufen verfügbare Tools ohne Rückfrage. Gesperrte Details bleiben privat.",
@@ -192,7 +200,7 @@
       },
       "auto": {
         "label": "Auto",
-        "description": "Dein Modell darf Finanzdaten dieses Buchs lesen. Lokale und vertrauliche Modelle können auch Anhänge erhalten. Anbieterbeschränkungen gelten weiter."
+        "description": "Auto kann dieses Buch und Belege lesen, Transaktionen einstufen und bewerten, eindeutige Transfers zuordnen und geprüfte Zeilen importieren. Anbieterbeschränkungen gelten weiter."
       },
       "full_access": {
         "label": "Vollzugriff",
@@ -232,8 +240,8 @@
       "remove": "Entfernen",
       "removeNamed": "{{filename}} aus diesem Chat entfernen"
     },
-    "autoTrusted": "Mit Auto darf dieses lokale oder vertrauliche Modell Buchdetails und Anhänge lesen. Steueränderungen und neue Verbindungen brauchen deine Freigabe.",
-    "autoRemote": "Dein Modell darf Wallet-Namen, IDs, Zeitpunkte, Beträge und Kurse dieses Buchs lesen. Dateien teilen, Steuerdaten ändern und neue Verbindungen erfordern deine Freigabe.",
+    "autoTrusted": "Dieses Modell kann Buchdaten und Anhänge lesen, Preise und Einstufungen ändern, eindeutige Transfers zuordnen und geprüfte Zeilen importieren.",
+    "autoRemote": "Auto kann Finanzdaten, Belege und Angaben zur Mittelherkunft an dieses Modell senden. Es kann Preise und Einstufungen ändern, eindeutige Transfers zuordnen und geprüfte Zeilen importieren.",
     "modeStops": "Ein Wechsel stoppt die Antwort und pausiert wartende Nachrichten."
   },
   "prompts": {
@@ -280,7 +288,16 @@
     "modelUnavailable": "Modell oder Endpunkt nicht gefunden. Prüfe den Anbieter oder wechsle das Modell.",
     "contextLimit": "Diese Anfrage ist zu lang. Kürze sie oder starte einen neuen Chat.",
     "chartFailed": "Das Diagramm konnte nicht erstellt werden. Versuche es mit weniger Gruppen und prüfe, ob die Werte Zahlen sind.",
-    "calculationFailed": "Die lokale Berechnung ist fehlgeschlagen. Versuch es mit einer einfacheren Frage.",
+    "calculationFailed": "Die lokale Berechnung ist fehlgeschlagen. Prüfe die Eingaben und das gewünschte Ausgabeformat.",
+    "calculationRead": "Die Berechnung konnte die Buchdaten nicht lesen. Prüfe den fehlgeschlagenen Arbeitsschritt.",
+    "calculationSheet": "Kassiber konnte die gewählten Zellen nicht verwenden. Prüfe Blatt und Bereiche. Lass Formeln ohne gespeichertes Ergebnis aus.",
+    "calculationDates": "Die Zeitangaben für die Kurssuche ließen sich nicht bestimmen. Prüfe Zeitstempel und Zeitzonen.",
+    "calculationPrices": "Die Kurssuche ist fehlgeschlagen. Prüfe Währungspaar und UTC-Versatz.",
+    "calculationScript": "Die Berechnung ist bei der Verarbeitung der Eingaben fehlgeschlagen. Lass den Assistenten Spalten, Einheiten und fehlende Werte prüfen.",
+    "calculationOutput": "Das Ergebnis lässt sich nicht anzeigen. Bitte um eine kurze Antwort mit beschrifteten Dezimalwerten.",
+    "calculationStopped": "Die Berechnung wurde ohne Ergebnis beendet. Versuch es mit weniger Zeilen oder Spalten.",
+    "calculationLimit": "Die Berechnung überschreitet das Größenlimit. Versuch es mit weniger Zeilen oder Spalten.",
+    "calculationPrivacy": "Berechnungen laufen lokal und können das Buch nicht ändern. Das Modell kann Ergebnisse erhalten, die deine Freigaben erlauben.",
     "workerUnavailable": "Der isolierte Prozess des Assistenten wurde beendet oder konnte nicht starten. Starte Kassiber neu und versuch es noch einmal.",
     "unavailable": "Claude ist vorübergehend nicht verfügbar. Versuch es später erneut oder wechsle das Modell.",
     "noAnswer": "Keine Antwort erhalten. Prüfe das gewählte Modell und versuche es erneut.",
@@ -319,6 +336,7 @@
     "read": "{{area}} gelesen",
     "updating": "Aktualisiert {{area}}",
     "updated": "{{area}} aktualisiert",
+    "calculation": "Lokale Berechnung",
     "drawing": "Zeichnet eine Darstellung",
     "drew": "Darstellung gezeichnet",
     "loadingTools": "Lädt Tools",
@@ -377,6 +395,8 @@
     "note": "Zwischenstand"
   },
   "facts": {
+    "calculationOutput": "Rechenergebnis anzeigen",
+    "localCalculation": "Lokales Ergebnis · Buch unverändert",
     "localSimulation": "Auf diesem Gerät berechnet",
     "walletRules": "Signaturregeln der Wallets",
     "simulationCaution": "Prüfe die Annahmen, bevor du dich auf das Ergebnis verlässt.",

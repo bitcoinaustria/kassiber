@@ -729,7 +729,7 @@ pub fn load(config: &Value) -> Result<Option<Plan>> {
         return Ok(None);
     }
     let mut synthesize = config.get("synthesize_change") != Some(&Value::Bool(false));
-    if let Some(record) = crate::material::bsms_for(&descriptor, config)? {
+    if let Some(record) = crate::material::stored_bsms(&descriptor, config)? {
         descriptor = field(&record, "descriptor");
         if change.is_empty() {
             change = field(&record, "change_descriptor");

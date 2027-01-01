@@ -46,6 +46,30 @@ fn parameter(tool: &mut Value, key: &str, schema: Value, required: &[&str]) {
     set(tool, "parameters", params);
 }
 
+/// Transactions and reports also include journals. Offer the same single-use
+/// review workflow there as in Review, instead of a competing per-row write.
+pub(crate) fn review_tools(entries: &mut Vec<&'static crate::catalog::ToolEntry>) {
+    if !entries
+        .iter()
+        .any(|e| e.name == "ui.journals.quarantine.resolve")
+    {
+        return;
+    }
+    entries.retain(|e| e.name != "ui.journals.quarantine.resolve");
+    for name in [
+        "ui.review.cases",
+        plans::REVIEW_PLAN,
+        plans::REVIEW_APPLY,
+        "ui.review.receipt",
+    ] {
+        if !entries.iter().any(|e| e.name == name) {
+            if let Some(entry) = crate::catalog::get_tool(name) {
+                entries.push(entry);
+            }
+        }
+    }
+}
+
 /// The initial catalog and tools loaded mid-answer share one chat contract.
 /// Other callers still use the executor's original argument schemas.
 pub(crate) fn definition(entry: &crate::catalog::ToolEntry) -> Value {
@@ -53,6 +77,15 @@ pub(crate) fn definition(entry: &crate::catalog::ToolEntry) -> Value {
     let choices = |names: &[&str]| Value::List(names.iter().copied().map(s).collect());
     let string_enum = |names: &[&str]| dict([("type", s("string")), ("enum", choices(names))]);
     let description = match entry.name.as_str() {
+        "ui.review.cases" | "ui.review.worklist" => {
+            parameter(&mut tool, "view", string_enum(&["summary", "details"]), &[]);
+            if entry.name == "ui.review.cases" {
+                "Auto defaults to page counts by reason and input_version. Use view=details for individual cases and pagination. Follow next_cursor until null before claiming complete coverage. Supported operations do not establish a suitable repair."
+            } else {
+                "Auto defaults to review counts. Use view=details only for individual worklist items."
+            }
+        }
+        "ui.transfers.bulk_pair" => "Match all qualifying transfers only when requested. Default exact skips conflicts and previously unpaired edges. Strong matches require review.",
         "ui.report.blockers" => {
             parameter(&mut tool, "view", string_enum(&["summary", "price_count", "details"]), &["view"]);
             "Only readiness flags, counts and current quarantine reason codes are in summary. price_count gives the missing price count alone. Use details for a drill-down."
@@ -76,7 +109,7 @@ pub(crate) fn definition(entry: &crate::catalog::ToolEntry) -> Value {
             ]);
             parameter(&mut tool, "include_effects", effects, &[]);
             let description = entry.description.trim_end_matches("Returns the exact artifact for consent.");
-            let hint = format!("{description}Returns apply_with for ui_review_apply.");
+            let hint = format!("For missing prices or replacing market quotes, plan all supported rows together (up to 50), then call ui_review_apply once with apply_with. Never test-write a first row. Use one price_override per transaction_id with reason and exactly one decimal string: fiat_value for a known total or fiat_rate for a unit price. For a combined payment sum only its constituent invoices, never use a whole-sheet average. Reconcile the planned total to those invoices. Leave unsupported rows unresolved. Never borrow an inbound rate for an outbound payment or claim user confirmation without explicit evidence for that row. Use expected_input_version from ui_workspace_health summary.journals.journal_input_version or ui_review_cases summary.input_version (input_version in details). {description}Returns apply_with for ui_review_apply.");
             set(&mut tool, "description", s(hint));
             return tool;
         }

@@ -4,9 +4,62 @@ use crate::app::App;
 use crate::i18n::t;
 use crate::reports::viewer::table::Table;
 use crate::theme::Tk;
-use rune::{El, GrowthSpec, Key, KeyEvent, Tx, col, row, text};
+use rune::{Color, El, GrowthSpec, Key, KeyEvent, Tx, col, row, text};
 use rune_kit::{ScrollBar, ScrollBarStyle};
 use std::borrow::Cow;
+
+// Excel's hard-coded paper colors have no dark variant. Keep the hue of
+// banding and highlights, but put bright fills into the dark surface range.
+fn sheet_fill(bg: Color, dark: bool) -> Color {
+    if !dark || bg.luminance() <= 0.10 {
+        return bg;
+    }
+    let [l, a, b, _] = bg.to_oklab();
+    Color::from_oklab([(0.19 + (1. - l) * 0.65).min(0.42), a, b, 1.])
+}
+
+fn contrast(a: Color, b: Color) -> f32 {
+    let a = a.luminance() + 0.05;
+    let b = b.luminance() + 0.05;
+    a.max(b) / a.min(b)
+}
+
+fn sheet_text(bg: Color, ink: Color, fallback: Color) -> Color {
+    if contrast(bg, ink) >= 4.5 {
+        return ink;
+    }
+    let pole = if bg.luminance() > 0.179 {
+        Color::BLACK
+    } else {
+        Color::WHITE
+    };
+    // Preserve colored annotations such as red negatives on either surface.
+    for candidate in [ink.mix(pole, 0.55), fallback] {
+        if contrast(bg, candidate) >= 4.5 {
+            return candidate;
+        }
+    }
+    pole
+}
+
+#[test]
+fn worksheet_bands_and_highlights_stay_dark_and_readable() {
+    for fill in [
+        0xffffff, 0xf3f6fa, 0xfce7e7, 0x22394b, 0xffff00, 0x0033ee, 0,
+    ] {
+        let paper = Color::srgb(fill);
+        assert_eq!(sheet_fill(paper, false), paper);
+        for dark in [true, false] {
+            let bg = sheet_fill(paper, dark);
+            if dark {
+                assert!(bg.luminance() < 0.15);
+            }
+            for ink in [0xffffff, 0, 0xad1212, fill] {
+                assert!(contrast(bg, sheet_text(bg, Color::srgb(ink), Color::WHITE)) >= 4.5);
+            }
+        }
+    }
+}
 
 fn letters(mut n: usize) -> String {
     let mut name = String::new();
@@ -18,6 +71,51 @@ fn letters(mut n: usize) -> String {
     name
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Selection {
+    pub start: [usize; 2],
+    pub end: [usize; 2],
+}
+
+impl Selection {
+    fn bounds(self) -> [usize; 4] {
+        let [r, c] = self.start;
+        let [y, x] = self.end;
+        [r.min(y), c.min(x), r.max(y), c.max(x)]
+    }
+    pub fn address(self) -> String {
+        let [r, c, y, x] = self.bounds();
+        let a = format!("{}{}", letters(c + 1), r + 1);
+        if self.start == self.end {
+            a
+        } else {
+            format!("{a}:{}{}", letters(x + 1), y + 1)
+        }
+    }
+    pub fn copy(self, table: &Table) -> Option<String> {
+        let [r, c, y, x] = self.bounds();
+        let sheet = table.sheets.get(table.selected)?;
+        let mut result = String::new();
+        for row in r..=y {
+            if row != r {
+                result.push('\n');
+            }
+            for column in c..=x {
+                if column != c {
+                    result.push('\t');
+                }
+                if let Some(value) = sheet.rows.get(row)?.get(column) {
+                    result.push_str(value);
+                }
+                if result.len() > 1024 * 1024 {
+                    return None;
+                }
+            }
+        }
+        Some(result)
+    }
+}
+
 type Current = fn(&mut App) -> Option<&mut Table>;
 
 fn switch(current: Current, id: u64, a: &mut App, index: usize, tx: &mut Tx) {
@@ -25,6 +123,7 @@ fn switch(current: Current, id: u64, a: &mut App, index: usize, tx: &mut Tx) {
         && index < grid.sheets.len()
     {
         grid.selected = index;
+        grid.selection = None;
         let key = format!("asst-sheet-{index}");
         tx.focus(key.clone(), true);
         tx.scroll_into_view_in("asst-sheets", key);
@@ -147,15 +246,23 @@ pub(crate) fn view(
     height: f32,
 ) -> El {
     let sheet = grid.sheets[grid.selected].clone();
-    let frozen = sheet.frozen_header && !sheet.rows.is_empty();
-    let first = usize::from(grid.csv || frozen);
+    let frozen = (sheet.frozen_header || grid.csv) && !sheet.rows.is_empty();
+    let first = usize::from(frozen);
     let n = sheet.rows.len().saturating_sub(first);
-    let row_h = tk.r(1.75);
+
+    let blue = Color::srgb(if tk.dark { 0x65aaff } else { 0x1767de });
+    let selected_header = tk.chrome.mix(blue, 0.20);
+    let selection = grid.selection.map(Selection::bounds);
+    let scale = grid.zoom as f32 / 100.;
+    let row_h = tk.r(1.55) * scale;
     let index_w = tk.r(3.25);
     let mut widths: Vec<_> = sheet
         .widths
         .iter()
-        .map(|&len| tk.r((len as f32 * 0.49 + 1.5).clamp(5., 21.)))
+        .map(|&len| {
+            let em = (len as f32 * 0.46 + 1.5).clamp(3., 17.);
+            tk.r(em) * scale
+        })
         .collect();
     // Keep summary values visible when only the long text columns would
     // force a horizontal scroll. Wide ledgers retain their natural widths.
@@ -169,6 +276,10 @@ pub(crate) fn view(
         }
     }
     let total = (widths.iter().sum::<f32>() + index_w).max(width);
+    let mut edges = vec![index_w];
+    for w in &widths {
+        edges.push(edges.last().unwrap() + w);
+    }
     let mut header = row()
         .w(total)
         .h(row_h)
@@ -185,12 +296,7 @@ pub(crate) fn view(
                 .border_sides([0., 1., 0., 0.], tk.border),
         );
     for (c, &w) in widths.iter().enumerate() {
-        let title = if grid.csv {
-            sheet.rows[0].get(c).filter(|s| !s.is_empty()).cloned()
-        } else {
-            None
-        }
-        .unwrap_or_else(|| letters(c + 1));
+        let title = letters(c + 1);
         let mut cell = row()
             .w(w)
             .h_full()
@@ -198,15 +304,17 @@ pub(crate) fn view(
             .center_y()
             .role("columnheader")
             .label(title.clone())
+            .justify_center()
             .border_sides([0., 1., 0., 0.], tk.border);
-        if !grid.csv {
-            cell = cell.justify_center();
+        let marked = selection.is_some_and(|[_, l, _, r]| (l..=r).contains(&c));
+        if marked {
+            cell = cell.fill(selected_header);
         }
         header = header.child(
             cell.child(
                 text(title.clone())
                     .font(tk.txs(500.))
-                    .color(tk.muted_fg)
+                    .color(if marked { tk.fg } else { tk.muted_fg })
                     .single_line()
                     .min_w(0.)
                     .truncate()
@@ -217,21 +325,17 @@ pub(crate) fn view(
     let id = grid.id;
     let selected = grid.selected;
     let tk2 = tk.clone();
-    let grid_csv = grid.csv;
+
     let render_row = move |i: usize, heading: bool| {
         let tk = &tk2;
-        let cells = &sheet.rows[i + usize::from(grid_csv)];
+        let cells = &sheet.rows[i];
+        let marked = selection.is_some_and(|[top, _, bottom, _]| (top..=bottom).contains(&i));
+        let base = if heading { tk.chrome } else { tk.background };
         let mut line = row()
             .w(total)
             .h(row_h)
             .role("row")
-            .fill(if heading {
-                tk.chrome
-            } else if i % 2 == 1 {
-                tk.muted.alpha(0.28)
-            } else {
-                tk.background
-            })
+            .fill(base)
             .border_sides([0., 0., 1., 0.], tk.border)
             .child(
                 row()
@@ -242,12 +346,12 @@ pub(crate) fn view(
                     .center_y()
                     .justify_end()
                     .role("rowheader")
-                    .fill(tk.chrome)
+                    .fill(if marked { selected_header } else { tk.chrome })
                     .border_sides([0., 1., 0., 0.], tk.border)
                     .child(
                         text((i + 1).to_string())
                             .font(tk.txs(400.).features("'tnum' 1"))
-                            .color(tk.muted_fg),
+                            .color(if marked { tk.fg } else { tk.muted_fg }),
                     ),
             );
         for (c, &w) in widths.iter().enumerate() {
@@ -258,24 +362,61 @@ pub(crate) fn view(
                 .center_y()
                 .role(if heading { "columnheader" } else { "cell" })
                 .border_sides([0., 1., 0., 0.], tk.border);
+            let style = sheet
+                .appearance
+                .get(i)
+                .and_then(|row| row.get(c))
+                .copied()
+                .unwrap_or_default();
+            let mut bg = base;
+            if let Some(rgb) = style.fill {
+                bg = sheet_fill(Color::srgb(rgb), tk.dark);
+                cell = cell.fill(bg);
+            }
+            if let Some([top, left, bottom, right]) = selection
+                && (top..=bottom).contains(&i)
+                && (left..=right).contains(&c)
+            {
+                bg = bg.mix(blue, if tk.dark { 0.13 } else { 0.16 });
+                let edge = |b| if b { 2. } else { 0. };
+                cell = cell.fill(bg).border_sides(
+                    [
+                        edge(i == top),
+                        edge(c == right),
+                        edge(i == bottom),
+                        edge(c == left),
+                    ],
+                    blue,
+                );
+            }
             if let Some(v) = cells.get(c).filter(|s| !s.is_empty()) {
                 if v.chars()
-                    .all(|c| c.is_ascii_digit() || ".,-+ %".contains(c))
+                    .all(|c| c.is_ascii_digit() || ".,-+ %€".contains(c))
                 {
                     cell = cell.justify_end();
                 }
+                let ink = sheet_text(bg, style.ink.map(Color::srgb).unwrap_or(tk.fg), tk.fg);
+                let weight = if style.bold {
+                    600.
+                } else if heading {
+                    500.
+                } else {
+                    400.
+                };
+                let font = rune::TextStyle::new(tk.r(0.75) * scale, weight);
+                let value = if sheet.formulas.get(&(i, c)) == Some(v) {
+                    text("ƒx").label(v.clone()).help(v.clone())
+                } else {
+                    text(v.clone()).help_when_truncated(v.clone())
+                };
                 cell = cell.child(
-                    text(v.clone())
-                        .font(
-                            tk.txs(if heading { 500. } else { 400. })
-                                .features("'tnum' 1"),
-                        )
-                        .color(tk.fg)
+                    value
+                        .font(font.features("'tnum' 1"))
+                        .color(ink)
                         .single_line()
-                        .selectable(true)
+                        .selectable(false)
                         .truncate()
-                        .min_w(0.)
-                        .help_when_truncated(v.clone()),
+                        .min_w(0.),
                 );
             }
             line = line.child(cell);
@@ -297,20 +438,56 @@ pub(crate) fn view(
             move |_: &App, i| render_row(i + usize::from(frozen), false),
         );
     let [x, y] = grid.scroll[selected];
+    let mut content = col()
+        .w(total)
+        .shrink_by(0.)
+        .role("table")
+        .label(name.to_owned())
+        .child(headings)
+        .child(body);
+    if n + usize::from(frozen) > 0 && edges.len() > 1 {
+        let last = n + usize::from(frozen) - 1;
+        content = content.key(format!("workbook-{id}-{selected}")).on_drag(
+            move |a: &mut App, d: &mut rune::Drag, tx: &mut Tx| {
+                let Some(g) = current(a).filter(|g| g.id == id && g.selected == selected) else {
+                    return;
+                };
+                let [sx, sy] = g.scroll[selected];
+                if d.start_x < index_w + sx
+                    || d.start_y < row_h + sy
+                    || d.start_x >= *edges.last().unwrap()
+                {
+                    return;
+                }
+                let point = |x: f32, y: f32| {
+                    let c = edges
+                        .partition_point(|edge| *edge <= x)
+                        .saturating_sub(1)
+                        .min(edges.len() - 2);
+                    let r = if frozen && y < sy + 2. * row_h {
+                        0
+                    } else {
+                        ((y / row_h) as usize).saturating_sub(1).min(last)
+                    };
+                    [r, c]
+                };
+                g.selection = Some(Selection {
+                    start: point(d.start_x, d.start_y),
+                    end: point(d.x, d.y),
+                });
+                if d.phase == rune::Phase::Down {
+                    tx.focus("asst-grid", false);
+                }
+                tx.instant();
+            },
+        );
+    }
     let scroll = col()
         .w_full()
         .grow(1.)
         .min_h(0.)
         .scroll_xy()
-        .child(
-            col()
-                .w(total)
-                .shrink_by(0.)
-                .role("table")
-                .label(name.to_owned())
-                .child(headings)
-                .child(body),
-        )
+        .child(content)
         .child(
             rune::el()
                 .absolute(0., 0.)

@@ -646,7 +646,9 @@ kassiber journals quarantine clear \
 
 A price override, from the CLI or a review plan's `price_override`, is in
 the book's currency and is stored as exact with that currency, whatever
-currency an unpriced row was imported with.
+currency an unpriced row was imported with. A review plan can also replace
+an existing quote with the actual amount paid on a transaction outside
+quarantine. The quarantine requirement for exclusions remains in force.
 
 A typed price applies to the amount sold, without the network fee, in the CLI,
 a review plan and the transaction editor. Enter the rate or the proceeds;

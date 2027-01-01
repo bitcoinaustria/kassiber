@@ -109,6 +109,12 @@ certificate verification** switch for listed servers. For a server you do not
 run, compare the fingerprint with one its operator publishes.
 
 Regtest and Liquid testnet books get no list and need a custom backend.
+In setup and Bitcoin settings, the Electrum Host field also accepts a pasted
+endpoint when its transport and port agree with the separate controls.
+A server that replies with HTTP on the Electrum port may have a web proxy
+in front of it. Check the port and route the connection to the Electrum
+listener. Keep certificate verification enabled.
+
 WebSocket Electrum (`wss://`) endpoints are not offered because the
 Electrum client speaks only `ssl://` and `tcp://`; c3-soft is listed with
 its TLS port instead of its `wss://` one.

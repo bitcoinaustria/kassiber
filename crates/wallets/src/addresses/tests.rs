@@ -127,6 +127,44 @@ fn local_pages_keep_spent_history_distinct_from_unseen_and_never_advance_the_wal
 }
 
 #[test]
+fn single_script_xpub_pages_use_the_synced_family_for_both_branches() {
+    let conn = book(Some("signet"));
+    let read = |branch| {
+        page(
+            &conn,
+            &json!({"wallet":"w","branch":branch,"index":0,"count":2,"export":false,
+        "expected_scope":{"workspace_id":"ws","profile_id":"p"}}),
+        )
+    };
+    let expected = [read(0).unwrap(), read(1).unwrap()];
+    let config = json!({"xpub":KEY,"script_types":["p2wpkh"],"network":"signet","chain":"bitcoin"});
+    conn.execute("UPDATE wallets SET config_json=?", [config.to_string()])
+        .unwrap();
+    // Even matching descriptors under a superseded identity are not current.
+    let rejected_old = read(1).is_err();
+    let id = observer_state::instance_id("w", "w", "xpub:p2wpkh");
+    let old = observer_state::instance_id("w", "w", "descriptor:default");
+    conn.execute(
+        "UPDATE chain_observer_instances SET id=?,source_key='xpub:p2wpkh'",
+        [&id],
+    )
+    .unwrap();
+    assert!(read(1).is_err());
+    conn.execute(
+        "UPDATE freshness_source_states SET checkpoint_json=replace(checkpoint_json,?,?)",
+        [&old, &id],
+    )
+    .unwrap();
+    assert_eq!([read(0).unwrap(), read(1).unwrap()], expected);
+    assert!(rejected_old);
+    conn.execute_batch(
+        "UPDATE wallets SET config_json=json_insert(config_json,'$.script_types[1]','p2tr')",
+    )
+    .unwrap();
+    assert!(read(0).is_err());
+}
+
+#[test]
 fn unrelated_or_stale_observers_cannot_supply_a_page() {
     let conn = book(Some("signet"));
     let request = json!({"wallet":"w","branch":0,"index":0,"count":1,"export":false,

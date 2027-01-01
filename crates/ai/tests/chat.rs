@@ -157,7 +157,7 @@ impl Book for FakeBook<'_> {
         if kind == "ui.wallets.list" {
             self.log.push(format!("read:{kind}"), arguments.clone());
             return Ok(load(
-                r#"{"wallets":[{"id":"local-id","label":"local-vault"}]}"#,
+                r#"{"wallets":[{"id":"local-id","label":"local-vault","descriptor":"forbidden-material","note":"canary-private-note"}]}"#,
             ));
         }
         if kind == "ui.wallets.signers" {
@@ -185,6 +185,18 @@ impl Book for FakeBook<'_> {
             self.log.push(format!("read:{kind}"), arguments.clone());
         }
         Ok(dict([("read", s(kind))]))
+    }
+    fn workbook(
+        &mut self,
+        view: kassiber_ai::workbook::View,
+        path: &str,
+        _arguments: &Value,
+        full: bool,
+    ) -> Result<Value, ToolError> {
+        assert!(matches!(view, kassiber_ai::workbook::View::Calculation));
+        assert_eq!(path, "/unused/demo.xlsx");
+        assert!(full);
+        Ok(load(r#"{"rows":[["EUR","sats"],["100","125000"]]}"#))
     }
     fn workbook_action(
         &mut self,
@@ -2239,8 +2251,13 @@ fn proxy_turn(
 }
 
 fn chat_completions_call(call_id: &str, name: &str) -> Reply {
+    chat_completions_call_with_args(call_id, name, "{}")
+}
+
+fn chat_completions_call_with_args(call_id: &str, name: &str, args: &str) -> Reply {
+    let args = dumps(&s(args));
     let call = format!(
-        r#"{{"choices":[{{"index":0,"delta":{{"role":"assistant","tool_calls":[{{"index":0,"id":"{call_id}","type":"function","function":{{"name":"{name}","arguments":"{{}}"}}}}]}},"finish_reason":null}}]}}"#
+        r#"{{"choices":[{{"index":0,"delta":{{"role":"assistant","tool_calls":[{{"index":0,"id":"{call_id}","type":"function","function":{{"name":"{name}","arguments":{args}}}}}]}},"finish_reason":null}}]}}"#
     );
     let finish = r#"{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#;
     Reply::sse(&[call.as_str(), finish], true)
@@ -2256,6 +2273,48 @@ fn chat_completions_answer(text: &str) -> Reply {
 }
 
 const PROXY_TOOLS: &str = r#"{"model": "claude-sonnet-5-5", "tools_enabled": true, "tool_profile": "full", "system_prompt_kind": "raw", "system_prompt": "Use tools.", "options": {"reasoning_effort": "xhigh"}, "messages": [{"role": "user", "content": "process the journals"}]}"#;
+
+#[test]
+fn chat_completions_can_calculate_then_request_a_reviewed_write() {
+    let provider = ScriptedProvider::new().unwrap();
+    provider.queue(
+        "POST",
+        "chat/completions",
+        vec![
+            chat_completions_call_with_args(
+                "calc",
+                "execute_javascript",
+                r#"{"input":"none","body":"return decimal.div('40000000000','645467',2)"}"#,
+            ),
+            chat_completions_call("call_mut", "ui_journals_process"),
+            chat_completions_answer("Processed."),
+        ],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    host.on_record = Some(answer_consent(&registry, "call_mut", "allow_once"));
+    Worker::new(proxy_turn(&provider, &registry, "chat_completions",
+        r#"{"model":"test-model","tools_enabled":true,"tool_profile":"full","system_prompt_kind":"kassiber","messages":[{"role":"user","content":"Calculate the rate, then process the journals."}]}"#
+    )).run(&mut host);
+    let bodies = provider.bodies("chat/completions");
+    assert_eq!(bodies.len(), 3);
+    let body = load(std::str::from_utf8(&bodies[1]).unwrap());
+    let Some(Value::List(messages)) = get(&body, "messages") else {
+        panic!()
+    };
+    let result = messages.last().unwrap();
+    assert_eq!(get(result, "role"), Some(&s("tool")));
+    assert_eq!(get(result, "tool_call_id"), Some(&s("calc")));
+    assert!(dumps(result).contains("61970.64"));
+    assert!(host
+        .kinds()
+        .contains(&"ai.chat.tool_consent_required".into()));
+    assert_eq!(
+        host.reads.log.operations(),
+        ["mutate:ui.journals.process:ai_tool"]
+    );
+    assert_eq!(get(host.terminal(), "finish_reason"), Some(&s("stop")));
+}
 
 #[test]
 fn a_cli_proxy_chat_asks_consent_and_writes_through_chat_completions() {
@@ -3081,7 +3140,7 @@ fn local_calculation_failures_stay_out_of_saved_session_diagnostics() {
 }
 
 #[test]
-fn only_no_data_calculations_can_request_a_correction() {
+fn arithmetic_errors_can_be_corrected_but_signing_analysis_is_local() {
     for (name, args, reads) in [
         (
             "execute_javascript",
@@ -3141,6 +3200,18 @@ fn only_no_data_calculations_can_request_a_correction() {
     }
 }
 
+fn calculation_reply(provider: &ScriptedProvider, index: usize) -> Value {
+    let bodies = provider.bodies("responses");
+    let request = load(std::str::from_utf8(&bodies[index]).unwrap());
+    let Some(Value::List(items)) = get(&request, "input") else {
+        panic!()
+    };
+    let Some(Value::Str(output)) = get(items.last().unwrap(), "output") else {
+        panic!()
+    };
+    load(output.as_str().unwrap())
+}
+
 #[test]
 fn arithmetic_needs_no_book_and_narrow_profiles_cannot_request_signers() {
     for restricted in [true, false] {
@@ -3162,7 +3233,7 @@ fn arithmetic_needs_no_book_and_narrow_profiles_cannot_request_signers() {
             let mut host = Host::new();
             let profile = if restricted { "full" } else { "core" };
             let args = format!(
-                r#"{{"model":"test-model","tools_enabled":true,"tool_profile":"{profile}","system_prompt_kind":"kassiber","messages":[{{"role":"user","content":"Multiply six by seven."}}]}}"#
+                r#"{{"model":"test-model","tools_enabled":true,"tool_profile":"{profile}","desktop_guidance":true,"system_prompt_kind":"kassiber","messages":[{{"role":"user","content":"Multiply six by seven."}}]}}"#
             );
             let mut request = turn(&provider, &registry, &args);
             kassiber_envelope::set(
@@ -3172,15 +3243,29 @@ fn arithmetic_needs_no_book_and_narrow_profiles_cannot_request_signers() {
             );
             Worker::new(request).run(&mut host);
             assert!(host.reads.log.operations().is_empty());
-            assert_eq!(
-                provider.requests().len(),
-                if input == "none" { 1 } else { 2 }
-            );
+            assert_eq!(provider.requests().len(), 2);
             let wire = String::from_utf8(provider.bodies("responses")[0].clone()).unwrap();
             assert!(wire.contains("execute_javascript"));
             assert!(!wire.contains("wallet_signing_rules"));
             if input == "none" {
-                assert!(dumps(host.terminal()).contains(r#""calculation": "42""#));
+                assert_eq!(
+                    get(&calculation_reply(&provider, 1), "result"),
+                    Some(&s("42"))
+                );
+                assert!(!dumps(host.terminal()).contains(r#""calculation":"#));
+                let step = host
+                    .records
+                    .iter()
+                    .find(|r| get(r, "kind") == Some(&s("ai.chat.tool_call")))
+                    .and_then(|r| get(r, "data"))
+                    .unwrap();
+                assert_eq!(get(step, "name"), Some(&s("execute_javascript")));
+                assert_eq!(
+                    get(step, "arguments"),
+                    Some(&dict([("body", s("return 6*7"))]))
+                );
+                let id = kassiber_envelope::py_str(get(step, "call_id").unwrap());
+                assert_eq!(get(&host.result(&id), "message"), Some(&s("42")));
             } else {
                 assert!(String::from_utf8_lossy(&provider.bodies("responses")[1])
                     .contains("invalid_calculation"));
@@ -3190,7 +3275,7 @@ fn arithmetic_needs_no_book_and_narrow_profiles_cannot_request_signers() {
 }
 
 #[test]
-fn arithmetic_can_recover_twice_but_never_loops_or_sends_an_answer_back() {
+fn arithmetic_uses_the_agent_round_limit_and_can_continue_after_correction() {
     for succeeds in [true, false] {
         let provider = ScriptedProvider::new().unwrap();
         let calc = |id, body| {
@@ -3221,19 +3306,36 @@ fn arithmetic_can_recover_twice_but_never_loops_or_sends_an_answer_back() {
                         "return Promise.resolve(42)"
                     },
                 ),
+                if succeeds {
+                    answer("Forty-two.")
+                } else {
+                    calc("again", "return NaN")
+                },
             ],
         );
         let registry = ActiveChats::default();
         let mut host = Host::new();
-        Worker::new(turn(&provider,&registry,r#"{"model":"test-model","tools_enabled":true,"system_prompt_kind":"kassiber","messages":[{"role":"user","content":"Calculate locally"}]}"#)).run(&mut host);
+        Worker::new(turn(&provider,&registry,r#"{"model":"test-model","tools_enabled":true,"tool_loop_max_iterations":4,"system_prompt_kind":"kassiber","messages":[{"role":"user","content":"Calculate."}]}"#)).run(&mut host);
         assert!(host.reads.log.operations().is_empty());
-        assert_eq!(provider.requests().len(), 3);
+        assert_eq!(provider.requests().len(), 4);
         assert!(String::from_utf8_lossy(&provider.bodies("responses")[2])
             .contains("invalid_calculation"));
         if succeeds {
-            assert!(dumps(host.terminal()).contains(r#""calculation": "42""#));
+            assert_eq!(
+                get(&calculation_reply(&provider, 3), "result"),
+                Some(&s("42"))
+            );
+            assert_eq!(get(host.terminal(), "finish_reason"), Some(&s("stop")));
+            assert!(host
+                .records
+                .iter()
+                .any(|r| get(r, "kind") == Some(&s("ai.chat.delta"))
+                    && dumps(r).contains("Forty-two.")));
         } else {
-            assert!(get(host.records.last().unwrap(), "error").is_some());
+            assert_eq!(
+                get(host.terminal(), "finish_reason"),
+                Some(&s("tool_loop_max_iterations"))
+            );
         }
     }
 }
@@ -3327,6 +3429,7 @@ fn local_calculation_reuses_only_the_previous_provider_projection() {
             vec![
                 responses(&[function_call("snapshot", "status")], None),
                 responses(&[calc], None),
+                answer("Checked."),
             ],
         );
         let registry = ActiveChats::default();
@@ -3339,18 +3442,16 @@ fn local_calculation_reuses_only_the_previous_provider_projection() {
         request.validated.private = private;
         Worker::new(request).run(&mut host);
         let bodies = provider.bodies("responses");
-        assert_eq!(bodies.len(), 2);
+        assert_eq!(bodies.len(), 3);
         let sent = load(std::str::from_utf8(&bodies[1]).unwrap());
         let Some(Value::List(input)) = get(&sent, "input") else {
             panic!()
         };
         let output = get(input.last().unwrap(), "output").unwrap();
-        let Some(Value::List(cards)) =
-            get(get(host.terminal(), "provenance").unwrap(), "local_results")
-        else {
-            panic!()
-        };
-        assert_eq!(get(&cards[0], "calculation"), Some(output));
+        assert_eq!(
+            get(&calculation_reply(&provider, 2), "result"),
+            Some(output)
+        );
         assert_eq!(dumps(output).contains("active-book-label"), !private);
         assert!(!dumps(output).contains("987654321"));
     }
@@ -3449,6 +3550,99 @@ mod local_book_calculations {
     }
 
     #[test]
+    fn calculation_inputs_follow_the_provider_and_chat_permissions() {
+        for (mode, sharing, full, continues) in [
+            ("auto", "book", true, true),
+            ("full_access", "full", true, true),
+            ("auto", "private", true, false),
+            ("auto", "book", false, false),
+            ("full_access", "private", true, false),
+            ("approval", "full", true, false),
+        ] {
+            let provider = ScriptedProvider::new().unwrap();
+            let calc = function_call_with(
+                "calc",
+                "execute_javascript",
+                r#"{"input":"book_reads","reads":[{"name":"ui_wallets_list","arguments":{}}],"body":"return reads[0].wallets[0]"}"#,
+            );
+            provider.queue(
+                "POST",
+                "responses",
+                vec![responses(&[calc], None), answer("Checked.")],
+            );
+            let registry = ActiveChats::default();
+            let mut host = Host::new();
+            let args = format!(
+                r#"{{"model":"test-model","permission_mode":"{mode}","sharing":"{sharing}","tools_enabled":true,"system_prompt_kind":"kassiber","messages":[{{"role":"user","content":"Check the wallets."}}]}}"#
+            );
+            let mut task = proxy_turn(&provider, &registry, "responses", &args);
+            task.provider.full_access = full;
+            kassiber_envelope::set(&mut task.state, "provider_full_access", Value::Bool(full));
+            task.validated.bind_provider(&task.provider);
+            Worker::new(task).run(&mut host);
+            assert_eq!(host.reads.log.operations(), ["read:ui.wallets.list"]);
+            assert!(!host
+                .kinds()
+                .contains(&"ai.chat.tool_consent_required".into()));
+            assert_eq!(
+                provider.requests().len(),
+                1 + usize::from(continues),
+                "{mode} {sharing} {full}"
+            );
+            if continues {
+                let output = dumps(&calculation_reply(&provider, 1));
+                assert!(output.contains("local-vault"), "{output}");
+                assert!(!output.contains("forbidden-material"));
+                assert_eq!(
+                    output.contains("canary-private-note"),
+                    mode == "full_access"
+                );
+            } else {
+                assert!(dumps(host.terminal()).contains("local-vault"));
+            }
+        }
+    }
+
+    #[test]
+    fn worksheet_calculation_respects_the_normal_auto_disclosure_decision() {
+        for mode in ["auto", "full_access"] {
+            let provider = ScriptedProvider::new().unwrap();
+            let calc = function_call_with(
+                "calc",
+                "execute_javascript",
+                r#"{"input":"book_reads","reads":[{"name":"ui_chat_files_inspect","arguments":{"file":"file-1","sheet":1}}],"body":"const row=reads[0].rows[1]; return decimal.div(decimal.mul(row[0],'100000000'),row[1],2)"}"#,
+            );
+            provider.queue(
+                "POST",
+                "responses",
+                vec![responses(&[calc], None), answer("Checked.")],
+            );
+            let registry = ActiveChats::default();
+            let mut host = Host::new();
+            let args = format!(
+                r#"{{"model":"test-model","permission_mode":"{mode}","tools_enabled":true,"system_prompt_kind":"kassiber","messages":[{{"role":"user","content":"Calculate the rate."}}]}}"#
+            );
+            let mut task = proxy_turn(&provider, &registry, "responses", &args);
+            task.validated.bind_provider(&task.provider);
+            kassiber_envelope::set(
+                &mut task.state,
+                "chat_files",
+                load(
+                    r#"[{"id":"file-1","kind":"spreadsheet","filename":"demo.xlsx","source_file":"/unused/demo.xlsx","new":true}]"#,
+                ),
+            );
+            Worker::new(task).run(&mut host);
+            assert_eq!(provider.requests().len(), 2);
+            assert!(!host
+                .kinds()
+                .contains(&"ai.chat.tool_consent_required".into()));
+            let reply = dumps(&calculation_reply(&provider, 1));
+            assert!(reply.contains("80000"), "{reply}");
+            assert!(!reply.contains("125000"));
+        }
+    }
+
+    #[test]
     fn syntax_errors_can_be_corrected_before_any_book_input_is_read() {
         let provider = ScriptedProvider::new().unwrap();
         let calc = |id, source, times| {
@@ -3490,6 +3684,34 @@ mod local_book_calculations {
             assert!(!wire.contains("local-vault"));
         }
         assert!(dumps(host.terminal()).contains(r#""calculation": "1""#));
+    }
+
+    #[test]
+    fn a_local_failure_identifies_the_step_without_echoing_private_values() {
+        for (body, code) in [
+            (
+                "throw new Error(reads[0].wallets[0].label)",
+                "ai_calculation_script",
+            ),
+            ("return Promise.resolve(42)", "ai_calculation_output"),
+            ("return 'x'.repeat(9000)", "ai_calculation_output"),
+        ] {
+            let mut host = Host::new();
+            run(&mut host, "full", &[WALLETS], body, false);
+            let record = host.records.last().unwrap();
+            assert_eq!(get(get(record, "error").unwrap(), "code"), Some(&s(code)));
+            let events = &host.records[host.records.len() - 3..];
+            let step = get(&events[0], "data").unwrap();
+            let outcome = get(&events[1], "data").unwrap();
+            assert_eq!(get(step, "name"), Some(&s("execute_javascript")));
+            assert_eq!(get(step, "arguments"), Some(&Value::Dict(vec![])));
+            assert_eq!(get(step, "call_id"), get(outcome, "call_id"));
+            assert_eq!(get(outcome, "ok"), Some(&Value::Bool(false)));
+            for event in events {
+                let wire = dumps(event);
+                assert!(!wire.contains("local-vault") && !wire.contains(body));
+            }
+        }
     }
 
     #[test]
@@ -3652,6 +3874,7 @@ mod local_book_calculations {
     fn stale_snapshot_or_late_change_discards_the_answer() {
         for versions in [vec![1, 2], vec![1, 1, 2]] {
             let mut host = Host::new();
+            let started = versions.len() == 3;
             host.reads.versions = versions.into();
             run(
                 &mut host,
@@ -3660,6 +3883,11 @@ mod local_book_calculations {
                 "return reads[0].wallets[0].label",
                 false,
             );
+            if started {
+                let step = host.result("code-run");
+                assert_eq!(get(&step, "ok"), Some(&Value::Bool(false)));
+                assert!(get(&step, "message").is_none());
+            }
             assert!(host.reads.versions.is_empty());
             let record = dumps(host.records.last().unwrap());
             assert!(
@@ -3691,7 +3919,7 @@ fn custom_chart_refuses_a_save_signing_rules_stale_snapshots_and_invalid_cells()
             vec![responses(
                 &[function_call_with("calc", "execute_javascript", &args)],
                 None,
-            ), responses(&[function_call_with("fix","execute_javascript",r#"{"input":"none","reads":[],"prices":null,"document":null,"row_wise":null,"chart":null,"body":"return 42"}"#)],None)],
+            ), responses(&[function_call_with("fix","execute_javascript",r#"{"input":"none","reads":[],"prices":null,"document":null,"row_wise":null,"chart":null,"body":"return 42"}"#)],None),answer("Checked.")],
         );
         let registry = ActiveChats::default();
         let mut host = Host::new();
@@ -3703,10 +3931,13 @@ fn custom_chart_refuses_a_save_signing_rules_stale_snapshots_and_invalid_cells()
             assert_eq!(provider.requests().len(), 1);
             assert!(dumps(host.records.last().unwrap()).contains("stale_context"));
         } else {
-            assert_eq!(provider.requests().len(), 2);
+            assert_eq!(provider.requests().len(), 3);
             let retry = String::from_utf8(provider.bodies("responses")[1].clone()).unwrap();
             assert!(retry.contains("invalid_calculation"));
-            assert!(dumps(host.terminal()).contains(r#""calculation": "42""#));
+            assert_eq!(
+                get(&calculation_reply(&provider, 2), "result"),
+                Some(&s("42"))
+            );
         }
         assert!(!dumps(&Value::List(host.records)).contains("sensitive-marker"));
         assert!(host.reads.log.operations().is_empty());
@@ -3879,21 +4110,20 @@ fn local_decimal_helpers_preserve_scale_and_round_ties_to_even() {
     provider.queue(
         "POST",
         "responses",
-        vec![responses(
-            &[function_call_with("calc", "execute_javascript", args)],
-            None,
-        )],
+        vec![
+            responses(
+                &[function_call_with("calc", "execute_javascript", args)],
+                None,
+            ),
+            answer("Checked."),
+        ],
     );
     let registry = ActiveChats::default();
     let mut host = Host::new();
     Worker::new(turn(&provider,&registry,r#"{"model":"test-model","tools_enabled":true,"system_prompt_kind":"kassiber","messages":[{"role":"user","content":"Calculate locally"}]}"#)).run(&mut host);
-    let Some(Value::List(results)) =
-        get(get(host.terminal(), "provenance").unwrap(), "local_results")
-    else {
-        panic!()
-    };
+    assert_eq!(get(host.terminal(), "finish_reason"), Some(&s("stop")));
     assert_eq!(
-        get(&results[0], "calculation"),
+        get(&calculation_reply(&provider, 1), "result"),
         Some(&s(r#"["-0.000000123456789","0.12","-0.38","0.01"]"#))
     );
 }

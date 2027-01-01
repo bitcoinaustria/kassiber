@@ -104,6 +104,8 @@ pub(super) fn action(app: &App, cx: &Cx<App>, tk: &Tk, frame: &str) -> Option<El
         let mut editor = Editor::new(
             None,
             Quote {
+                workbook: None,
+                file_index: None,
                 text: sel.text().to_owned(),
                 comment: String::new(),
             },
@@ -125,6 +127,8 @@ const QUOTE: rune::Icon = rune::Icon {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Quote {
+    workbook: Option<std::sync::Weak<Vec<u8>>>,
+    file_index: Option<usize>,
     text: String,
     comment: String,
 }
@@ -398,6 +402,9 @@ pub(super) fn message(spans: &[Span], prompt: &str, include: bool) -> String {
             if !out.is_empty() {
                 out.push_str("\n\n");
             }
+            if let Some(i) = quote.file_index {
+                out.push_str(&format!("> file-{i}\n"));
+            }
             for line in quote.text.lines() {
                 out.push_str("> ");
                 out.push_str(line);
@@ -423,10 +430,46 @@ pub(super) fn clear(app: &mut App) {
     }
 }
 
+pub(super) fn mark_range(app: &mut App, workbook: std::sync::Weak<Vec<u8>>, text: String) {
+    app.assistant.thread.quote_editor = Some(Editor::new(
+        None,
+        Quote {
+            workbook: Some(workbook),
+            file_index: None,
+            text,
+            comment: String::new(),
+        },
+    ));
+    save(app, None);
+}
+
+// Resolve the file alias after queueing and attachment changes. Never match
+// by filename, send cell values, or let another upload take a removed slot.
+pub(super) fn resolve_ranges<'a>(
+    spans: &mut [Span],
+    files: impl Iterator<Item = &'a super::model::ChatFile> + Clone,
+) -> bool {
+    for (_, q) in spans {
+        if let Some(snapshot) = &q.workbook {
+            let Some(i) = files.clone().position(|f| {
+                f.workbook
+                    .as_ref()
+                    .is_some_and(|w| snapshot.ptr_eq(&std::sync::Arc::downgrade(&w.0)))
+            }) else {
+                return false;
+            };
+            q.file_index = Some(i + 1);
+        }
+    }
+    true
+}
+
 pub(super) fn sample(app: &mut App, text: &str, comment: &str) {
     app.assistant.thread.quote_editor = Some(Editor::new(
         None,
         Quote {
+            workbook: None,
+            file_index: None,
             text: text.into(),
             comment: comment.into(),
         },

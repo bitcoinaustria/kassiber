@@ -413,8 +413,14 @@ mod tests {
             run("return Array(600).fill(['界'.repeat(160)])").unwrap(),
             dict([("output_too_large", Value::Bool(true))])
         );
-        assert!(run("throw new Error('failed')").is_err());
-        assert!(run("return {output_too_large:true}").is_err());
+        assert_eq!(
+            run("throw new Error('private-marker')").unwrap(),
+            dict([("script_failed", Value::Bool(true))])
+        );
+        assert_eq!(
+            run("return {output_too_large:true}").unwrap(),
+            dict([("invalid_result", Value::Bool(true))])
+        );
         assert_eq!(
             run(r#"return [['{"output_too_large":true}']]"#).unwrap(),
             s(r#"{"output_too_large":true}"#)

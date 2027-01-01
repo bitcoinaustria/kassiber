@@ -28,6 +28,7 @@ pub use crate::app::Scene;
 /// This area's UI state (`app.reports`).
 #[derive(Default)]
 pub struct Ui {
+    pub(crate) document: Option<viewer::document::Document>,
     pub report: report::Ui,
     comparison: Option<compare::Job>,
     comparison_result: Option<compare::Outcome>,
@@ -84,6 +85,7 @@ pub fn verify_file(app: &mut App, tx: &mut Tx) {
 /// True when anything changed.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = report::poll(app, tx);
+    changed |= viewer::document::poll(app, tx);
     changed |= compare::poll(app, tx);
     changed |= ledger::poll(app, tx);
     changed |= report::print::poll(app, tx);
@@ -141,6 +143,9 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         return false;
+    }
+    if report::sheets::key(app, ev, tx) {
+        return true;
     }
     if app.reports.print.is_some() {
         return report::print::on_key(app, ev);

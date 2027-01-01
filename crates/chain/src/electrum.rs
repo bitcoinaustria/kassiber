@@ -239,6 +239,13 @@ impl ElectrumClient {
             if count == 0 {
                 return Err(self.closed_error());
             }
+            if line.starts_with(b"HTTP/") {
+                return Err(AppError::new(
+                    "electrum_http_response",
+                    "Server returned HTTP instead of Electrum JSON",
+                )
+                .with_hint("Check the Electrum port and whether a reverse proxy routes it to the Electrum listener."));
+            }
             let mut message =
                 serde_json::from_slice::<Value>(&line).map_err(|_| self.format_error())?;
             if !message.is_object() {

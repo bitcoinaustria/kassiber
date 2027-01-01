@@ -402,13 +402,25 @@ fn valid_socket(host: &str, port: &str) -> bool {
         && port.parse::<u16>().is_ok_and(|p| p > 0)
 }
 
-/// `electrumEndpointUrl`.
+/// Accept a pasted endpoint in Host when it agrees with the visible controls.
+/// Never switch transports, drop credentials or redirect to a different port.
 pub fn electrum_url(host: &str, port: &str, ssl: bool) -> String {
     let (host, port) = (host.trim(), port.trim());
-    if host.is_empty() || port.is_empty() {
+    let scheme = if ssl { "ssl" } else { "tcp" };
+    let (transport, authority) = host.split_once("://").unwrap_or((scheme, host));
+    if !(transport.eq_ignore_ascii_case(scheme) || ssl && transport.eq_ignore_ascii_case("tls"))
+        || authority.contains(['/', '?', '#', '@'])
+        || authority.ends_with(':')
+    {
         return String::new();
     }
-    format!("{}://{host}:{port}", if ssl { "ssl" } else { "tcp" })
+    let Some(url) = parse_url(&format!("{scheme}://{authority}")) else {
+        return String::new();
+    };
+    if !valid_socket(&url.host, port) || (!url.port.is_empty() && url.port != port) {
+        return String::new();
+    }
+    format!("{scheme}://{}:{port}", url.host)
 }
 
 pub fn endpoint_hint(kind: BackendKind, raw: &str) -> Option<&'static str> {
@@ -1148,6 +1160,16 @@ mod tests {
         );
         assert_eq!(electrum_url(" h ", "1", false), "tcp://h:1");
         assert_eq!(electrum_url("", "1", true), "");
+        assert_eq!(
+            electrum_url("ssl://[::1]:50002", "50002", true),
+            "ssl://[::1]:50002"
+        );
+        assert_eq!(
+            electrum_url("tcp://host:50001", "50001", false),
+            "tcp://host:50001"
+        );
+        assert_eq!(electrum_url("ssl://host", "50001", false), "");
+        assert_eq!(electrum_url("host:", "50002", true), "");
     }
 
     #[test]

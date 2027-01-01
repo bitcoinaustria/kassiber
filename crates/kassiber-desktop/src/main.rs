@@ -260,6 +260,9 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
     }
     let mut page = match app.route.path() {
         _ if settings::showing(app) => settings::page(app, &tk, &mut layer),
+        _ if reports::viewer::document::active(app) && !assistant::expanded(app) => {
+            reports::viewer::document::view(app, cx, &tk)
+        }
         "/overview" | "/" => overview::view(app, cx, &tk, &mut layer),
         "/transactions" => transactions::view(app, cx, &tk, &mut layer),
         // Dev harnesses, in tooling builds only: the graph section full-page
@@ -436,7 +439,7 @@ fn on_key_app(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if settings::showing(app) {
         return settings::on_key(app, ev, tx) || native::on_key(app, ev, tx);
     }
-    if shell::find::key(app, ev, tx) {
+    if shell::find::key(app, ev, tx) || reports::viewer::document::key(app, ev, tx) {
         return true;
     }
     if assistant::expanded(app) {

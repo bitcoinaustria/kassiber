@@ -186,39 +186,41 @@ pub(super) fn bar(app: &App, tk: &Tk, width: f32, compact: bool) -> El {
             );
         }
     }
-    let name = tabs.items[current].name.clone();
-    let reveal = name.clone();
-    bar = bar
-        .child(
-            icon_xs(
-                tk,
-                "asst-pdf-reveal",
-                &I::FOLDER_OPEN,
-                crate::toastopen::reveal_label(crate::persist::file::Os::current()),
+    if tabs.items[current].upload.is_none() {
+        let name = tabs.items[current].name.clone();
+        let reveal = name.clone();
+        bar = bar
+            .child(
+                icon_xs(
+                    tk,
+                    "asst-pdf-reveal",
+                    &I::FOLDER_OPEN,
+                    crate::toastopen::reveal_label(crate::persist::file::Os::current()),
+                )
+                .on_press(move |a: &mut App| report::action(a, &reveal, Act::Reveal)),
             )
-            .on_press(move |a: &mut App| report::action(a, &reveal, Act::Reveal)),
-        )
-        .child(
-            icon_xs(
-                tk,
-                "asst-pdf-external",
-                &I::EXTERNAL_LINK,
-                t("assistant:pdf.external"),
-            )
-            .on_press(move |a: &mut App| report::action(a, &name, Act::Open)),
+            .child(
+                icon_xs(
+                    tk,
+                    "asst-pdf-external",
+                    &I::EXTERNAL_LINK,
+                    t("assistant:pdf.external"),
+                )
+                .on_press(move |a: &mut App| report::action(a, &name, Act::Open)),
+            );
+        let ask = Ask::new(tabs, current);
+        let action = icon_xs(
+            tk,
+            "asst-pdf-ask",
+            &I::MESSAGE_SQUARE_PLUS,
+            add_label(&tabs.items[current]),
         );
-    let ask = Ask::new(tabs, current);
-    let action = icon_xs(
-        tk,
-        "asst-pdf-ask",
-        &I::MESSAGE_SQUARE_PLUS,
-        add_label(&tabs.items[current]),
-    );
-    bar = bar.child(if let Some(ask) = ask {
-        action.on_press(move |a: &mut App, tx: &mut Tx| ask.apply(a, tx))
-    } else {
-        action.disabled(true).opacity(0.45)
-    });
+        bar = bar.child(if let Some(ask) = ask {
+            action.on_press(move |a: &mut App, tx: &mut Tx| ask.apply(a, tx))
+        } else {
+            action.disabled(true).opacity(0.45)
+        });
+    }
     if !compact {
         bar = bar.child(
             super::pane::maximize(
@@ -261,36 +263,38 @@ pub(in crate::assistant) fn menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             false,
         );
     }
-    for (key, icon, label, act) in [
-        (
-            "open",
-            &I::EXTERNAL_LINK,
-            t("assistant:pdf.external"),
-            Act::Open,
-        ),
-        (
-            "reveal",
-            &I::FOLDER_OPEN,
-            crate::toastopen::reveal_label(crate::persist::file::Os::current()),
-            Act::Reveal,
-        ),
-    ] {
-        let id = format!("pdf-menu-{key}");
-        let name = tab.name.clone();
-        popup.item(
-            crate::shell::menu_row(tk, &id, Some(icon), &label, None).on_press(
-                move |a: &mut App| {
-                    dismiss(a);
-                    report::action(a, &name, act);
-                },
+    if tab.upload.is_none() {
+        for (key, icon, label, act) in [
+            (
+                "open",
+                &I::EXTERNAL_LINK,
+                t("assistant:pdf.external"),
+                Act::Open,
             ),
-            id,
-            label,
-            true,
-            false,
-        );
+            (
+                "reveal",
+                &I::FOLDER_OPEN,
+                crate::toastopen::reveal_label(crate::persist::file::Os::current()),
+                Act::Reveal,
+            ),
+        ] {
+            let id = format!("pdf-menu-{key}");
+            let name = tab.name.clone();
+            popup.item(
+                crate::shell::menu_row(tk, &id, Some(icon), &label, None).on_press(
+                    move |a: &mut App| {
+                        dismiss(a);
+                        report::action(a, &name, act);
+                    },
+                ),
+                id,
+                label,
+                true,
+                false,
+            );
+        }
+        popup.add(el().w_full().h(1.).my(tk.r(0.25)).fill(tk.border));
     }
-    popup.add(el().w_full().h(1.).my(tk.r(0.25)).fill(tk.border));
     let n = tabs.items.len();
     for (key, label, enabled) in [
         ("close", "common:actions.close", true),

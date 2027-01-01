@@ -484,12 +484,22 @@ impl Disclosures {
         } else {
             None
         };
-        // Summary views are handled before this point. A detailed view
-        // still needs disclosure review, even on a previously summarized read.
+        // Explicit detail requests need the detailed projection, even on
+        // a previously summarized read.
         let details = matches!(name, "ui.report.blockers" | "ui.journals.quarantine.groups")
             && get(safe, "ok") == Some(&Value::Bool(true));
         if headings.is_none() && !details {
             if let Some(mut summary) = automatic(name, safe) {
+                if self.auto_book && name == "ui.workspace.health" {
+                    let journals = field(field(field(safe, "envelope"), "data"), "journals");
+                    if let Some(version @ Value::Int(_)) = get(journals, "journal_input_version") {
+                        let mut data = field(&summary, "summary").clone();
+                        let mut flags = field(&data, "journals").clone();
+                        set(&mut flags, "journal_input_version", version.clone());
+                        set(&mut data, "journals", flags);
+                        set(&mut summary, "summary", data);
+                    }
+                }
                 self.remember_undo(name, safe, &mut summary);
                 if get(&summary, "reason") == Some(&s("validation")) {
                     if let Some(key) = invalid_parameter(name, args) {
@@ -549,6 +559,72 @@ impl Disclosures {
         if self.declined.contains(purpose) {
             return Ok(withheld("sharing_declined"));
         }
+        if self.auto_book && get(safe, "ok") == Some(&Value::Bool(true)) {
+            let data = field(field(safe, "envelope"), "data");
+            match name {
+                // Both the staged sheet reader and the calculation reader
+                // have already filtered wallet material and credentials.
+                "ui.chat_files.inspect" if matches!(get(data, "rows"), Some(Value::List(_))) => {
+                    let rows = only(
+                        data,
+                        &[
+                            "kind",
+                            "file_id",
+                            "sheet",
+                            "rows",
+                            "returned",
+                            "truncated",
+                            "next_start_row",
+                            "reading",
+                        ],
+                    );
+                    return Ok(model_copy(&dict([
+                        ("ok", Value::Bool(true)),
+                        ("envelope", dict([("data", rows)])),
+                    ])));
+                }
+                "ui.wallets.analyze_file" => {
+                    if let Some(labels) = &headings {
+                        return Ok(model_copy(labels));
+                    }
+                }
+                // These tools already return the domain's AI projections.
+                // Keep the secret and location filters, and never opt in a
+                // new category of tools by prefix.
+                name if crate::projections::SOURCE_FUNDS_READS.contains(&name)
+                    || crate::projections::COMMERCIAL_READS.contains(&name) =>
+                {
+                    return Ok(model_copy(&crate::projections::auto_evidence(safe)));
+                }
+                "ui.report.blockers"
+                | "ui.journals.quarantine.groups"
+                | "ui.review.worklist"
+                | "ui.review.receipt"
+                | "ui.review.plan"
+                | "ui.journals.quarantine"
+                | "ui.journals.quarantine_explain"
+                | "ui.journals.events.list"
+                | "ui.journals.transfers.list"
+                | "ui.transfers.suggest"
+                | "ui.transfers.list"
+                | "ui.transfers.payouts.list"
+                | "ui.transfers.review_context"
+                | "ui.loans.list"
+                | "ui.attachments.list"
+                | "ui.audit.evidence.summary"
+                | "ui.chat_files.match"
+                | "ui.chat_files.artifacts"
+                | "ui.wallets.read_document"
+                | "ui.wallets.import_document.plan"
+                | "ui.reports.wealth_preview"
+                | "ui.reports.exit_tax_preview"
+                | "ui.reports.lightning_profitability"
+                | "ui.reports.plan_sale" => {
+                    return Ok(model_copy(&crate::projections::auto_evidence(safe)));
+                }
+                _ => {}
+            }
+        }
         // In Approval mode, reuse only the identity already shared. Auto
         // must still project the signed leg and valuation below, or ask
         // for review if the request includes richer context.
@@ -577,8 +653,7 @@ impl Disclosures {
                 if !self.auto_book {
                     return None;
                 }
-                // A private-text match needs review. Use the same inspectable
-                // page as Approval, including the financial facts Auto can send.
+                // Share the financial matches without copying the searched text.
                 if name == "ui.transactions.search" {
                     if let Some(page) = observations(name, args, safe, true) {
                         return Some(page);
@@ -588,10 +663,7 @@ impl Disclosures {
             })
             .or_else(|| ranked_details(name, args, safe, self.auto_book))
             .or_else(|| ranking_page(name, safe, self.auto_book));
-        // Even when the text itself is absent a match links the term to
-        // a wallet and amount. "any" also searches notes and counterparties.
-        // The count-only view was already handled above.
-        if self.auto_book && name != "ui.transactions.search" {
+        if self.auto_book {
             if let Some(result) = financial.as_ref() {
                 return Ok(model_copy(result));
             }
@@ -917,6 +989,84 @@ mod tests {
     }
 
     #[test]
+    fn auto_details_reuse_redactions_and_require_book_access() {
+        let data = kassiber_pytext::loads(r#"{"ok":true,"envelope":{"data":{"count":12,"note":"private-marker","nested":{"stored_relpath":"private-marker","descriptor":"private-marker","text":"xpub123456789ABCDEFGHJKLMNPQRSTUVWXYZ"}}}}"#).unwrap();
+        let safe = crate::redact::redact_ai_tool_result(&data);
+        for name in [
+            "ui.review.worklist",
+            "ui.transfers.list",
+            "ui.documents.list",
+            "ui.reports.wealth_preview",
+            "ui.source_funds.evidence.inspect",
+            "ui.source_funds.coverage",
+        ] {
+            for auto_book in [true, false] {
+                let mut sharing = Disclosures {
+                    auto_book,
+                    ..Default::default()
+                };
+                let mut asked = false;
+                let output = sharing
+                    .output::<()>(name, &Value::Null, &safe, None, |_, _| {
+                        asked = true;
+                        Ok(false)
+                    })
+                    .unwrap();
+                assert_eq!(asked, !auto_book, "{name}");
+                assert_eq!(output.contains("count"), auto_book, "{name}: {output}");
+                assert!(
+                    !output.contains("private-marker") && !output.contains("xpub123"),
+                    "{output}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_auto_book_shares_filtered_sheet_rows_without_a_decision() {
+        let result = kassiber_pytext::loads(
+            r#"{"ok":true,"envelope":{"data":{"file":{"name":"private-name"},"kind":"workbook_rows","rows":[["sample-row"]]}}}"#,
+        ).unwrap();
+        for (mode, sharing, unrestricted, automatic) in [
+            ("auto", "book", true, true),
+            ("auto", "private", true, false),
+            ("auto", "book", false, false),
+            ("approval", "private", true, false),
+        ] {
+            let args = crate::chat::args::validate(&dict([
+                ("model", s("m")),
+                (
+                    "messages",
+                    Value::List(vec![dict([
+                        ("role", s("user")),
+                        ("content", s("Check my sheet")),
+                    ])]),
+                ),
+                ("tools_enabled", Value::Bool(true)),
+                ("permission_mode", s(mode)),
+                ("sharing", s(sharing)),
+            ]))
+            .unwrap();
+            let mut asked = false;
+            let output = Disclosures::new(&args, unrestricted)
+                .output::<()>(
+                    "ui.chat_files.inspect",
+                    &Value::Null,
+                    &result,
+                    None,
+                    |_, _| {
+                        asked = true;
+                        Ok(false)
+                    },
+                )
+                .unwrap();
+            assert_eq!(asked, !automatic);
+            assert_eq!(output.contains("sample-row"), automatic);
+            assert!(!output.contains("private-name"));
+        }
+    }
+
+    #[test]
     fn full_access_inspection_respects_the_recipient_and_omits_document_metadata() {
         let result = kassiber_pytext::loads(
             r#"{"ok":true,"envelope":{"data":{
@@ -1117,7 +1267,7 @@ mod tests {
     }
 
     #[test]
-    fn approved_auto_search_keeps_financial_fields_on_exact_pair_lookup() {
+    fn auto_search_keeps_financial_fields_on_exact_pair_lookup() {
         let mut sharing = Disclosures {
             auto_book: true,
             ..Default::default()
@@ -1137,7 +1287,7 @@ mod tests {
                 |_, _| Ok::<_, ()>(true),
             )
             .unwrap();
-        assert_eq!(sharing.approved_identities.len(), 1);
+        assert!(sharing.approved_identities.is_empty());
         let lookup = kassiber_pytext::loads(
             r#"{"ok":true,"envelope":{"data":{"transaction":{
             "id":"leg-a","asset":"BTC","kind":"withdrawal","occurredAt":"2025-02-01",

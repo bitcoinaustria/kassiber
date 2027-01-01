@@ -3810,9 +3810,12 @@ control offline derivation. Network verification cannot be combined with
 `--workbook-offset`. The match, key and link result lists may overlap across pages when one
 reaches its size limit first. Deduplicate by identifier or key reference.
 
-The manifest describes sheets, hidden state, ranges, suggested tables and
-unread features. The chat inspector can also show bounded row windows with
-stored values, formulas, cached results, comments and link references.
+For Excel files that declare the workbook type by extension, Kassiber
+locates the workbook through the package's internal Office document
+relationship. The manifest describes sheets, hidden state, ranges,
+suggested tables and unread features. The chat inspector can also show
+bounded row windows with stored values, formulas, cached results, comments
+and link references.
 Continue with `next_start_row` when a window is truncated. If a single
 row spans pages, also pass `next_evidence_offset` as `evidence_offset`
 to continue that row's links and comments.

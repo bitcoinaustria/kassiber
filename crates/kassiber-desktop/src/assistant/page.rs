@@ -145,9 +145,18 @@ pub(super) fn more_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         let item = crate::shell::menu_row(tk, "asst-export", Some(&I::DOWNLOAD), &export, None)
             .on_press(|s: &mut App, tx: &mut Tx| {
                 s.assistant.menu = None;
-                export_chat(s, tx);
+                export_chat(s, tx, false);
             });
         list = list.child(pp.prepare(item, "asst-export", export, true, false));
+        if !app.prefs.hide_sensitive() {
+            let label = t("assistant:page.exportTrace");
+            let item = crate::shell::menu_row(tk, "asst-trace", Some(&I::DOWNLOAD), &label, None)
+                .on_press(|s: &mut App, tx: &mut Tx| {
+                    s.assistant.menu = None;
+                    export_chat(s, tx, true);
+                });
+            list = list.child(pp.prepare(item, "asst-trace", label, true, false));
+        }
         let l = t("assistant:page.clearChat");
         list = list.child(crate::shell::menu_sep(tk)).child(pp.prepare(
             destructive_item(tk, "asst-menu-clear", &l).on_press(super::reset),
@@ -471,8 +480,8 @@ pub fn recent_chats(app: &App, tk: &Tk) -> El {
 }
 
 /// `saveChatExport`: the transcript as Markdown, to a file the user names. Local only.
-fn export_chat(app: &mut App, tx: &mut Tx) {
-    if app.assistant.messages.is_empty() {
+fn export_chat(app: &mut App, tx: &mut Tx, trace: bool) {
+    if app.assistant.messages.is_empty() || (trace && (app.locked || app.prefs.hide_sensitive())) {
         return;
     }
     let now = crate::format::now_secs();
@@ -486,22 +495,69 @@ fn export_chat(app: &mut App, tx: &mut Tx) {
         secs % 60,
         ((now.fract()) * 1000.0) as u64
     );
-    let markdown = export_markdown(app, &iso);
+    let (contents, ext, label) = if trace {
+        (trace_jsonl(app), "jsonl", "JSON Lines")
+    } else {
+        (export_markdown(app, &iso), "md", "Markdown")
+    };
     let options = rune::FileDialogOptions {
-        title: "Save chat export".into(),
-        file_name: Some(format!("kassiber-chat-{}.md", day.iso())),
+        title: t(if trace {
+            "assistant:page.exportTrace"
+        } else {
+            "assistant:page.exportChat"
+        }),
+        file_name: Some(format!("kassiber-chat-{}.{ext}", day.iso())),
         ..Default::default()
     }
-    .filter("Markdown", &["md"]);
+    .filter(label, &[ext]);
     tx.save_file(options, move |_a: &mut App, result, _tx| {
         if let Ok(Some(path)) = result {
             // `toastopen`: owner request over the web (which confirms nothing): "File saved"
             // with Open / Show in Finder once the transcript is written.
-            if std::fs::write(&path, &markdown).is_ok() {
+            if std::fs::write(&path, &contents).is_ok() {
                 crate::toastopen::file_saved(_a, &path, "chat-export");
             }
         }
     });
+}
+
+// Export the same bounded records the UI received, never staging grants,
+// local file paths, reasoning segments or the transport envelopes.
+fn trace_jsonl(app: &App) -> String {
+    use serde_json::json;
+    let mut out = String::new();
+    for (index, m) in app.assistant.messages.iter().enumerate() {
+        let decisions = app.assistant.thread.decided.get(&m.id);
+        let calls = m
+            .tool_calls
+            .iter()
+            .map(|c| {
+                let decision = decisions.and_then(|d| d.get(&c.call_id));
+                json!({"call_id":c.call_id,"name":c.name,"kind":c.kind_class,
+                "status":format!("{:?}",c.status).to_lowercase(),"arguments":c.arguments,
+                "result":c.result,"reason":c.reason,"approval":c.approval,
+                "needs_consent":c.needs_consent || decision.is_some(),
+                "user_choice":decision.map(|d|&d.decision),
+                "review_preview":c.review_preview,"egresses":decision.map(|d|d.consent.egresses)})
+            })
+            .collect::<Vec<_>>();
+        let timeline = m
+            .flow
+            .iter()
+            .filter_map(|f| match f {
+                super::model::Flow::Text(start, end) => Some(json!({"text_bytes":[start,end]})),
+                super::model::Flow::Call(id) => Some(json!({"call_id":id})),
+                super::model::Flow::Seg(_) => None,
+            })
+            .collect::<Vec<_>>();
+        let row = json!({"timeline":timeline,"schema_version":1,"index":index,"role":format!("{:?}",m.role).to_lowercase(),
+            "content":m.content,"status":format!("{:?}",m.status).to_lowercase(),
+            "provider":m.provider,"model":m.model,"tool_calls":calls,"finish_reason":m.finish_reason,
+            "error_code":m.error_code,"error_message":m.error_message,"provenance":m.provenance});
+        out.push_str(&row.to_string());
+        out.push('\n');
+    }
+    out
 }
 
 /// `buildChatExportMarkdown`.
@@ -557,6 +613,18 @@ pub fn export_markdown(app: &App, iso: &str) -> String {
                             st
                         }
                     ));
+                    if let Some(policy) = &c.approval {
+                        lines.push(format!("  Approval: {policy}"));
+                    }
+                    if let Some(choice) = app
+                        .assistant
+                        .thread
+                        .decided
+                        .get(&m.id)
+                        .and_then(|d| d.get(&c.call_id))
+                    {
+                        lines.push(format!("  User choice: {}", choice.decision));
+                    }
                     if c.arguments.as_object().is_some_and(|o| !o.is_empty()) {
                         lines.push(format!("  Arguments: {}", json(&c.arguments)));
                     }
@@ -581,4 +649,37 @@ pub fn export_markdown(app: &App, iso: &str) -> String {
         "# Kassiber chat export\n\nExported: {iso}\n\n{}\n",
         transcript.join("\n\n---\n\n")
     )
+}
+
+#[test]
+fn trace_keeps_calculation_order_and_consent_without_reasoning() {
+    use super::{chat, model::Msg, stream};
+    use serde_json::json;
+    let mut a = chat::tests::ready_app();
+    a.assistant.synthetic = true;
+    let mut m = Msg::new("one", Role::Assistant, "");
+    stream::append_thinking(&mut m, "private reasoning");
+    stream::append_text(&mut m, "Checking");
+    let body = "1+".repeat(2500) + "2";
+    let consent = json!({"name":"ui.review.apply","call_id":"approve","arguments_preview":{},"can_allow_session":false});
+    for record in [
+        json!({"kind":"ai.chat.tool_call","data":{"name":"execute_javascript","call_id":"arith","arguments":{"body":body},"approval":"not_needed"}}),
+        json!({"kind":"ai.chat.tool_result","data":{"call_id":"arith","ok":true,"message":"2502"}}),
+        json!({"kind":"ai.chat.tool_consent_required","data":consent}),
+    ] {
+        stream::apply_record(&mut m, &record, false)
+    }
+    a.assistant.messages = vec![m];
+    a.assistant
+        .pending_consents
+        .push(stream::consent_request(&consent).unwrap());
+    chat::send_consent(&mut a, "approve", "deny");
+    let data = trace_jsonl(&a);
+    assert!(!data.contains("private reasoning"));
+    let row: serde_json::Value = serde_json::from_str(&data).unwrap();
+    assert_eq!(row["tool_calls"][0]["arguments"]["body"], body);
+    assert_eq!(row["tool_calls"][0]["result"], "2502");
+    assert_eq!(row["tool_calls"][1]["user_choice"], "deny");
+    assert_eq!(row["timeline"][1]["call_id"], "arith");
+    assert!(export_markdown(&a, "now").contains("User choice: deny"));
 }

@@ -1,8 +1,10 @@
 //! Shared paper, navigation and zoom for live layouts and saved exports.
+pub(crate) mod document;
 pub(crate) mod grid;
 pub(crate) mod pane;
 pub(crate) mod saved;
 pub(crate) mod table;
+pub(crate) mod workbook;
 use super::ledger::common::tnum;
 use crate::app::{App, Reply, Ticket};
 use crate::i18n::{t, tr};

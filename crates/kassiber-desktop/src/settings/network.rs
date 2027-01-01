@@ -63,29 +63,16 @@ fn inventory(app: &App) -> Option<&Value> {
     (state == Some("unbound") && pid == b["profile_id"].as_str()).then_some(inv)
 }
 
-/// `bookEvidenceNetwork`: the one environment the connections show, else mainnet.
-fn evidence_network(inv: Option<&Value>) -> String {
-    let mut seen: Vec<String> = vec![];
-    for w in inv
-        .and_then(|i| i["wallets"].as_array())
-        .into_iter()
-        .flatten()
-    {
-        for e in w["environments"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-        {
-            if !seen.iter().any(|s| s == e) {
-                seen.push(e.to_owned());
-            }
-        }
+/// Use the whole inventory, including observations without a current wallet.
+/// A conflicting history needs review and has no safe default to display.
+fn network_choice(inv: &Value) -> Option<&str> {
+    if matches!(inv["state"].as_str(), Some("mixed" | "conflicted")) {
+        return None;
     }
-    if seen.len() == 1 && ENVIRONMENTS.contains(&seen[0].as_str()) {
-        seen[0].clone()
-    } else {
-        "main".into()
+    match inv["environments"].as_array().map(Vec::as_slice) {
+        Some([]) | None => Some("main"),
+        Some([value]) => value.as_str().filter(|e| ENVIRONMENTS.contains(e)),
+        Some(_) => None,
     }
 }
 
@@ -93,8 +80,10 @@ fn environment(app: &App) -> String {
     app.settings
         .bn
         .env
-        .clone()
-        .unwrap_or_else(|| evidence_network(inventory(app)))
+        .as_deref()
+        .or_else(|| inventory(app).and_then(network_choice))
+        .unwrap_or("main")
+        .to_owned()
 }
 
 fn undeclared(inv: &Value) -> Vec<String> {
@@ -486,24 +475,34 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .color(tk.fg),
             ],
         ));
-    } else if inv.is_some() {
-        let env = environment(app);
-        let env_name = t(&format!("settings:bookNetwork.environments.{env}"));
-        let unset = tr("settings:bookNetwork.unset", &[("environment", &env_name)]);
+    } else if let Some(inv) = inv {
+        let current = bn.env.as_deref().or_else(|| network_choice(inv));
         let env_sel = select(
             app,
             tk,
             layer,
             "set-bn-env",
             &t("settings:bookNetwork.title"),
-            // Until the user picks one, the network the connections point to is only assumed.
-            bn.env.as_deref().unwrap_or(""),
+            current.unwrap_or(""),
             ENVIRONMENTS
                 .iter()
-                .map(|e| opt(*e, t(&format!("settings:bookNetwork.environments.{e}"))))
+                .map(|&e| {
+                    let name = t(&format!("settings:bookNetwork.environments.{e}"));
+                    let label = if bn.env.is_none() && current == Some(e) {
+                        let key = if e == "main" {
+                            "settings:bookNetwork.default"
+                        } else {
+                            "settings:bookNetwork.detected"
+                        };
+                        tr(key, &[("environment", &name)])
+                    } else {
+                        name
+                    };
+                    opt(e, label)
+                })
                 .collect(),
             true,
-            Some(&unset),
+            Some(&t("settings:bookNetwork.review")),
             choose_environment,
         );
         g = g.row(srow(
@@ -1063,6 +1062,19 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mainnet_is_the_default_without_overriding_book_evidence() {
+        let choice = |state: &str, environments: &[&str]| {
+            network_choice(&json!({"state":state,"environments":environments})).map(str::to_owned)
+        };
+        assert_eq!(choice("unbound", &[]).as_deref(), Some("main"));
+        for env in ENVIRONMENTS {
+            assert_eq!(choice("unbound", &[env]).as_deref(), Some(env));
+        }
+        assert_eq!(choice("mixed", &["main", "test"]), None);
+        assert_eq!(choice("conflicted", &[]), None);
+    }
 
     #[test]
     fn picking_a_network_checks_the_book_and_never_binds_it() {

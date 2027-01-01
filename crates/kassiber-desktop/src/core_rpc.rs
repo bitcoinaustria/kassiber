@@ -201,6 +201,8 @@ pub fn cookie_user(name: &str) -> bool {
     name == "__cookie__" || name.starts_with("__cookie__:")
 }
 
+const ELECTRUM_HTTP: &str = "Connection failed: Server returned HTTP instead of Electrum JSON";
+
 /// Show only known diagnostic markers. URLs, paths, headers, server banners
 /// and arbitrary peer text from the underlying probe never belong in the panel.
 pub fn details(log: &str, ok: bool) -> String {
@@ -219,8 +221,8 @@ pub fn details(log: &str, ok: bool) -> String {
             "chain_check_failed".into()
         } else if line.starts_with("Chain check: ") {
             "chain_check_ok".into()
-        } else if line.starts_with("Certificate verification: ") {
-            "TLS".into()
+        } else if line == ELECTRUM_HTTP {
+            "electrum_http_response".into()
         } else if line.starts_with("Connection failed: ")
             || line.starts_with("< connection failed: ")
         {
@@ -267,6 +269,9 @@ pub fn connection_issue(log: &str) -> &'static str {
         }
         None if log.contains("Outbound requests are disabled") => {
             "connections:add.core.testOffline"
+        }
+        None if log.lines().any(|line| line == ELECTRUM_HTTP) => {
+            "settings:backendModal.electrumHttp"
         }
         None if log.contains("TLS certificate or handshake failed") => "connections:add.core.tls",
         None if log.contains("Certificate expired") => "settings:backendModal.certificateExpired",
@@ -594,6 +599,13 @@ mod tests {
             Some("connections:add.core.wrongNetwork")
         );
     }
+    #[test]
+    fn http_on_an_electrum_socket_is_distinct_from_a_tls_error() {
+        let log = "Certificate verification: default roots.\nConnection failed: Server returned HTTP instead of Electrum JSON";
+        assert_eq!(details(log, false), "electrum_http_response");
+        assert_eq!(connection_issue(log), "settings:backendModal.electrumHttp");
+    }
+
     #[test]
     fn probe_details_exclude_server_supplied_strings() {
         let log = "Opening Electrum connection to secret\nServer banner: secret\nConnection failed: timeout secret";
