@@ -831,6 +831,14 @@ pub(super) fn calculation(path: &str, args: &Json, access: Access) -> Result<Jso
     }
     let workbook = Workbook::read(path)?;
     let sheet = selected(&workbook, &args["sheet"])?;
+    if sheet.kind != super::SheetKind::Worksheet
+        || sheet
+            .not_read
+            .iter()
+            .any(|item| matches!(item.what, "sheet_part" | "worksheet_dialect"))
+    {
+        return Err(refused());
+    }
     let found = Artifacts::extract(&workbook);
     if found.contains_wallet_material(&workbook) {
         return Err(refused());

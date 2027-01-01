@@ -1,8 +1,11 @@
 // Fixed-point operations over plain decimal strings. No intermediate Number
 // conversion. Division requires an explicit scale and rounds ties to even.
 (() => {
+    // Cached prices can have 19 integer and 308 fractional digits.
+    // Allow room for the product with an exact asset amount as well.
+    const maxOperandLength = 512;
     function parse(value) {
-        if (typeof value !== "string" || value.length > 128 ||
+        if (typeof value !== "string" || value.length > maxOperandLength ||
             !/^-?[0-9]+(?:\.[0-9]+)?$/.test(value)) throw Error("decimal");
         const [whole, fraction = ""] = value.split(".");
         return [BigInt(whole + fraction), fraction.length];

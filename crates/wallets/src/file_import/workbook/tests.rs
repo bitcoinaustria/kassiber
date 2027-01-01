@@ -2124,6 +2124,19 @@ fn inbox_tax_sheet_shares_csv_identity_validation_and_reviewed_cells() {
 }
 
 #[test]
+fn calculation_distinguishes_empty_and_unread_grids() {
+    let empty = sheet(&[], "");
+    let unread = empty.replace(MAIN_NS, "urn:unsupported");
+    let bytes = xlsx(&[("Empty", "", empty), ("Unread", "", unread)], &[]);
+    let (_temp, path) = written("grids.xlsx", &bytes);
+    assert_eq!(
+        view::calculation(&path, &json!({"sheet":1}), Access::Full).unwrap(),
+        json!({"rows":[]})
+    );
+    assert!(view::calculation(&path, &json!({"sheet":2}), Access::Full).is_err());
+}
+
+#[test]
 fn calculation_uses_complete_plain_tables_only() {
     let args = json!({"sheet":1});
     let (_temp, path) = written(

@@ -3063,6 +3063,12 @@ fn detached_sheet_analysis_uses_cached_quotes_without_import_or_disclosure() {
         "12345.6789",
     ]);
     assert_eq!(rate.code, 0, "{}", rate.text());
+    // The first batch fits before adding quotes, but exceeds 256 KiB with
+    // them. Preserve even the last decimal place across smaller batches.
+    let tail = "7".repeat(304);
+    let precise = format!("12345.6789{tail}");
+    let rate = sandbox.machine(&["rates", "set", "BTC-EUR", "2025-01-03T11:30:00Z", &precise]);
+    assert_eq!(rate.code, 0, "{}", rate.text());
     let file = sandbox.path("observations.csv");
     // Cross several batch boundaries even in the slower debug interpreter.
     let count = if cfg!(debug_assertions) {
@@ -3072,7 +3078,10 @@ fn detached_sheet_analysis_uses_cached_quotes_without_import_or_disclosure() {
     };
     let mut csv = String::from("time,btc,id\n");
     for i in 0..count {
-        csv.push_str(&format!("2025-01-03T12:15:00+01:00,0.00000000001,{i}\n"));
+        let minute = if i < 800 { 45 } else { 15 };
+        csv.push_str(&format!(
+            "2025-01-03T12:{minute}:00+01:00,0.00000000001,{i}\n"
+        ));
     }
     std::fs::write(&file, csv).unwrap();
     let provider = ScriptedProvider::new().unwrap();
@@ -3123,10 +3132,12 @@ fn detached_sheet_analysis_uses_cached_quotes_without_import_or_disclosure() {
     let saved = std::fs::read_to_string(sandbox.path("exports/reports").join(filename)).unwrap();
     assert_eq!(saved.lines().count(), count + 1);
     for (i, line) in saved.lines().skip(1).enumerate() {
-        assert_eq!(
-            line,
+        let expected = if i < 800 {
+            format!("0.000000123456789{tail},manual,2025-01-03T11:30:00Z,{i}")
+        } else {
             format!("0.000000123456789,manual,2025-01-03T11:00:00Z,{i}")
-        );
+        };
+        assert_eq!(line, expected);
     }
     let calls = provider.requests();
     assert_eq!(calls.len(), 1);

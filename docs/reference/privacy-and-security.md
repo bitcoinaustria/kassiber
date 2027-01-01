@@ -640,8 +640,9 @@ header and separators. The app draws the chart natively. Labels cannot run code,
 open links or fetch content. The chart follows the local calculation's
 history setting and never enters provider history automatically.
 Chart output cannot be combined with signing rules or saving a file.
-For an explicitly requested document, the host
-validates up to 256 KiB of tabular output per invocation. Independent row
+Kassiber instructs the model to select document output only when you ask
+for a file. The host cannot verify that you asked. It validates up to
+256 KiB of tabular output per invocation. Independent row
 transformations can run in batches with a fresh sandbox for each invocation.
 Input and output each have a 24 MiB budget accounting for text, rows, cells
 and PDF layout. The host checks scope and revision between batches and

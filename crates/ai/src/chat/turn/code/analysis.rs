@@ -62,7 +62,7 @@ pub(super) fn describe(properties: &mut Value, extended: bool, prices: bool) {
                 "Local historical cache, including dates unrelated to the book. timestamps is a separate JS function ",
                 "body using the same reads, returning ISO timestamps with explicit offsets. ",
                 "Example: return reads[0].rows.slice(1).map(r=>r[0]); Main body receives quotes in that order, ",
-                "each {status:'ok'|'missing'|'stale', rate:decimal string or null, timestamp, source, granularity}. ",
+                "each {status:'ok'|'missing'|'stale'|'precision_unavailable', rate:decimal string or null, timestamp, source, granularity}. ",
                 "Keep gaps explicit, show source and quote time. No downloads. Ask about ambiguous dates or zones."
             ))),
             ("properties", dict([("pair", pair), ("timestamps", timestamps)])),
@@ -208,7 +208,9 @@ impl Options {
         let rows = if self.row_wise == Some(true) {
             self.transform(worker, host, &body, reads, version)?
         } else {
-            let result = self.evaluate(worker, host, &body, reads, version)?;
+            let result = self
+                .evaluate(worker, host, &body, reads, version)?
+                .ok_or_else(too_large)?;
             if let Some((kind, title, unit)) = &self.chart {
                 let table = text(&result).ok_or_else(error)?;
                 if !analysis_chart::valid(kind, title, unit, &table) {
@@ -280,6 +282,7 @@ impl Options {
         let mut output = Vec::new();
         let mut budget = Budget::new(format == "pdf");
         let start = std::time::Instant::now();
+        let mut batch_limit = remaining.len();
         while !remaining.is_empty() {
             if worker.turn.chat.is_cancelled() {
                 return Err(Stop::Cancelled);
@@ -292,7 +295,7 @@ impl Options {
             // quote and interpreter costs separately from serialized cells.
             let mut available = 160 * 1024usize;
             let mut batch = vec![heading.clone()];
-            for row in remaining {
+            for row in remaining.iter().take(batch_limit) {
                 let bytes = encoded_size(row)? + if self.prices.is_some() { 192 } else { 96 };
                 let Some(left) = available.checked_sub(bytes) else {
                     break;
@@ -306,13 +309,23 @@ impl Options {
             }
             let mut part = sheet.clone();
             set(&mut part, "rows", Value::List(batch));
-            let result = self.evaluate(worker, host, body, vec![part], version)?;
+            let Some(result) = self.evaluate(worker, host, body, vec![part], version)? else {
+                // Exact quotes can exceed the estimate. Retry the same prefix
+                // with fewer rows, without consuming the output budget.
+                if count == 1 {
+                    return Err(too_large().into());
+                }
+                batch_limit = count / 2;
+                continue;
+            };
             append_batch(&mut output, table(&result, format)?, count, &mut budget)?;
             remaining = &remaining[count..];
         }
         Ok(output)
     }
 
+    // None means the serialized input exceeded the worker limit. Never
+    // retry validation failures or errors from a running program.
     fn evaluate(
         &self,
         worker: &mut Worker,
@@ -320,9 +333,9 @@ impl Options {
         body: &str,
         reads: Vec<Value>,
         version: Option<&str>,
-    ) -> Result<Value, Stop> {
+    ) -> Result<Option<Value>, Stop> {
         if let Some(chart) = &self.prepared_chart {
-            return Ok(chart.clone());
+            return Ok(Some(chart.clone()));
         }
         let chat = Arc::clone(&worker.turn.chat);
         let batch_size = if self.row_wise == Some(true) {
@@ -341,7 +354,7 @@ impl Options {
             set(&mut job, "body", s(script));
             set(&mut job, "mode", s("timestamps"));
             if encoded_size(&job)? >= 256 * 1024 {
-                return Err(too_large().into());
+                return Ok(None);
             }
             let result = Pipe::new(true)?
                 .exchange(job.clone(), &chat)
@@ -386,7 +399,7 @@ impl Options {
                     })?;
                 size += encoded_size(&values)?;
                 if size > 256 * 1024 {
-                    return Err(too_large().into());
+                    return Ok(None);
                 }
                 let Value::List(mut part) = values else {
                     return Err(error().into());
@@ -417,10 +430,11 @@ impl Options {
             }),
         );
         if encoded_size(&job)? >= 256 * 1024 {
-            return Err(too_large().into());
+            return Ok(None);
         }
         Pipe::new(true)?
             .exchange(job, &chat)
+            .map(Some)
             .map_err(|_| error().into())
     }
 }

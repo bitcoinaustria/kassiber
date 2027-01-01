@@ -1863,8 +1863,8 @@ With full provider agent access and the scoped or full tool profile,
   `reads[0].rows` for the first input holds nonempty rows including headings,
   with cells as strings. Dates can use ISO text. Formulas must have cached
   values and never run. Tables can have up to 64 columns.
-  Kassiber rejects wallet material, protected
-  links and clipped cells. It imports no transactions.
+  Kassiber rejects unreadable sheets, wallet material, protected links
+  and clipped cells. It imports no transactions.
 - `prices` declares a pair such as `BTC-EUR` and a separate `timestamps`
   function body, for example `return reads[0].rows.slice(1).map(r => r[0])`.
   The first sandbox returns ISO timestamps with explicit UTC
@@ -1872,8 +1872,10 @@ With full provider agent access and the scoped or full tool profile,
   without downloading data. The main program receives `quotes` in input
   order, including duplicates. Each has a status, rate, observation time
   (`timestamp`), source and granularity. Only `ok` has a usable decimal rate.
-  `missing` and `stale` have a null rate. Each program and its inputs,
-  including quotes when supplied, must fit in 256 KiB.
+  `missing`, `stale` and `precision_unavailable` have a null rate. The last
+  means a recent quote has only a legacy numeric value without an exact
+  decimal. Each program and its inputs, including quotes when supplied,
+  must fit in 256 KiB.
 - `document` requests one CSV, XLSX or PDF. The program returns a table
   with headings and at least one data row, up to 32 columns (8 for PDF),
   512 bytes per cell and 256 KiB per invocation. Excel cells use literal text
@@ -1892,7 +1894,9 @@ text, rows and cells. PDF output also reserves space for layout. Batching
 stops starting new work after two minutes. These limits depend on the
 contents and format of the table.
 
-Approval and Auto ask once to save the resulting table. Full access saves
+Kassiber instructs the model to request a document only when you ask for
+one. The host cannot verify that you asked. Approval and Auto ask once
+to save the resulting table. Full access saves
 it directly. Separate provider reads still follow the usual sharing rules.
 The file stays in the active book's reports folder as a plaintext export,
 even in Incognito. Click its filename in chat to open the preview.
