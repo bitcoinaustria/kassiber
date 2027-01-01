@@ -43,12 +43,17 @@ tool loop never sees which format a provider speaks.
 
 ### Choosing the format
 
+For an OpenAI-compatible provider, paste the API root ending in `/v1`
+or the full URL ending in `/v1/responses` or `/v1/chat/completions`.
+With a full URL, Auto uses the specified route directly and lists models
+at the corresponding `/v1/models`. An explicit format still takes priority.
+
 Each HTTP provider has an `api_format` setting, `auto` by default, and a
 separately stored `detected_api_format`:
 
 - `responses` or `chat_completions` pins the format, and Kassiber never
   switches away from it.
-- `auto` speaks the detected format, else the Responses API (Ollama, oMLX and
+- With an API root, `auto` speaks the detected format, else the Responses API (Ollama, oMLX and
   OpenAI serve it). When an `auto` provider with nothing detected gets HTTP
   404, 405 or 501 (Not Implemented) from `/responses`, or a 400 whose body says
   the endpoint itself is unknown (such as LM Studio's "Unexpected endpoint or

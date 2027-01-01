@@ -328,6 +328,31 @@ fn is_wire(value: &Value) -> Option<&'static str> {
         .copied()
 }
 
+/// A pasted OpenAI generation URL also identifies its API root for model
+/// discovery. Keep the saved address intact for credential and consent checks.
+pub(crate) fn generation_endpoint(url: &str) -> Option<(&str, &'static str)> {
+    let url = url.trim_end_matches('/');
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let (authority, _) = rest.split_once('/')?;
+    if authority.is_empty() || rest.contains(['?', '#', '\\']) {
+        return None;
+    }
+    for (suffix, format) in [
+        ("/chat/completions", API_FORMAT_CHAT_COMPLETIONS),
+        ("/responses", API_FORMAT_RESPONSES),
+    ] {
+        if rest
+            .strip_suffix(suffix)
+            .is_some_and(|r| r.ends_with("/v1"))
+        {
+            return Some((url.strip_suffix(suffix)?, format));
+        }
+    }
+    None
+}
+
 /// `resolve_ai_api_format(provider)`: `None` for a CLI locator.
 pub fn resolve_api_format(provider: &Value) -> Option<&'static str> {
     if is_cli_locator(field(provider, "base_url")) || cli_proxy::is_cli_proxy(provider) {
@@ -336,6 +361,12 @@ pub fn resolve_api_format(provider: &Value) -> Option<&'static str> {
     }
     let format = field(provider, "api_format");
     if let Some(format) = is_wire(format) {
+        return Some(format);
+    }
+    if let Some((_, format)) = str_or_none(field(provider, "base_url"))
+        .as_deref()
+        .and_then(generation_endpoint)
+    {
         return Some(format);
     }
     if let Some(detected) = is_wire(field(provider, "detected_api_format")) {

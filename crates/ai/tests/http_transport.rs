@@ -1691,6 +1691,43 @@ fn missing_responses_path_falls_back_once_and_reports_detection() {
 }
 
 #[test]
+fn pasted_generation_urls_choose_the_route_without_probing_the_other_format() {
+    for (suffix, format) in [
+        ("chat/completions", "chat_completions"),
+        ("responses", "responses"),
+    ] {
+        let provider = ScriptedProvider::new().unwrap();
+        provider.queue(
+            "GET",
+            "models",
+            vec![Reply::json(200, r#"{"data":[{"id":"only"}]}"#)],
+        );
+        let reply = || {
+            if format == "responses" {
+                responses_stream(&[message_item("OK")], Some("OK"))
+            } else {
+                answer("OK")
+            }
+        };
+        provider.queue("POST", suffix, vec![reply(), reply()]);
+        let url = format!("{}/{suffix}/", provider.base_url());
+        let mut http = client(&provider, |c| c.base_url = url.clone());
+        assert_eq!(http.wire_format(), format);
+        assert_eq!(
+            kassiber_ai::providers::resolve_api_format(&dict([("base_url", s(&url))])),
+            Some(format)
+        );
+        run_connection_test(&mut http, None).unwrap();
+        assert_eq!(
+            content(&stream(&mut http, &Turn::default()), "content"),
+            "OK"
+        );
+        let path = format!("/v1/{suffix}");
+        assert_eq!(paths(&provider), ["/v1/models", &path, &path]);
+    }
+}
+
+#[test]
 fn no_fallback_without_a_missing_path_or_for_a_known_format() {
     for failure in [
         Reply::raw(501, "text/plain", b""),

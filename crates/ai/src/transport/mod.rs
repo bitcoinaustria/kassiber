@@ -295,7 +295,15 @@ fn wire(value: &str) -> Option<&'static str> {
 }
 
 impl HttpClient {
-    pub fn new(config: ClientConfig, gate: Gate) -> Self {
+    pub fn new(mut config: ClientConfig, gate: Gate) -> Self {
+        if !config.cli_proxy {
+            if let Some((root, format)) = crate::providers::generation_endpoint(&config.base_url) {
+                config.base_url = root.to_owned();
+                if config.api_format == API_FORMAT_AUTO {
+                    config.api_format = format.to_owned();
+                }
+            }
+        }
         Self {
             config,
             gate,
