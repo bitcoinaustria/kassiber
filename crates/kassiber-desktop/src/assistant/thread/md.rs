@@ -7,7 +7,7 @@ use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
 pub(in crate::assistant) use links::LinkMenu;
-pub(super) use links::{menu, report_link};
+pub(super) use links::{links_report, menu, report_link};
 use rune::{El, TextStyle, Tx, col, row, text};
 use rune_kit::{Markdown, MarkdownStyle};
 use rune_markdown::{CodeBlockKind, Event, Options, Parser, Tag};
@@ -34,7 +34,13 @@ pub(super) fn inside_fence(text: &str) -> bool {
     if !text.contains("```") && !text.contains("~~~") {
         return false;
     }
+    let mut quotes = 0usize;
     events(text).any(|(event, range)| {
+        match &event {
+            Event::Start(Tag::BlockQuote(_)) => quotes += 1,
+            Event::End(rune_markdown::TagEnd::BlockQuote(_)) => quotes -= 1,
+            _ => {}
+        }
         if range.end != text.len()
             || !matches!(
                 event,
@@ -49,9 +55,13 @@ pub(super) fn inside_fence(text: &str) -> bool {
         let mut lines = block.lines();
         lines.next();
         !lines.next_back().is_some_and(|last| {
-            let last = last
-                .trim_start_matches(|c: char| c == '>' || c.is_whitespace())
-                .trim_end();
+            let mut last = last.trim();
+            for _ in 0..quotes {
+                let Some(rest) = last.strip_prefix('>') else {
+                    return false;
+                };
+                last = rest.trim_start();
+            }
             last.len() >= width && last.chars().all(|c| c == marker)
         })
     })
@@ -310,6 +320,9 @@ mod tests {
     use super::*;
     #[test]
     fn only_a_trailing_open_fence_joins_work_events() {
+        assert!(inside_fence("```md\n> ```"));
+        assert!(inside_fence("> ~~~\n> > ~~~"));
+        assert!(!inside_fence("> > ~~~\n> > ~~~"));
         assert!(inside_fence("> ```rust\n> let x = "));
         assert!(inside_fence("- ~~~~\n  ~~~"));
         assert!(!inside_fence("> ```rust\n> example\n> ```"));

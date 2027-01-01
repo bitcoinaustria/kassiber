@@ -1328,7 +1328,9 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>, reports: &[&s
         } else {
             for (index, result) in results.iter().enumerate() {
                 if let Some(name) = result["report_filename"].as_str() {
-                    if reports.contains(&name) && !answer.is_some_and(|s| s.contains(name)) {
+                    if reports.contains(&name)
+                        && !answer.is_some_and(|s| md::links_report(split_checkpoint(s).0, name))
+                    {
                         c = c.child(md::report_link(tk, name));
                     }
                 } else if result.get("chart").is_some() {

@@ -135,7 +135,12 @@ impl Ask {
         };
         let name = tab.doc.member_name().unwrap_or(&tab.name).to_owned();
         let attached = tab.attachments.get(&name).is_some_and(|key| {
-            app.assistant.files.iter().any(|f| f.key == *key) || super::chat::holds_file(app, key)
+            // A queued question may be reordered or removed before this one.
+            app.assistant
+                .files
+                .iter()
+                .chain(&app.assistant.chat_files)
+                .any(|f| f.key == *key)
         });
         if !attached {
             let Some(key) = super::composer::attach_document(app, name.clone(), bytes.clone())
@@ -603,6 +608,57 @@ mod tests {
         a.assistant.parked = Some(parked);
         assert!(tray::page_option(&a).is_none());
         assert!(tray::build(&a).screen.is_null());
+    }
+
+    #[test]
+    fn navigating_from_a_document_restores_the_page_and_keeps_the_draft() {
+        for action in 0..3 {
+            let mut a = sample();
+            a.route = crate::app::Route("/overview".into());
+            chat::replace_draft(&mut a, "Follow up", false);
+            assert!(expanded(&a));
+            match action {
+                0 => a.go_back(),
+                1 => a.navigate("/overview"),
+                _ => a.navigate("/reports"),
+            }
+            assert!(!expanded(&a) && !active(&a));
+            assert_eq!(
+                a.route.path(),
+                if action == 2 { "/reports" } else { "/overview" }
+            );
+            assert_eq!(a.assistant.draft.text, "Follow up");
+        }
+    }
+
+    #[test]
+    fn queued_questions_do_not_own_the_next_drafts_attachment() {
+        let mut a = sample();
+        let mut tx = Tx::default();
+        let tabs = &mut a.assistant.thread.pdf;
+        tabs.items[0].doc = Saved::fixture(b"%PDF-1.7");
+        let ask = Ask::new(tabs, 0).unwrap();
+        chat::accept_recipient(&mut a);
+        a.assistant.streaming = true;
+        for (question, token) in [("First", "one"), ("Second", "two")] {
+            ask.apply(&mut a, &mut tx);
+            assert_eq!(a.assistant.uploads.len(), 1);
+            crate::assistant::composer::on_upload_reply(
+                &mut a,
+                &crate::app::Reply {
+                    kind: "ui.chat.attachments.upload".into(),
+                    data: serde_json::json!({"complete":true,"document_token":token}),
+                    error: None,
+                    error_detail: serde_json::Value::Null,
+                    elapsed: Default::default(),
+                },
+            );
+            assert!(chat::send_prompt(&mut a, question, None));
+        }
+        let second = a.assistant.queued[1].id.clone();
+        chat::send_now(&mut a, &second);
+        assert_eq!(a.assistant.queued[0].files[0].key, "two");
+        assert_eq!(a.assistant.queued[1].files[0].key, "one");
     }
 
     #[test]

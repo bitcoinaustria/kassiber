@@ -424,6 +424,13 @@ pub fn expanded(app: &App) -> bool {
     assistant_in_view(app) && (app.detail.maximized || pdf::active(app))
 }
 
+/// Leave both forms of expansion on navigation. Report tabs only hold
+/// previews. Drafts and staged copies belong to the conversation.
+pub fn collapse(app: &mut App) {
+    app.assistant.thread.pdf = Default::default();
+    app.detail.maximized = false;
+}
+
 pub fn expand(app: &mut App) {
     if !hosts_panel(app) {
         return;

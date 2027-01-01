@@ -1434,12 +1434,13 @@ review and send only the required report and specific supporting evidence.
 - The desktop stages chat attachments, including picked and dropped files
   and PDFs added from a tab, as bytes. The daemon writes each upload
   to an owner-only file in a private `kassiber-chat-uploads-*` directory under
-  the OS temporary directory. It is deleted when the daemon drops its staging
-  grant: after 30 minutes unused, when more than sixteen files are staged, when
-  another project or profile opens, on a restore or lock, and when the daemon
-  exits. Removing the card or starting a new chat stops the chat using it at
-  once; the file itself goes by those rules. An unfinished upload is deleted
-  after five idle minutes. Staging alone contacts no provider.
+  the OS temporary directory. The daemon checks for 30 minutes of inactivity
+  when staging or accessing documents and removes expired files then. It also
+  drops files above the sixteen-file limit, on a project or profile switch,
+  restore, lock or daemon exit. Removing a card or starting a new chat stops
+  the chat using it immediately. The next upload removes unfinished uploads
+  idle for five minutes. Files can remain on disk past either idle interval.
+  Staging alone contacts no provider.
 - Liquid descriptor wallets embed **private SLIP77 blinding keys** in
   `wallets.config_json`. Anyone who can read the DB can unblind your
   confidential outputs.

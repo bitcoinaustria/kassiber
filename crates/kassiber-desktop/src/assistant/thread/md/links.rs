@@ -76,6 +76,44 @@ fn filenames<'a>(
     })
 }
 
+/// Suppress a separate receipt only for a visible filename in ordinary
+/// prose. A destination, image, path or literal block has no file action.
+pub(in crate::assistant::thread) fn links_report(src: &str, name: &str) -> bool {
+    if !src.contains(name) {
+        return false;
+    }
+    let mut skip = 0usize;
+    events(src).any(|(event, _)| match event {
+        Event::Start(Tag::CodeBlock(_) | Tag::Image { .. } | Tag::Link { .. }) => {
+            skip += 1;
+            false
+        }
+        Event::End(TagEnd::CodeBlock | TagEnd::Image | TagEnd::Link) => {
+            skip -= 1;
+            false
+        }
+        Event::Text(text) if skip == 0 => filenames(&text, name).next().is_some(),
+        Event::Code(code) if skip == 0 => code == name,
+        _ => false,
+    })
+}
+
+#[test]
+fn literal_or_hidden_filenames_keep_their_receipt() {
+    let name = "kassiber-report-2026.pdf";
+    for src in [
+        String::new(),
+        format!("```\n{name}\n```"),
+        format!("[Download](kassiber://{name})"),
+        format!("/tmp/{name}"),
+        format!("{name}.backup"),
+    ] {
+        assert!(!links_report(&src, name), "{src}");
+    }
+    assert!(links_report(&format!("Saved {name}."), name));
+    assert!(links_report(&format!("Saved `{name}`."), name));
+}
+
 // Rune delivers the same string for authored and app-added links. Give each
 // receipt an opaque, view-local destination so authored links cannot imitate it.
 #[derive(Clone, Default)]

@@ -105,7 +105,7 @@ pub(crate) fn chart_covered(app: &App) -> bool {
         || crate::settings::showing(app)
         || crate::assistant::expanded(app)
         || ((app.detail.maximized || crate::txdetail::view::sheet_mode(app))
-            && (crate::assistant::panel_shown(app) || app.detail.open.is_some()))
+            && (crate::assistant::panel_shown(app) || crate::assistant::detail_in_view(app)))
 }
 
 /// A hidden plot may never receive a pointer leave. Forget the hover so

@@ -2164,7 +2164,7 @@ impl App {
             && !crate::settings::showing(self)
             && (self.route.path() == to || self.route.0 == to)
         {
-            self.detail.maximized = false;
+            crate::assistant::collapse(self);
             self.shell.close_popups();
             return;
         }
@@ -2189,7 +2189,7 @@ impl App {
         self.native.find = None;
         crate::shell::on_leave(self);
         crate::shell::sidebar::reveal_route(self);
-        self.detail.maximized = false;
+        crate::assistant::collapse(self);
     }
 
     /// Back (⌘[, the title bar, mouse buttons, the history swipe). An entry the route guard
@@ -2201,7 +2201,7 @@ impl App {
             return;
         }
         if crate::assistant::expanded(self) {
-            self.detail.maximized = false;
+            crate::assistant::collapse(self);
             self.shell.close_popups();
             return;
         }
