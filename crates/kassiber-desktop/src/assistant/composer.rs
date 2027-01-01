@@ -1386,7 +1386,8 @@ pub fn on_upload_reply(app: &mut App, r: &crate::app::Reply) {
         }
         if let Some(f) = app.assistant.files.iter_mut().find(|f| f.key == u.key) {
             f.state = FileState::Ready;
-            if !token.is_empty() && ext(&f.view.filename) == "xlsx" {
+            if !token.is_empty() && matches!(ext(&f.view.filename).as_str(), "xlsx" | "csv" | "pdf")
+            {
                 f.workbook = Some(super::model::Workbook(u.bytes));
             }
             if !token.is_empty() {

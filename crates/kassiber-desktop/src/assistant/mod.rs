@@ -28,6 +28,41 @@ pub mod motion;
 pub mod page;
 pub mod panel;
 mod pdf;
+pub(crate) use pdf::previewable;
+pub(crate) fn draft_document(
+    app: &mut App,
+    tx: &mut rune::Tx,
+    name: String,
+    bytes: std::sync::Arc<Vec<u8>>,
+    range: Option<String>,
+) {
+    if !app.prefs.ai_features
+        || app.prefs.hide_sensitive()
+        || app.locked
+        || app.switching()
+        || !hosts_panel(app)
+    {
+        return;
+    }
+    let snapshot = std::sync::Arc::downgrade(&bytes);
+    if pdf::attached(app, &snapshot).is_none()
+        && !app
+            .assistant
+            .uploads
+            .iter()
+            .any(|u| std::sync::Arc::ptr_eq(&u.bytes, &bytes))
+        && composer::attach_document(app, name, bytes).is_none()
+    {
+        return;
+    }
+    open_panel(app);
+    app.detail.maximized = false;
+    if let Some(text) = range {
+        quote::mark_range(app, snapshot, text);
+    }
+    app.assistant.draft.focused = true;
+    tx.focus("asst-input-panel", true);
+}
 pub mod picker;
 mod quote;
 pub mod screen;

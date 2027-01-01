@@ -29,7 +29,7 @@ pub(crate) struct Table {
     pub csv: bool,
     pub id: u64,
     pub scroll: Vec<[f32; 2]>,
-    pub interactive: bool,
+
     pub selection: Option<super::grid::Selection>,
     pub zoom: i32,
 }
@@ -505,7 +505,7 @@ fn collection(sheets: Vec<Arc<Sheet>>, csv: bool) -> Option<Table> {
     Some(Table {
         id: super::next_jump(),
         scroll: vec![[0.; 2]; sheets.len()],
-        interactive: false,
+
         selection: None,
         zoom: 100,
         sheets,

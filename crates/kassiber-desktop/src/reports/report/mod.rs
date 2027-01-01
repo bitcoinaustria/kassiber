@@ -21,7 +21,7 @@ mod files;
 pub(crate) use files::document_title;
 pub mod model;
 pub(crate) mod print;
-mod sheets;
+pub(super) mod sheets;
 mod view;
 mod widgets;
 

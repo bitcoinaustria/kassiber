@@ -236,25 +236,21 @@ pub(crate) fn view(
     height: f32,
 ) -> El {
     let sheet = grid.sheets[grid.selected].clone();
-    let frozen = sheet.frozen_header && !sheet.rows.is_empty();
-    let first = usize::from(grid.csv || frozen);
+    let frozen = (sheet.frozen_header || grid.csv) && !sheet.rows.is_empty();
+    let first = usize::from(frozen);
     let n = sheet.rows.len().saturating_sub(first);
-    let interactive = grid.interactive;
+
     let blue = Color::srgb(if tk.dark { 0x65aaff } else { 0x1767de });
     let selected_header = tk.chrome.mix(blue, 0.20);
     let selection = grid.selection.map(Selection::bounds);
     let scale = grid.zoom as f32 / 100.;
-    let row_h = tk.r(if interactive { 1.55 } else { 1.75 }) * scale;
+    let row_h = tk.r(1.55) * scale;
     let index_w = tk.r(3.25);
     let mut widths: Vec<_> = sheet
         .widths
         .iter()
         .map(|&len| {
-            let em = if interactive {
-                (len as f32 * 0.46 + 1.5).clamp(3., 17.)
-            } else {
-                (len as f32 * 0.49 + 1.5).clamp(5., 21.)
-            };
+            let em = (len as f32 * 0.46 + 1.5).clamp(3., 17.);
             tk.r(em) * scale
         })
         .collect();
@@ -290,12 +286,7 @@ pub(crate) fn view(
                 .border_sides([0., 1., 0., 0.], tk.border),
         );
     for (c, &w) in widths.iter().enumerate() {
-        let title = if grid.csv {
-            sheet.rows[0].get(c).filter(|s| !s.is_empty()).cloned()
-        } else {
-            None
-        }
-        .unwrap_or_else(|| letters(c + 1));
+        let title = letters(c + 1);
         let mut cell = row()
             .w(w)
             .h_full()
@@ -303,10 +294,8 @@ pub(crate) fn view(
             .center_y()
             .role("columnheader")
             .label(title.clone())
+            .justify_center()
             .border_sides([0., 1., 0., 0.], tk.border);
-        if !grid.csv {
-            cell = cell.justify_center();
-        }
         let marked = selection.is_some_and(|[_, l, _, r]| (l..=r).contains(&c));
         if marked {
             cell = cell.fill(selected_header);
@@ -326,23 +315,17 @@ pub(crate) fn view(
     let id = grid.id;
     let selected = grid.selected;
     let tk2 = tk.clone();
-    let grid_csv = grid.csv;
+
     let render_row = move |i: usize, heading: bool| {
         let tk = &tk2;
-        let cells = &sheet.rows[i + usize::from(grid_csv)];
+        let cells = &sheet.rows[i];
         let marked = selection.is_some_and(|[top, _, bottom, _]| (top..=bottom).contains(&i));
         let base = if heading { tk.chrome } else { tk.background };
         let mut line = row()
             .w(total)
             .h(row_h)
             .role("row")
-            .fill(if heading {
-                tk.chrome
-            } else if !interactive && i % 2 == 1 {
-                tk.muted.alpha(0.28)
-            } else {
-                tk.background
-            })
+            .fill(base)
             .border_sides([0., 0., 1., 0.], tk.border)
             .child(
                 row()
@@ -373,7 +356,6 @@ pub(crate) fn view(
                 .appearance
                 .get(i)
                 .and_then(|row| row.get(c))
-                .filter(|_| interactive)
                 .copied()
                 .unwrap_or_default();
             let mut bg = base;
@@ -403,11 +385,7 @@ pub(crate) fn view(
                 {
                     cell = cell.justify_end();
                 }
-                let ink = if interactive {
-                    sheet_text(bg, style.ink.map(Color::srgb).unwrap_or(tk.fg), tk.fg)
-                } else {
-                    tk.fg
-                };
+                let ink = sheet_text(bg, style.ink.map(Color::srgb).unwrap_or(tk.fg), tk.fg);
                 let weight = if style.bold {
                     600.
                 } else if heading {
@@ -415,12 +393,8 @@ pub(crate) fn view(
                 } else {
                     400.
                 };
-                let font = if interactive {
-                    rune::TextStyle::new(tk.r(0.75) * scale, weight)
-                } else {
-                    tk.txs(weight)
-                };
-                let value = if interactive && sheet.formulas.get(&(i, c)) == Some(v) {
+                let font = rune::TextStyle::new(tk.r(0.75) * scale, weight);
+                let value = if sheet.formulas.get(&(i, c)) == Some(v) {
                     text("ƒx").label(v.clone()).help(v.clone())
                 } else {
                     text(v.clone()).help_when_truncated(v.clone())
@@ -430,7 +404,7 @@ pub(crate) fn view(
                         .font(font.features("'tnum' 1"))
                         .color(ink)
                         .single_line()
-                        .selectable(!interactive)
+                        .selectable(false)
                         .truncate()
                         .min_w(0.),
                 );
@@ -461,7 +435,7 @@ pub(crate) fn view(
         .label(name.to_owned())
         .child(headings)
         .child(body);
-    if interactive && n + usize::from(frozen) > 0 && edges.len() > 1 {
+    if n + usize::from(frozen) > 0 && edges.len() > 1 {
         let last = n + usize::from(frozen) - 1;
         content = content.key(format!("workbook-{id}-{selected}")).on_drag(
             move |a: &mut App, d: &mut rune::Drag, tx: &mut Tx| {

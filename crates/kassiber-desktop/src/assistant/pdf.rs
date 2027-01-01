@@ -1,6 +1,8 @@
 //! Report tabs live only for this conversation. Expansion is derived from
 //! their presence so closing the last one leaves the previous dock untouched.
-use crate::reports::viewer::{grid, pane};
+#[cfg(test)]
+use crate::reports::viewer::grid;
+use crate::reports::viewer::pane;
 mod tabs;
 use super::thread::report;
 use crate::app::App;
@@ -94,14 +96,14 @@ pub(super) fn open_workbook(app: &mut App, snapshot: &Weak<Vec<u8>>) {
     }
     tabs.current = tabs.items.len();
     tabs.items.push(Tab {
-        name,
+        name: name.clone(),
         upload: Some(snapshot.clone()),
-        doc: Saved::workbook(bytes),
+        doc: Saved::attached(bytes, &name),
         attachments: Default::default(),
     });
 }
 
-pub(super) fn previewable(name: &str) -> bool {
+pub(crate) fn previewable(name: &str) -> bool {
     (name.starts_with("kassiber-austrian-e1kv-") && name.contains("-csv-"))
         || ((name.starts_with("kassiber-report-") || name.starts_with("kassiber-wealth-"))
             && name.ends_with(".zip"))
@@ -304,9 +306,15 @@ fn zoom(app: &mut App, value: Zoom) {
 }
 
 mod workbook;
+fn sheets() -> crate::reports::viewer::workbook::SheetControls {
+    crate::reports::viewer::workbook::SheetControls {
+        current: |a| current(a)?.grid.as_mut(),
+        ask: Some(workbook::ask),
+    }
+}
 
 fn key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if workbook::key(app, event, tx) {
+    if active(app) && sheets().key(app, event, tx) {
         return true;
     }
     let Some(action) = current(app).and_then(|d| d.viewer.as_ref()?.shortcut(event)) else {
@@ -396,23 +404,7 @@ impl Split {
         let bar = tabs::bar(app, tk, width, self.compact);
         let doc = &selected.doc;
         let paper = if let Some(table) = &doc.grid {
-            let h = if table.interactive { tk.r(2.25) } else { 0. };
-            let grid = grid::view(
-                |a| current(a)?.grid.as_mut(),
-                tk,
-                table,
-                &selected.name,
-                width,
-                (height - h).max(1.),
-            );
-            if table.interactive {
-                col()
-                    .size(width, height)
-                    .child(workbook::bar(tk, table, h, width))
-                    .child(grid)
-            } else {
-                grid
-            }
+            sheets().view(tk, table, &selected.name, width, height)
         } else if let Some(v) = doc.viewer.as_ref().filter(|v| !v.failed()) {
             v.embedded(tk, controls(), width, height)
         } else if doc.loading() {

@@ -156,6 +156,15 @@ Live Excel and CSV previews in Reports use the same book and disclosure
 choices as the export form. The desktop decodes the service's in-memory
 tables locally. Switching formats discards any permission specific to a
 single PDF. Previewing a table neither saves it nor attaches it to chat.
+The same applies to a file opened for inspection from Imports. **Ask about
+selection** stages the displayed workbook or individual CSV in the draft.
+The range points to the cells of interest and does not limit the file
+to those cells. Sending uses the normal attachment permissions.
+
+The optional JSONL chat export writes the current conversation and its
+available tool details to the file you choose. This can include financial
+data, code, calculation results, decisions and review previews. Inspect
+it before sharing. There is no automatic export.
 
 For a transaction receipt the service also returns the PDF it just generated
 in memory. **Save PDF…** writes it only to a new file chosen by the user.

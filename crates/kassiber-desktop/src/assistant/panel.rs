@@ -238,7 +238,7 @@ fn resize_handle(tk: &Tk) -> El {
 }
 
 /// The tab bar's ghost icon button (1.75 rem, the size of icon buttons in rows and bars).
-pub(super) fn icon_xs(tk: &Tk, key: &str, glyph: &'static rune::Icon, label: String) -> El {
+pub(crate) fn icon_xs(tk: &Tk, key: &str, glyph: &'static rune::Icon, label: String) -> El {
     crate::ui::button::icon_button(
         tk,
         key,

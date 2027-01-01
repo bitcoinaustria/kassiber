@@ -2174,15 +2174,22 @@ Hover over a tab for the full filename. Click its close icon, middle-click
 the tab or press Escape to close the selected document. Right-click for
 file and tab actions. Closing the last document restores the previous panel.
 
-CSV and Excel previews are read-only. Scroll in either direction and select
-text to copy it. Use the tabs below the grid to switch worksheets or CSV
+In Reports, **Open** on a saved document opens a local snapshot. Use
+**Open externally** to launch the system viewer. In Imports, click a
+directly selected CSV, Excel (.xlsx) or PDF file to inspect it. In the
+connection form, use the open button beside the source file. Close the
+document to return to the review. Folder scans keep their numbered
+summaries. Select a file directly to open it.
+
+CSV and Excel previews are read-only. Scroll in either direction and drag
+across cells to copy a range. Use the tabs below the grid to switch worksheets or CSV
 tables. Each keeps its scroll position. The full report and wealth statement
 store their CSV tables in a ZIP. Austrian E 1kv uses a folder. Both open
 directly without unpacking anything.
 
-For an XLSX pasted or attached to chat, click its card in the draft or
+For a PDF, CSV or XLSX pasted or attached to chat, click its card in the draft or
 sent message while the file is still attached. This opens a local snapshot
-beside chat. Zoom with minus and plus or click the percentage to reset.
+beside chat. In a spreadsheet, zoom with minus and plus or click the percentage to reset.
 In dark mode the grid adapts workbook fills and text for contrast. Select
 a cell to see its value or formula above the grid. A **ƒx** marker means
 the file supplied a formula without a cached value. Kassiber does not
@@ -2190,7 +2197,8 @@ calculate it.
 
 Drag across cells to select a range. Copy the selection with Cmd+C
 (Ctrl+C on other platforms), or choose **Ask about selection** to add
-the sheet number and range to the draft. You can add a question before
+the sheet number and range to the draft. From Reports or Imports this also
+attaches the displayed workbook or the selected CSV table. You can add a question before
 sending. The range identifies the cells of interest. The whole workbook
 remains attached under the usual sharing settings. Removing it closes
 its preview. Reattach the file to preview it again in a restored chat.
