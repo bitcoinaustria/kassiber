@@ -655,6 +655,26 @@ fn test_writes_ask_apply_and_undo_through_the_executor() {
             turn("process", Some("full_access"), vec![]),
         ],
     );
+    // Check the new local receipts, including their order and exact undo
+    // references, before comparing the rest with the frozen transcript.
+    t.mask(|text| {
+        let mut text = text.to_owned();
+        for actions in [
+            r#"[{"tool":"ui.transactions.metadata.update","transaction":"b","event":"<uuid#1>"},{"tool":"ui.saved_views.create"},{"tool":"ui.transactions.history.revert","transaction":"b","event":"<uuid#3>"}]"#,
+            r#"[{"tool":"ui.transactions.metadata.update","transaction":"b","event":"<uuid#5>"}]"#,
+            r#"[{"tool":"ui.maintenance.configure"}]"#,
+        ] {
+            let stored = python_dumps(&serde_json::from_str(actions).unwrap());
+            for field in [
+                format!(r#","write_actions":{actions}"#),
+                format!(r#", "write_actions": {stored}"#).replace('"', "\\\""),
+            ] {
+                assert_eq!(text.matches(&field).count(), 1, "{field}");
+                text = text.replace(&field, "");
+            }
+        }
+        text
+    });
     // Session grants no longer cover metadata edits. Resolving a local
     // undo handle also preserves the original hint's field order.
     let text = t.text_mut();

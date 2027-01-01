@@ -243,7 +243,9 @@ fn process_running(pid: u32) -> bool {
         Ok(stat) => stat
             .rsplit_once(')')
             .is_some_and(|(_, rest)| rest.split_whitespace().next() != Some("Z")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        // A reaped process can disappear between opening /proc and reading
+        // stat. Linux reports ESRCH on the open file in that case.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(3) => false,
         Err(e) => panic!("checking the test process: {e}"),
     }
 }

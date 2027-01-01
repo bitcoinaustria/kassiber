@@ -1919,6 +1919,9 @@ impl Worker {
         }
         let succeeded = get(&result, "ok") == Some(&Value::Bool(true));
         if succeeded {
+            if entry.is_some_and(|e| e.kind_class == KindClass::Mutating) {
+                crate::provenance::record_chat_write(&mut self.turn.state, &display_name, &result);
+            }
             *last_read = revision;
         }
         let mut safe = redact_ai_tool_result(&result);
