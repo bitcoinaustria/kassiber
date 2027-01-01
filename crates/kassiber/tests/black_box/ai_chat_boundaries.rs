@@ -1337,6 +1337,51 @@ fn one_decision_covers_only_the_exact_transaction_outputs_in_this_reply() {
 }
 
 #[test]
+fn failed_followup_preserves_local_cards_without_disclosing_them() {
+    let (sandbox, provider, _, _) = fixture();
+    let mut live = start(&sandbox, &provider);
+    provider.queue("POST","responses",vec![
+        call("rank", "ui_transactions_extremes", r#"{"direction":"outbound","flow":"outgoing","which":"largest","limit":1,"display_locally":true}"#),
+        Reply::json(401, r#"{"error":{"message":"provider failed"}}"#),
+    ]);
+    let mut history = Transcript::new("ai_chat/recovery");
+    let configured = live.send(
+        &mut history,
+        &sandbox,
+        json!({"kind":"ui.chat.history.configure","args":{"history":"on"}}),
+    );
+    assert_ne!(configured["kind"], "error", "{configured}");
+    let mut args = request("Show my largest payment", "private");
+    args["persist"] = json!(true);
+    live.write(&json!({"request_id":"local","kind":"ai.chat","args":args}));
+    loop {
+        let record: Value = serde_json::from_str(&live.read()).unwrap();
+        match record["kind"].as_str().unwrap() {
+            "ai.chat" | "ai.chat.tool_consent_required" => panic!("{record}"),
+            "error" => {
+                let card = &record["data"]["provenance"]["local_results"][0];
+                assert_eq!(card["flow"], "outgoing", "{record}");
+                assert!(record["data"]["session_id"].is_string(), "{record}");
+                assert_eq!(card["largest"][0]["principal"], "0.02117324");
+                let saved = live.send(&mut history, &sandbox, json!({"kind":"ui.chat.sessions.get","args":{"session_id":record["data"]["session_id"]}}));
+                assert_eq!(
+                    &saved["data"]["messages"][1]["provenance"]["local_results"][0], card,
+                    "{saved}"
+                );
+                break;
+            }
+            _ => {}
+        }
+    }
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let wire = String::from_utf8_lossy(&requests[1].body);
+    assert!(!wire.contains("0.02117324") && !wire.contains("canary-wallet"));
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
 fn tied_rankings_show_wallets_and_sats_only_on_the_local_card() {
     let (sandbox, provider, big, small) = fixture();
     let created = sandbox.machine(&[

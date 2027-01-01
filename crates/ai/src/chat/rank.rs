@@ -7,6 +7,7 @@ use crate::projections::only;
 use crate::pyval::{field, s, without};
 
 const SELECTION: &str = "ranked_observation";
+const TIED_SCOPES: &str = "tied_ranking_scopes";
 const RANK_READ: &str = "read_amount_ranking";
 pub(super) const LOCAL_TIES: &str = "local_ranked_choices";
 pub(crate) const UPDATE: &str = "ui.transactions.metadata.update";
@@ -118,6 +119,26 @@ pub(super) fn compact(row: &Value, which: &str, tied: &Value) -> Value {
     out
 }
 
+// Only exact, mutually exclusive filters can establish independence.
+// A new wallet, date or search term can merely narrow the earlier tie.
+fn ranking_scope(data: &Value) -> Value {
+    // The transaction reader already normalized the filters for its SQL.
+    let filters = field(data, "filters");
+    let mut scope = only(filters, &["asset", "direction"]);
+    match crate::pyval::text(field(filters, "flow")).as_deref() {
+        Some("incoming") => set(&mut scope, "direction", s("inbound")),
+        Some("outgoing") => set(&mut scope, "direction", s("outbound")),
+        _ => {}
+    }
+    scope
+}
+
+fn overlaps(left: &Value, right: &Value) -> bool {
+    ["direction", "asset"].iter().all(|key| {
+        !matches!((get(left, key), get(right, key)), (Some(Value::Str(a)), Some(Value::Str(b))) if a != b)
+    })
+}
+
 pub(crate) fn observe(state: &mut Value, kind: &str, args: &Value, data: &Value) {
     // A ranking read binds later edits to the local selection.
     // This state belongs to chat and never affects an MCP session.
@@ -131,16 +152,23 @@ pub(crate) fn observe(state: &mut Value, kind: &str, args: &Value, data: &Value)
         return;
     }
     set(state, RANK_READ, Value::Bool(true));
-    // Looking at two extremes to check for a tie must be as safe as
-    // requesting just one. Keep ambiguity sticky for this answer.
-    if get(field(state, SELECTION), "tied") == Some(&Value::Bool(true)) {
-        return;
-    }
+    let scope = ranking_scope(data);
     let tied = |key| get(data, key) == Some(&Value::Bool(true));
     if amount_sort && tied("firstTied")
         || kind == "ui.transactions.extremes"
             && (tied("largestTied") && get(args, "which") != Some(&s("smallest"))
                 || tied("smallestTied") && get(args, "which") != Some(&s("largest")))
+    {
+        let mut scopes = match crate::pyval::pop(state, TIED_SCOPES) {
+            Value::List(items) => items,
+            _ => Vec::new(),
+        };
+        if !scopes.contains(&scope) {
+            scopes.push(scope.clone());
+        }
+        set(state, TIED_SCOPES, Value::List(scopes));
+    }
+    if matches!(get(state, TIED_SCOPES), Some(Value::List(scopes)) if scopes.iter().any(|prior| overlaps(prior, &scope)))
     {
         set(
             state,
@@ -258,4 +286,54 @@ pub(crate) fn guard<'a>(state: &'a Value, args: &Value) -> Result<Option<&'a Val
         return Err(AppError::new("rank_required","Read ui.transactions.extremes with the requested filters first. Use the exact unique result ID."));
     }
     Ok(Some(selection))
+}
+
+#[test]
+fn an_independent_rank_does_not_clear_a_previous_tie() {
+    use kassiber_envelope::dict;
+    let mut state = dict([(crate::failures::STATE_CHAT_TURN, Value::Bool(true))]);
+    let mut rank = |direction: &str, asset: &str, flow: &str, tied: bool| {
+        let args = dict([
+            ("which", s("largest")),
+            ("limit", 1.into()),
+            ("direction", s(direction)),
+            ("asset", s(asset)),
+            ("since", s(if tied { "2024-01-01" } else { "2025-01-01" })),
+        ]);
+        let data = dict([
+            (
+                "filters",
+                dict([
+                    (
+                        "asset",
+                        if asset.is_empty() {
+                            Value::Null
+                        } else {
+                            s(asset)
+                        },
+                    ),
+                    (
+                        "direction",
+                        if direction.is_empty() {
+                            Value::Null
+                        } else {
+                            s(direction)
+                        },
+                    ),
+                    ("flow", s(flow)),
+                ]),
+            ),
+            ("largestTied", Value::Bool(tied)),
+            ("inputVersion", 1.into()),
+            ("largest", Value::List(vec![dict([("id", s("row"))])])),
+        ]);
+        observe(&mut state, "ui.transactions.extremes", &args, &data);
+        guard(&state, &dict([("transaction", s("row"))])).is_ok()
+    };
+    assert!(!rank("", "BTC", "incoming", true));
+    assert!(rank("", "BTC", "outgoing", false));
+    assert!(rank("outbound", "BTC", "", false));
+    assert!(rank("inbound", "LBTC", "", false));
+    assert!(!rank("inbound", "BTC", "", false));
+    assert!(!rank("", "", "", false));
 }

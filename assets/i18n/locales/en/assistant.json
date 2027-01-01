@@ -276,6 +276,7 @@
     "note": "Progress note"
   },
   "facts": {
+    "payments": "Payments",
     "localPrincipal": "Principal amounts · shown locally",
     "largest": "Largest",
     "smallest": "Smallest",

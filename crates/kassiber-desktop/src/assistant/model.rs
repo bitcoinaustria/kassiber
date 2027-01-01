@@ -375,6 +375,17 @@ pub fn recovery(prov: &Value) -> Option<Value> {
     Some(serde_json::json!({"restore_point":id,"write_actions":prov["write_actions"]}))
 }
 
+/// Only local UI metadata. The provider receives role and content.
+pub fn local_provenance(prov: &Value) -> Option<Value> {
+    let mut local = recovery(prov);
+    for field in ["local_results", "privacy_receipt"] {
+        if let Some(value) = prov.get(field) {
+            local.get_or_insert_with(|| serde_json::json!({}))[field] = value.clone();
+        }
+    }
+    local
+}
+
 /// Parses a saved chat (`ui.chat.sessions.get` → `messages`) into the thread's messages, as
 /// `storedChatEntries` + `loadConversation` do: user and assistant turns with their content (and
 /// notices); tool rounds are not stored.
@@ -390,7 +401,9 @@ pub fn stored_messages(v: &Value) -> Vec<Msg> {
         let finish = m["finish_reason"].as_str();
         let prov = &m["provenance"];
         let has_action = role == Role::Assistant
-            && (finish == Some("tool_loop_max_iterations") || prov["restore_point"].is_string());
+            && (finish == Some("tool_loop_max_iterations")
+                || prov["restore_point"].is_string()
+                || prov["local_results"].is_array());
         if content.is_empty() && !has_action {
             continue;
         }
@@ -398,7 +411,7 @@ pub fn stored_messages(v: &Value) -> Vec<Msg> {
         if role == Role::Assistant {
             msg.finish_reason = finish.map(str::to_owned);
             msg.status = super::stream::terminal_status(finish, false);
-            msg.provenance = recovery(prov);
+            msg.provenance = local_provenance(prov);
             msg.notices = prov["notices"]
                 .as_array()
                 .into_iter()

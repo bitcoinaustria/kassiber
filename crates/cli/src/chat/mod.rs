@@ -1104,14 +1104,20 @@ fn stream_turn(
         if kind == "auth_required" {
             return Err(auth_required_error(&record));
         }
-        if kind == "error" {
-            return Err(error_from_envelope(&record, "chat failed", "chat_failed"));
-        }
         let data = match get(&record, "data") {
             Some(data @ Value::Dict(_)) => data.clone(),
             _ => Value::Dict(Vec::new()),
         };
+        let cards = get(&data, "provenance")
+            .and_then(|v| get(v, "local_results"))
+            .filter(|_| show.render);
         match kind.as_str() {
+            "error" => {
+                if let Some(cards) = cards {
+                    io.write(show.out, &render::local_results(cards));
+                }
+                return Err(error_from_envelope(&record, "chat failed", "chat_failed"));
+            }
             "ai.chat.status" => {
                 if get(&data, "phase") == Some(&s("fast_mode_unavailable")) {
                     continue;
@@ -1284,12 +1290,8 @@ fn stream_turn(
                 if show.render && (!turn.content.is_empty() || io.is_tty(show.out)) {
                     io.write(show.out, "\n");
                 }
-                if show.render {
-                    if let Some(cards) =
-                        get(&data, "provenance").and_then(|v| get(v, "local_results"))
-                    {
-                        io.write(show.out, &render::local_results(cards));
-                    }
+                if let Some(cards) = cards {
+                    io.write(show.out, &render::local_results(cards));
                 }
                 return Ok(TurnResult {
                     content: turn.content.clone(),

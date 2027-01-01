@@ -128,7 +128,7 @@
       },
       "full_access": {
         "label": "Vollzugriff",
-        "description": "Alle verfügbaren Werkzeuge ohne Rückfrage erlauben. Das Modell kann sensible Daten aus mehreren Büchern lesen, Änderungen vornehmen und das Netzwerk nutzen."
+        "description": "Alle verfügbaren Tools ohne Rückfrage erlauben. Das Modell kann sensible Daten aus mehreren Büchern lesen, Änderungen vornehmen und das Netzwerk nutzen."
       }
     },
     "toolProfile": {
@@ -276,6 +276,7 @@
     "note": "Zwischenstand"
   },
   "facts": {
+    "payments": "Zahlungen",
     "localPrincipal": "Beträge ohne Gebühren · lokal angezeigt",
     "largest": "Größter Betrag",
     "smallest": "Kleinster Betrag",

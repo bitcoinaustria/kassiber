@@ -584,6 +584,54 @@ fn facts(m: &Msg) -> Vec<(String, String, Option<String>)> {
     out
 }
 
+fn local_card_date(value: &str) -> String {
+    let Some(day) = crate::format::Day::parse(value) else {
+        return value.to_owned();
+    };
+    let time = value[10..].replace('T', " ").replace('Z', " UTC");
+    format!("{}{time}", day.numeric_ui())
+}
+
+fn local_card_context(result: &Value) -> String {
+    ["wallet", "flow", "query_field", "query", "since", "until"]
+        .into_iter()
+        .filter_map(|key| {
+            let value = result[key].as_str()?;
+            Some(match (key, value) {
+                ("since" | "until", _) => local_card_date(value),
+                ("flow", "incoming") => t("transactions:flow.incoming"),
+                ("flow", "outgoing") => t("transactions:flow.outgoing"),
+                ("flow", "transfer") => t("transactions:flow.transfer"),
+                ("flow", "swap") => t("transactions:flow.swap"),
+                ("flow", "layer-transition") => t("transactions:flow.layerTransition"),
+                ("flow", "payments") => t("assistant:facts.payments"),
+                ("query_field", "description") => t("assistant:visual.table.description"),
+                ("query_field", "counterparty") => t("assistant:visual.flow.counterparty"),
+                ("query_field", "note") => t("assistant:action.edit.field.note"),
+                _ => value.to_owned(),
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+#[test]
+fn local_card_filters_distinguish_searches_and_preserve_utc() {
+    use crate::i18n::{Lang, lang, set_lang};
+    let previous = lang();
+    set_lang(Lang::De);
+    let mut result = serde_json::json!({"query":"hardware","query_field":"note","flow":"payments","since":"2025-02-02T00:00:00Z"});
+    let note = local_card_context(&result);
+    result["query_field"] = serde_json::json!("description");
+    let description = local_card_context(&result);
+    result["flow"] = serde_json::json!("transfer");
+    let transfer = local_card_context(&result);
+    set_lang(previous);
+    assert!(note.contains("02.02.2025 00:00:00 UTC"));
+    assert_ne!(note, description);
+    assert_ne!(description, transfer);
+}
+
 /// Local cards are never interpolated into Markdown or conversation content.
 fn local_result(tk: &Tk, result: &Value) -> El {
     let mut card = crate::ui::surface(tk)
@@ -596,11 +644,7 @@ fn local_result(tk: &Tk, result: &Value) -> El {
                 .font(tk.tsm(500.0))
                 .color(tk.fg),
         );
-    let context = ["wallet", "query", "since", "until"]
-        .iter()
-        .filter_map(|k| result[k].as_str())
-        .collect::<Vec<_>>()
-        .join(" · ");
+    let context = local_card_context(result);
     let label = |value: String| {
         text(value)
             .font(tk.txs(400.0))
@@ -641,7 +685,7 @@ fn local_result(tk: &Tk, result: &Value) -> El {
             ] {
                 if let Some(v) = item[k].as_str() {
                     labels.push(if k == "occurredAt" {
-                        v.replace('T', " ").replace('Z', " UTC")
+                        local_card_date(v)
                     } else {
                         v.to_owned()
                     })
@@ -670,7 +714,7 @@ fn local_result(tk: &Tk, result: &Value) -> El {
             }
             let amount = format!(
                 "{} {}",
-                item["principal"].as_str().unwrap_or("—"),
+                crate::format::decimal_input(item["principal"].as_str().unwrap_or("—")),
                 item["asset"].as_str().unwrap_or("")
             );
             let mut figures = col().min_w(0.0).items_end().child(
@@ -680,7 +724,10 @@ fn local_result(tk: &Tk, result: &Value) -> El {
                     .wrap_anywhere(),
             );
             if let Some(sats) = item["sats"].as_str() {
-                figures = figures.child(label(format!("{sats} sats")));
+                figures = figures.child(label(format!(
+                    "{} sats",
+                    crate::format::decimal_input(sats)
+                )));
             }
             card = card.child(
                 row()
@@ -698,8 +745,14 @@ fn local_result(tk: &Tk, result: &Value) -> El {
                 card = card.child(label(tr(
                     "assistant:consent.totals.feesAndChange",
                     &[
-                        ("fee", &format!("{fee} {asset}")),
-                        ("change", &format!("{change} {asset}")),
+                        (
+                            "fee",
+                            &format!("{} {asset}", crate::format::decimal_input(fee)),
+                        ),
+                        (
+                            "change",
+                            &format!("{} {asset}", crate::format::decimal_input(change)),
+                        ),
                     ],
                 )));
             }

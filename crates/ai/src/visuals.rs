@@ -1330,11 +1330,19 @@ fn cash_flow_visual(spec: &Value, payload: &Value, fiat_currency: &str) -> Built
 }
 
 /// `_transaction_row(tx)`.
-fn transaction_row(tx: &Value) -> Value {
-    // Lightning amounts can be fractions of a sat; the sign must survive.
-    let amount = number(field(tx, "amountSat"))
-        .filter(|n| *n != 0.0)
-        .unwrap_or(0.0);
+fn transaction_row(tx: &Value, by_size: bool) -> Value {
+    // A fee-only debit has a nonzero display amount but ranks at zero.
+    let principal = by_size
+        .then(|| number(field(tx, "principalMsat")))
+        .flatten();
+    let amount = match principal {
+        Some(0.0) => 0.0,
+        Some(msat) if field(tx, "direction") == &s("outbound") => -msat / 1000.0,
+        Some(msat) => msat / 1000.0,
+        None => number(field(tx, "amountSat"))
+            .filter(|n| *n != 0.0)
+            .unwrap_or(0.0),
+    };
     let note: String = or_text(field(tx, "note"))
         .chars()
         .take(MAX_NOTE_CHARS)
@@ -1376,7 +1384,14 @@ fn transaction_row(tx: &Value) -> Value {
                     .unwrap_or(0.0),
             ),
         ),
-        ("fiat_value", number_value(field(tx, "eur"))),
+        (
+            "fiat_value",
+            if principal == Some(0.0) && number(field(tx, "eur")).is_some() {
+                Value::Float(0.0)
+            } else {
+                number_value(field(tx, "eur"))
+            },
+        ),
         ("wallet", or_value(field(tx, "account"), s(""))),
         ("counterparty", or_value(field(tx, "counter"), s(""))),
         ("note", s(note)),
@@ -1386,11 +1401,15 @@ fn transaction_row(tx: &Value) -> Value {
 }
 
 fn transactions_visual(spec: &Value, payload: &Value, fiat_currency: &str) -> Built {
+    let by_size = matches!(
+        text_of(field(spec, "sort")).as_str(),
+        "largest" | "smallest"
+    );
     let rows: Vec<Value> = match get(payload, "txs") {
         Some(Value::List(txs)) => txs
             .iter()
             .filter(|tx| matches!(tx, Value::Dict(_)))
-            .map(transaction_row)
+            .map(|tx| transaction_row(tx, by_size))
             .collect(),
         _ => Vec::new(),
     };
@@ -1550,7 +1569,7 @@ fn transaction_flow_visual(
         caveats.push(caveat("transaction_quarantined", None));
     }
     let transaction = match get(context, "transaction") {
-        Some(resolved @ Value::Dict(_)) => transaction_row(resolved),
+        Some(resolved @ Value::Dict(_)) => transaction_row(resolved, false),
         _ => Value::Null,
     };
     let visual = header(spec, "flow", fiat_currency, vec![]);
@@ -2046,6 +2065,25 @@ pub fn render(book: &mut dyn Book, arguments: &Value) -> Result<Value, ToolError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn size_ranking_shows_principal_separately_from_fee_only_debits() {
+        let tx = dict([
+            ("principalMsat", 0.into()),
+            ("direction", s("outbound")),
+            ("amountSat", (-10).into()),
+            ("feeSat", 10.into()),
+            ("eur", Value::Float(0.01)),
+        ]);
+        let ranked = transaction_row(&tx, true);
+        assert_eq!(field(&ranked, "amount_sat"), &Value::Float(0.0));
+        assert_eq!(field(&ranked, "fee_sat"), &Value::Float(10.0));
+        assert_eq!(field(&ranked, "fiat_value"), &Value::Float(0.0));
+        assert_eq!(
+            field(&transaction_row(&tx, false), "amount_sat"),
+            &Value::Float(-10.0)
+        );
+    }
 
     #[test]
     fn overview_explains_booked_only_gains_without_claiming_complete_coverage() {

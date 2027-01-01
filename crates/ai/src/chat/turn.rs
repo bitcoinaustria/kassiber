@@ -618,7 +618,7 @@ impl Worker {
                     if self.turn.chat.is_cancelled() {
                         self.terminal(host, Some("cancelled".into()), &content_parts, None);
                     } else {
-                        let recovery = self.recover_writes(host, &content_parts);
+                        let recovery = self.recover_results(host, &content_parts);
                         host.emit_error(&error, recovery);
                     }
                 }
@@ -1953,12 +1953,15 @@ impl Worker {
         );
     }
 
-    /// A later round can fail after a committed write. The error stays
+    /// A later round can fail after a committed write or a local read. The error stays
     /// terminal and the history policy still applies to the partial answer.
-    fn recover_writes(&self, host: &mut dyn TurnHost, content: &str) -> Option<Value> {
+    fn recover_results(&self, host: &mut dyn TurnHost, content: &str) -> Option<Value> {
         let mut recovery = Value::Dict(Vec::new());
         copy_recovery(&self.turn.state, &mut recovery);
-        if !matches!(get(&recovery, "write_actions"), Some(Value::List(actions)) if !actions.is_empty())
+        self.display.attach(&mut recovery);
+        if !["write_actions", "local_results"]
+            .iter()
+            .any(|key| matches!(get(&recovery, key), Some(Value::List(items)) if !items.is_empty()))
         {
             return None;
         }
@@ -2077,6 +2080,7 @@ impl Worker {
             last_user_content(validated).filter(|c| c.code_points().next().is_some())?;
         if content.is_empty()
             && validated.session_id.is_none()
+            && get(provenance, "local_results").is_none()
             && get(&self.turn.state, "write_actions").is_none()
             && finish_reason != Some("tool_loop_max_iterations")
         {

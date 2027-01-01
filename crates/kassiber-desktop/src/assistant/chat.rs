@@ -1086,7 +1086,7 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
             }
             return;
         }
-        if let Some(recovery) = super::model::recovery(&r.data["provenance"]) {
+        if let Some(recovery) = super::model::local_provenance(&r.data["provenance"]) {
             if !turn.no_persist
                 && let Some(id) = r.data["session_id"].as_str()
             {
@@ -1423,7 +1423,10 @@ fn kept(messages: &[Msg]) -> Vec<Msg> {
             let mut n = Msg::new(stream::make_id("msg"), m.role, m.content.clone());
             n.notices = m.notices.clone();
             if m.role == Role::Assistant {
-                n.provenance = m.provenance.as_ref().and_then(super::model::recovery);
+                n.provenance = m
+                    .provenance
+                    .as_ref()
+                    .and_then(super::model::local_provenance);
                 if n.provenance.is_some() && m.status == MsgStatus::Error {
                     n.status = MsgStatus::Error;
                     n.finish_reason = Some("error".into());
@@ -2228,6 +2231,20 @@ pub(super) mod tests {
             }
             assert_eq!(chats(&app)[1]["resume_work"] == true, explicit);
         }
+    }
+
+    #[test]
+    fn stored_error_can_show_local_results_without_a_write() {
+        let entries = super::super::model::stored_messages(&json!({"messages":[
+            {"role":"assistant","content":"","finish_reason":"error","provenance":{"local_results":[{"wallet":"local"}]}}
+        ]}));
+        let entries = kept(&entries);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].status, MsgStatus::Error);
+        assert_eq!(
+            entries[0].provenance.as_ref().unwrap()["local_results"][0]["wallet"],
+            "local"
+        );
     }
 
     #[test]

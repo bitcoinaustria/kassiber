@@ -32,7 +32,10 @@ pub(super) fn local_results(cards: &Value) -> String {
             .join(" · ")
     };
     for card in cards {
-        let context = fields(card, &["wallet", "query", "since", "until"]);
+        let context = fields(
+            card,
+            &["wallet", "flow", "query_field", "query", "since", "until"],
+        );
         lines.push(format!("Local principal amounts  {context}"));
         for side in ["groups", "largest", "smallest"] {
             let Some(Value::List(rows)) = get(card, side) else {
@@ -743,9 +746,14 @@ mod tests {
 
     #[test]
     fn local_totals_keep_exact_fees_and_signed_wallet_change() {
-        let cards = kassiber_pytext::loads(r#"[{"groups":[{"asset":"BTC","count":1,"principal":"0.02","fee":"0.00000000001","walletDelta":"-0.02000000001"}]}]"#).unwrap();
+        let cards = kassiber_pytext::loads(r#"[{"flow":"payments","query_field":"note","query":"hardware","groups":[{"asset":"BTC","count":1,"principal":"0.02","fee":"0.00000000001","walletDelta":"-0.02000000001"}]}]"#).unwrap();
         let text = local_results(&cards);
-        for value in ["0.02 BTC", "0.00000000001 BTC", "-0.02000000001 BTC"] {
+        for value in [
+            "payments · note · hardware",
+            "0.02 BTC",
+            "0.00000000001 BTC",
+            "-0.02000000001 BTC",
+        ] {
             assert!(text.contains(value), "{text}");
         }
     }

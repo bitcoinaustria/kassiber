@@ -161,6 +161,7 @@ impl Display {
                 "asset",
                 "direction",
                 "kind",
+                "flow",
                 "query",
                 "query_field",
             ],
