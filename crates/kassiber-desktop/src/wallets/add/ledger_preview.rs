@@ -265,6 +265,7 @@ pub fn view(app: &App, tk: &Tk) -> Option<El> {
     }
     let d = st.data.as_ref()?;
     if d.get("confident").and_then(Value::as_bool) == Some(false) {
+        let unit = d["asset_column_unmapped"] == true;
         // `border-amber-500/40 bg-amber-500/5 text-amber-700 dark:text-amber-400`.
         let amber = rune::color::hex("#f59e0b").expect("hex");
         let ink = rune::color::hex(if tk.dark { "#fbbf24" } else { "#b45309" }).expect("hex");
@@ -285,17 +286,28 @@ pub fn view(app: &App, tk: &Tk) -> Option<El> {
                         .center_y()
                         .child(ic(&I::TRIANGLE_ALERT, tk.r(1.0), ink).a11y_hidden())
                         .child(
-                            text(t("connections:add.genericLedger.preview.notRecognized"))
-                                .font(tk.txs(500.0))
-                                .color(ink),
+                            text(t(if unit {
+                                "connections:add.genericLedger.preview.unitRequired"
+                            } else {
+                                "connections:add.genericLedger.preview.notRecognized"
+                            }))
+                            .font(tk.txs(500.0))
+                            .color(ink)
+                            .wrap()
+                            .min_w(0.0)
+                            .grow(1.0),
                         ),
                 )
                 .child(
-                    text(t("connections:add.genericLedger.preview.notRecognizedHint"))
-                        .font(tk.txs(400.0))
-                        .color(ink)
-                        .wrap()
-                        .w_full(),
+                    text(t(if unit {
+                        "connections:add.genericLedger.preview.unitRequiredHint"
+                    } else {
+                        "connections:add.genericLedger.preview.notRecognizedHint"
+                    }))
+                    .font(tk.txs(400.0))
+                    .color(ink)
+                    .wrap()
+                    .w_full(),
                 ),
         );
     }

@@ -111,6 +111,16 @@ executors, and result redaction, within the access the user grants.
   `query_only` is turned off only for the duration of an allowed write or of
   the local refresh before an `operator` read; the read itself stays
   `query_only`.
+- **Transaction questions use the same amounts as chat.** For
+  `transactions_list` and `transactions_search`, an amount sort selects
+  individual observations. With `transactions_search`, set `query_field` to
+  `description`, `counterparty` or `note` when the user specifies that field.
+  Otherwise a wallet or tag can also match. `transactions_extremes` ranks by principal,
+  even for withdrawals. Filter by asset and check ties. Use the
+  [count and summary views](daemon.md#transaction-observations) when the
+  host needs totals. The desktop's Private sharing previews and ranked
+  edit confirmation apply to chat. The MCP host controls what the model
+  sees and authorizes edits. Check the exact ID and scope there.
 - **Encrypted projects get a restore point per mutating call.** The shared
   executor takes it before the authorized action and refuses the write if
   capture fails. Many calls can exhaust the five-point history quickly.

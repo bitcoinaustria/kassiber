@@ -4,7 +4,7 @@
 //! `.tool_call`, `.tool_result`, `.tool_consent_required`) update the running assistant message
 //! through `stream::apply_record`; the terminal record ends it. Stop sends `ai.chat.cancel` for
 //! the running request and drops its late records. Approvals answer with `ai.tool_call.consent`;
-//! a permission-mode change while an answer runs goes out as `ai.chat.permission_mode`.
+//! changing permission stops the running answer and holds its queue.
 //!
 //! Book binding (docs/reference/ai.md): every turn names the book it was asked in
 //! (`expected_scope`); a conversation belongs to the book of its first turn, file or reopened
@@ -131,7 +131,6 @@ pub struct EvidenceTurn {
 #[derive(Default)]
 pub struct InFlight {
     pub consents: Vec<(String, String, String, String)>,
-    pub modes: Vec<(String, String)>,
 }
 
 /// The one of `ids` whose request is no longer pending: the reply being handled now.
@@ -176,6 +175,18 @@ pub(super) fn uploading(app: &App) -> bool {
         .files
         .iter()
         .any(|f| f.state == FileState::Uploading)
+}
+
+pub fn restricted(app: &App) -> bool {
+    app.assistant.providers.ready().is_some_and(|rows| {
+        rows.iter().any(|row| {
+            app.assistant
+                .selection
+                .as_ref()
+                .is_some_and(|(name, _)| name == &row.name)
+                && row.raw["agent_access"] == "restricted"
+        })
+    })
 }
 
 pub fn has_model(app: &App) -> bool {
@@ -858,6 +869,19 @@ pub fn run_turn(
         "persist": if no_persist { json!(false) } else { json!("auto") },
         "screen_context": screen,
     });
+    if let Some(row) = &app.assistant.selection_row {
+        args["expected_provider"] = json!({"name":row.name,"kind":row.kind,"base_url":row.base_url,
+                "agent_access": if restricted(app) {"restricted"} else {"full"}});
+    }
+    // Only Keep going sends without a composer snapshot or evidence request.
+    if asked.is_none()
+        && evidence.is_none()
+        && base
+            .last()
+            .is_some_and(|m| m.finish_reason.as_deref() == Some("tool_loop_max_iterations"))
+    {
+        args["resume_work"] = json!(true);
+    }
     if read_pin {
         args["read_pinned_entity"] = json!(true);
     }
@@ -1062,7 +1086,7 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
             }
             return;
         }
-        if let Some(recovery) = super::model::recovery(&r.data["provenance"]) {
+        if let Some(recovery) = super::model::local_provenance(&r.data["provenance"]) {
             if !turn.no_persist
                 && let Some(id) = r.data["session_id"].as_str()
             {
@@ -1246,6 +1270,16 @@ pub fn send_consent(app: &mut App, call_id: &str, decision: &str) {
     if !app.prefs.ai_features {
         return;
     }
+    if decision != "deny"
+        && app.prefs.hide_sensitive()
+        && app
+            .assistant
+            .pending_consents
+            .iter()
+            .any(|c| c.call_id == call_id && c.requires_visible_preview())
+    {
+        return;
+    }
     // The card fades out from here and the timeline notes the decision (`thread::work`).
     if let Some(c) = app
         .assistant
@@ -1360,55 +1394,16 @@ fn on_consent_reply(app: &mut App, r: &Reply) {
     }
 }
 
-/// `choosePermissionMode`: a running answer switches too; otherwise the next turn names it.
+/// Changing mode cannot release a pending call or widen a queued question's grant.
 pub fn set_permission_mode(app: &mut App, mode: PermissionMode) {
     if mode == app.assistant.permission {
         return;
     }
+    hold_queue(app);
+    if app.assistant.streaming {
+        abort(app);
+    }
     app.assistant.permission = mode;
-    if !app.prefs.ai_features {
-        return;
-    }
-    let Some(target) = app.assistant.turn.as_ref().map(|t| t.request_id.clone()) else {
-        return;
-    };
-    let args = json!({"target_request_id": target, "permission_mode": mode.id()});
-    if let Some(id) = app.send("ai.chat.permission_mode", args, "assistant.permission") {
-        app.assistant.in_flight.modes.push((id, target));
-    }
-}
-
-fn on_mode_reply(app: &mut App, r: &Reply) {
-    let mut list = std::mem::take(&mut app.assistant.in_flight.modes);
-    let found = take_finished(app, &mut list);
-    app.assistant.in_flight.modes = list;
-    let Some(target) = found else { return };
-    if app
-        .assistant
-        .turn
-        .as_ref()
-        .is_none_or(|t| t.request_id != target)
-    {
-        return;
-    }
-    if r.error.is_some() {
-        app.toast(
-            ToastTone::Warning,
-            &t("assistant:composer.permission.notApplied.title"),
-            Some(t("assistant:composer.permission.notApplied.body")),
-            Some("assistant-permission-mode-not-applied"),
-        );
-        return;
-    }
-    let released: Vec<String> = r.data["released_call_ids"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str().map(str::to_owned))
-        .collect();
-    app.assistant
-        .pending_consents
-        .retain(|c| !released.contains(&c.call_id));
 }
 
 // ---- Branch and edit ---------------------------------------------------------------------------
@@ -1428,18 +1423,26 @@ fn kept(messages: &[Msg]) -> Vec<Msg> {
             let mut n = Msg::new(stream::make_id("msg"), m.role, m.content.clone());
             n.notices = m.notices.clone();
             if m.role == Role::Assistant {
-                n.provenance = m.provenance.as_ref().and_then(super::model::recovery);
+                n.provenance = m
+                    .provenance
+                    .as_ref()
+                    .and_then(super::model::local_provenance);
                 if n.provenance.is_some() && m.status == MsgStatus::Error {
                     n.status = MsgStatus::Error;
                     n.finish_reason = Some("error".into());
                 }
             }
-            (!n.content.is_empty() || n.provenance.is_some()).then_some(n)
+            // Match history::next_visible so a cancelled, receipt-only
+            // reply cannot shift the remaining saved branch out of sync.
+            let has_action = n.provenance.as_ref().is_some_and(|p| {
+                p.get("restore_point").is_some() || p.get("local_results").is_some()
+            });
+            (!n.content.is_empty() || has_action).then_some(n)
         })
         .collect()
 }
 
-fn hold_queue(app: &mut App) {
+pub(super) fn hold_queue(app: &mut App) {
     for row in &mut app.assistant.queued {
         row.held = true;
     }
@@ -1686,7 +1689,6 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
         "assistant.chat" => on_chat_reply(app, r),
         "assistant.consent" => on_consent_reply(app, r),
-        "assistant.permission" => on_mode_reply(app, r),
         _ => {}
     }
 }
@@ -1895,6 +1897,19 @@ pub(super) mod tests {
         let one = app.assistant.queued[1].id.clone();
         move_to_front(&mut app, &one);
         assert_eq!(app.assistant.queued[0].prompt, "One");
+    }
+
+    #[test]
+    fn changing_the_selected_model_holds_a_queued_question() {
+        let mut app = ready_app();
+        assert!(send_prompt(&mut app, "First?", None));
+        assert!(send_prompt(&mut app, "Second?", None));
+        let row = app.assistant.selection_row.clone().unwrap();
+        crate::assistant::choose(&mut app, row, "another-model".into());
+        abort(&mut app);
+        assert!(app.assistant.queued[0].held);
+        assert!(!send_next(&mut app));
+        assert_eq!(chats(&app).len(), 1);
     }
 
     /// A queued question owns the files it was submitted with: one still uploading, or attached
@@ -2171,6 +2186,7 @@ pub(super) mod tests {
         assert!(paused_at(&app, &a1) && can_keep_going(&app));
         keep_going(&mut app);
         let (_, a2) = running(&mut app);
+        assert_eq!(chats(&app)[1]["resume_work"], true);
         assert!(chats(&app)[1].get("attachments").is_none());
         assert_eq!(chats(&app)[1]["screen_context"], Value::Null);
         assert_eq!(
@@ -2193,6 +2209,65 @@ pub(super) mod tests {
         assert!(!paused_at(&app, &a1) && !paused_at(&app, &a2));
         keep_going(&mut app);
         assert_eq!(chats(&app).len(), 2);
+    }
+
+    #[test]
+    fn only_keep_going_opts_in_to_the_private_continuation_note() {
+        for explicit in [false, true] {
+            let mut app = ready_app();
+            set_permission_mode(&mut app, PermissionMode::Approval);
+            assert!(send_prompt(&mut app, "Check", None));
+            let (request, _) = running(&mut app);
+            crate::app::tests::answer(
+                &mut app,
+                &request,
+                "ai.chat",
+                json!({"finish_reason": "tool_loop_max_iterations"}),
+            );
+            app.pump();
+            if explicit {
+                keep_going(&mut app);
+            } else {
+                assert!(send_prompt(
+                    &mut app,
+                    &t("assistant:message.keepGoingPrompt"),
+                    None
+                ));
+            }
+            assert_eq!(chats(&app)[1]["resume_work"] == true, explicit);
+        }
+    }
+
+    #[test]
+    fn branching_skips_receipt_only_replies_but_keeps_receipts_with_cards_and_text() {
+        let mut empty = Msg::new("cancelled", Role::Assistant, "");
+        empty.provenance = Some(json!({"privacy_receipt":{"local":true}}));
+        let mut text = Msg::new("answer", Role::Assistant, "Ready");
+        text.provenance = empty.provenance.clone();
+        let mut card = Msg::new("card", Role::Assistant, "");
+        card.provenance =
+            Some(json!({"privacy_receipt":{"local":true},"local_results":[{"wallet":"local"}]}));
+        let entries = kept(&[empty, text, card]);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].content, "Ready");
+        assert!(entries[1].provenance.as_ref().unwrap()["local_results"].is_array());
+        for entry in entries {
+            assert_eq!(entry.provenance.unwrap()["privacy_receipt"]["local"], true);
+        }
+    }
+
+    #[test]
+    fn stored_error_can_show_local_results_without_a_write() {
+        let entries = super::super::model::stored_messages(&json!({"messages":[
+            {"role":"assistant","content":"","finish_reason":"error","provenance":{"local_results":[{"wallet":"local"}]}}
+        ]}));
+        let entries = kept(&entries);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].status, MsgStatus::Error);
+        assert_eq!(
+            entries[0].provenance.as_ref().unwrap()["local_results"][0]["wallet"],
+            "local"
+        );
     }
 
     #[test]

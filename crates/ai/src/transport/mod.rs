@@ -359,6 +359,7 @@ impl HttpClient {
     fn open(
         &self,
         path: &str,
+        model: Option<&str>,
         body: Option<Vec<u8>>,
         accept_sse: bool,
         timeout: Duration,
@@ -387,7 +388,12 @@ impl HttpClient {
         )
         .map_err(|error| error.app_error())?;
         let mut request = Request::new(Subsystem::Ai, endpoint, tls);
-        if self.config.on_device && is_loopback_http_url(&self.config.base_url) {
+        // Model discovery stays local. A generation or probe for a cloud
+        // model must not inherit the loopback exception to offline mode.
+        if self.config.on_device
+            && is_loopback_http_url(&self.config.base_url)
+            && !model.is_some_and(crate::providers::cloud_tagged)
+        {
             request = request.on_device_ai();
         }
         let consent = Consent::explicit_trigger(&request);
@@ -511,7 +517,7 @@ impl HttpClient {
     /// `list_models(strict=...)`: `GET /models`. Forgiving by default: a
     /// 4xx or an unexpected body lists nothing.
     pub fn list_models(&mut self, strict: bool) -> Result<Vec<Value>, AppError> {
-        let mut stream = match self.open("models", None, false, self.config.timeout) {
+        let mut stream = match self.open("models", None, None, false, self.config.timeout) {
             Ok(stream) => stream,
             Err(error) if error.code == "ai_request_invalid" && !strict => return Ok(Vec::new()),
             Err(error) => return Err(error),
@@ -720,7 +726,13 @@ impl HttpClient {
             let prepared = self.prepare(format, omit_store, request, stream);
             let body = kassiber_pyjson::dumps(&prepared.body, &Default::default())
                 .map_err(|error| AppError::new("internal_error", error.to_string()))?;
-            match self.open(prepared.path, Some(body.into_bytes()), stream, timeout) {
+            match self.open(
+                prepared.path,
+                Some(request.model),
+                Some(body.into_bytes()),
+                stream,
+                timeout,
+            ) {
                 Ok(response) => return Ok((response, notices)),
                 Err(error) => {
                     if prepared.store_sent && names_store(&error) {

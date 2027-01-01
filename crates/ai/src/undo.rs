@@ -51,7 +51,7 @@ fn mapping(value: Option<&Value>) -> Option<&Value> {
 /// `_btc_text(msat)`: `format(Decimal(msat) / MSAT_PER_BTC, "f")` without
 /// trailing zeros, for a positive integer; the division keeps Kassiber's 32
 /// significant digits (`kassiber/__init__.py`), rounding half to even.
-fn btc_text(msat: Option<&Value>) -> Option<Value> {
+pub(crate) fn btc_text(msat: Option<&Value>) -> Option<Value> {
     const PRECISION: usize = 32;
     let Some(Value::Int(msat)) = msat else {
         return None;

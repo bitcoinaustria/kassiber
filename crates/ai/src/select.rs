@@ -805,6 +805,63 @@ pub fn build_area_tools(areas: &[&str], profile: Option<&str>) -> Vec<&'static T
     responses_tool_definitions(true, &Some(selected), allowed)
 }
 
+/// Only suggest a pack that really advertises this tool to this recipient.
+pub(crate) fn load_hint(tool: &ToolEntry, profile: &str, full: bool) -> Option<String> {
+    let pack = tool_capabilities(tool).into_iter().find(|pack| {
+        TOOL_CAPABILITY_NAMES.contains(pack)
+            && strip_on_device_only(build_area_tools(&[pack], Some(profile)), full)
+                .iter()
+                .any(|entry| entry.name == tool.name)
+    })?;
+    Some(format!("If needed, request the {pack} area with load_tools. Check the returned tools before trying again."))
+}
+
+#[cfg(test)]
+#[test]
+fn discovery_hints_require_a_loadable_tool() {
+    let offered = crate::catalog::get_tool("ui.transactions.list").unwrap();
+    assert!(load_hint(offered, "scoped", true).is_some());
+    let attachment = crate::catalog::get_tool("ui.wallets.read_document").unwrap();
+    assert!(load_hint(attachment, "scoped", true).is_none());
+}
+
+/// Common tools for scoped HTTP chat. The model loads other areas as
+/// needed, regardless of the question's language or wording.
+pub(crate) fn focused_start(table: bool) -> Vec<&'static ToolEntry> {
+    let mut names = vec![
+        "ui.imports.list",
+        "ui.imports.rollback.plan",
+        "read_skill_reference",
+        "ui.transactions.list",
+        "ui.transactions.search",
+        "ui.transactions.extremes",
+        "ui.transactions.metadata.update",
+        "ui.transactions.history",
+        "ui.transactions.review_context",
+        "ui.transactions.resolve",
+        "ui.transfers.review_context",
+        "ui.transfers.suggest",
+        "ui.transfers.list",
+        "ui.transfers.pair",
+        "ui.report.blockers",
+        "ui.journals.quarantine.groups",
+        "ui.journals.quarantine_explain",
+        "ui.review.worklist",
+        "ui.workspace.health",
+        "ui.visuals.render",
+        "ui.wallets.list",
+    ];
+    if table {
+        names.extend([
+            "ui.wallets.analyze_file",
+            "ui.wallets.import_attachment.plan",
+            "ui.wallets.import_attachment.apply",
+            "ui.wallets.request_input",
+        ]);
+    }
+    responses_tool_definitions(true, &None, Some(&names))
+}
+
 /// Full agent access is required. The historical name also covers providers
 /// explicitly granted full access and full-access MCP sessions.
 pub const ON_DEVICE_WIRE_NAMES: [&str; 9] = [

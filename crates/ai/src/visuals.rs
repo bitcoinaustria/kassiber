@@ -1330,11 +1330,19 @@ fn cash_flow_visual(spec: &Value, payload: &Value, fiat_currency: &str) -> Built
 }
 
 /// `_transaction_row(tx)`.
-fn transaction_row(tx: &Value) -> Value {
-    // Lightning amounts can be fractions of a sat; the sign must survive.
-    let amount = number(field(tx, "amountSat"))
-        .filter(|n| *n != 0.0)
-        .unwrap_or(0.0);
+fn transaction_row(tx: &Value, by_size: bool) -> Value {
+    // A fee-only debit has a nonzero display amount but ranks at zero.
+    let principal = by_size
+        .then(|| number(field(tx, "principalMsat")))
+        .flatten();
+    let amount = match principal {
+        Some(0.0) => 0.0,
+        Some(msat) if field(tx, "direction") == &s("outbound") => -msat / 1000.0,
+        Some(msat) => msat / 1000.0,
+        None => number(field(tx, "amountSat"))
+            .filter(|n| *n != 0.0)
+            .unwrap_or(0.0),
+    };
     let note: String = or_text(field(tx, "note"))
         .chars()
         .take(MAX_NOTE_CHARS)
@@ -1376,7 +1384,14 @@ fn transaction_row(tx: &Value) -> Value {
                     .unwrap_or(0.0),
             ),
         ),
-        ("fiat_value", number_value(field(tx, "eur"))),
+        (
+            "fiat_value",
+            if principal == Some(0.0) && number(field(tx, "eur")).is_some() {
+                Value::Float(0.0)
+            } else {
+                number_value(field(tx, "eur"))
+            },
+        ),
         ("wallet", or_value(field(tx, "account"), s(""))),
         ("counterparty", or_value(field(tx, "counter"), s(""))),
         ("note", s(note)),
@@ -1386,11 +1401,15 @@ fn transaction_row(tx: &Value) -> Value {
 }
 
 fn transactions_visual(spec: &Value, payload: &Value, fiat_currency: &str) -> Built {
+    let by_size = matches!(
+        text_of(field(spec, "sort")).as_str(),
+        "largest" | "smallest"
+    );
     let rows: Vec<Value> = match get(payload, "txs") {
         Some(Value::List(txs)) => txs
             .iter()
             .filter(|tx| matches!(tx, Value::Dict(_)))
-            .map(transaction_row)
+            .map(|tx| transaction_row(tx, by_size))
             .collect(),
         _ => Vec::new(),
     };
@@ -1550,7 +1569,7 @@ fn transaction_flow_visual(
         caveats.push(caveat("transaction_quarantined", None));
     }
     let transaction = match get(context, "transaction") {
-        Some(resolved @ Value::Dict(_)) => transaction_row(resolved),
+        Some(resolved @ Value::Dict(_)) => transaction_row(resolved, false),
         _ => Value::Null,
     };
     let visual = header(spec, "flow", fiat_currency, vec![]);
@@ -1931,99 +1950,32 @@ pub fn tool_result_for_model(result: &Value) -> Value {
     result
 }
 
-/// `_chat_visual_transactions_payload(conn, spec)`: the list read, and for a
-/// size order each direction read from the end that matches, merged.
+/// Read both directions in one ordered snapshot. Size rankings describe
+/// payments, excluding transfers and swaps whose display amount can be a fee.
 fn transactions_payload(book: &mut dyn Book, spec: &Value) -> Result<Value, ToolError> {
-    let filters = field(spec, "report_args").clone();
-    let limit = field(spec, "limit").clone();
+    let mut args = field(spec, "report_args").clone();
     let sort = text_of(field(spec, "sort"));
-    let with = |extra: Vec<(&str, Value)>| {
-        let mut args = filters.clone();
-        for (key, value) in extra {
-            kassiber_envelope::set(&mut args, key, value);
-        }
-        args
-    };
-    if sort == "recent" || sort == "oldest" {
-        let args = with(vec![
-            ("limit", limit),
-            ("sort", s("occurred-at")),
-            ("order", s(if sort == "recent" { "desc" } else { "asc" })),
-        ]);
-        return book.read("ui.transactions.list", &args, "gui");
+    let size = matches!(sort.as_str(), "largest" | "smallest");
+    if size {
+        kassiber_envelope::set(&mut args, "view", s("observations"));
+        kassiber_envelope::set(&mut args, "flow", s("payments"));
     }
-    // The amount sort is signed: receipts positive, payments negative. Per
-    // direction the size order is one end of it.
-    let largest = sort == "largest";
-    let order = |direction: &str| match (direction, largest) {
-        ("inbound", true) | ("outbound", false) => "desc",
-        _ => "asc",
-    };
-    let directions: Vec<String> = match get(&filters, "direction") {
-        Some(direction) if kassiber_envelope::truthy(direction) => vec![text_of(direction)],
-        _ => vec!["inbound".into(), "outbound".into()],
-    };
-    // A size ranking reads payments in and out, as the Transactions page's
-    // Incoming and Outgoing tiles count them: a transfer between the book's
-    // own wallets or a swap moves no value out of the book, and its row shows
-    // only the fee while the list sorts it by the whole amount moved.
-    let flow = |direction: &str| {
-        if direction == "inbound" {
-            "incoming"
+    kassiber_envelope::set(&mut args, "limit", field(spec, "limit").clone());
+    kassiber_envelope::set(
+        &mut args,
+        "sort",
+        s(if size { "amount" } else { "occurred-at" }),
+    );
+    kassiber_envelope::set(
+        &mut args,
+        "order",
+        s(if matches!(sort.as_str(), "smallest" | "oldest") {
+            "asc"
         } else {
-            "outgoing"
-        }
-    };
-    let mut candidates: Vec<(String, Value)> = Vec::new();
-    let mut total = 0i64;
-    for direction in &directions {
-        let page = book.read(
-            "ui.transactions.list",
-            &with(vec![
-                ("direction", s(direction.as_str())),
-                ("flow", s(flow(direction))),
-                ("limit", limit.clone()),
-                ("sort", s("amount")),
-                ("order", s(order(direction))),
-            ]),
-            "gui",
-        )?;
-        total += int(field(&page, "total")).unwrap_or(0);
-        if let Some(Value::List(txs)) = get(&page, "txs") {
-            for tx in txs {
-                // `{str(tx.get("id")): tx ...}`: a later copy replaces an
-                // earlier one in its place.
-                let id = kassiber_envelope::py_str(field(tx, "id"));
-                match candidates.iter_mut().find(|(known, _)| *known == id) {
-                    Some((_, slot)) => *slot = tx.clone(),
-                    None => candidates.push((id, tx.clone())),
-                }
-            }
-        }
-    }
-    let size = |tx: &Value| {
-        let amount = field(tx, "amountSat");
-        if kassiber_envelope::truthy(amount) {
-            number(amount).unwrap_or(0.0).abs()
-        } else {
-            0.0
-        }
-    };
-    let mut ordered: Vec<Value> = candidates.into_iter().map(|(_, tx)| tx).collect();
-    ordered.sort_by(|a, b| {
-        let (a, b) = if largest {
-            (size(b), size(a))
-        } else {
-            (size(a), size(b))
-        };
-        a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let keep = int(&limit).unwrap_or(0).max(0) as usize;
-    ordered.truncate(keep);
-    Ok(dict([
-        ("txs", Value::List(ordered)),
-        ("total", Value::from(total)),
-    ]))
+            "desc"
+        }),
+    );
+    book.read("ui.transactions.list", &args, "gui")
 }
 
 /// `_chat_visual_payload(conn, runtime, raw_args)`: an assistant visual from
@@ -2113,6 +2065,25 @@ pub fn render(book: &mut dyn Book, arguments: &Value) -> Result<Value, ToolError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn size_ranking_shows_principal_separately_from_fee_only_debits() {
+        let tx = dict([
+            ("principalMsat", 0.into()),
+            ("direction", s("outbound")),
+            ("amountSat", (-10).into()),
+            ("feeSat", 10.into()),
+            ("eur", Value::Float(0.01)),
+        ]);
+        let ranked = transaction_row(&tx, true);
+        assert_eq!(field(&ranked, "amount_sat"), &Value::Float(0.0));
+        assert_eq!(field(&ranked, "fee_sat"), &Value::Float(10.0));
+        assert_eq!(field(&ranked, "fiat_value"), &Value::Float(0.0));
+        assert_eq!(
+            field(&transaction_row(&tx, false), "amount_sat"),
+            &Value::Float(-10.0)
+        );
+    }
 
     #[test]
     fn overview_explains_booked_only_gains_without_claiming_complete_coverage() {

@@ -547,12 +547,38 @@ fn entries(state: &Value) -> Vec<&Value> {
     }
 }
 
+/// New files only. Do not copy model-facing captions, filenames, or text.
+pub(super) fn inspection_index(state: &Value) -> String {
+    entries(state)
+        .into_iter()
+        .filter(|e| get(e, "new") == Some(&Value::Bool(true)))
+        .map(|e| format!("{} ({})", text(get(e, "id")), kind_noun(&kind_of(e))))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A bare table submission asks only about newly staged files.
+pub(super) fn table_reads(state: &Value) -> Vec<crate::planner::AutoRead> {
+    entries(state)
+        .into_iter()
+        .filter(|file| {
+            get(file, "new") == Some(&Value::Bool(true))
+                && CHAT_TABLE_KINDS.contains(&kind_of(file).as_str())
+        })
+        .map(|file| crate::planner::AutoRead {
+            name: "ui.wallets.analyze_file",
+            arguments: dict([("file", s(text(get(file, "id"))))]),
+        })
+        .collect()
+}
+
 /// `_chat_files_note(state, views)`: which files are attached, and how the
 /// model can read each. It reaches whatever provider serves the turn, so
 /// filenames are disclosed only with full agent access; a restricted
 /// provider gets the extension only. Paths are never disclosed.
 pub fn chat_files_note(state: &Value, views: &[(String, ChatFileView)]) -> String {
-    let full_access = crate::executor::full_access(state);
+    let private = get(state, "private_sharing") == Some(&Value::Bool(true));
+    let full_access = !private && crate::executor::full_access(state);
     let mut lines = Vec::new();
     let mut has_table = false;
     for entry in entries(state) {
@@ -560,7 +586,9 @@ pub fn chat_files_note(state: &Value, views: &[(String, ChatFileView)]) -> Strin
         let filename = text(get(entry, "filename"));
         let kind = kind_of(entry);
         let noun = kind_noun(&kind);
-        let described = if full_access && !filename.is_empty() {
+        let described = if private {
+            noun.to_owned()
+        } else if full_access && !filename.is_empty() {
             format!("{noun} {}", kassiber_pytext::repr_str(&filename))
         } else {
             let extension = super::screen::extension(&filename);
@@ -572,7 +600,13 @@ pub fn chat_files_note(state: &Value, views: &[(String, ChatFileView)]) -> Strin
         };
         let how = if CHAT_TABLE_KINDS.contains(&kind.as_str()) {
             has_table = true;
-            format!("look at it with ui.chat_files.inspect (file=\"{file_id}\")")
+            if private {
+                format!(
+                    "check ledger rows locally with ui.wallets.analyze_file (file=\"{file_id}\")"
+                )
+            } else {
+                format!("look at it with ui.chat_files.inspect (file=\"{file_id}\")")
+            }
         } else if !full_access {
             "not shown: this provider's agent access is restricted".to_owned()
         } else {
@@ -582,7 +616,7 @@ pub fn chat_files_note(state: &Value, views: &[(String, ChatFileView)]) -> Strin
                 .map_or_else(|| "not shown".to_owned(), |(_, view)| view.shown.clone())
         };
         let label = kassiber_pytext::strip(&text(get(entry, "label"))).to_owned();
-        let said = if label.is_empty() {
+        let said = if !full_access || label.is_empty() {
             String::new()
         } else {
             format!("; the user describes it as \"{label}\"")
@@ -612,10 +646,7 @@ pub fn chat_files_note(state: &Value, views: &[(String, ChatFileView)]) -> Strin
         );
     }
     if has_table {
-        guidance.insert(
-            0,
-            "Start with ui.chat_files.inspect. For evidence, use ui.chat_files.artifacts, ui.chat_files.keys and ui.chat_files.match. Read all pages. Distinguish exact matches from leads. An address or key in a file does not establish ownership. An invoice does not prove payment. Never repeat signing material. Only propose adding a wallet the user identifies as theirs, using ui.chat_files.wallets.plan and its separate confirmation. Never infer ownership from a file or add every key. Use ui.chat_files.reference.plan to keep a selected document link with a matched payment without opening the link. Report unresolved cases as numbered questions with sheet and cell references. For ledger tables, inspect the suggested rows with ui.wallets.analyze_file. For a requested import, explain ui.wallets.import_attachment.plan before calling .apply with the same file. Auto and Full access can apply immediately. Never re-type amounts or dates from any file into an import; the importer reads them from the file.",
-        );
+        guidance.push("Use file IDs and import plans. Never retype amounts or dates, infer ownership from a key, treat an invoice as payment, or repeat signing material. A wallet requires explicit identification and confirmation. Apply only requested imports.");
     }
     format!(
         "Kassiber note for this turn: the user attached these files to the chat.\n{}\n{}",
@@ -652,7 +683,9 @@ pub fn attach_chat_files_to_turn(
     let mut earlier_parts: Vec<Value> = Vec::new();
     let mut images = 0usize;
     let mut image_bytes = 0usize;
-    if crate::executor::full_access(state) {
+    if get(state, "private_sharing") != Some(&Value::Bool(true))
+        && crate::executor::full_access(state)
+    {
         let mut shown: Vec<&Value> = files
             .iter()
             .copied()

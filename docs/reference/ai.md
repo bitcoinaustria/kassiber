@@ -3,6 +3,8 @@
 The desktop Assistant and `kassiber chat` use the same provider configuration,
 tool loop, and daemon authority. External coding/terminal assistants can use
 the [checked-in CLI skill](../../skills/kassiber/SKILL.md).
+The [assistant benchmark](assistant-benchmark.md) describes how to compare
+the two workflows on the same disposable book.
 
 Accounting, imports, matching, and reports remain deterministic and work without
 AI. Models can propose classifications, extract document fields, and help resolve
@@ -169,7 +171,7 @@ replay out, once; a refusal naming neither drops the effort first. The answer th
 `reasoning_effort_unavailable` notice through the same allowlist as
 `fast_mode_unavailable`: an `ai.chat.status` record, the terminal provenance
 `notices` (and so `kassiber chat --machine`), stored history, and the
-desktop's notice under the answer.
+desktop's notice under the answer for reasoning effort. Fast mode falls back silently in the interface.
 
 Model listings feed the picker's reasoning column. A model whose `supported_parameters`
 include `reasoning`, `include_reasoning`, or `reasoning_effort` (OpenRouter
@@ -332,32 +334,133 @@ material into a remote model unless that is acceptable for your threat model.
 
 If in doubt, keep inference local, or restrict the provider's agent access.
 
+### Sharing in desktop chat
+
+Open the model picker beside Send and choose one [permission mode](#permission-modes)
+in its footer for both data sharing and actions. **Auto** is the default for new desktop chats.
+Choose **Approval** for more review or **Full access** to trust the
+selected agent with sensitive data and all available actions. Saved Private
+settings migrate to Approval.
+
+**Private** below describes minimized results. It applies in Approval,
+with restricted providers, and in Auto for remote endpoints, LAN servers
+and CLI agents. Auto permits detailed results for a configured loopback
+local provider or an acknowledged confidential provider (`tee`). On a
+local endpoint, Ollama model IDs ending in `:cloud` or `-cloud` use the
+remote sharing rules even with an empty model cache. This also covers
+a trailing `:latest` on a cloud model. Offline mode blocks chats and
+connection test prompts for these models. A local server can still forward
+requests under other names. Kassiber does not independently verify enclave
+attestation.
+
+Private withholds ordinary page context and media and disables native
+session reuse. A paused task shares a short list of tool names and
+outcomes only when you choose **Keep going**. The model may see readiness
+flags, counts, current quarantine reasons, chart counts, table issue
+codes and row numbers, import counts, temporary plan references and names
+of fields verified or reverted. In Approval and Auto, other details require **Share once** with
+a preview. Declining keeps the result local. In those modes, pinned context and a separate
+local vision reader also require confirmation. Detailed access can include
+the current page, attachments and full results within provider limits.
+
+In Auto, Kassiber can display financial results beside the answer. With
+minimized sharing this is the default for transaction totals and the
+largest or smallest observations. Local totals include fees and signed
+wallet changes. Tied observations show wallet names and BTC amounts in
+sats so you can distinguish entries with identical timestamps. The model
+receives a count and display status, plus tie information for rankings.
+If the model needs the figures for analysis, Kassiber asks before sharing them.
+
+Every mode normally sends your messages and conversation text to the
+chosen provider. Pasted text and details repeated in an answer can travel
+again. A provider can retain them. Start a new chat to leave them behind.
+
+When the model asks to analyze the largest withdrawal in Private,
+Kassiber can ask to share one result with its ID, timestamp, direction, asset and
+exact principal. The wallet name and memo stay out of this preview. An
+ordered list of the largest or smallest entries shares the same fields
+for each result, the number of matches and whether the first amount is tied.
+An identical compact result can be used again in that answer without another
+prompt. Resolving the same approved ID can repeat its unchanged identity
+fields. A different result needs its own decision. Declining a transaction
+result withholds further transaction and transfer details for that answer.
+If the model requests transaction lists, searches, rankings or transfer
+comparisons together in a round of up to eight read calls, compact
+results can share one preview. Help lookups can accompany them. The decision
+applies to the entire preview once. Separate rounds can still need separate reviews. Changes and network
+requests keep their own authorization rules.
+
+For a table it cannot map, the assistant can ask to share just the proposed
+column names. Check the list on the card. The first line of some exports
+contains personal details, and the automatic checks cannot catch every
+case. Declining keeps the names local and stops further table disclosure
+requests for that answer. You can still discuss row counts and issue codes.
+
+An observation page requested in Private offers a compact preview with
+transaction IDs, dates, types, assets, amounts and fees. It can include
+wallet labels when the lookup spans wallets. For transaction lists and
+searches, Private replaces the page cursor with a short reference for
+that tool and answer. The cursor encodes book identifiers and filters
+and stays on this device.
+Memos, counterparties and pricing history stay out of this preview. A
+separate review read can offer more detail. A count alone returns no IDs.
+
+The model interprets your instructions in any language. Phrases such as
+“read only”, “only counts” and “stay offline” do not switch permissions,
+isolate the conversation or disable tools. A model can misunderstand an
+instruction. Choose **Approval** to review changes and detailed disclosures.
+Start a new chat to leave earlier conversation behind. The provider receives
+your question even when the book checks run locally.
+
+For a preview of the latest import, the assistant can ask directly for the
+effect on this book without listing wallets. The model receives counts
+and flags, including whether reviewed work would be lost. To actually
+undo an import it needs a separate plan for the exact run.
+
+For transaction counts, the model can request `view=count` without receiving
+rows. A summary includes amounts, even for groups of one. In minimized
+chat you can review these figures before sharing them. Counts and
+overlapping filters can reveal activity in a small book. In Full access a
+model can request detailed records directly within provider limits.
+
+In every chat mode, the readiness tool asks the model to choose a view.
+`price_count` returns the unpriced count and the current missing-price
+reason when available. `summary` includes readiness flags, counts and current
+reason codes. The result tells the model which summary it received.
+The desktop receipt below the answer indicates when a follow-up model
+request included a report or quarantine summary. This is a positive
+indicator for those summaries. Other tools, messages and history can also
+share information. Both readiness and quarantine checks accept `details`
+within the usual sharing limits. Calls that omit a view get a summary.
+A price count alone cannot establish report readiness. Chat reads skip
+automatic maintenance, so stored journals can be stale.
+
 ### Agent access
 
 Each provider has an `agent_access` setting, `full` by default. With full
-access the assistant gets every tool and unprojected result: custody-gap,
+access and detailed results the assistant can use the full catalog, including custody-gap,
 coverage and lineage reads and `ui.custody.review.apply`; review batches
 with pairs, dismissals, component revisions, custody-gap actions,
 acquisition kinds, shared transaction answers and coarse-price acceptance; chain-analysis
 sources, acquisition and dataset tools; chain-analysis results with their
 txids, outpoints and labels instead of opaque references; and an attached
-file's cell values and name. `restricted` keeps an off-device provider to the
-projected surface: those tools are denied with `agent_access_restricted`,
+file's cell values and name. For a `restricted` provider, the daemon
+denies those tools with `agent_access_restricted`,
 chain-analysis results are projected, and an attachment is reduced to headers,
 counts and the column plan (its import plan likewise drops dates, amounts and
 the filename, and a changed-rows refusal keeps its code but not the example
 row's id and amounts). Attached images and PDFs are not shown to a restricted
-provider at all. A provider on this device (kind `local` at a
-loopback URL) always has full access.
+chat provider at all. This restriction also applies on loopback and in
+Full access mode.
 
 Set it in the provider form (**Restrict what the assistant can use**) or with
 `kassiber ai providers create|update --agent-access full|restricted`. The
-daemon decides it once per chat in `_provider_has_full_agent_access`; a direct
+daemon resolves the stored grant before each turn. A direct
 caller without that decision is restricted, and external agents over MCP use
 the access mode the user chose for them (see [MCP](mcp.md)). Neither mode sends
 descriptors, xpubs, wallet configuration, secrets, local paths or URLs, or
-offers raw shell, filesystem or CLI dispatch, and consent still gates every
-write.
+offers raw shell, filesystem or CLI dispatch. The chat's permission mode
+determines which available actions require confirmation.
 
 The [private Bitcoin origins panel](private-origins.md) is local even with
 full access. Its selections and identity answers have no assistant or MCP
@@ -394,42 +497,70 @@ renderer-only, so only the user's own Sync now contacts an exchange.
 
 ### Permission modes
 
-The daemon applies the chat's `permission_mode` to writes, network requests
-and sensitive reads.
+The model chooses tools. The daemon checks the actual call, its arguments,
+the recipient and the book before releasing data or applying a change.
 
-- `approval` asks before each call, as before: allow once, allow for this
-  chat, or deny. Once-only tools (`AI_TOOL_ONCE_ONLY_CONSENT`) never take a
-  chat-wide allow. An absent mode is `approval`.
-- `auto` approves a tool marked `reversible` that does not egress, and asks
-  for everything else. A reversible tool's change can be taken back with
-  another AI tool whose arguments the result carries; the classification lives
-  in `REVERSIBLE_TOOLS` in `crates/ai/src/catalog.rs` and a test pins it.
-  Network access (sync, rate fetches, maintenance that may refresh,
-  chain-analysis acquisition), deletes without a restore, rollbacks, exports,
-  policy changes and batch writes always ask.
-- `full_access` approves ordinary calls automatically, including network tools.
-  Sharing a wallet address range or its signers, saving or dissolving an account group,
-  confirming workbook wallet ownership, storing a private link and inspecting
-  a managed document always require
-  individual confirmation. Reading other books requires one decision per answer,
-  even after switching modes or passing
-  `--yes` to terminal chat.
+- `approval` minimizes results on every route and asks about changes and
+  network calls. Where offered, allow once, allow for this chat or deny.
+  A metadata edit cannot give later edits a standing grant.
+- `auto` uses the [recipient rules](#sharing-in-desktop-chat) above. It can
+  approve local note and tag edits, creating a saved view, saving a chain
+  analysis case, processing journals and simple additive attachment imports.
+  These actions must be reversible and local. A general refresh can also
+  use the book's existing report refresh permission as described below.
+  Accounting classifications, rollbacks, review batches, configuration,
+  exports and other network actions still need review.
+- `full_access` authorizes every available tool without approval prompts.
+  Choose it only for an agent you trust with sensitive data, changes and
+  network calls. It can read address ranges, signers and summaries of
+  other books in this workspace. It can also edit account groups, apply
+  a custom import or store a private link. This applies to saved chats
+  that already use Full access.
 
-`ai.chat` takes `permission_mode`; `ai.chat.permission_mode`
-(`{target_request_id, permission_mode}`) changes a running chat's mode and
-releases every waiting call the new mode approves, returning
-`released_call_ids`. An unknown or finished chat returns `updated: false`,
-`reason: "not_found"`, like `ai.tool_call.consent`. `kassiber chat
---permission-mode approval|auto|full_access` sets it for the CLI (default
-`approval`). Approvals by a mode are audited as `mode_auto` or
-`mode_full_access`, never as a user click.
+For a requested refresh, Auto can run `ui.maintenance.run` locally
+(`sync=never`) or under the book's report refresh settings
+(`sync=if_enabled`, the default). The latter checks the current book
+policy and enabled source classes at execution. With report sync off,
+it can still rebuild stale journals and check blockers. It cannot
+force a connection. A saved node by itself grants no permission.
+Forced refresh (`sync=always`), direct wallet sync and live Lightning
+node queries still need a grant. A normal report question does not
+trigger maintenance. Approval continues to ask before maintenance.
+
+On minimized routes the model gets a short result for journal processing,
+wallet sync or maintenance. It can include counts, readiness, whether sync
+ran, cached or skipped status and failures. Wallet names, server errors
+and individual rows stay out of these receipts. The app can show a more
+detailed local result.
+
+Approval asks before a ranked edit. Auto can apply a reversible note or
+tag edit using a single-use reference to a unique local ranking. Other
+ranked edits still require review. Both modes ask before an import that
+interprets columns, fees, sheets, row ranges or non-entry rows, assumes
+transfers only or reprices existing records. In Full access these tools
+still validate their selections and plans. Missing facts and ties can
+require clarification. A stale plan cannot run in any mode.
+
+The [provider access limit](#agent-access) applies in every mode. A
+restricted provider or the daemon option `sharing=private` gets summaries in
+Full access. Withheld details stay local without an offer to widen access.
+
+
+The CLI option `--permission-mode approval|auto|full_access` and daemon
+`permission_mode` argument on a new chat default to `approval`.
+Changing mode during an answer stops it, holds queued questions and never
+releases waiting calls. Already committed changes remain. Send again under
+the new mode. See the [daemon protocol](daemon.md) for the legacy control
+request. Mode approvals are audited as `mode_auto` or `mode_full_access`.
 
 A reversible tool's successful result carries
 `undo: {"tool": <wire name>, "arguments": {...}}`, the call that takes the
 change back: unpair a pair, delete a dismissal, revert a metadata or
 quarantine edit through `ui_transactions_history_revert`, plan a component's
 supersede or undo, plan an import rollback, and so on. A plan-bound inverse
-names its plan tool. No hint means nothing to undo (an edit that changed
+names its plan tool. In Private a note edit or saved view can instead return
+a single-use undo reference. Copy the exact arguments within this answer.
+Kassiber resolves them locally before checking consent. No hint means nothing to undo (an edit that changed
 nothing) or no single call (several components created at once).
 
 Codex, Claude, OpenCode, and GitHub Copilot CLI providers are
@@ -1264,12 +1395,17 @@ on real terminals, and these commands:
   switch re-resolves that provider's default model and rolls back on error.
 - `/allow <tool>`, `/allowed` — manage which mutating tools are pre-approved
   for this session.
+- `/continue` — resume a tool turn paused at its round limit in this chat.
 - `/new` — start a fresh conversation without restarting the daemon.
 
 Ctrl-C during a reply cancels that turn cooperatively and keeps the session.
-Daemon-side `allow_session` consent lasts for the chat session (its
-`session_id`) while the daemon runs; the REPL also carries an interactive
-"[s] session" answer across turns client-side and re-sends it for that tool.
+The REPL remembers `/allow` and interactive "[s] session" answers for
+the current conversation and recipient. Changing the model or provider
+clears those local grants, as does `/new`. If the configured endpoint
+or access changes, reselect the provider with `/provider <name>` before
+continuing. Explicit launch flags such as `--yes` and `--allow-tool`
+apply for the whole invocation.
+Allowing a local refresh for the session does not allow network sync.
 
 Output modes cover scripting:
 
@@ -1279,9 +1415,10 @@ Output modes cover scripting:
   token streaming, and successful tool results draw a compact deterministic
   table straight from the daemon envelope, so tabular numbers on screen never
   depend on the model retyping them correctly. `--plain` turns both off.
-  With piped stdout, the raw answer text is the only thing on stdout —
-  progress labels, tool announcements, tool tables, consent UI, and the
-  provenance footer move to stderr;
+  With piped stdout, the raw answer text is followed by any local results.
+  These may include exact amounts, wallet labels and dates. Progress labels,
+  tool announcements, consent UI and the provenance footer go to stderr.
+  Interactive tool tables are omitted when redirected.
 - `--machine` / `--format json` (one-shot only) emits a single `chat` envelope
   with the final message, `finish_reason`, provenance, and tool-call summary;
 - `--stream-json` (one-shot only, mutually exclusive with `--machine`) emits
@@ -1295,13 +1432,14 @@ Output modes cover scripting:
   contains prompts and redacted tool results; treat it like notes, not like
   the encrypted database.
 
-For automation, `kassiber chat --yes "..."` approves mutating tool requests for
+For automation in Approval and Auto, `kassiber chat --yes "..."` approves ordinary changes for
 that chat session without prompting. Custody review, sharing an address range or signers,
 saving or dissolving an account group, workbook wallet ownership and saving
 a private workbook link each require a fresh interactive answer to the
-daemon-validated preview.
-Sharing the book list and summaries always needs an interactive decision for
-that answer, even with `--yes`. Declining lets the assistant continue with
+daemon-validated preview. The same applies to ranked edits requiring review and
+interpreted or repricing imports in [permission modes](#permission-modes).
+In Approval and Auto, sharing the book list and summaries needs an interactive
+decision for that answer, even with `--yes`. Declining lets the assistant continue with
 the current book. Cancelling stops the turn.
 Neither `--allow-tool`, `/allow`, nor prior session consent bypasses that
 requirement, and non-interactive chat denies these tools. Use the explicit
@@ -1353,6 +1491,13 @@ session. Stored exchanges keep the user prompt, the assistant answer, the
 which remain reproducible from the database (use `--transcript` for
 full-fidelity capture).
 
+Auto can include `provenance.local_results` containing exact amounts,
+wallet labels, filter values and dates in the local book. The desktop
+shows these cards separately, and rendered CLI output includes the
+figures even when redirected. Machine clients should read this field
+alongside the text answer. These results follow the usual chat history
+policy. They are never appended to conversation text for the next turn.
+
 Answer provenance includes a UI-only `privacy_receipt`: provider kind,
 local/remote classification, screen route, number of advertised schemas and
 executed tools, plus outbound event/endpoint/byte counts recorded during that
@@ -1386,7 +1531,7 @@ a notice. The daemon accepts only assistant messages before the current prompt
 and keeps only recognised notice phases, stores them as those messages'
 provenance, and never adds them to the model's messages. When the original
 chat was saved, the desktop also sends its local `seed_session_id`. The
-daemon copies restore links and write actions from that chat only within
+daemon copies local results, privacy receipts, restore links and write actions from that chat only within
 the same workspace and profile, stopping at the first difference in role
 or text. A deleted source leaves the new chat without those saved links.
 Neither the source ID nor the recovery fields enter the model's messages.
@@ -1543,7 +1688,26 @@ keeps a bounded list of tool names and outcome codes in memory for the same
 book, saved or temporary chat ID and exact conversation history.
 If two turns have identical visible histories in that chat but different
 tool outcomes, the daemon omits the ambiguous note.
+In Private the desktop requests the note with **Keep going** and the
+interactive CLI requests it with `/continue`. Typing “Keep going” in the CLI
+sends an ordinary message.
+The note contains neither arguments nor results and grants no permissions.
+Attachment-only checks skip it.
 After a restart the assistant relies on the visible conversation and the book.
+
+The timeline counts completed tool steps while the assistant works.
+Stop cancels pending work. A completed change still needs an undo.
+For HTTP providers, when tracked read results exceed 96 KiB, Kassiber
+can replace older large transaction, review and file inspection results
+with a notice to read again if needed. It keeps the last two rounds,
+call IDs, errors and write receipts. This bounds replay of selected
+reads only. Native agents manage their own context. A request for a
+known but unavailable tool can suggest a loadable area. The model
+chooses whether to load it and what to call next. Tool schemas describe
+the available operations. Kassiber enforces disclosure, consent and
+accounting checks independently of the model's choice of steps.
+Import and review plans use single-use references. Only the matching
+apply tool can redeem one in a later round of the same answer.
 
 Tool control stays top-level; generation options still live under `options`.
 When enabled, Kassiber prepends a compact Kassiber skill-aware system prompt,
@@ -1564,24 +1728,18 @@ turn's `request_id` (see [AI tool failures](logging.md#ai-tool-failures)). The
 record keeps the tool, its argument key paths, the error code, the hint and
 redacted details. It never keeps the prompt or an argument value.
 
-Before the provider is called, Kassiber also runs a small deterministic
-read-only router for Kassiber questions. It looks for common accounting intents
-such as pending work, sync readiness, totals, inflow/outflow, balances, tax
-summaries, largest/smallest transactions, transaction search, quarantine,
-the combined review worklist, loans, book-set views, transfers/direct payouts,
-swap-review context, saved review filters, auto-pair rules, and pricing.
-Matching read-only tool results are streamed to the UI and inserted into the
-model context as exact local data, so answers use program-derived facts. That auto-read context is sent as
-untrusted accounting data, not as system instructions, and is bounded per tool
-so large reports cannot silently crowd out everything else.
+Ordinary conversation starts without speculative book reads. The model
+chooses whether and how to inspect the book. Explicit table checks and
+pinned item requests can prepare the requested local evidence first.
+Chat reads never run automatic journal maintenance or wallet sync.
+Current quarantine reasons come from the same book's
+grouped quarantine review, checked against the journal snapshot. In Private
+an unknown reason contributes to `other`. A stale count describes the
+previous run and cannot establish why current entries would be quarantined.
 
-An item the user asked about (a transaction or custody gap pinned with "Ask
-about this", or the transaction panel's Assistant surface) is read too. An item
-that is only open (the transaction in the detail panel, the custody gap under
-review) is shared as its typed entity and not read: in a check with four models
-through a CLI proxy, every model read the shown transaction itself when the
-question was about it, while reading it up front made unrelated questions
-slower and larger. When the desktop sends
+Detailed access can include typed page context. In Private the page
+stays local unless you explicitly pin an item and approve the disclosure.
+With detailed access, when the desktop sends
 `read_pinned_entity: true` with a `screen_context` whose entity the daemon kept
 (a `transaction` of the open book, or a `custody_gap` the open book's gap
 search finds; a gap is checked only for such a request, because the check is a
@@ -1599,24 +1757,12 @@ daemon unbound because the item is not in the open book reads exactly as before.
 The desktop sends it only when that item is the turn's context, not when a page
 request or evidence continuation brings its own, and not after the user removed
 the item from the tray.
-When one of those reads needs current reports or journal-derived state,
-Kassiber refreshes stale local journals first and includes the
-`ui.journals.process` result in the tool result metadata. This refresh is local
-and deterministic, and the same refresh path applies when the desktop GUI reads
-journal-derived daemon kinds such as `ui.reports.*` or `ui.report.blockers`
-directly. Watch-only source refresh remains explicit unless the active profile has
-enabled automatic refresh-before-report maintenance, because refresh can contact
-external services and import new transactions. Automatic refresh results are
-redacted before they enter AI/UI tool metadata; exact backend URLs are not sent
-to the provider. If any source refresh row fails, the maintenance/report-blocker
-path returns a blocking `sync_failed` item instead of saying reports are ready.
-For other tools, the `auto_report_blockers` attachment includes only the readiness
-flag and the sync failure's ID, severity, title, explanation and suggested action.
-It omits source lists, collateral links and other readiness details.
-A later `ui_report_blockers` call in the same turn reads the current stored
-blockers. It skips an already attempted refresh and can omit a failure recorded
-only in the earlier response. A later `ready: true` therefore does not rule
-out that earlier `sync_failed` or establish that the sources are current.
+
+Other clients may enable maintenance when requesting report data. This
+includes direct desktop reads and MCP calls with appropriate grants.
+A chat report read leaves the stored journals alone. Treat stale
+quarantine counts as historical and check for source failures even if a
+later report has no current blockers.
 
 `ui_journals_verify` is a read tool over the [reproducibility check](replay-bundle.md):
 it recomputes the journals in a private in-memory copy and returns statuses,
@@ -1635,10 +1781,24 @@ the answers it gives, and it is not an automatic context read. Replay bundle
 export is not an assistant tool: it needs the user's confirmation and a
 passphrase the assistant must never see.
 
-Quoted or search-like questions can trigger `ui.transactions.search` before the
-provider is called. Matching transaction notes, descriptions, counterparties,
-tags, and values may then be included in the provider context; keep inference
-local when those fields are sensitive.
+The model can request `ui.transactions.search`. With detailed access,
+matching notes,
+descriptions, counterparties, tags and values may be included in the
+provider context. In chat the model must choose a search field. It can select
+`description`, `counterparty`, `note` or `any`. A description search excludes
+matches found only in notes. A missing field returns a validation error
+before the lookup. The model still decides which field you meant. Choose Approval to review
+the details that leave the device.
+
+External agents can use `transactions list --view count` or `--view summary`
+to keep matching rows out of tool output. Both cover all matches without
+a cursor. Summary separates assets and directions and can group by wallet,
+month or year with `--group-by`. Filter with `--kind` or `--description`.
+All words in the latter must match the stored description. A note alone
+cannot match. For quarantine checks, `journals quarantine groups --counts-only`
+returns whole-book counts and known current reason codes. Omit `--group-id`,
+`--cursor` and `--limit`. Stale counts describe the previous run.
+External agents choose which command to run and control what they send on.
 
 Change-audit reads require an explicit previous-answer timestamp. Without a
 baseline, `ui.audit.changes_since_last_answer` returns
@@ -1672,22 +1832,24 @@ skill-aware, but it is not shell-powered or CLI-powered: there is no raw command
 execution, raw filesystem access, arbitrary daemon dispatch, or generic
 Kassiber CLI tool.
 
-Clients should upsert tool cards by `call_id`. Mutating tools emit an initial
+Clients should upsert tool cards by `call_id`. When a decision is needed,
+the daemon emits an initial
 `ai.chat.tool_call` with `needs_consent: true`, followed by
 `ai.chat.tool_consent_required`. If the user approves the call, the daemon emits
 another `ai.chat.tool_call` for the same `call_id` with `needs_consent: false`
 before `ai.chat.tool_result`; that second record marks the approved call as
 running and must not create a duplicate card. Every `ai.chat.tool_call`
 carries `approval`: `required` (asked, or approved by a click), `auto` or
-`full_access` (approved by the chat's permission mode, including a call
-released by a mode switch while it waited), `session` (an earlier allow for
+`full_access` (approved by the chat's permission mode), `session` (an earlier allow for
 this chat) or `not_needed` (no consent applies). `ai.chat.tool_consent_required`
 also carries `reversible`, `egresses` and `can_allow_session`, so the card can
 say "can't be undone" or "contacts the network" and hide the chat-wide allow
-for once-only tools.
+for once-only tools. Wait for this event before answering, including when
+checking whether an earlier grant covers a network call.
 
-For the book list and book-set overview the desktop names the provider and
-offers **Include all books** or **Current book only**. When sensitive details
+When a tool requests the book list or book-set overview in Approval or Auto,
+the desktop names the provider and offers **Include all books** or
+**Current book only**. When sensitive details
 are visible, the card lists the books in this set from the desktop's local
 snapshot. The choice lasts for the current answer. A timeout keeps the
 assistant in the current book.
@@ -1781,34 +1943,27 @@ the core would refuse (both or neither target, a price with an exclusion, rate
 and value together, a non-decimal price) and a classification outside the
 custody page's options keep the generic row.
 
-Each desktop chat sends its permission mode as `permission_mode` with every
-`ai.chat`. **Approval** asks before every change. **Auto** lets the daemon
-approve changes that can be undone and stay on this device, and asks before
-network access and anything permanent. **Full access** includes syncs and other network
-actions. It still asks before sharing an address range or signers, saving or dissolving an
-account group, or confirming wallet ownership or private workbook links.
-New chats start in the mode set at Settings → Assistant → **New chats start in** (Auto unless changed). A saved chat reopens in the mode it
-last used, which the UI preferences keep by session id. Switching the mode in
-the model picker's footer while an answer streams sends `ai.chat.permission_mode` for that
-turn, and the daemon releases waiting approvals the new mode covers.
+Each desktop chat sends its [permission mode](#permission-modes) with every
+`ai.chat`. Settings → Assistant → **New chats start in** controls the default.
+The model picker's footer always shows the current mode. When it differs
+from the default, a shortcut also appears beside the model, with just the
+mode icon in a narrow composer. A saved chat remembers its mode by session ID.
 
-Live chats advertise capability packs selected from the latest question and
-typed `screen_context`. `tool_profile=core` intersects those packs with the
-common catalog; `scoped` includes relevant specialist tools; `full` skips
-capability scoping. Omitted `tool_profile` defaults to `full`, at the daemon and
-in `kassiber chat`: Kassiber cannot tell how capable a model is, so every tool
-is offered unless the user picks a smaller profile. Profile selection limits
+Scoped HTTP chats start with a common catalog and can request specialist
+tools with `load_tools`. Native agents receive a fixed catalog. The core
+profile limits the initial selection to common tools. The full profile
+skips capability scoping. Omitted `tool_profile` defaults to `full` at the daemon and
+in `kassiber chat`. Profile selection limits
 exposure and context size, not the validation or consent required to execute a
-tool. The full catalog is about 154 KB of schemas (172 tools); CLI agents get
-it through the broker's 0600 manifest file or Codex's JSON-RPC, well under the
+tool. The exact schema count depends on staged files and provider access. CLI agents get
+the catalog through the broker's 0600 manifest file or Codex's JSON-RPC, well under the
 2 MB tool-bridge message cap.
 
 The desktop sends `tool_profile` with every turn: the provider's tool set
 from Settings → Assistant, **All tools** (`full`), **Focused** (`scoped`)
-or **Minimal** (`core`), kept with the UI preferences by provider name. Every
-provider starts with all tools; Kassiber does not judge a model's strength.
-The set follows the provider, not the chat, so the composer's picker offers
-only the permission mode.
+or **Minimal** (`core`), kept with the UI preferences by provider name.
+The default is **All tools**. The tool set follows the provider. The chat's permission mode governs both
+sharing and actions within that tool set.
 
 Small local models are the reason `scoped` and `core` exist: every schema
 together is about 36k tokens, more than many local context windows. Instead,
@@ -1820,11 +1975,39 @@ that index and no longer advertises the full catalog.
 
 When routing missed an area, an HTTP provider's model can call `load_tools`
 with up to four area names. The daemon adds those schemas, under the same
-`tool_profile` limits and on-device restrictions, to both the advertised set
+`tool_profile`, turn and on-device restrictions, to both the advertised set
 (which authorizes calls and feeds the privacy receipt) and the next round's
 tool list. CLI agents behind the broker fix their catalog when a turn starts
 and abort on unknown tools, so they never get `load_tools`; their next
 question is routed again. `full` has nothing to load.
+
+### Transaction questions and ranked edits
+
+The [observation views](daemon.md#transaction-observations) answer filtered
+counts, totals and ranking questions without paging through display rows.
+For AI and MCP, sorting a list or search by amount selects individual
+observations. `ui.transactions.extremes` uses that same principal ordering.
+Specify an asset. Comparing numeric BTC and ETH quantities does not give a
+fiat ranking. The largest-payment visual and `flow=payments` exclude
+transfers and swaps. They require current journals. If the journals are
+stale, process them first or request raw observations without that filter.
+
+In chat, a single ranked lookup with `limit=1` and a direction of ranking
+binds a subsequent edit to that unique result. A tie requires the user
+to choose. The assistant can offer up to three tied choices and indicates
+when there are more. Sharing the choices does not authorize an edit.
+If you pick a date in the next message, the assistant can repeat the ranking
+for that day. Verify the date and filters. The model interprets your words.
+Ordinary date searches can select several independent edits.
+In Auto, a unique local result can provide an opaque edit reference
+for one use in this answer. For a reversible note or tag change made
+through that reference, check the wallet and date shown with the result.
+A direct ID following a ranking still requires confirmation. Approval
+shows the selected row and proposed change. Full access skips the prompt.
+When the edit is bound to a ranked result, Kassiber checks the version,
+selection and tie again under the write lock. It refuses a changed target.
+The local receipt checks the saved fields. Private can report verified
+field names without sharing the full edited transaction.
 
 Tax figures come from the core, never from the model's recall of tax law:
 
@@ -1941,7 +2124,7 @@ one opens, and removing it also stops the page's address from naming it), the Tr
 bounded filters `chart_flows`, `chart_segment` and `chart_bucket`, removable
 until the selection changes). The item adds its
 typed entity and capability pack to the page's route and filters; a pinned
-item is also read for the model each turn (see the pre-read router above). Card
+item is also read for the model each turn (see the pinned read above). Card
 labels name the item by date and kind and stay on the device; the item's
 identity travels only as that typed entity, never interpolated into the prompt
 text, and nothing is sent before the user presses Send. The
@@ -1994,7 +2177,7 @@ whose id or txid is not a transaction of the active book, so the model is never
 told about an item from another book.
 
 Only schemas advertised for that turn may be requested by the provider. The
-small deterministic pre-read router remains separately bounded and read-only.
+explicitly requested local checks remain bounded and read-only.
 The daemon validates tool
 arguments against the catalog again at execution time, including required
 fields, types, enums, numeric and exclusive bounds, string lengths, patterns,
@@ -2006,14 +2189,14 @@ matter across tool additions:
 
 - Only the dedicated `ui.wallets.addresses` read shares indexed receive or
   change addresses from the active book's local Bitcoin checkpoint. It needs
-  full agent access and individual confirmation of the wallet, branch, start
-  and count (1–20) on every call. The provider can link each address to the
+  full agent access. Approval and Auto ask you to check the wallet, branch,
+  start and count (1–20) on every call. The provider can link each address to the
   wallet, observed output and unspent coin counts, and `balance_msat`.
   Unobserved addresses may already have been used. This read never reserves
   an address, starts a sync or exports a file.
 - `ui.transactions.signatures` and `ui.wallets.signers` share saved
   [signature checks](daemon.md#signature-checks) under the same rules: full
-  agent access and confirmation of every call. The provider gets the names the
+  agent access and a prompt for each call in Approval and Auto. The provider gets the names the
   user gave a wallet's keys, the signing rule and which keys signed each
   checked payment. A key without a name is told apart by its `number`, its
   place on the wallet's **Signers** card. Fingerprints, the policy hash and
@@ -2026,7 +2209,8 @@ matter across tool additions:
   preview, full agent access and once-only consent. See
   [chain analysis](local-chain-analysis.md) and [Privacy Mirror](privacy-mirror.md).
 - Chat starts in the active book. The first request for `ui.profiles.snapshot`
-  or `ui.workspace.overview.snapshot` pauses before reading. Approval covers
+  or `ui.workspace.overview.snapshot` pauses in Approval and Auto. Full
+  access grants the read automatically. The grant covers
   both reads for this answer in the original workspace. Declining keeps the
   answer in the active book. Prompt text never grants access. The assistant's
   `status` omits database-wide counts. Use `ui.workspace.health` for the
@@ -2084,7 +2268,8 @@ with `projection.status: "stale"`, or are unavailable if journals never ran.
 The desktop pages show their own stale state and are unchanged; this lives in
 `_project_stale_journal_figures_for_ai`.
 
-Quarantine can be read and acted on by root cause.
+Quarantine can be read and acted on by root cause. In chat, request
+`view=details` for the detailed result described here.
 `ui.journals.quarantine.groups` returns whole-book counts and per-asset msat
 totals by reason and by root group (a root transaction plus every downstream
 row, such as `custody_basis_barrier`, that waits on it), largest first; with a
@@ -2119,8 +2304,9 @@ restricted to packaged files under `crates/ai/skill_references/`:
 `secrets-and-backup`, `swap-matching`, `troubleshooting`, `verification`, and
 `wallets-backends`.
 
-Writes, network requests, managed document inspection and cross-book reads
-require consent. Catalog metadata determines the execution path. Reviewed same-asset
+The [permission mode](#permission-modes) governs authorization for writes,
+network requests, managed document inspection and cross-book reads.
+Catalog metadata determines the execution path. Reviewed same-asset
 pairing can express one-to-many or many-to-one ownership hops; cross-asset and
 layer-transition links remain one-to-one on that pairing surface.
 
@@ -2236,8 +2422,11 @@ model as `review_operation_failed` with a hint, not as a bare `tool_error`.
 
 `ui_review_plan` is the what-if path and the batch path. It applies up to 50
 typed operations to an in-memory copy of the book and never persists, so it
-needs no consent; `ui_review_apply` applies the unchanged artifact atomically on
-one consent. The artifact's `before`/`after` carry per-year realized gain/loss,
+needs no write approval. Chat keeps the exact artifact and revision locally
+and returns `apply_with` for one use in a later round of this answer.
+`ui_review_apply` applies the batch atomically after the usual permission
+check. Request `include_effects` for a what-if comparison. In Private the
+figures require disclosure review. The artifact's `before`/`after` carry per-year realized gain/loss,
 income and, for Austrian EUR books, Kennzahlen and the core's indicative tax
 (withheld while report blockers remain), and `delta` lists the years that
 change. The model answers "what does this change do to my taxes?" from that,
@@ -2290,7 +2479,7 @@ message first sends. A file whose staging grant ended (30 minutes unused)
 or belongs to another book is left out instead of failing the turn: the note
 says that id is no longer available, the result's `expired_attachments`
 returns its token, and the chat drops the file with a notice. What the model
-sees depends on its [agent access](#agent-access):
+sees depends on [sharing](#sharing-in-desktop-chat) and [agent access](#agent-access). The following describes detailed access.
 
 - **Spreadsheets** use the [local workbook reader](imports.md#workbooks-as-evidence).
   Start with `ui_chat_files_inspect` for the manifest and bounded row windows.
@@ -2351,15 +2540,26 @@ and an ACP agent only when it advertises image prompts (otherwise the prompt
 says the image was left out). In the CLI, `kassiber chat --file PATH` repeats
 for several files, and the nth `--file-context` describes the nth file.
 
-A chat attachment can be imported, not only analyzed.
-`ui_wallets_import_attachment_plan` runs the desktop's generic-ledger import of
-the staged file inside a rolled-back savepoint and returns its exact effect
-with a plan digest, the file's SHA-256 and the book's input version;
-`ui_wallets_import_attachment_apply` repeats it and commits only when all three
-still match. Approval mode shows the recomputed plan, row count and target
-for one decision. Auto and Full access can approve this reversible local
-import immediately. Adding wallets and saving private workbook links always
-require separate confirmation. When the
+For a requested import or duplicate check, `ui_wallets_import_attachment_plan` runs the
+desktop's generic-ledger import of the staged file inside a rolled-back
+savepoint. A preview can compare the rows with a specific wallet even
+when the file has the same name and row count as an earlier export.
+Check the rows already present, additions, updates and blockers before
+deciding whether an import is useful.
+The daemon keeps the arguments, plan digest, file SHA-256 and
+book input version. For a ready plan, chat gives the model a short
+`apply_with` object containing only `plan_ref`. The model can pass that
+object once to `ui_wallets_import_attachment_apply` later in the same
+answer. The model cannot override the wallet, mapping or fee choice in
+that call. A new answer needs a fresh plan. The importer repeats the plan
+and commits only when all three checks still match.
+Approval mode shows the recomputed plan, row count and target
+for one decision. Auto and Full access can approve ordinary additive imports
+immediately. Full access also permits custom mappings and repricing without a prompt
+as described in [permission modes](#permission-modes). The file import card
+shows the fee convention, mapped columns and positions omitted by an explicit
+map when present. Approval and Auto ask separately before recording
+workbook ownership or a private workbook link. When the
 book keeps values the file states differently, the plan, its digest and the
 apply result carry `corrections_ignored` as counts per field and the first 20
 transaction ids, never the values; a file whose rows look like rows the book
@@ -2369,6 +2569,11 @@ and exchange wallets, or a new `custom` wallet, are targets. Applied imports
 are ordinary import runs. The list and rollback plan can flag
 [older imports](imports.md#checking-older-files) with an `import_review`
 reason and row count. The warning exposes no source keys or cell values.
+For a minimized preview of the newest import, `ui_imports_list` with
+`limit=1` returns a temporary reference. The model can pass it to
+`ui_imports_rollback_plan` in the same answer to get impact counts and
+warnings without sharing the filename or batch ID. This reference cannot
+delete anything. An actual rollback needs the detailed batch and a fresh plan.
 `ui_imports_list`, `ui_imports_rollback_plan` and the
 consented, plan-bound `ui_imports_rollback` undo them, except when a rollback
 would delete reviewed work, detach custody links or unlink checkpoint
@@ -2439,8 +2644,8 @@ Reuse the canonical recipe unchanged under `recipe` for
 The same case-save requirement applies to external agents over MCP.
 
 For a [compact statement](source-of-funds-review.md#records-and-holder-statements),
-use `ui_source_funds_evidence_inspect` (fresh confirmation on each in-app
-call, even in Full access) only for an explicitly selected
+use `ui_source_funds_evidence_inspect` (fresh confirmation in Approval
+and Auto) only for an explicitly selected
 managed attachment. The local read returns match reasons and conflicts to
 the agent. Extracted amounts, sender, raw text, paths and prior private
 answers stay out of this projection. An agent still sees the book projection
@@ -2502,11 +2707,8 @@ The export tool's `year` reaches the capital-gains,
 E 1kv and summary exports. For the summary it selects the book's own tax year.
 Summary and wealth reports accept either `wallet` or a non-empty `wallets` list.
 Full reports accept a single `wallet`. Other reports, including E 1kv, reject
-wallet filters so the export cannot silently broaden its scope. Stale journals may also be
-refreshed automatically before read/report tools as local maintenance. Wallet
-sync before report reads is disabled by default; it runs automatically only
-after `ui_maintenance_configure` enables that active-profile setting, or when
-the user explicitly approves a maintenance/sync call. Tool-call arguments are
+wallet filters so the export cannot silently broaden its scope. For stale journals, chat must request processing separately.
+A report read does not trigger wallet sync or journal processing. Tool-call arguments are
 redacted before previews, stream events, auto-context entries, and tool-result
 content are returned to the model/UI. When a model requests a mutating tool, the
 daemon emits
@@ -2526,7 +2728,7 @@ assignment cannot be moved with mark or link. Review corrections in the
 transaction's Classify tab, where the user can reassign multiple payments
 and dependent returns with one confirmation. This desktop preview and its
 loan names remain outside the AI loan tools. Removing a pledge cannot leave a return unfunded.
-For `loan_return_unresolved`, a direct call to `ui_report_blockers` includes
+For `loan_return_unresolved`, the detailed result of `ui_report_blockers` includes
 the number of unresolved groups and the first affected transaction's internal
 ID so the assistant can look up the entry. Automatic context reads of the
 same tool keep the warning and suggested action and omit both fields. The
@@ -2590,11 +2792,11 @@ a reopened chat belongs to that book.
 ```
 
 `decision` can be `allow_once`, `allow_session`, or `deny`. Session consent is
-in-memory and lasts for the chat session: later turns that send the same
-`session_id` (or the id the terminal record returned for a new chat) skip the
-prompt for that tool name until the daemon restarts. Once-only tools never
-take it. If the user denies or does
-not respond before the consent timeout, the daemon feeds a tool result back to
+in memory. The daemon reuses it only for the same `session_id`, book,
+provider endpoint and identity, model, access, sharing and permission scope.
+Restarting the daemon clears it. Once-only tools cannot inherit it.
+If the user denies or does not respond before the consent
+timeout, the daemon feeds a tool result back to
 the model with `ok: false` and `reason: "user_denied"` or
 `"consent_timeout"`. Unknown tools still return `tool_not_allowed` and are not
 executed.
@@ -2650,10 +2852,8 @@ approval that the first save permanently upgrades the entire project
 database. Older Rust builds without group support will no longer open any
 of its books, even after ungrouping. The legacy Python app ignores groups.
 Review the full membership with the user, including unavailable accounts
-that would leave the group. Desktop and terminal chat
-ask for confirmation every time you create, replace or dissolve a group,
-even in Full access. The terminal waits for the consent card so the user
-sees the consequences before deciding. The `ui_wallets_groups_save` and
+that would leave the group. Approval and Auto ask each time you create, replace or dissolve a group.
+Full access can upgrade the database on first save without a prompt. The `ui_wallets_groups_save` and
 `ui_wallets_groups_dissolve` tools require the same selection, revision
 and input version. These local tools use the
 turn's book scope. MCP grants the reads at `read` and edits at `operator`
@@ -2834,8 +3034,8 @@ screen route, `/key-exposure`.
 Esplora or Electrum; the book's default unless the call names another) one
 fixed question: `tip`, `sync_status`, `fees`, `mempool`, `block` (by `height`
 or `hash`), `tx_status` (by `txid`), `fee_bump` (by `txid`), `mining` or
-`node_info`. It contacts that backend, so it always asks first (only **Full
-access** skips the card), and it is never an automatic context read. A question
+`node_info`. Approval and Auto ask before contacting that backend. Full
+access skips the card. This is never an automatic context read. A question
 the backend kind cannot answer comes back as `supported: false` with a reason,
 contacting nothing, and the model is told to say so rather than guess. Answers
 name the backend and its kind, never its URL, and say they are network
@@ -2847,7 +3047,8 @@ hashrate offer the wallets area, as questions naming a node already did.
 `ui_wallets_checkpoints_check` checks one chain-synced wallet's coins against
 a backend and stores the total as a `node` balance checkpoint
 ([checking against a backend](balance-checkpoints.md#checking-against-a-backend)).
-It writes and egresses, so it always asks first, and it is bound to
+It writes and uses the network. The selected permission mode governs
+approval. It is bound to
 `expected_input_version` from `ui_wallets_checkpoints_list` like the manual
 add. Its answer lists differing outpoints and amounts, never scripts,
 addresses or the backend's URL.
@@ -2937,12 +3138,10 @@ into a typed specification, long-format `rows` and source-specific extras:
 
 A filter that belongs to another source is refused, not ignored. Every row
 carries all of its source's measures, so the user switches measure, grouping,
-range or unit in the visual without another read or another model turn. Before
-a report source (`balance_history`, `portfolio`, `tax_summary`, `overview`) is
-read, stale journals are refreshed exactly as for the report tools, which
-includes the wallet sync a user may have enabled for report reads. The
-transaction list, flow, cash-flow and readiness visuals run no such
-maintenance: they are plain local reads.
+range or unit in the visual without another read or another model turn.
+Chat visuals use stored data. They do not sync wallets or refresh journals.
+If journals are stale, refresh them separately before requesting a new
+report visual.
 
 Visuals state what they know is missing as `caveats` instead of plotting it as
 zero. Report visuals read the same blockers as the readiness checklist and
@@ -2975,15 +3174,8 @@ caveats, because the auto-read context keeps only that part of an oversized
 entry. The desktop and `kassiber chat` receive every row. CLI agents get the
 same digest as HTTP providers.
 
-The pre-read router plans a visual the user asks for by name, so a model that
-never calls tools still answers with one: a chart word plans the chart its
-subject names (tax, holdings, cash flow, otherwise the balance); "overview" or
-"dashboard" plans the overview; "what needs attention", "checklist" or "ready
-to file" plans readiness; and "show my transactions" plans the list, with
-"largest", "oldest", "incoming" and "outgoing" taken as its sort and direction.
-"graph" next to ownership, evidence or chain-analysis words is not a chart. A
-visual the router drew and the model then drew again with the same data is
-shown once, as the model's.
+The model decides when to call the visual tool and which filters to use.
+A request for a chart does not run extra book queries before inference.
 
 The desktop renders each visual as a card under the work log, above the answer
 (`crates/kassiber-desktop/src/assistant/thread/visual.rs`), with dots rising
@@ -3052,6 +3244,7 @@ The full HTTPS URL including any share token becomes a normal attachment
 inside the book. Removing the attachment removes the reference. Kassiber
 does not retrieve the document or infer payment, custody or tax treatment.
 
-Both apply tools require a fresh decision for the recalculated plan. Each
+Approval and Auto require a fresh decision for each recalculated plan. Full
+access applies a valid plan without prompting. Each
 checks the book, input version, file hash and selection again under a write
-lock. Neither can be pre-allowed in a terminal session or invoked over MCP.
+lock. Neither accepts a standing tool grant or runs over MCP.

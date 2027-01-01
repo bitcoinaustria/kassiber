@@ -4,6 +4,19 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
+/// Use the same exact UTC instant as since/until. Convert whole seconds
+/// only after flooring positive year-one microseconds, so pre-epoch values
+/// and fractions just before midnight cannot round into the following day.
+/// The SQL expression and width are internal constants in both callers.
+pub(super) fn utc_slot(conn: &Connection, stamp: &str, width: usize) -> Result<String> {
+    time::install_timestamp_us(conn)?;
+    let epoch = time::instant("1970-01-01").unwrap() / 1_000_000;
+    Ok(format!(
+        "CASE WHEN {stamp} IS NULL OR {stamp}/1000000-{epoch} BETWEEN 0 AND 59
+        THEN '?' ELSE substr(date({stamp}/1000000-{epoch},'unixepoch'),1,{width}) END"
+    ))
+}
+
 pub(super) struct Query<'a> {
     pub options: &'a Value,
     pub filters: Value,
@@ -150,15 +163,7 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     } else {
         offset.unwrap_or(0)
     };
-    // Use the same exact UTC instant as since/until. Convert whole seconds
-    // only after flooring positive year-one microseconds, so pre-epoch values
-    // and fractions just before midnight cannot round into the following day.
-    time::install_timestamp_us(conn)?;
-    let epoch = time::instant("1970-01-01").unwrap() / 1_000_000;
-    let slot = format!(
-        "CASE WHEN stamp IS NULL OR stamp/1000000-{epoch} BETWEEN 0 AND 59
-        THEN '?' ELSE substr(date(stamp/1000000-{epoch},'unixepoch'),1,{width}) END"
-    );
+    let slot = utc_slot(conn, "stamp", width)?;
     // Most profiles have no reviewed movements. In that case the timestamp
     // index can narrow the read before computing any calendar keys.
     let grouped = q.current && conn.query_row(

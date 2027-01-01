@@ -174,6 +174,18 @@ impl Book for FakeBook<'_> {
         self.log.push("audit".into(), audit.clone());
         Ok(audit.clone())
     }
+    fn review(
+        &mut self,
+        kind: &str,
+        arguments: &Value,
+        _full_access: bool,
+    ) -> Result<Value, ToolError> {
+        assert_eq!(kind, "ui.review.plan");
+        Ok(dict([
+            ("operations", get(arguments, "operations").unwrap().clone()),
+            ("digest", s("hidden-batch-digest")),
+        ]))
+    }
     fn review_consent_preview(
         &mut self,
         arguments: &Value,
@@ -569,12 +581,21 @@ fn consent_cards_show_what_the_book_recomputes() {
         "POST",
         "responses",
         vec![
-            responses(
+            responses(&[function_call_with("plan","ui_review_plan",r#"{"operations":[{"type":"exclude","transaction_id":"tx","reason":"spam"}],"expected_input_version":1}"#)],None),
+            Reply::computed(|body|{
+                let raw=std::str::from_utf8(body).unwrap();
+                assert!(!raw.contains("hidden-batch-digest"));
+                let request=load(raw);
+                let Some(Value::List(input))=get(&request,"input") else {panic!("input")};
+                let output=input.iter().find(|i|get(i,"type")==Some(&s("function_call_output"))).unwrap();
+                let result=load(&kassiber_envelope::py_str(get(output,"output").unwrap()));
+                let args=dumps(get(&result,"apply_with").unwrap());
+                responses(
                 &[
                     function_call_with(
                         "call_review",
                         "ui_review_apply",
-                        r#"{"artifact": {"operations": [{"op": "x"}]}}"#,
+                        &args,
                     ),
                     function_call_with(
                         "call_rollback",
@@ -588,7 +609,7 @@ fn consent_cards_show_what_the_book_recomputes() {
                     ),
                 ],
                 None,
-            ),
+            )}),
             answer("ok"),
         ],
     );
@@ -819,10 +840,11 @@ fn review_and_source_funds_questions_get_the_long_budget() {
 }
 
 #[test]
-fn book_scope_is_one_explicit_decision_even_in_full_access() {
+fn book_scope_is_bound_to_the_turn_and_permission_mode() {
     let registry = ActiveChats::default();
     for (prompt, decision) in [
         ("these books", "allow_session"),
+        ("these books", "mode_full_access"),
         ("Treasury", "deny"),
         ("all books", "allow_once"),
         ("alle Bücher", "consent_timeout"),
@@ -848,25 +870,34 @@ fn book_scope_is_one_explicit_decision_even_in_full_access() {
         let mut turn = turn(&provider, &registry, &TOOLS.replace("hello", prompt));
         turn.validated.session_id = Some(PyStr::from("local-session"));
         turn.chat = registry.register(Some(KEY), Some("local-session"));
+        let full = decision == "mode_full_access";
+        let mode = if full { "full_access" } else { "auto" };
+        turn.validated.permission_mode = mode;
+        turn.chat.consent.set_permission_mode(mode);
         if decision == "consent_timeout" {
             turn.consent_timeout = Some(Duration::ZERO);
-        } else {
+        } else if !full {
             host.on_record = Some(answer_consent(&registry, "books", decision));
         }
-        turn.chat.consent.set_permission_mode("full_access");
         Worker::new(turn).run(&mut host);
-        assert_eq!(
-            get(&consent_card(&host, "books"), "can_allow_session"),
-            Some(&Value::Bool(false))
-        );
+        if !full {
+            assert_eq!(
+                get(&consent_card(&host, "books"), "can_allow_session"),
+                Some(&Value::Bool(false))
+            );
+        } else {
+            assert!(approvals(&host, "books")
+                .iter()
+                .all(|v| v == &s("full_access")));
+        }
         assert_eq!(
             host.records
                 .iter()
                 .filter(|r| get(r, "kind") == Some(&s("ai.chat.tool_consent_required")))
                 .count(),
-            1
+            usize::from(!full)
         );
-        let allowed = matches!(decision, "allow_once" | "allow_session");
+        let allowed = full || matches!(decision, "allow_once" | "allow_session");
         let receipt = get(
             get(host.terminal(), "provenance").unwrap(),
             "privacy_receipt",
@@ -914,15 +945,21 @@ fn native_provider_results_cannot_follow_a_cross_book_answer() {
         kassiber_net::which("sh"),
         vec!["-c".into(), script.into()],
     );
-    for decision in ["allow_once", "deny"] {
+    for decision in ["allow_once", "deny", "mode_full_access"] {
         let registry = ActiveChats::default();
         let mut host = Host::new();
-        host.on_record = Some(answer_consent(&registry, "books", decision));
+        if decision != "mode_full_access" {
+            host.on_record = Some(answer_consent(&registry, "books", decision));
+        }
         let provider = ScriptedProvider::new().unwrap();
         let mut turn = turn(&provider, &registry, TOOLS);
+        if decision == "mode_full_access" {
+            turn.validated.permission_mode = "full_access";
+            turn.chat.consent.set_permission_mode("full_access");
+        }
         turn.provider.base_url = "codex-cli://default".into();
         turn.validated.session_id = Some(PyStr::from("session"));
-        let name = turn.provider.name.clone();
+        let name = kassiber_ai::chat::turn::recipient(&turn.provider, &turn.validated, &turn.state);
         let mut messages = turn.validated.messages.clone();
         let before = resume_fingerprint(&messages).unwrap();
         registry.remember_provider_session(Some("session"), &name, Some("original"), &before);
@@ -934,7 +971,7 @@ fn native_provider_results_cannot_follow_a_cross_book_answer() {
         Worker::new(turn).run(&mut host);
         assert_eq!(
             get(&host.result("books"), "ok"),
-            Some(&Value::Bool(decision == "allow_once"))
+            Some(&Value::Bool(decision != "deny"))
         );
         assert_eq!(get(host.terminal(), "finish_reason"), Some(&s("stop")));
         messages.push(dict([("role", s("assistant")), ("content", s("done"))]));
@@ -1414,6 +1451,55 @@ fn approvals(host: &Host, call_id: &str) -> Vec<Value> {
 }
 
 #[test]
+fn maintenance_respects_the_book_policy_in_auto_and_force_still_asks() {
+    for (mode, args, expected) in [
+        ("auto", "{}", "auto"),
+        ("auto", r#"{"sync":"never"}"#, "auto"),
+        ("auto", r#"{"sync":"if_enabled"}"#, "auto"),
+        ("auto", r#"{"sync":"always"}"#, "required"),
+        ("approval", r#"{"sync":"never"}"#, "required"),
+        ("approval", r#"{"sync":"if_enabled"}"#, "required"),
+        ("full_access", r#"{"sync":"always"}"#, "full_access"),
+    ] {
+        let provider = ScriptedProvider::new().unwrap();
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(
+                    &[function_call_with("refresh", "ui_maintenance_run", args)],
+                    None,
+                ),
+                answer("ok"),
+            ],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        host.on_record = Some(answer_consent(&registry, "refresh", "deny"));
+        let turn = turn(&provider, &registry, TOOLS);
+        turn.chat.consent.set_permission_mode(mode);
+        Worker::new(turn).run(&mut host);
+        assert_eq!(
+            approvals(&host, "refresh").first(),
+            Some(&s(expected)),
+            "{mode} {args}"
+        );
+        assert_eq!(
+            host.kinds()
+                .contains(&"ai.chat.tool_consent_required".to_owned()),
+            expected == "required",
+            "{mode} {args}"
+        );
+        if expected == "required" {
+            assert_eq!(
+                get(&consent_card(&host, "refresh"), "egresses"),
+                Some(&Value::Bool(!args.contains("never")))
+            );
+        }
+    }
+}
+
+#[test]
 fn a_permission_mode_approves_without_asking() {
     // `auto` approves a reversible tool that stays on this machine;
     // `full_access` approves a network tool too (#684).
@@ -1469,7 +1555,7 @@ fn a_permission_mode_approves_without_asking() {
 }
 
 #[test]
-fn switching_modes_releases_a_waiting_call() {
+fn switching_modes_cancels_a_waiting_call() {
     let provider = ScriptedProvider::new().unwrap();
     provider.queue(
         "POST",
@@ -1490,14 +1576,18 @@ fn switching_modes_releases_a_waiting_call() {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
         }
-        switching.set_permission_mode(KEY, "auto")
+        assert_eq!(
+            switching.cancel_if_mode_changed(KEY, "approval"),
+            Some(false)
+        );
+        switching.cancel_if_mode_changed(KEY, "auto")
     });
     Worker::new(turn).run(&mut host);
-    assert_eq!(switcher.join().unwrap(), Some(vec!["call_mut".to_owned()]));
-    // Asked first; the switch approved it, and says so.
-    assert_eq!(approvals(&host, "call_mut"), [s("required"), s("auto")]);
+    assert_eq!(switcher.join().unwrap(), Some(true));
+    assert_eq!(get(host.terminal(), "finish_reason"), Some(&s("cancelled")));
+    assert_eq!(approvals(&host, "call_mut"), [s("required")]);
     // An unknown chat is not found.
-    assert_eq!(registry.set_permission_mode("nobody", "auto"), None);
+    assert_eq!(registry.cancel_if_mode_changed("nobody", "auto"), None);
 }
 
 #[test]
@@ -1536,6 +1626,8 @@ fn recovered_session_keeps_its_diagnostics_and_grant_but_only_the_branch_prefix(
         {"role":"user","content":"process"}]}"#,
     );
     kassiber_envelope::set(&mut request.state, "restore_point", s("local"));
+    let binding =
+        kassiber_ai::chat::turn::recipient(&request.provider, &request.validated, &request.state);
     Worker::new(request).run(&mut host);
     let last = host.records.last().unwrap();
     assert_eq!(get(last, "kind"), Some(&s("error")));
@@ -1551,7 +1643,7 @@ fn recovered_session_keeps_its_diagnostics_and_grant_but_only_the_branch_prefix(
     };
     assert_eq!(visible("/unused", "w1", "p1", &viewer).len(), 1);
     assert!(registry
-        .register(None, Some(session))
+        .register(None, Some(&format!("{binding}:{session}")))
         .consent
         .has_session_allow("ui.journals.process", false));
 }
@@ -1690,7 +1782,7 @@ fn a_cli_proxy_chat_asks_consent_and_writes_through_chat_completions() {
 }
 
 #[test]
-fn sharing_addresses_always_shows_the_range_and_waits_for_consent() {
+fn auto_sharing_addresses_shows_the_range_and_waits_for_consent() {
     let provider = ScriptedProvider::new().unwrap();
     let args = r#"{"wallet":"cold","branch":1,"index":87,"count":12}"#;
     provider.queue(
@@ -1708,7 +1800,7 @@ fn sharing_addresses_always_shows_the_range_and_waits_for_consent() {
     let mut host = Host::new();
     host.on_record = Some(answer_consent(&registry, "range", "deny"));
     let task = turn(&provider, &registry, TOOLS);
-    task.chat.consent.set_permission_mode("full_access");
+    task.chat.consent.set_permission_mode("auto");
     Worker::new(task).run(&mut host);
     let card = consent_card(&host, "range");
     assert_eq!(get(&card, "can_allow_session"), Some(&Value::Bool(false)));
@@ -1724,7 +1816,7 @@ fn sharing_addresses_always_shows_the_range_and_waits_for_consent() {
 }
 
 #[test]
-fn sharing_signers_waits_for_each_answer_even_with_full_access() {
+fn auto_sharing_signers_waits_for_each_answer() {
     for (name, args, id) in [
         (
             "ui_transactions_signatures",
@@ -1746,7 +1838,7 @@ fn sharing_signers_waits_for_each_answer_even_with_full_access() {
         let mut host = Host::new();
         host.on_record = Some(answer_consent(&registry, "signers", "deny"));
         let task = turn(&provider, &registry, TOOLS);
-        task.chat.consent.set_permission_mode("full_access");
+        task.chat.consent.set_permission_mode("auto");
         Worker::new(task).run(&mut host);
         let card = consent_card(&host, "signers");
         assert_eq!(get(&card, "can_allow_session"), Some(&Value::Bool(false)));
@@ -1762,7 +1854,7 @@ fn sharing_signers_waits_for_each_answer_even_with_full_access() {
 }
 
 #[test]
-fn full_access_still_requires_each_account_group_decision() {
+fn auto_still_requires_each_account_group_decision() {
     for (name, args, warning) in [
         (
             "ui_wallets_groups_dissolve",
@@ -1793,7 +1885,7 @@ fn full_access_still_requires_each_account_group_decision() {
         let mut host = Host::new();
         host.on_record = Some(answer_consent(&registry, "group", "deny"));
         let task = turn(&provider, &registry, TOOLS);
-        task.chat.consent.set_permission_mode("full_access");
+        task.chat.consent.set_permission_mode("auto");
         Worker::new(task).run(&mut host);
         assert_eq!(approvals(&host, "group"), [s("required")], "{name}");
         let card = consent_card(&host, "group");
@@ -1808,7 +1900,7 @@ fn full_access_still_requires_each_account_group_decision() {
 }
 
 #[test]
-fn full_access_still_shows_recomputed_workbook_confirmations() {
+fn auto_still_shows_recomputed_workbook_confirmations() {
     for name in [
         "ui_chat_files_wallets_apply",
         "ui_chat_files_reference_apply",
@@ -1834,7 +1926,7 @@ fn full_access_still_shows_recomputed_workbook_confirmations() {
                 r#"[{"id":"file-1","kind":"delimited","filename":"old.csv","source_file":"/unused/old.csv","new":true}]"#,
             ),
         );
-        task.chat.consent.set_permission_mode("full_access");
+        task.chat.consent.set_permission_mode("auto");
         Worker::new(task).run(&mut host);
         let card = consent_card(&host, "call_book");
         assert_eq!(get(&card, "can_allow_session"), Some(&Value::Bool(false)));
@@ -1920,4 +2012,261 @@ fn raw_chat_does_not_intercept_extension_requests() {
         "local_response"
     )
     .is_none());
+}
+
+#[test]
+fn language_and_wording_never_choose_the_permission_or_catalog() {
+    let provider = ScriptedProvider::new().unwrap();
+    let registry = ActiveChats::default();
+    let mut previous = None;
+    for prompt in [
+        "How many unpriced transactions? Only counts. Do not edit. No network.",
+        "Nichts ändern. Keine Einzelbuchungen. Nur lokal prüfen.",
+        "Ne change rien.",
+        "書き込まないでください。",
+        "Explain the phrase 'do not read my book'.",
+        "Show my books.",
+    ] {
+        provider.queue("POST", "responses", vec![answer("done")]);
+        let mut host = Host::new();
+        let args = r#"{"model":"test-model","permission_mode":"full_access","tools_enabled":true,"tool_profile":"scoped","messages":[{"role":"user","content":"earlier message"},{"role":"assistant","content":"earlier answer"},{"role":"user","content":"QUESTION"}]}"#.replace("QUESTION",prompt);
+        let request = turn(&provider, &registry, &args);
+        assert!(!request.validated.private);
+        Worker::new(request).run(&mut host);
+        assert!(host.reads.log.operations().is_empty());
+        let requests = provider.requests();
+        let raw = std::str::from_utf8(&requests.last().unwrap().body).unwrap();
+        assert!(raw.contains("earlier answer"));
+        let body = kassiber_pytext::loads(raw).unwrap();
+        // Static tool guidance belongs in the system instructions, not
+        // in an extra message attributed to this user.
+        assert!(dumps(get(&body, "instructions").unwrap()).contains("view=price_count"));
+        let Some(Value::List(input)) = get(&body, "input") else {
+            panic!("input")
+        };
+        assert_eq!(input.len(), 3);
+        assert_eq!(get(input.last().unwrap(), "content"), Some(&s(prompt)));
+        let tools = get(&body, "tools").unwrap().clone();
+        assert!(dumps(&tools).contains("price_count"));
+        assert!(dumps(&tools).contains("ui_transactions_metadata_update"));
+        if let Some(expected) = previous.replace(tools.clone()) {
+            assert_eq!(tools, expected)
+        }
+    }
+}
+
+#[test]
+fn private_sharing_requires_a_fresh_decision_in_auto() {
+    for decision in ["deny", "allow_once", "allow_session"] {
+        let provider = ScriptedProvider::new().unwrap();
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(
+                    &[
+                        function_call("first", "status"),
+                        function_call("next", "status"),
+                    ],
+                    None,
+                ),
+                answer("done"),
+            ],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        let answering = registry.clone();
+        host.on_record = Some(Box::new(move |record| {
+            if get(record, "kind") == Some(&s("ai.chat.tool_consent_required")) {
+                let card = get(record, "data").unwrap();
+                assert_eq!(get(card, "name"), Some(&s("ai.share_result")));
+                assert_eq!(get(card, "can_allow_session"), Some(&Value::Bool(false)));
+                assert!(dumps(card).contains("active-book-label"));
+                let id = kassiber_envelope::py_str(get(card, "call_id").unwrap());
+                assert!(answering.record_consent(
+                    KEY,
+                    &id,
+                    if id.ends_with("-0-0") {
+                        decision
+                    } else {
+                        "deny"
+                    }
+                ));
+            }
+        }));
+        let args = TOOLS.replacen('{', r#"{"sharing":"private","#, 1);
+        let mut request = turn(&provider, &registry, &args);
+        assert!(!request.validated.keeps_provider_session());
+        request.chat.consent.set_permission_mode("auto");
+        request.validated.screen_context = Some(load(
+            r#"{"route":"/transactions","entity_id":"canary-screen"}"#,
+        ));
+        kassiber_envelope::set(
+            &mut request.state,
+            "chat_files",
+            load(
+                r#"[{"kind":"image","filename":"canary-image.png","label":"canary-label","id":"file-1","source_file":"/unused"}]"#,
+            ),
+        );
+        Worker::new(request).run(&mut host);
+        assert_eq!(get(host.terminal(), "finish_reason"), Some(&s("stop")));
+        assert!(dumps(&host.result("next")).contains("active-book-label"));
+        let denied = host
+            .records
+            .iter()
+            .filter(|r| get(r, "kind") == Some(&s("ai.chat.tool_result")))
+            .filter_map(|r| get(r, "data"))
+            .find(|r| get(r, "shared") == Some(&Value::Bool(false)))
+            .expect("second disclosure denied");
+        assert_eq!(get(denied, "reason"), Some(&s("user_denied")));
+        let bodies = provider.bodies("responses");
+        assert_eq!(bodies.len(), 2);
+        for body in &bodies {
+            assert!(!String::from_utf8_lossy(body).contains("canary-"));
+        }
+        let followup = String::from_utf8_lossy(&bodies[1]);
+        assert_eq!(
+            followup.matches("active-book-label").count(),
+            usize::from(decision != "deny")
+        );
+        assert!(followup.contains("sharing_declined"));
+    }
+}
+
+#[test]
+fn general_help_does_not_open_the_book() {
+    for prompt in [
+        "Please explain again.",
+        "What is cost basis?",
+        "How does chat history work?",
+        "What model am I currently using?",
+        "Was ist eine Steuererklärung?",
+    ] {
+        let message = dict([("role", s("user")), ("content", s(prompt))]);
+        assert!(
+            kassiber_ai::planner::planned_auto_reads(Some("kassiber"), &[message]).is_empty(),
+            "{prompt}"
+        );
+    }
+    assert!(validate(&load(&TOOLS.replacen('{', r#"{"sharing":"unknown","#, 1))).is_err());
+}
+
+#[test]
+fn grant_scope_changes_with_recipient_or_sharing() {
+    let provider = ScriptedProvider::new().unwrap();
+    let mut request = turn(&provider, &ActiveChats::default(), TOOLS);
+    let binding =
+        |r: &Turn| kassiber_ai::chat::turn::recipient(&r.provider, &r.validated, &r.state);
+    let old = binding(&request);
+    request.validated.private = true;
+    assert_ne!(old, binding(&request));
+    request.validated.private = false;
+    request.provider.full_access = true;
+    assert_ne!(old, binding(&request));
+    request.provider.full_access = false;
+    request.provider.base_url.push_str("/changed");
+    assert_ne!(old, binding(&request));
+}
+
+#[test]
+fn private_continuation_requires_an_explicit_request_on_the_same_branch() {
+    let provider = ScriptedProvider::new().unwrap();
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(&[function_call("private-call", "ui_report_blockers")], None),
+            answer("new"),
+            answer("other"),
+            answer("continued"),
+        ],
+    );
+    let first = TOOLS.replacen(
+        '{',
+        r#"{"sharing":"private","conversation_id":"first","tool_loop_max_iterations":1,"#,
+        1,
+    );
+    Worker::new(turn(&provider, &registry, &first)).run(&mut host);
+    assert_eq!(
+        get(host.terminal(), "finish_reason"),
+        Some(&s("tool_loop_max_iterations"))
+    );
+    for (id, resume) in [("first", false), ("second", true), ("first", true)] {
+        let args = first.replace("first", id).replace(
+            "]}",
+            &format!(r#",{{"role":"user","content":"continue"}}],"resume_work":{resume}}}"#),
+        );
+        Worker::new(turn(&provider, &registry, &args)).run(&mut host);
+        let wire = String::from_utf8(provider.bodies("responses").last().unwrap().clone()).unwrap();
+        assert_eq!(
+            wire.contains("stopped at its round limit"),
+            id == "first" && resume
+        );
+        assert!(!wire.contains("private-call"));
+    }
+}
+
+#[test]
+fn inspecting_a_statement_is_confined_to_new_files_even_with_full_access() {
+    let provider = ScriptedProvider::new().unwrap();
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(
+                &[function_call_with(
+                    "reader",
+                    "ui_wallets_read_document",
+                    r#"{"file":"file-1"}"#,
+                )],
+                None,
+            ),
+            answer("Skipped"),
+        ],
+    );
+    let args = r#"{"model":"test-model","permission_mode":"full_access","tools_enabled":true,"inspect_files":true,"messages":[{"role":"user","content":"canary-old-message"},{"role":"assistant","content":"canary-answer"},{"role":"user","content":"Check this statement."}]}"#;
+    for flag in ["analyze_tables", "resume_work"] {
+        assert!(validate(&load(&args.replacen(
+            '{',
+            &format!(r#"{{"{flag}":true,"#),
+            1
+        )))
+        .is_err());
+    }
+    let mut task = turn(&provider, &registry, args);
+    task.chat.consent.set_permission_mode("full_access");
+    kassiber_envelope::set(
+        &mut task.state,
+        "chat_files",
+        load(
+            r#"[{"id":"file-1","kind":"pdf","filename":"canary-new.pdf","source_file":"/unused/canary.pdf","new":true},{"id":"file-2","kind":"delimited","filename":"canary-old.csv","new":false}]"#,
+        ),
+    );
+    Worker::new(task).run(&mut host);
+    assert_eq!(
+        approvals(&host, "reader"),
+        [s("full_access"), s("full_access")]
+    );
+    assert!(!host
+        .records
+        .iter()
+        .any(|r| get(r, "kind") == Some(&s("ai.chat.tool_consent_required"))));
+    let bodies = provider.bodies("responses");
+    assert_eq!(bodies.len(), 2);
+    for body in bodies {
+        let wire = String::from_utf8(body).unwrap();
+        assert!(!wire.contains("canary") && !wire.contains("file-2"));
+        assert!(wire.contains("file-1 (PDF)"));
+        let request = load(&wire);
+        let Some(Value::List(tools)) = get(&request, "tools") else {
+            panic!()
+        };
+        assert_eq!(tools.len(), 1);
+        assert_eq!(get(&tools[0], "name"), Some(&s("ui_wallets_read_document")));
+    }
 }

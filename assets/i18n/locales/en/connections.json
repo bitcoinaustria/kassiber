@@ -1506,6 +1506,8 @@
         "problemRow": "Row {{row}}: {{message}}",
         "detected": "Recognized: {{columns}}",
         "notRecognized": "Couldn't recognize these columns.",
+        "unitRequired": "Check the amount unit before importing.",
+        "unitRequiredHint": "A column may contain units such as BTC or sats. Label it Asset or map the column in the assistant or CLI.",
         "notRecognizedHint": "Download the template, fill it in, and import that instead.",
         "submitBlocked": "Resolve the preview issues before importing this ledger."
       }

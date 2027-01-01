@@ -183,8 +183,9 @@ Prefer these rows over summing `capital-gains` output manually.
 
 Read the active policy with `ui.profiles.settings`. Reserve
 `ui.profiles.snapshot` and `ui.workspace.overview.snapshot` for questions
-that need other books. Kassiber asks once per answer before sharing them.
-If declined, continue with the active book.
+that need other books. Approval and Auto ask once per answer before
+sharing them. Full access already grants permission. If declined,
+continue with the active book.
 
 Pass `pool` (global or wallet) and optionally `method` to compare realized gains on processed
 inputs. Explain the year deltas as changes in gross realized gains.

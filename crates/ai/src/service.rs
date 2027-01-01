@@ -804,6 +804,21 @@ fn chat_provider(conn: &Connection, host: &mut dyn Host, args: &Value) -> Result
         _ => None,
     };
     let provider = store::resolve(conn, name.as_deref())?;
+    // The row can be replaced or its access changed after the desktop
+    // last listed providers. Fail before even asking for the stored key.
+    if let Some(expected) = kassiber_envelope::get(args, "expected_provider") {
+        if ["name", "kind", "base_url"].iter().any(|key| {
+            !matches!(field(expected, key), Value::Str(_))
+                || field(expected, key) != field(&provider, key)
+        }) || kassiber_envelope::get(expected, "agent_access")
+            .is_some_and(|access| access != field(&provider, "agent_access"))
+        {
+            return Err(AppError::new(
+                "ai_provider_changed",
+                "The selected AI provider changed. Select the model again.",
+            ));
+        }
+    }
     store::require_contactable(&provider)?;
     // A CLI proxy speaks the chat's model in that model's own format, from
     // the saved model list; refused here, before the key is even read, when
@@ -820,6 +835,11 @@ fn chat_provider(conn: &Connection, host: &mut dyn Host, args: &Value) -> Result
     let key = resolve_key(conn, host, &provider, args)?;
     let base_url = kassiber_envelope::py_str(field(&provider, "base_url"));
     let local = *field(&provider, "kind") == s("local");
+    // Transport still goes to loopback. Auto disclosure follows the model
+    // destination, including when a CLI caller bypasses the desktop picker.
+    let on_device = local
+        && store::is_loopback_http_url(&base_url)
+        && !matches!(field(args, "model"), Value::Str(id) if store::cloud_tagged(&crate::pyval::lossy(id)));
     Ok(dict([
         ("name", field(&provider, "name").clone()),
         ("base_url", field(&provider, "base_url").clone()),
@@ -842,16 +862,10 @@ fn chat_provider(conn: &Connection, host: &mut dyn Host, args: &Value) -> Result
             "omit_store_field",
             Value::Bool(truthy(field(&provider, "omit_store_field"))),
         ),
-        (
-            "on_device",
-            Value::Bool(local && store::is_loopback_http_url(&base_url)),
-        ),
+        ("on_device", Value::Bool(on_device)),
         (
             "full_access",
-            Value::Bool(
-                (local && store::is_loopback_http_url(&base_url))
-                    || *field(&provider, "agent_access") == s(store::AGENT_ACCESS_FULL),
-            ),
+            Value::Bool(*field(&provider, "agent_access") == s(store::AGENT_ACCESS_FULL)),
         ),
     ]))
 }
@@ -2085,6 +2099,22 @@ mod tests {
         refresh_native_states(&book.conn, &mut desk, &args).unwrap();
         assert!(call(&book.conn, &mut desk, CHAT_PROVIDER, retry).is_err());
         assert!(desk.calls.is_empty());
+    }
+
+    #[test]
+    fn loopback_cloud_models_do_not_get_auto_local_disclosure() {
+        let book = book();
+        let mut desk = Desk::default();
+        for (model, on_device) in [
+            ("qwen3:4b", true),
+            ("qwen3:cloud", false),
+            ("gpt-oss:120b-cloud", false),
+            ("vision-cloud:latest", false),
+        ] {
+            let args = dict([("provider", s("ollama")), ("model", s(model))]);
+            let snapshot = chat_provider(&book.conn, &mut desk, &args).unwrap();
+            assert_eq!(field(&snapshot, "on_device"), &Value::Bool(on_device));
+        }
     }
 
     #[test]

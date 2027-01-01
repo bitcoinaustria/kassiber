@@ -292,11 +292,29 @@ impl ActiveChats {
         chat.is_some_and(|chat| chat.consent.record(call_id, decision))
     }
 
-    /// `set_permission_mode(target_request_id, mode)`: the calls the new mode
-    /// releases, or `None` when no such chat runs.
-    pub fn set_permission_mode(&self, target: &str, mode: &str) -> Option<Vec<String>> {
-        let chat = self.lock().chats.get(target).cloned()?;
-        Some(chat.consent.set_permission_mode(mode))
+    /// An answer's disclosure policy and consent grants are immutable.
+    /// Cancel only the registered turn. A late request must never queue a
+    /// cancellation for a future turn reusing this id.
+    pub fn cancel_if_mode_changed(&self, target: &str, mode: &str) -> Option<bool> {
+        let handler = {
+            let state = self.lock();
+            let chat = state.chats.get(target)?;
+            if chat.consent.permission_mode() == mode {
+                return Some(false);
+            }
+            chat.cancelled.store(true, Ordering::SeqCst);
+            chat.consent.notify_cancelled();
+            let handler = chat
+                .handler
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+            handler
+        };
+        if let Some(handler) = handler {
+            handler();
+        }
+        Some(true)
     }
 
     /// Whether any chat is registered (the daemon polls its task queue

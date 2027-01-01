@@ -426,6 +426,27 @@ fn python_catalog() -> Value {
         };
         arguments.push(assumed.clone());
     }
+    // The CLI can now use the same local transaction aggregates as chat.
+    for command in commands.iter_mut() {
+        if get(command, "kind") == Some(&Value::Str("journals.quarantine.groups".into())) {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            arguments.push(kassiber_pytext::loads(r#"{"name":"counts_only","flags":["--counts-only"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Show freshness and counts by known reason without amounts or individual records"}"#).unwrap());
+        }
+        if get(command, "kind") == Some(&Value::Str("transactions.list".into())) {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            let Value::List(added) = kassiber_pytext::loads(r#"[
+                {"name":"view","flags":["--view"],"positional":false,"required":false,"repeatable":false,"choices":["count","summary"],"secret_input":false,"help":"Count or total all matching observations without returning records"},
+                {"name":"group_by","flags":["--group-by"],"positional":false,"required":false,"repeatable":false,"choices":["wallet","year","month"],"secret_input":false,"help":"Split a summary by wallet or UTC period"},
+                {"name":"kind","flags":["--kind"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Exact observed kind, such as withdrawal or deposit"},
+                {"name":"description","flags":["--description"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Match all literal words in the stored description only"}
+            ]"#).unwrap() else { unreachable!() };
+            arguments.extend(added);
+        }
+    }
     // The Rust-only graded report option follows the archived arguments.
     let grades = kassiber_pytext::loads(&format!(
         r#"{{"name":"evidence_grades","flags":["--evidence-grades"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":{}}}"#,

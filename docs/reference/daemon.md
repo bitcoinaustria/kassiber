@@ -183,7 +183,7 @@ The assistant's attachment import uses AI-only kinds that are not in
 `supported_kinds` and cannot be invoked by the renderer:
 `ui.wallets.import_attachment.plan` / `.apply`, `ui.imports.rollback.plan`,
 `ui.attachments.add_from_chat` and `ui.wallets.request_input`. Each names a
-chat file by its id (`file-1` …), never a path. Its `ui.imports.list` and `ui.imports.rollback`
+chat file by its id (`file-1` …) or via a prepared plan, never a path. Its `ui.imports.list` and `ui.imports.rollback`
 calls go through the AI executor with a separate consent digest. Desktop
 rollback uses `dry_run: true`, then `confirm: "DELETE"` and the returned
 `plan_digest`. Both paths recheck deletions, custody links, checkpoint
@@ -199,12 +199,149 @@ desktop's ordinary invoke allowlist.
 Chat capability selection, `tool_profile` defaults (`full` when omitted), and
 execution validation are defined in [AI tool use](ai.md#tool-use).
 
+The daemon binds [disclosure](ai.md#sharing-in-desktop-chat) to the resolved
+provider and `permission_mode`. Legacy `sharing=private` narrows a request.
+Neither omission nor `sharing=full` can widen it. Private
+keeps ordinary page context, media and detailed results local. The daemon
+can issue an `ai.chat.tool_consent_required` named `ai.share_result` with
+its own call ID and the proposed provider output in
+`arguments_preview.output`. Answer through `ai.tool_call.consent`. A grant
+covers only that output. A preview with source `ui.transactions.batch`
+contains a JSON object with a `results` array of two to eight compact
+outputs requested together. Display all of them. One decision applies to
+the entire array. Each approved result returns to its own call by position.
+A denial withholds further transaction details for this answer.
+Clients must review any history they supply.
+`expected_provider` optionally pins the selected name, kind, base URL
+and, when supplied, `agent_access`.
+The daemon refuses a mismatch before sending the conversation. Native
+cursors, unfinished work and session approvals are scoped to the book,
+provider endpoint, model, permission mode, disclosure and provider access.
+
+With tools enabled, `resume_work: true` requests the in-memory note of
+advertised tool names and outcome codes when continuing a turn that ran out
+of rounds. Minimized turns require this explicit flag. It never restores
+approval or tool results. The chat ID and visible branch must also match.
+The flag cannot be combined with either file check.
+
+`inspect_files: true` requires tools and is mutually exclusive with
+`analyze_tables`. For a bare PDF, image or mixed drop it enables only the
+table analyzer and document reader as applicable. It forces minimized
+sharing. Both checks use only new files, the latest message and no native
+session. Approval and Auto separate document reader consent from sharing results.
+In Full access the local reader can run and share projected rows and a
+summary with an unrestricted provider without prompting. The original
+stays local for this check. Review the recipient before including these
+documents on a broader turn.
+
+`analyze_tables: true` requires tools and limits this turn to the local
+table analyzer. Only newly attached tables are checked. The first provider
+request includes a minimized analysis in every mode. It omits filenames
+and sample cells. The fields `rows_mapped` and `row_errors`
+cover the data rows checked, independent of the sample size.
+The check can include `row_issues` with source row
+numbers and fixed issue codes, and `issues_truncated`. When issues exist,
+`rows_parsed_without_fee_question` and `rows_needing_fee_answer` count
+parsed rows across the entire table before truncation. When the columns are
+unclear, `column_review_available` can indicate that another analyzer call
+can ask to share a preview containing only `ok` and `columns`.
+Automatic checks never send those labels. Full access can send filtered
+labels on a model request. Approval and Auto ask first. A declined preview
+also covers further detailed file inspection for this answer.
+`unused_column_numbers` identifies omitted columns by one-based position
+for an explicit map in the analyzer and in a ready plan. A successful
+attachment import returns `wallet_transaction_count` from the write
+transaction. See [desktop sharing](ai.md#sharing-in-desktop-chat).
+
+The answer's `privacy_receipt.report_summary_shared` is true when the
+worker completed a follow-up provider round with a compact readiness,
+price-count or quarantine result. A local lookup at the round limit alone
+does not set it. Absence of the flag says nothing about other disclosures
+or a request that failed in transit.
+
+In chat, `ui_imports_rollback_plan` accepts `batch="latest"` for a read-only
+preview of the newest run across the active book. The daemon looks up the
+newest run and reviews its exact ID in that book. With no imports the
+summary reports `found=false`. The shortcut returns counts and flags to the
+model in every mode. A write requires a specific ID and a fresh plan.
+
+In minimized chat, `ui_imports_list` with `limit=1` returns `found` and,
+when present, `preview_with.batch`. Only `ui_imports_rollback_plan` in
+that answer can resolve the reference. The preview returns counts and
+flags without a digest. The rollback writer rejects preview references.
+
+For generic ledger attachments the provider-facing apply schema in chat
+accepts only `{"plan_ref":"…"}` from the ready plan's `apply_with`. The
+worker looks up the original arguments once in a later round of this
+answer, before preview, consent and validation. Direct tool execution
+continues to require the original plan digest, file hash, input version
+and request. A reference does not grant consent.
+
+In Approval and Auto, when a call requires a fresh decision, the daemon marks
+the initial `ai.chat.tool_call` and the matching
+`ai.chat.tool_consent_required` with `requires_confirmation: true`.
+The tool name stays the same. Wait for the consent preview and require
+an interactive decision, even for an otherwise reversible call. This
+includes ranked edits without an eligible Auto reference and [imports requiring review](ai.md#permission-modes).
+Terminal chat declines these scripted requests even with `--yes`.
+
+Chat permissions come from the mode, provider access and any explicit
+sharing restriction. User text does not change those settings or remove
+history. The model selects a view. In chat, `ui_report_blockers` and
+`ui_journals_quarantine_groups` default to `view=summary` for flags, counts
+and known current reasons. `ui_report_blockers` also accepts
+`view=price_count` to return only the unpriced count and the current
+missing-price reason and count when available. `view=details` requests
+the ordinary result under the active disclosure policy. The daemon
+consumes the view selector before dispatch. Direct calls and MCP keep
+their existing schemas. A user refusal is `sharing_declined`. A disclosure
+blocked by policy is `sharing_restricted`.
+
+In a Private turn an approved compact result
+can be reused verbatim within that answer. Approval does not carry to a
+different answer, recipient or output. A ranked transaction metadata edit
+requires a separate decision in Approval. Auto also asks unless the
+edit is a reversible note or tag change bound to a local selection. Its preview
+includes the locally selected observation. The model cannot supply a
+ranking guard through the tool schema. For a singular ranking, chat can
+return `tied_choices` and `more_tied` alongside the requested result.
+Up to three matching choices come from the same observation snapshot.
+
+For built-in Kassiber prompts in Auto, `ui_transactions_list` and
+`ui_transactions_search` with `view=summary`, and `ui_transactions_extremes`,
+support `display_locally`. It defaults on for minimized recipients. A
+false value requests the usual disclosure path. The daemon consumes
+the flag before dispatch. The terminal `provenance.local_results` array
+holds at most twelve display cards, each with filter context and
+`groups`, `largest` or `smallest` rows. Keep this out of messages. An
+oversized display fails without disclosing its figures. The model sees
+counts, display status and tie flags. A singular, unique ranking can
+return an `edit_reference` for the metadata tool's `transaction` field.
+The worker resolves the exact selection once in this answer. The
+executor checks it again under the write lock. Raw system prompts and
+direct tool calls keep their existing contracts.
+
 `ai.chat` accepts `permission_mode` (`approval|auto|full_access`, `approval`
-when omitted). `ai.chat.permission_mode` takes
+when omitted). Full access authorizes each available tool directly. It
+emits `approval: "full_access"` on consented calls without emitting a
+consent request. Approval never bypasses scope, validation or the provider's
+agent access. In Full access, explicit `sharing=private` or a restricted
+provider keeps details beyond automatic summaries local without a prompt. Otherwise
+a totals-only request in Full access may return the minimized aggregate
+projection directly. A cross-book grant still expires with this answer
+and prevents reusing its native session.
+
+In Auto, `ui.maintenance.run` with omitted `sync`, `if_enabled` or
+`never` can carry `approval: "auto"`. The ordinary maintenance executor
+checks the report refresh policy. This decision gives no grant to
+`sync=always`, direct wallet sync, or a later configuration change.
+
+`ai.chat.permission_mode` takes
 `{"target_request_id":"<active ai.chat request_id>","permission_mode":"auto"}`,
-changes that chat's mode at once and returns `permission_mode`,
-`released_call_ids` (waiting calls the new mode approved) and `updated`; an
-unknown or finished chat returns `updated: false` with `reason: "not_found"`.
+and stops the answer if the requested mode differs. It echoes the requested
+`permission_mode` with `updated: false` and empty `released_call_ids`.
+`cancelled: true` and `reason: "restart_required"` mean send a new turn.
+Otherwise `reason` is `unchanged` or `not_found`. No waiting call is approved.
 Stream records add `approval` to `ai.chat.tool_call` and `reversible`,
 `egresses` and `can_allow_session` to `ai.chat.tool_consent_required`. See
 [permission modes](ai.md#permission-modes).
@@ -225,11 +362,17 @@ A new chat, branch or edit gets a fresh ID. The daemon uses this ID locally
 to match tool-limit notes against the book and exact visible history.
 Without either ID no note is reused. A saved session ID takes precedence.
 
+The desktop sends `desktop_guidance: true` on `ai.chat`. This optional
+boolean defaults to false. With the built-in Kassiber tool prompt it asks
+the model to use tools or link to a supported screen and reserve terminal
+instructions for explicit CLI questions. It grants no permissions and
+includes no screen data. Custom prompts are unchanged.
+
 `ai.chat` also accepts `read_pinned_entity` (boolean, `false` when omitted):
 the desktop sets it when the turn's `screen_context` is an item pinned with
-"Ask about this", and the daemon then reads that item's local review packet
+"Ask about this". With detailed access the daemon reads that item's local review packet
 before the provider is called. See the
-[pre-read router](ai.md#tool-use).
+[pinned reads](ai.md#tool-use).
 
 `ui.transfers.dismissals.delete` takes `dismissal_id`, or `tx_out` and `tx_in`,
 removes that dismissal, invalidates journals and returns `deleted` plus the
@@ -361,6 +504,48 @@ total as a `node` balance checkpoint. It accepts `wallet`, an optional
 `backend` and `expected_input_version`, holds no write lock while the backend
 answers, and is refused offline and under `KASSIBER_NO_EGRESS`. See
 [checking against a backend](balance-checkpoints.md#checking-against-a-backend).
+
+### Transaction observations
+
+`ui.transactions.list` and `ui.transactions.search` support three optional
+views. Omit `view` for the desktop page with grouped movements and signed
+display ordering. Use a single asset for meaningful amount comparisons.
+Explicit views require a selected book. A count of zero means the selected
+book has no matching observations.
+
+| `view` | Result |
+| --- | --- |
+| `observations` | Individual rows. `sort=amount` uses exact principal before applying the limit. The row includes `principal` as a decimal string in asset units, integer `principalMsat` and `feeMsat`, `direction` and `occurredAt`. Treat a row with `timeUnknown` as undated. The response includes `inputVersion` and an amount rank can report `firstTied` even with a limit of one. |
+| `count` | `total` over the complete filter, without returning rows. |
+| `summary` | `total` plus up to 200 groups by asset and direction. An optional `group_by` of `wallet`, `year` or `month` adds a grouping dimension. Periods use UTC. Narrow the filter if there are too many groups. |
+
+Summary groups include `count`, the number `excluded`, and exact decimal
+`principal`, `fee` and `walletDelta` in the asset. By default all three
+views include excluded observations and both legs of internal movements.
+The `kind` filter checks the recorded kind. Use `flow=payments` to omit
+internal transfers and swaps. This filter returns `journals_stale` until
+the book has current classifications. Unfiltered observation reads remain
+available. Observation totals alone establish neither
+ownership nor taxable income. Keep `timeline` separate from these views.
+
+With `query`, the optional `query_field` restricts matching to `description`,
+`counterparty` or `note`. All whitespace-separated terms must appear in that
+field, in any order, after Unicode lowercasing. The trimmed query must be
+1–160 bytes. Percent and underscore are literal. The filter applies before
+totals, ranking and pagination and is bound to the cursor. A page reports
+it as `filters.queryField`. Omitting the field keeps the broad search
+for direct reads. The chat schema for `ui_transactions_search` requires
+`query_field`. The worker translates an explicit `any` to a broad read
+before invoking the underlying tool.
+In Private chat, the model sees a temporary reference for `nextCursor`
+on transaction lists and searches. Kassiber expands it for a later call
+to the same tool in that answer. Direct reads retain the usual cursor.
+
+`ui.transactions.extremes` accepts `which` of `largest`, `smallest` or
+`both` (default), a limit of 1–20 per end (default 3), and filters
+`asset`, `direction`, `wallet`, `since`, `until`, `kind` and `flow`.
+It ranks individual principals in one snapshot. Check `largestTied` or
+`smallestTied` before selecting a specific observation.
 
 ### Filtered transaction timeline
 
@@ -767,10 +952,11 @@ loan locks by default; commercial and source-funds sections are opt-in
 categories. Its readiness section omits the collateral blocker's
 `group_count` and `transaction_id`.
 
-Chat requires explicit consent for the first profile list
-or book-set overview per answer, including in full access mode. Both reads
-are limited to the original workspace and keep every book boundary visible.
-The consent record has `can_allow_session: false`. An explicit
+Approval and Auto ask once per answer for the first profile list or
+book-set overview. Full access authorizes these reads without a prompt.
+Both reads are limited to the original workspace and keep every book
+boundary visible. When shown, the consent record has
+`can_allow_session: false`. An explicit
 `allow_session` response is reduced to `allow_once`. Denial and timeout
 apply to both tools for the rest of the answer. The daemon ignores any
 caller-supplied `options.provider_session_id` and never resumes a native
@@ -902,8 +1088,8 @@ refused for a CLI agent. An update that changes `base_url` without restating
 it resets it to `false`. A chat whose endpoint refuses `store: false` fails
 with `ai_store_refused` and is never resent without it.
 Envelopes carry `agent_access` (`full|restricted`, `full` by default); create
-and update accept it. A provider on this device always gets full access in
-chat whatever it says; see [agent access](ai.md#agent-access).
+and update accept it. Chat honors this grant on every route, including
+loopback. See [agent access](ai.md#agent-access).
 `ai.test_connection` accepts `base_url`, `api_key`, `kind`, `provider`,
 `api_format`, `model`, `omit_store_field`, and `acknowledged` (an off-device target is refused
 with `ai_remote_ack_required` before any request unless it is `true` or the

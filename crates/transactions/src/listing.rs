@@ -6,12 +6,17 @@ use kassiber_pyjson::{Key, Value};
 use kassiber_pytext::{lower, strip, upper};
 use kassiber_store::rusqlite::{params_from_iter, types::Value as SqlValue, Connection};
 
+use crate::desktop::FROM;
 use crate::metadata::{cursor, records::wallet, time};
 use crate::sql::{rows, string, Result, Scope};
 
 #[derive(Default)]
 pub struct Options {
     pub wallet: Option<String>,
+    pub view: Option<String>,
+    pub group_by: Option<String>,
+    pub kind: Option<String>,
+    pub description: Option<String>,
     pub limit: Option<i64>,
     pub direction: Option<String>,
     pub asset: Option<String>,
@@ -52,7 +57,7 @@ const MISSING_PRICE: &str = "(t.fiat_rate IS NULL OR t.fiat_rate<=0)
  AND (t.fiat_rate_exact IS NULL OR CAST(t.fiat_rate_exact AS REAL)<=0)
  AND (t.fiat_value IS NULL OR t.fiat_value<=0)
  AND (t.fiat_value_exact IS NULL OR CAST(t.fiat_value_exact AS REAL)<=0)";
-const FROM: &str = "FROM transactions t JOIN wallets w ON w.id=t.wallet_id LEFT JOIN journal_quarantines jq ON jq.transaction_id=t.id";
+
 fn columns_sql() -> String {
     format!(
         "t.id,COALESCE(t.external_id,'') AS external_id,t.occurred_at,t.confirmed_at,t.created_at AS _created_at,w.label AS wallet,t.direction,t.asset,{} AS amount,t.fee,t.fiat_rate,t.fiat_value,t.fiat_rate_exact,t.fiat_value_exact,t.fiat_price_source,t.pricing_source_kind,t.pricing_provider,t.pricing_pair,t.pricing_timestamp,t.pricing_fetched_at,t.pricing_granularity,t.pricing_method,t.pricing_external_ref,t.pricing_quality,COALESCE(t.kind,'') AS kind,COALESCE(t.description,'') AS description,COALESCE(t.note,'') AS note,t.excluded",
@@ -272,7 +277,52 @@ pub fn list(conn: &Connection, scope: &Scope<'_>, options: &Options) -> Result<V
         "failed_import" => conditions.push(format!("({STATUS})='failed'")),
         _ => {}
     }
-    let filters = dict([
+    let kind = lower(strip(opt(&options.kind)));
+    let description = strip(opt(&options.description)).to_lowercase();
+    if options.kind.is_some() && kind.is_empty()
+        || options.description.is_some() && !(1..=160).contains(&description.len())
+    {
+        return Err(AppError::new(
+            "validation",
+            "Provide a nonempty kind or description (up to 160 bytes for descriptions).",
+        ));
+    }
+    if !kind.is_empty() {
+        conditions.push("lower(t.kind)=?".into());
+        args.push(SqlValue::Text(kind.clone()));
+    }
+    if !description.is_empty() {
+        crate::desktop::install_palette_match(conn)?;
+        conditions.push("kassiber_palette_matches(?, COALESCE(t.description,''))".into());
+        args.push(SqlValue::Text(description.clone()));
+    }
+    if options.group_by.is_some() && opt(&options.view) != "summary" {
+        return Err(AppError::new(
+            "validation",
+            "--group-by requires --view summary",
+        ));
+    }
+    if let Some(view) = &options.view {
+        if !matches!(view.as_str(), "count" | "summary") || options.cursor.is_some() {
+            return Err(AppError::new(
+                "validation",
+                "Use count or summary without a cursor",
+            ));
+        }
+        let mut group = dict::<&str>([]);
+        if let Some(key) = &options.group_by {
+            set(&mut group, "group_by", s(key.as_str()));
+        }
+        return crate::desktop::aggregate(
+            conn,
+            view,
+            &group,
+            &conditions.join(" AND "),
+            &args,
+            None,
+        );
+    }
+    let mut filters = dict([
         ("workspace_id", s(scope.workspace_id)),
         ("profile_id", s(scope.profile_id)),
         ("wallet_id", s(wallet)),
@@ -296,6 +346,12 @@ pub fn list(conn: &Connection, scope: &Scope<'_>, options: &Options) -> Result<V
         ("with_fees", s(if options.with_fees { "1" } else { "" })),
         ("quick", s(opt(&options.quick))),
     ]);
+    if !description.is_empty() {
+        set(&mut filters, "description", s(description));
+    }
+    if !kind.is_empty() {
+        set(&mut filters, "kind", s(kind));
+    }
     const CURSOR_KEYS: &[&str] = &["sort", "order", "value", "occurred_at", "created_at", "id"];
     let decoded = cursor::decode(options.cursor.as_deref(), &filters, CURSOR_KEYS, false)?;
     if decoded

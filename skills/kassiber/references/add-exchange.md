@@ -46,10 +46,12 @@ code change.
   `row_kinds_from_amount_sign`** — true means no Type or direction column was
   recognized, so every row would import as a plain transfer picked by the
   amount's sign and a sale would book as a deposit with nothing rejected.
-  You are mapping names, never values: every amount, date, and asset is still
-  read from the file by the same normalizer, so a wrong mapping yields a
-  rejected row rather than a wrong number. Full reference:
-  ["Mapping the columns yourself"](../../../docs/reference/imports.md#mapping-the-columns-yourself---column-map).
+  Check unit, fee, description and reference columns against the original.
+  If `asset_column_unmapped` appears, map the unit as `asset` or use
+  `received_asset` and `sent_asset` for separate amounts. Check whether an
+  outgoing amount includes its fee. A mapping can parse every row and still
+  produce an incorrect amount. Compare the normalized preview with the file
+  before importing. See [Mapping the columns yourself](../../../docs/reference/imports.md#mapping-the-columns-yourself---column-map).
 
   Check `kassiber imports list` for `import_review` before repeating an
   import. Compare the first column or dividend time against the book.

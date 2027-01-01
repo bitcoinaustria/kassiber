@@ -269,6 +269,27 @@ fn apply(
     book.import_runs(ImportRuns::Rollback(batch, &scope))
 }
 
+/// Resolve the preview selector in the same active book as the plan.
+/// Never pass a moving target to the write path.
+pub(crate) fn latest_preview(book: &mut dyn Book, full_access: bool) -> Result<Value, ToolError> {
+    let list = book.import_runs(ImportRuns::List(&dict([("limit", Value::from(1))])))?;
+    let invalid = || AppError::new("validation", "Cannot identify the newest import run.");
+    let Some(Value::List(batches)) = get(&list, "batches") else {
+        return Err(invalid().into());
+    };
+    let Some(batch) = batches.first() else {
+        return Ok(dict([("found", Value::Bool(false))]));
+    };
+    let Some(id @ Value::Str(_)) = get(batch, "id") else {
+        return Err(invalid().into());
+    };
+    let plan = rollback_for_ai(book, &dict([("batch", id.clone())]), full_access, false)?;
+    if get(&plan, "batch").and_then(|b| get(b, "id")) != Some(id) {
+        return Err(invalid().into());
+    }
+    Ok(plan)
+}
+
 /// `_imports_rollback_ai_payload(conn, runtime, arguments, apply=...)`.
 pub fn rollback_for_ai(
     book: &mut dyn Book,

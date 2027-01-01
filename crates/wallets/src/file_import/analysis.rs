@@ -241,6 +241,9 @@ fn next_step(
     if truthy(field(preview, "header_is_preamble")) {
         return step("strip_preamble", "The first row of this file is a preamble (account holder, IBAN, date range), not a header — it is narrower than the rows below it. Kassiber read it as the column names, so no mapping can work. Delete the lines above the real header row, or re-export without them.");
     }
+    if truthy(field(preview, "asset_column_unmapped")) {
+        return step("map_asset_column", "An amount would default to BTC despite a possible unit column. Map asset or the separate received_asset and sent_asset columns and check again.");
+    }
     if !confident {
         return step("supply_column_map", "The columns in this file were not recognized. Map them with column_map (at least a date column and one amount column), or fill in the blank ledger template instead.");
     }
@@ -282,7 +285,12 @@ pub fn analyze(
 }
 
 /// What the layout heuristics add to an analysis ([`ledger::preview_table`]).
-const LAYOUT_FIELDS: [&str; 5] = [
+const LAYOUT_FIELDS: [&str; 10] = [
+    "asset_column_unmapped",
+    "row_issues",
+    "rows_parsed_without_fee_question",
+    "rows_needing_fee_answer",
+    "issues_truncated",
     "table",
     "non_entry_rows_guess",
     "tables_guess",
@@ -405,6 +413,23 @@ fn analyze_with(
     // every fee before anything can ask about it.
     let fee_column_unmapped =
         plan.as_ref().is_some_and(truthy) && !truthy(field(&effective, "fee")) && named("fee");
+    // A proposed mapping can parse every row and still discard columns.
+    // Report their positions without disclosing any text from the file.
+    let unused: Vec<Py> = if table.is_some() && plan.as_ref().is_some_and(truthy) {
+        headers
+            .iter()
+            .enumerate()
+            .filter(|(_, header)| {
+                !header.is_empty()
+                    && !COLUMN_FIELDS.iter().any(
+                        |key| matches!(field(&effective, key), Py::Str(name) if name.is(header)),
+                    )
+            })
+            .map(|(i, _)| Py::from(i + 1))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let step = next_step(
         native,
         confident,
@@ -452,6 +477,9 @@ fn analyze_with(
         ),
         ("next_step", step),
     ]);
+    if !unused.is_empty() {
+        kassiber_envelope::set(&mut analysis, "unused_column_numbers", Py::List(unused));
+    }
     for key in LAYOUT_FIELDS {
         if let Some(value) = get(&preview, key) {
             kassiber_envelope::set(&mut analysis, key, value.clone());

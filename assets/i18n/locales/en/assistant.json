@@ -120,19 +120,15 @@
       "label": "Permission mode",
       "approval": {
         "label": "Approval",
-        "description": "Ask before every change."
+        "description": "Ask before sharing details, changing the book or contacting other services."
       },
       "auto": {
         "label": "Auto",
-        "description": "Approve changes that can be undone and stay on this device. Ask before network access and anything permanent."
+        "description": "Allow notes, tags, simple imports and refreshes enabled for reports. Ask before sharing details with cloud models, changing tax decisions or making other network requests."
       },
       "full_access": {
         "label": "Full access",
-        "description": "Approves changes and network actions automatically. You still confirm each address range or signer list you share, account group save or removal, wallet ownership and private workbook links."
-      },
-      "notApplied": {
-        "title": "Permission mode not changed for this answer",
-        "body": "The running answer keeps its mode. The new one applies from your next message."
+        "description": "Let the model use all available tools without asking. It can read sensitive data across books, make changes and use the network."
       }
     },
     "toolProfile": {
@@ -280,6 +276,15 @@
     "note": "Progress note"
   },
   "facts": {
+    "payments": "Payments",
+    "localPrincipal": "Principal amounts · shown locally",
+    "largest": "Largest",
+    "smallest": "Smallest",
+    "tied": "Tie for first",
+    "inbound": "In",
+    "outbound": "Out",
+    "moreTied": "More transactions have the same amount.",
+    "hidden": "Local amounts hidden",
     "asset": "Asset",
     "reportReadiness": "Report readiness",
     "ready": "Ready",
@@ -328,7 +333,8 @@
     "deniedTools_other": "{{count}} denied tools",
     "crossBookRead": "book-set data shared",
     "egressReceipt": "{{records}} outbound events / {{bytes}} bytes",
-    "answeredAt": "answered {{time}}"
+    "answeredAt": "answered {{time}}",
+    "reportSummaryShared": "report summary shared with the model"
   },
   "tool": {
     "summaryLabel": "Summary",
@@ -800,7 +806,11 @@
     },
     "announce": "Approval needed: {{summary}}",
     "allow": "Allow",
-    "deny": "Deny"
+    "deny": "Deny",
+    "totals": {
+      "excluded": "{{n}} excluded from reports",
+      "feesAndChange": "Fees {{fee}} · Net change {{change}}"
+    }
   },
   "evidence": {
     "label": "Evidence needed",

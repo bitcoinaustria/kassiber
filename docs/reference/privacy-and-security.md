@@ -252,8 +252,8 @@ Mitigations, in order of effect:
 reads hash-checked bytes only on demand. The local MIME parser does not run
 HTML or load remote resources. Poppler and Tesseract receive bytes on stdin
 with fixed arguments. No provider or mailbox is contacted. Inspection results
-are candidates. The in-app assistant asks once per document inspection, even
-with full access. A grant covers only that call. Automatic context reads skip
+are candidates. Approval and Auto ask once per document inspection. Full access
+authorizes the inspection directly. A grant covers only that call. Automatic context reads skip
 this tool. The reviewed assignments, file digests and holder statements
 are stored in the local case. An explicitly released original includes its
 entire contents. Sharing a file with chat follows separate provider settings.
@@ -365,7 +365,7 @@ Changing the connection invalidates any pending test result.
 | Clicking an external documentation, explorer, release, or evidence link | the selected URL in the system browser | browser HTTP(S) | normal browser IP, cookies, referrer policy, and request metadata; Kassiber never preloads those pages |
 | A network question to one Bitcoin backend: the assistant's `ui.backends.query` after the user approves that call, an MCP agent's `backends_query` (row below), or a direct `ui.backends.query` daemon request | only the named backend, else the book's default; a Bitcoin Core RPC, Esplora or Electrum backend, never Liquid, BTCPay, Lightning or exchanges, and no fallback to another server | that backend's configured transport and proxy, with the fixed reads listed in [asking a backend](backends.md#asking-a-backend); each request at most 10 seconds, 30 seconds in all | IP, request timing, and which question was asked: a block height or hash, or a txid, tells that server what the user looked up. A question the backend kind cannot answer contacts nothing. Never an automatic context read; offline mode and `KASSIBER_NO_EGRESS` refuse it before any connection |
 | A holdings check of one chain-synced wallet: `kassiber wallets checkpoints check`, the assistant's `ui.wallets.checkpoints.check` after the user approves that call, an MCP agent's `wallets_checkpoints_check`, or a direct daemon request ([checking against a backend](balance-checkpoints.md#checking-against-a-backend)) | only the named backend, else the book's default; Bitcoin Core RPC, Esplora or Electrum on the wallet's network, no fallback | that backend's protocol (`gettxout` per coin; Esplora `scripthash/<hash>/utxo` or Electrum `blockchain.scripthash.listunspent` per known script; the tip before and after) | the backend learns every coin (Core) or every script (Esplora, Electrum) the book knows for that wallet, linked to one connection; use your own node |
-| consented AI tools inside `chat` or the desktop Assistant: those that mutate the book (`ui.wallets.sync`, `ui.wallets.checkpoints.check`, `ui.rates.rebuild`, `ui.rates.history.fetch`, `ui.maintenance.run`, `ui.rates.latest`) and those that only read but do so off-machine (`ui.connections.node.snapshot`, `ui.backends.query`) | the backends/rate sources of the rows above | as in those rows | as in those rows — tool consent is also network consent for that row. A tool that leaves the machine always prompts, even when it changes nothing, and is never chosen by the assistant's automatic context reads |
+| consented AI tools inside `chat` or the desktop Assistant: those that mutate the book (`ui.wallets.sync`, `ui.wallets.checkpoints.check`, `ui.rates.rebuild`, `ui.rates.history.fetch`, `ui.maintenance.run`, `ui.rates.latest`) and those that only read but do so off-machine (`ui.connections.node.snapshot`, `ui.backends.query`) | the backends/rate sources of the rows above | as in those rows | as in those rows — tool consent is also network consent for that row. Approval asks before network tools. Auto lets an explicit maintenance call use only the book’s enabled report refresh and source classes without a new prompt. Forced sync and other network tools still need approval. Full access authorizes available network tools. Chat reads never start automatic maintenance |
 | An external agent's MCP tool call, only at the user's chosen MCP grant of `operator` or above, approved by the agent host: `wallets_sync`, `maintenance_run`, `rates_rebuild`, `rates_history_fetch`, `rates_latest`, `connections_node_snapshot`, `backends_query`, `wallets_checkpoints_check`, and with full agent access `chain_analysis_acquire_apply`, `chain_analysis_sources_run`. Two of them only grant later egress: `maintenance_configure` can turn on the book's background refresh and report-read sync, whose rows above then apply to the desktop, and `chain_analysis_sources_authorize` stores a recurring acquisition permission the desktop daemon then uses under the acquisition row above | the backends/rate sources of the rows above | as in those rows | as in those rows. These tools carry `openWorldHint: true`; offline mode and `KASSIBER_NO_EGRESS` still block them. Launch, `server/discover`, `tools/list`, and every other tool make no request at any grant, even with the book's report-read sync enabled, and a `read` grant reaches none of these tools. See [MCP](mcp.md) |
 
 [Desktop exchange reads](exchange-desktop.md#consent-and-privacy) run only
@@ -494,6 +494,72 @@ expose fixed error categories rather than database or backend error details.
 
 Native Electrum graph decoding also checks the computed transaction ID before
 using a response or caching a parent.
+
+[Desktop chat sharing](ai.md#sharing-in-desktop-chat) defaults to Auto.
+Approval minimizes results everywhere. Auto minimizes them for cloud, CLI
+and LAN providers and permits detailed access on configured loopback local
+and acknowledged confidential routes. Full access authorizes every available tool without prompting,
+including network calls and reads across books in this workspace. It
+permits detailed results within provider limits. Under a provider
+restriction or an explicit private override, Full access withholds details
+beyond automatic summaries without prompting. These choices do not verify a provider’s infrastructure.
+Private still sends conversation text, file types and local summaries to
+the selected model. For a ledger attachment, the daemon keeps the plan
+and file digests locally and gives the model a single-use plan reference
+for this answer. An unrecognized layout can prompt you to share just
+the proposed column names. The check rejects apparent preambles and
+data-shaped headers. Ordinary text in a header can still identify people
+or accounts. Read the actual list before sharing. Declining also blocks
+further detailed table reads from reaching the provider in this answer.
+Sharing a detailed result once lets the model quote it in subsequent chat history. Review
+the recipient before carrying history or attachments to another model.
+A local AI endpoint can itself forward data off the device.
+
+Private summaries can include counts for a selected subset, quarantine
+reason codes, attachment row numbers, issue codes, unused column positions
+or names of fields
+verified after saving. Even counts can identify activity in a small book.
+Auto can show rankings and totals on this device. The result card
+stays separate from model text and follows local chat history settings.
+The model sees the count, display status and any tie flag. A unique
+ranked observation can also return a temporary reference for a local
+note or tag edit. The reference does not reveal the transaction ID. An
+explicit provider analysis request still follows the recipient policy.
+On minimized routes in Approval and Auto, review the output of a ranked lookup or
+proposed totals before sharing it. An identical approved compact result can be repeated
+within that answer. A lookup by the approved ID can return the unchanged
+identity fields from that preview. A single preview can include multiple
+compact transaction results requested together. The decision covers
+every displayed result for that answer. An edit still has its own authorization.
+
+A bare table check runs the analyzer locally and withholds filenames and
+sample cell values in every mode. If mapping needs help, the model can
+request filtered column names. Approval and Auto ask first. Full access
+can send them directly. A typed request can share more file details.
+Chat can preview the latest import directly in any mode, or use an opaque
+reference from a minimized history lookup for one answer. Both previews
+share rollback counts and flags without disclosing the batch ID. Neither
+can authorize deletion.
+A bare PDF or image check withholds the original from the chat
+model even in Full access. That mode authorizes the local reader and
+can send its extracted rows and summary to an unrestricted chat provider.
+Approval and Auto ask first. Review the recipient before widening access
+in a later message.
+After a round limit, choosing **Keep going** can send the same recipient
+a memory-only list of tool names and outcome codes. No arguments, results
+or prior approvals are carried in that note.
+
+The model interprets requests like “counts only” or “do not edit”.
+The words do not change permissions, clear history, or prevent network
+calls. In particular, Full access lets a model that misunderstood you
+request detailed results or make changes. Use Approval to review details
+and changes. Start a new chat to leave earlier answers behind. A local
+book check still sends your question to the selected provider.
+
+Readiness and quarantine tools default to flags, counts and known current
+reason codes. The model can request details under the active sharing
+policy. Transaction count requests return no rows. A summary can reveal
+individual amounts when only one transaction matches.
 
 Chat Markdown never loads remote images. Image references stay inert until
 the user explicitly opens the link in the browser, including in restored chat
@@ -788,12 +854,11 @@ While it is on, every boundary `KASSIBER_NO_EGRESS` covers refuses with
 variable leaves out: remote AI providers (HTTP chat, model discovery and
 connection tests, and every CLI provider broker call, status and model
 listing included), GitHub update checks, and Core Lightning `lightning-cli` calls. Only an AI provider marked
-local keeps working, and local providers must use a loopback URL. A loopback
-URL alone is not enough: a remote or TEE provider reached through a local
-gateway or tunnel still forwards the request off the machine. Kassiber cannot
-see what a local server does with a request, so a local model server that
-forwards some models to its vendor's cloud is outside what the switch can
-enforce.
+local keeps working, and local providers must use a loopback URL. Offline
+mode permits listing models on that server. It blocks chat and test prompts
+for models tagged `:cloud` or `-cloud`, including a trailing `:latest`.
+Remote and TEE providers reached through a local gateway or tunnel remain
+blocked. Kassiber cannot detect forwarding under other model names.
 
 Background refresh and authorized chain-analysis acquisition pause instead of
 failing each job; an explicit source run refuses. The connection panel shows
@@ -1690,8 +1755,8 @@ to one wallet and includes their observed activity and local balances.
 The [Assistant](ai.md#agent-access) and [external agents](mcp.md) can
 separately request up to 20 addresses per call with full agent access.
 Each result links those addresses, their observed activity and balances to
-the same wallet. Chat asks you to confirm each range before sharing it with
-the provider, including a remote provider. MCP requires the workspace and
+the same wallet. Approval and Auto ask you to confirm each range. Full
+access can share it directly with the provider, including a remote one. MCP requires the workspace and
 profile IDs and relies on the host's approval under the selected grant.
 The address tool rejects labels because another book can inherit them.
 Use a pinned desktop agent session or specify both IDs explicitly.
@@ -1706,8 +1771,8 @@ wallet. They disclose the names the user gave the wallet's keys, which often
 are people's names, how many keys must sign and which of them signed the
 checked payments. Key fingerprints, the wallet policy and the IDs of signed
 versions stay in the desktop. Agents cannot check a payment or name a key.
-Local loopback providers always have full access, so decline the prompt
-to keep the range private. Hiding the desktop tab does not change agent
+To review a range before sharing, select Approval or Auto, including
+when using a loopback provider. Hiding the desktop tab does not change agent
 permissions. Neither path grants access to the CSV file,
 descriptors or wallet configuration.
 
@@ -2048,9 +2113,9 @@ The editor returns an opaque revision, input version and a flag indicating
 whether saving would upgrade the project database. This flag discloses
 whether the optional table exists, even if the active book has no groups.
 An MCP grant cannot authorize the first save that upgrades the project.
-The editor and the Assistant show the compatibility warning before that
-save. Desktop and terminal chat ask for confirmation each time they create,
-replace or dissolve a group, even in Full access. A standing chat grant or
+The editor shows the compatibility warning before that save. Approval
+and Auto ask each time a chat creates, replaces or dissolves a group.
+Full access can upgrade the project on first save without prompting. A standing chat grant or
 a switch to Full access cannot release a pending group change.
 The editor withholds descriptors, derivation paths, keys, wallet configuration
 and stored identity hashes. Reading or editing a group contacts no backend.
@@ -2088,31 +2153,33 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
   imported document contents, backend hostnames, and tax annotations. Any
   remote provider sees that content. The provider/model picker tags each
   configured endpoint as `local`, `remote`, or `tee` so you can see at a
-  glance whether a prompt is about to leave the device.
-- **Full agent access is the default; restriction is per provider.** Kassiber
-  is built for people who want the assistant to work their books, so every
-  provider starts with `agent_access: full`: all tools, including custody-gap,
-  lineage, chain-analysis source and dataset tools, unprojected chain-analysis
-  results, and an attached file's cell values and name. Attached images and
-  PDFs are shown to such a provider on the user's message: an image as itself,
-  a PDF as its text (extracted on this device) or, for a scan, as page images.
+  glance where a prompt goes. Even on loopback, model IDs ending in
+  `:cloud` or `-cloud` use remote disclosure rules in Auto and are
+  excluded from local document extraction. Other model names cannot
+  establish that a local server keeps requests on this device.
+- **Provider access sets an upper limit.** Providers start with
+  `agent_access: full`, which allows all tools, including custody-gap,
+  lineage, chain-analysis source and dataset tools. The chat's
+  [permission mode](ai.md#permission-modes) determines what is shared
+  automatically. With detailed sharing, the provider can receive full
+  chain-analysis results, an attached file's cell values and name, images,
+  and PDF text extracted on this device or page images of scans.
   A restricted provider is shown none of them. Turning a photo or PDF into
   rows (`ui_wallets_read_document`) uses only a local provider on a loopback
   address, after consent, whatever provider serves the chat. During first
   setup you can restrict any off-device provider offered there. To restrict
   the CLI proxy or another saved off-device provider, use Settings → Assistant
   or run `kassiber ai providers update <name> --agent-access restricted`.
-  Restricted providers receive only the projected results. A provider on
-  this device always has full access. Neither mode sends descriptors, xpubs,
+  The same restriction applies to local providers, including in Full
+  access mode. Neither mode sends descriptors, xpubs,
   wallet configuration, secrets, local paths or URLs, or offers a shell; see
   [agent access](ai.md#agent-access).
 - **A chat's permission mode decides who approves its writes.** `approval`
-  asks before every consented tool call. `auto` approves only tools another
-  AI tool can undo that stay on this machine; anything that contacts the
-  network still asks. `full_access` requires separate confirmation for sharing
-  an address range or signers, saving or dissolving account groups, workbook wallet
-  ownership and private links.
-  It automatically approves ordinary calls including wallet sync, live-rate fetches,
+  asks before every consented tool call. `auto` approves a narrow list of reversible
+  local operations and can refresh within the book's enabled report
+  refresh policy. Other network calls still ask. `full_access` authorizes
+  address ranges, signers, account groups, workbook wallet additions and private
+  links without approval prompts. It also authorizes wallet sync, live-rate fetches,
   maintenance refreshes and chain-analysis
   acquisition: choosing that mode for a chat is the user's consent for those
   requests in that chat, and each run is still recorded in the egress ledger.
@@ -2154,9 +2221,10 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
   workspace health, next-action guidance, capital-gains reports, and allowlisted
   skill references. If the selected provider is remote or TEE, those tool
   results are sent to that provider as chat context.
-  Chat starts with the active book. Reading the book list or book-set
-  overview requires explicit permission for that answer, including in Full
-  Access. Both reads stay in the original workspace. Kassiber never reuses
+  Chat starts with the active book. In Approval and Auto, reading the book
+  list or book-set overview requires permission for that answer. **Full
+  access authorizes these reads without a prompt.** Both reads stay in
+  the original workspace. Kassiber never reuses
   the native provider session after granting access. The visible
   conversation, including any figures already quoted, remains in chat
   history according to the user's history settings.
@@ -2190,10 +2258,11 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
   error code and a fixed hint, and `review_operation_failed` keeps the
   domain's message under the same tool-result redaction as every other
   error.
-- **Mutating AI tools require explicit consent.** The mutating surface covers
-  maintenance, metadata, transfer, loan, source-of-funds, review, and
-  accounting tools; each is classified in the tool catalog. Each call emits a redacted preview and waits
-  for `allow_once`, `allow_session`, or `deny`; session consent lasts for that
+- **The [permission mode](ai.md#permission-modes) governs changes.**
+  Full access authorizes all available changes without prompting. Auto
+  can authorize certain reversible local changes. When a call needs review,
+  Kassiber shows a redacted preview and waits for `allow_once`,
+  `allow_session` or `deny`. Session consent lasts for that
   chat session while the daemon runs, only for the same tool name, and never
   for once-only tools. If allowed, the tool
   result is fed back to the selected provider as chat context. Unknown tools

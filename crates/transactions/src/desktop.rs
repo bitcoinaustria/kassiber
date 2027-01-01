@@ -3,6 +3,7 @@
 mod audit;
 mod dashboard;
 mod lineage;
+mod observations;
 mod questions;
 mod render;
 mod resolve;
@@ -10,6 +11,7 @@ mod sql;
 mod timeline;
 
 pub use dashboard::Zones;
+pub(crate) use observations::{aggregate, check_rank};
 pub use questions::asking;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,7 +69,7 @@ impl Projection {
     }
 }
 
-const FROM: &str = "FROM transactions t JOIN wallets w ON w.id=t.wallet_id LEFT JOIN journal_quarantines jq ON jq.transaction_id=t.id";
+pub(crate) const FROM: &str = "FROM transactions t JOIN wallets w ON w.id=t.wallet_id LEFT JOIN journal_quarantines jq ON jq.transaction_id=t.id";
 const COLUMNS: &str = "t.id,t.external_id,t.occurred_at,t.confirmed_at,t.created_at AS _created_at,w.label AS wallet,w.kind AS wallet_kind,w.config_json AS wallet_config_json,t.direction,t.asset,t.amount,t.fee,t.amount_includes_fee,t.fiat_currency,t.fiat_value,t.fiat_rate,t.pricing_source_kind,t.pricing_quality,t.pricing_external_ref,t.pricing_provider,t.pricing_pair,t.pricing_timestamp,t.pricing_fetched_at,t.pricing_granularity,t.pricing_method,t.review_status,t.taxability_override,t.at_regime_override,t.at_category_override,t.kind_override,COALESCE(t.kind,'') AS kind,COALESCE(t.description,'') AS description,COALESCE(t.counterparty,'') AS counterparty,COALESCE(t.note,'') AS note,t.excluded,jq.reason AS quarantine_reason";
 const SWAPS: &str = "'chain-swap','peg-in','peg-out','reverse-submarine-swap','submarine-swap','swap','swap-refund'";
 const LAYERS: &str =
@@ -642,10 +644,16 @@ pub fn execute(
     let kind = projection.kind();
     let empty = dict::<&str>([]);
     let args = args.filter(|v| !matches!(v, Value::Null)).unwrap_or(&empty);
-    // List/search deliberately short circuit before argument validation without a book.
+    // The legacy page can be empty without a book. An observation view
+    // needs a real scope, even to report a zero count.
     if kind != "ui.transactions.extremes"
         && (scope.workspace_id.is_empty() || scope.profile_id.is_empty())
     {
+        if get(args, "view").is_some() {
+            return Err(invalid(
+                "Select a book before querying transaction observations.",
+            ));
+        }
         let mut filters = dict([("limit", Value::Int(0.into()))]);
         if kind == "ui.transactions.search" {
             set(&mut filters, "query", s(""));
@@ -662,53 +670,31 @@ pub fn execute(
         return Err(invalid("ui snapshot args must be an object")
             .with_details(dict([("type", s(type_name(args)))])));
     }
-    if kind == "ui.transactions.extremes" {
-        unknown(
-            args,
-            kind,
-            &["limit", "direction", "asset", "wallet", "since"],
-        )?;
-        let limit = limit(args, 3, 20)?;
-        let mut base = args.clone();
-        set(&mut base, "limit", Value::Int(limit.into()));
-        set(&mut base, "sort", s("amount"));
-        set(&mut base, "order", s("desc"));
-        let largest = execute(conn, scope, Projection::List, Some(&base), pair_reading)?;
-        set(&mut base, "order", s("asc"));
-        let smallest = execute(conn, scope, Projection::List, Some(&base), pair_reading)?;
-        let filters = val(&largest, "filters");
-        return Ok(dict([
-            ("largest", val(&largest, "txs")),
-            ("smallest", val(&smallest, "txs")),
-            (
-                "filters",
-                dict([
-                    ("limit", Value::Int(limit.into())),
-                    ("direction", val(&filters, "direction")),
-                    ("asset", val(&filters, "asset")),
-                    ("wallet", val(&filters, "wallet")),
-                    ("since", val(&filters, "since")),
-                    ("sort", s("amount")),
-                    ("scope", s("all_time_before_limit")),
-                ]),
-            ),
-        ]));
-    }
-    if kind == "ui.transactions.list" && get(args, "timeline").is_some() && conn.is_autocommit() {
-        // Pin freshness, snapshot identity, grouped IDs and their display rows
-        // together even if another connection imports while the page is read.
+    let read = |conn: &Connection| {
+        if kind == "ui.transactions.extremes" {
+            observations::extremes(conn, scope, args)
+        } else {
+            page(conn, scope, kind, args)
+        }
+    };
+    if (kind == "ui.transactions.extremes"
+        || get(args, "view").is_some()
+        || get(args, "timeline").is_some())
+        && conn.is_autocommit()
+    {
+        // Keep counts, rankings and their revision on the same snapshot.
         let tx = conn.unchecked_transaction().map_err(crate::sql::error)?;
-        let result = page(&tx, scope, kind, args);
-        kassiber_store::debug_assert_no_write(&tx, true, "transaction timeline");
+        let result = read(&tx);
+        kassiber_store::debug_assert_no_write(&tx, true, "transaction projection");
         tx.rollback().map_err(crate::sql::error)?;
         return result;
     }
-    page(conn, scope, kind, args)
+    read(conn)
 }
 
 /// SQLite lower() is ASCII-only. Match the desktop snapshot's Unicode
 /// lowercase and literal, whitespace-separated terms, once per candidate.
-fn install_palette_match(conn: &Connection) -> Result<()> {
+pub(crate) fn install_palette_match(conn: &Connection) -> Result<()> {
     use kassiber_store::rusqlite::functions::FunctionFlags;
 
     let installed: bool = conn
@@ -750,6 +736,7 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
             "limit",
             "cursor",
             "query",
+            "query_field",
             "match_all_terms",
             "txids",
             "candidate_txids",
@@ -774,14 +761,45 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
             "order",
             "questions",
             "timeline",
+            "view",
+            "group_by",
+            "kind",
         ],
     )?;
+    let view = optional(args, "view")?.unwrap_or_default();
+    if !matches!(view.as_str(), "" | "observations" | "count" | "summary")
+        || (!view.is_empty() && (calendar || get(args, "questions").is_some()))
+        || (get(args, "group_by").is_some() && view != "summary")
+    {
+        return Err(invalid("Use observations, count or summary without timeline or questions. Only summary accepts group_by."));
+    }
+    let observed = view == "observations";
+    let raw_kind = optional(args, "kind")?
+        .map(|t| lower(&t))
+        .unwrap_or_default();
     let query = optional(args, "query")?.unwrap_or_default();
+    let query_field = optional(args, "query_field")?;
+    // Restrict both the search and its replay under a ranked edit's write
+    // lock to a single field. Never interpolate caller-supplied SQL.
+    let search_column = match query_field.as_deref() {
+        None => None,
+        Some("description") => Some("t.description"),
+        Some("note") => Some("t.note"),
+        Some("counterparty") => Some("t.counterparty"),
+        Some(_) => {
+            return Err(invalid(
+                "query_field must be description, note or counterparty",
+            ))
+        }
+    };
     let all_terms = match get(args, "match_all_terms") {
         None => false,
         Some(Value::Bool(value)) => *value,
         _ => return Err(invalid("match_all_terms must be a boolean")),
     };
+    if search_column.is_some() && !(1..=160).contains(&query.len()) {
+        return Err(invalid("query_field requires a query of 1 to 160 bytes"));
+    }
     if all_terms && !(1..=160).contains(&query.len()) {
         return Err(invalid(
             "match_all_terms requires a query of 1 to 160 bytes",
@@ -867,8 +885,9 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
             "transfer",
             "swap",
             "layer-transition",
+            "payments",
         ],
-        "flow must be one of: incoming, outgoing, transfer, swap, layer-transition",
+        "flow must be one of: incoming, outgoing, transfer, swap, layer-transition, payments",
         |t| lower(t).replace('_', "-"),
     )?
     .unwrap_or_default();
@@ -893,8 +912,10 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     let fees = flag(args, &["with_fees", "withFees"])?;
     let quick = normalized(args,"quick",&["external_flow","review_queue","no_explorer_id","missing_price","failed_import"],"quick must be one of: external_flow, review_queue, no_explorer_id, missing_price, failed_import",|t|lower(t).replace('-',"_"))?.unwrap_or_default();
     let sort = get(args, "sort").cloned().unwrap_or(s("occurred-at"));
+    let principal = kassiber_pydecimal::principal_msat_sql("t");
     let column: &str = match crate::sql::string(&sort) {
         Some("occurred-at") => "t.occurred_at",
+        Some("amount") if observed => &principal,
         Some("amount") => &sql::AMOUNT,
         Some("fee") => sql::FEE,
         Some("fiat-value") => &sql::FIAT_VALUE,
@@ -916,12 +937,20 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     };
     let queue_sql = queue_items(conn, &wallet, &since, &until, current)?;
     let queue_bind = queue_args(scope, &wallet, &since, &until);
-    let mut conditions = vec!["t.profile_id=?".to_owned(), wallet_sql(&wallet)];
+    let mut conditions = vec!["t.profile_id=?".to_owned()];
     let mut bind = vec![SqlValue::Text(scope.profile_id.into())];
-    wallet_args(&mut bind, &wallet);
+    if !view.is_empty() && !wallet.is_empty() {
+        let id = crate::metadata::records::wallet(conn, scope.profile_id, Some(&wallet))?;
+        conditions.push("t.wallet_id=?".into());
+        bind.push(SqlValue::Text(id));
+    } else {
+        conditions.push(wallet_sql(&wallet));
+        wallet_args(&mut bind, &wallet);
+    }
     for (clause, t) in [
         ("t.direction=?", direction.as_str()),
         ("upper(t.asset)=?", asset.as_str()),
+        ("lower(t.kind)=?", raw_kind.as_str()),
     ] {
         if !t.is_empty() {
             conditions.push(clause.into());
@@ -956,9 +985,19 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
         bind.extend(queue_bind.clone());
         bind.push(SqlValue::Integer(rank(&status)));
     }
+    // Recorded deposits and withdrawals can be reviewed internal movements.
+    // A payment filter needs the journal classifications before ranking or
+    // aggregating, even when only one row was requested.
+    if flow == "payments" && !current {
+        return Err(AppError::new(
+            "journals_stale",
+            "Process journals before filtering payments to exclude internal transfers and swaps.",
+        ));
+    }
     let transfer = if current { sql::TRANSFER } else { "0" };
     let swap = if current { sql::SWAP } else { "0" };
     match flow.as_str() {
+        "payments" => conditions.push(format!("(t.direction IN ('inbound','outbound') AND lower(COALESCE(t.kind,'')) NOT IN ({SWAPS},'transfer') AND NOT ({transfer} OR {swap}))")),
         "incoming"|"outgoing" => conditions.push(format!("(t.direction='{}' AND lower(COALESCE(t.kind,'')) NOT IN ({SWAPS},'transfer') AND NOT ({transfer} OR {swap}))",if flow=="incoming" {"inbound"} else {"outbound"})),
         "transfer"|"swap"|"layer-transition" => {
             let base=match flow.as_str() {"transfer"=>format!("lower(COALESCE(t.kind,''))='transfer' OR {transfer}"),"swap"=>format!("lower(COALESCE(t.kind,'')) IN ({SWAPS}) OR {swap}"),_=>format!("lower(COALESCE(t.kind,'')) IN ({LAYERS})")};
@@ -1005,7 +1044,13 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
         "missing_price"=>conditions.push("(t.fiat_rate IS NULL OR t.fiat_rate<=0 OR lower(COALESCE(t.pricing_quality,''))='missing' OR lower(COALESCE(t.pricing_source_kind,''))='missing')".into()),
         _=>{}
     }
-    if all_terms {
+    if let Some(column) = search_column {
+        install_palette_match(conn)?;
+        conditions.push(format!(
+            "kassiber_palette_matches(?, COALESCE({column}, ''))"
+        ));
+        bind.push(SqlValue::Text(query.to_lowercase()));
+    } else if all_terms {
         // A term can match a different field or tag from every other term.
         // Keep one fixed SQL predicate regardless of how many terms are typed.
         install_palette_match(conn)?;
@@ -1046,8 +1091,30 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     if open_collateral {
         set(&mut filters, "openCollateral", Value::Bool(true));
     }
+    if let Some(field) = query_field.as_deref() {
+        set(&mut filters, "query_field", s(field));
+    }
     if all_terms {
         set(&mut filters, "match_all_terms", Value::Bool(true));
+    }
+    if !raw_kind.is_empty() {
+        set(&mut filters, "kind", s(raw_kind.as_str()));
+    }
+    if !view.is_empty() {
+        set(&mut filters, "view", s(view.as_str()));
+    }
+    if matches!(view.as_str(), "count" | "summary") {
+        if get(args, "cursor").is_some() {
+            return Err(invalid("A whole selection does not accept a page cursor"));
+        }
+        return observations::aggregate(
+            conn,
+            &view,
+            args,
+            &conditions.join(" AND "),
+            &bind,
+            Some(current),
+        );
     }
     if calendar {
         return timeline::read(
@@ -1071,8 +1138,12 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     let count = rows(
         conn,
         &format!(
-            "SELECT COUNT(DISTINCT {}) AS count {FROM} WHERE {}",
-            group(current),
+            "SELECT COUNT({}) AS count {FROM} WHERE {}",
+            if observed {
+                "*".into()
+            } else {
+                format!("DISTINCT {}", group(current))
+            },
             conditions.join(" AND ")
         ),
         params_from_iter(&bind),
@@ -1101,12 +1172,16 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     } else {
         format!("({column}) IS NULL ASC,{column} {order},t.occurred_at DESC,t.created_at DESC,t.id DESC")
     };
-    let raw_limit = (limit * 6).max(limit + 20);
+    let raw_limit = if observed {
+        limit + 1
+    } else {
+        (limit * 6).max(limit + 20)
+    };
     bind.push(SqlValue::Integer(raw_limit + 1));
     let mut raw=rows(conn,&format!("SELECT {COLUMNS},{} AS payment_method,{column} AS _sort_value,{question} AS question,{missing} AS missing {FROM} WHERE {} ORDER BY {ordering} LIMIT ?",sql::PAYMENT,conditions.join(" AND ")),params_from_iter(bind))?;
     let raw_more = raw.len() > raw_limit as usize;
     raw.truncate(raw_limit as usize);
-    let pairs = render::pairs(conn, &raw, current)?;
+    let pairs = render::pairs(conn, &raw, current && !observed)?;
     let mut pending: BTreeSet<String> = match decoded.as_ref().and_then(|r| get(r, "skip_pairs")) {
         Some(Value::List(items)) => items.iter().map(py_str).collect(),
         _ => BTreeSet::new(),
@@ -1116,7 +1191,11 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     let mut last = None;
     let mut output = Vec::new();
     let mut more = raw_more;
-    let ranks = rows(conn, &queue_sql, params_from_iter(queue_bind))?;
+    let ranks = if observed {
+        Vec::new()
+    } else {
+        rows(conn, &queue_sql, params_from_iter(queue_bind))?
+    };
     let ranks: BTreeMap<_, _> = ranks
         .iter()
         .map(|r| (text(r, "id").to_owned(), num(r, "item_rank")))
@@ -1141,6 +1220,9 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
             seen.insert(id, pair.unwrap());
         }
         let mut payload = render::questioned(conn, row, pair)?;
+        if observed {
+            observations::annotate(&mut payload, row);
+        }
         if pair.is_some_and(|p| text(p, "kind") != "journal-derived") {
             if let Some(rank) = ranks.get(text(row, "id")) {
                 set(
@@ -1196,7 +1278,7 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     } else {
         Value::Null
     };
-    Ok(dict([
+    let mut result = dict([
         ("txs", Value::List(output)),
         ("year", year(conn, &raw)?),
         (
@@ -1232,7 +1314,27 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
         ("total", val(&count[0], "count")),
         ("nextCursor", next),
         ("hasMore", Value::Bool(more)),
-    ]))
+    ]);
+    if let Some(field) = query_field {
+        let mut filters = val(&result, "filters");
+        set(&mut filters, "queryField", s(field));
+        set(&mut result, "filters", filters);
+    }
+    if observed {
+        let tied = raw.len() > 1 && get(&raw[0], "_sort_value") == get(&raw[1], "_sort_value");
+        set(&mut result, "firstTied", Value::Bool(tied));
+        set(
+            &mut result,
+            "inputVersion",
+            observations::version(conn, scope)?,
+        );
+        set(&mut result, "journalsCurrent", Value::Bool(current));
+        let mut filters = val(&result, "filters");
+        set(&mut filters, "view", s(view));
+        set(&mut filters, "kind", nullable(&raw_kind));
+        set(&mut result, "filters", filters);
+    }
+    Ok(result)
 }
 fn optional_if_absent(args: &Value, primary: &str, alias: &str) -> Result<Option<String>> {
     if get(args, primary).is_none_or(|v| *v == Value::Null) {

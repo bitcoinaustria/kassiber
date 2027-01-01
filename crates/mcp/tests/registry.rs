@@ -374,6 +374,20 @@ fn frozen_residuals(definition: &mut Value) {
         );
         *required = Value::List(vec![s("target_transaction")]);
     }
+    if name == "transactions_extremes" {
+        let description = at(definition, "description").unwrap();
+        assert!(
+            matches!(description,Value::Str(t) if t.as_str().unwrap().contains("exact unsigned principal"))
+        );
+        *description=s("Read exact largest and smallest transactions by amount for the active profile, with sorting applied before the limit.");
+    }
+    if name == "transactions_search" {
+        let description = at(definition, "description").unwrap();
+        assert!(
+            matches!(description,Value::Str(t) if t.as_str().unwrap().contains("view=summary") && t.as_str().unwrap().contains("omitted query_field"))
+        );
+        *description=s("Search transactions by id, txid, wallet, note, description, counterparty, kind, or tag with safe bounded filters.");
+    }
     if name == "transactions_list" {
         let description = at(definition, "description").unwrap();
         assert!(
@@ -392,6 +406,46 @@ fn frozen_residuals(definition: &mut Value) {
     let Some(properties) = at(definition, "inputSchema").and_then(|v| at(v, "properties")) else {
         return;
     };
+    // Individual observation views and whole-filter summaries postdate the
+    // frozen inventory. Check the added contract before comparing the rest.
+    if matches!(
+        name.as_str(),
+        "transactions_list" | "transactions_search" | "transactions_extremes"
+    ) {
+        assert_eq!(field(field(properties, "kind"), "type"), &s("string"));
+        let added: &[&str] = if name == "transactions_extremes" {
+            assert_eq!(
+                list(field(field(properties, "which"), "enum")),
+                &[s("largest"), s("smallest"), s("both")]
+            );
+            assert_eq!(field(field(properties, "until"), "type"), &s("string"));
+            assert!(list(field(field(properties, "flow"), "enum")).contains(&s("payments")));
+            &["kind", "which", "until", "flow"]
+        } else {
+            assert_eq!(
+                list(field(field(properties, "view"), "enum")),
+                &[s("count"), s("summary"), s("observations")]
+            );
+            assert_eq!(
+                list(field(field(properties, "group_by"), "enum")),
+                &[s("wallet"), s("year"), s("month")]
+            );
+            if name == "transactions_list" {
+                drop_choice(properties, "flow", "payments");
+                &["kind", "view", "group_by"]
+            } else {
+                assert_eq!(
+                    list(field(field(properties, "query_field"), "enum")),
+                    &[s("description"), s("note"), s("counterparty")]
+                );
+                assert_eq!(field(field(properties, "cursor"), "type"), &s("string"));
+                &["kind", "view", "group_by", "query_field", "cursor"]
+            }
+        };
+        if let Value::Dict(fields) = properties {
+            fields.retain(|(key, _)| !added.iter().any(|k| *key == Key::from(*k)));
+        }
+    }
     if name == "wallets_utxos" {
         // The frozen inventory schema predates optional page selection.
         assert_eq!(

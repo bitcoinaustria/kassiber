@@ -1183,7 +1183,7 @@ pub fn read_for_ai(
     entry: &ToolEntry,
     kind: &str,
     arguments: &Value,
-    state: &Value,
+    state: &mut Value,
     auto_sync: Option<&Value>,
     book: &mut dyn Book,
 ) -> Result<Value, ToolError> {
@@ -1327,11 +1327,35 @@ pub fn read_for_ai(
                 "gui",
             )
         }
-        "ui.report.blockers" => book.report_blockers(auto_sync),
+        "ui.report.blockers" => {
+            let mut snapshot = book.report_blockers(auto_sync)?;
+            crate::chat::private::add_reasons(&mut snapshot, book);
+            Ok(snapshot)
+        }
+        "ui.transactions.extremes" if get(state, crate::failures::STATE_CHAT_TURN).is_some() => {
+            crate::chat::rank::extremes(book, arguments, state)
+        }
+        "ui.transactions.list" | "ui.transactions.search"
+            if get(arguments, "sort") == Some(&s("amount"))
+                && get(arguments, "timeline").is_none()
+                && get(arguments, "view").is_none() =>
+        {
+            // Only the desktop's Amount column has signed, grouped sorting.
+            // Agent rankings use exact principals, including over MCP.
+            let mut args = arguments.clone();
+            set(&mut args, "view", s("observations"));
+            book.read(kind, &args, "gui")
+        }
         "ui.wallets.request_input" => crate::import_runs::wallet_input_request(book, arguments),
         "ui.visuals.render" => crate::visuals::render(book, arguments),
         "ui.imports.list" => {
             crate::import_runs::list_for_ai(book, arguments, crate::executor::full_access(state))
+        }
+        "ui.imports.rollback.plan"
+            if get(state, crate::failures::STATE_CHAT_TURN).is_some()
+                && get(arguments, "batch") == Some(&s("latest")) =>
+        {
+            crate::import_runs::latest_preview(book, crate::executor::full_access(state))
         }
         "ui.imports.rollback.plan" => crate::import_runs::rollback_for_ai(
             book,

@@ -288,6 +288,8 @@ impl UiPrefs {
     /// Reads a migrated (v1) document: every field validated alone.
     pub fn read(doc: &Value) -> UiPrefs {
         let ui = &doc["ui"];
+        // A legacy Private preference capped every chat, even Full access.
+        let legacy_private = ui["assistantPrivateSharing"] == true;
         let d = UiPrefs::default();
         let bool_or = |k: &str, def: bool| ui[k].as_bool().unwrap_or(def);
         let lock_v = &ui["appLockPolicy"];
@@ -452,11 +454,15 @@ impl UiPrefs {
                 .as_bool()
                 .unwrap_or(ui["assistantPanelOpen"].as_bool() == Some(true)),
             side_panel_width: normalize_width(&ui["sidePanelWidth"]).unwrap_or(d.side_panel_width),
-            permission_mode: pick(
-                &ui["assistantDefaultPermissionMode"],
-                &["approval", "auto", "full_access"],
-            )
-            .unwrap_or(d.permission_mode),
+            permission_mode: if legacy_private {
+                "approval"
+            } else {
+                pick(
+                    &ui["assistantDefaultPermissionMode"],
+                    &["approval", "auto", "full_access"],
+                )
+                .unwrap_or(d.permission_mode)
+            },
             tool_profiles,
             chat_modes: ui["assistantChatPermissionModes"]
                 .as_object()
@@ -464,7 +470,14 @@ impl UiPrefs {
                 .flatten()
                 .filter(|(id, _)| !id.is_empty() && id.chars().count() <= MAX_NAME)
                 .filter_map(|(id, v)| {
-                    Some((id.clone(), pick(v, &["approval", "auto", "full_access"])?))
+                    Some((
+                        id.clone(),
+                        if legacy_private {
+                            "approval"
+                        } else {
+                            pick(v, &["approval", "auto", "full_access"])?
+                        },
+                    ))
                 })
                 .take(MAX_PROFILES)
                 .collect(),
@@ -586,6 +599,7 @@ impl UiPrefs {
                 "lockOnSleep": l.lock_on_sleep,
             }),
         );
+        ui.remove("assistantPrivateSharing");
         ui.insert("aiFeaturesEnabled".into(), self.ai_features.into());
         ui.insert("developerToolsEnabled".into(), self.developer_tools.into());
         ui.insert("preAlphaBannerVisible".into(), self.alpha_visible.into());
@@ -912,6 +926,16 @@ mod tests {
         doc.insert("schemaVersion".into(), json!(SCHEMA_VERSION));
         p.write(&mut doc);
         UiPrefs::read(&Value::Object(doc))
+    }
+
+    #[test]
+    fn legacy_private_caps_saved_chats_and_the_default() {
+        let p = UiPrefs::read(
+            &json!({"ui":{"assistantPrivateSharing":true,"assistantDefaultPermissionMode":"full_access","assistantChatPermissionModes":{"saved":"full_access"}}}),
+        );
+        assert_eq!(p.permission_mode, "approval");
+        assert_eq!(p.chat_modes["saved"], "approval");
+        assert_eq!(roundtrip(&p).permission_mode, "approval");
     }
 
     #[test]

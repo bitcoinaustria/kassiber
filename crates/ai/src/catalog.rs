@@ -53,7 +53,24 @@ impl ToolEntry {
     /// Whether this very call leaves the machine: a proven source of funds
     /// asks servers, the same export without a proof does not.
     pub fn egresses_with(&self, arguments: &Value) -> bool {
+        if self.name == "ui.maintenance.run" && get(arguments, "sync") == Some(&s("never")) {
+            return false;
+        }
         self.egresses || self.name == "ui.source_funds.export" && crate::mutate::proven(arguments)
+    }
+
+    /// Includes tools which authorize later network requests.
+    pub fn requires_network_authority(&self) -> bool {
+        self.egresses
+            || matches!(
+                self.name.as_str(),
+                "ui.maintenance.configure" | "ui.chain_analysis.sources.authorize"
+            )
+    }
+
+    /// MCP assigns grants before the arguments of a call are known.
+    pub fn may_egress(&self) -> bool {
+        self.requires_network_authority() || self.name == "ui.source_funds.export"
     }
 
     /// Writes, network requests and sensitive disclosures need consent.

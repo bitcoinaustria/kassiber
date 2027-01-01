@@ -537,6 +537,208 @@ fn a_csv_with_a_preamble_is_imported_through_columns_row() {
     assert_eq!(refusal, "validation", "{denial}");
 }
 
+#[test]
+fn an_attachment_without_send_fees_cannot_acquire_a_model_suggested_fee_reading() {
+    for (fee, needs_choice) in [
+        (None, false),
+        (Some(""), false),
+        (Some("0"), false),
+        (Some("0.00001"), true),
+    ] {
+        let csv = match fee {
+            None => "Date,Type,Amount,Asset,Note\n2025-05-01,Deposit,0.01012345,BTC,First\n2025-05-02,Withdrawal,0.0007,BTC,Second\n".to_owned(),
+            Some(fee) => format!("Date,Type,Amount,Asset,Fee,Note\n2025-05-01,Deposit,0.01012345,BTC,,First\n2025-05-02,Withdrawal,0.0007,BTC,{fee},Second\n"),
+        };
+        let (_temp, path) = written("history.csv", csv.as_bytes());
+        let state = chat_state(&path, "delimited", true);
+        for choice in [true, false] {
+            let conn = fixture();
+            if !choice {
+                assert_eq!(
+                    conn.execute(
+                        "UPDATE wallets SET config_json=? WHERE label='Source'",
+                        [r#"{"source_format":"generic_ledger","source_amount_includes_fee":true}"#]
+                    )
+                    .unwrap(),
+                    1
+                );
+            }
+            let bare = call(&conn, &state, "plan", json!({"wallet":"Source"})).unwrap();
+            let request = json!({"wallet":"Source","amount_includes_fee":choice});
+            let plan = call(&conn, &state, "plan", request.clone()).unwrap();
+            assert_eq!(plan["ready"], true, "{plan}");
+            if needs_choice {
+                assert!(blocker_codes(&bare).contains(&"fee_convention_unconfirmed"));
+                assert_eq!(plan["amount_includes_fee"], choice);
+            } else {
+                assert_eq!(plan["amount_includes_fee"], Json::Null);
+                assert_eq!(plan["plan_digest"], bare["plan_digest"]);
+            }
+            assert!(stored(&conn).is_empty());
+            call(&conn, &state, "apply", approved(request, &plan)).unwrap();
+            assert_eq!(
+                scalar(
+                    &conn,
+                    "SELECT amount_includes_fee FROM transactions WHERE direction='outbound'"
+                ),
+                i64::from(needs_choice && choice)
+            );
+            if !needs_choice {
+                assert_eq!(scalar(&conn, "SELECT COUNT(*) FROM transactions WHERE instr(raw_json, '_kassiber_amount_includes_fee') > 0"), 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn units_in_skipped_subtotals_do_not_block_the_reviewed_table() {
+    let csv = "Date,Type,Amount,Extra\n2025-01-02,Deposit,0.01,\nSubtotal,,0.01,BTC\n";
+    let (_temp, path) = written("subtotal.csv", csv.as_bytes());
+    let state = chat_state(&path, "delimited", true);
+    let conn = fixture();
+    let mut request = json!({"wallet":"Source","non_entry_rows":"import"});
+    let refused = call(&conn, &state, "plan", request.clone()).unwrap();
+    assert!(
+        blocker_codes(&refused).contains(&"asset_column_unmapped"),
+        "{refused}"
+    );
+    request["non_entry_rows"] = json!("skip");
+    let plan = call(&conn, &state, "plan", request.clone()).unwrap();
+    assert_eq!(plan["ready"], true, "{plan}");
+    assert_eq!(plan["non_entry_rows"]["count"], 1);
+    call(&conn, &state, "apply", approved(request, &plan)).unwrap();
+    assert_eq!(scalar(&conn, "SELECT COUNT(*) FROM transactions"), 1);
+}
+
+#[test]
+fn omitted_amount_units_do_not_turn_twelve_sats_into_twelve_btc() {
+    let csv = "MovementUTC,EntryCategory,CoinQuantity,TokenSymbol,LocalNote\n\
+        2025-05-01,Deposit,12,SATS,canary-a\n\
+        2025-05-02,Withdrawal,0.0007,BTC,canary-b\n";
+    let (_temp, path) = written("units.csv", csv.as_bytes());
+    let map = json!({"date":"MovementUTC","type":"EntryCategory","amount":"CoinQuantity"});
+    let mapping = ColumnMap::from_python(&args(map.clone())).unwrap();
+    let direct = shown(&analysis::analyze(&path, Some(&mapping), 5).unwrap());
+    assert_eq!(direct["next_step"]["action"], "map_asset_column");
+    assert_eq!(direct["mapped"], 0);
+    assert_eq!(direct["preview"], json!([]));
+    let refused = ledger::load(&path, Some(&mapping)).err().unwrap();
+    assert_eq!(refused.code, "asset_column_unmapped");
+    let conn = fixture();
+    for full in [false, true] {
+        let state = chat_state(&path, "delimited", full);
+        let analysis = call(&conn, &state, "analyze", json!({"column_map":map})).unwrap();
+        assert_eq!(analysis["asset_column_unmapped"], true);
+        let blocked = call(
+            &conn,
+            &state,
+            "plan",
+            json!({"wallet":"Source","column_map":map}),
+        )
+        .unwrap();
+        assert_eq!(blocked["ready"], false);
+        assert_eq!(blocked["blockers"][0]["code"], "asset_column_unmapped");
+        assert!(stored(&conn).is_empty());
+    }
+    let mut fixed = map;
+    fixed["asset"] = json!("TokenSymbol");
+    let state = chat_state(&path, "delimited", true);
+    let partial = call(
+        &conn,
+        &state,
+        "plan",
+        json!({"wallet":"Source","column_map":fixed}),
+    )
+    .unwrap();
+    assert_eq!(partial["unused_column_numbers"], json!([5]));
+    fixed["note"] = json!("LocalNote");
+    let request = json!({"wallet":"Source","column_map":fixed});
+    let plan = call(&conn, &state, "plan", request.clone()).unwrap();
+    assert_eq!(plan["ready"], true, "{plan}");
+    assert!(plan.get("unused_column_numbers").is_none());
+    call(&conn, &state, "apply", approved(request, &plan)).unwrap();
+    let rows = stored(&conn);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].2, 12_000);
+    assert_eq!(rows[1].2, 70_000_000);
+}
+
+#[test]
+fn unit_checks_distinguish_asset_columns_from_other_uses_of_a_currency_code() {
+    let map = json!({"date":"Date","amount":"Amount","type":"Type"});
+    let mapping = ColumnMap::from_python(&args(map)).unwrap();
+    for (column, value, blocked) in [
+        ("Asset", "ETH", true),
+        ("Units of transfer", "L-BTC", true),
+        ("Note", "BTC", false),
+        ("Fee Asset", "BTC", false),
+        ("Description", "SATS", false),
+    ] {
+        let csv = format!("Date,Type,Amount,{column}\n2025-05-01,Deposit,1,{value}\n");
+        let (_temp, path) = written("units.csv", csv.as_bytes());
+        let result = shown(&analysis::analyze(&path, Some(&mapping), 0).unwrap());
+        assert_eq!(
+            result.get("asset_column_unmapped").is_some(),
+            blocked,
+            "{column} {result}"
+        );
+    }
+}
+
+#[test]
+fn rejected_rows_identify_the_check_without_echoing_file_values() {
+    let csv =
+        "Date,Type,Received Amount,Received Asset,Sent Amount,Sent Asset,Fee Amount,Fee Asset\n\
+        2025-02-01,Deposit,0.2,BTC,,,,\n\
+        2025-02-30,Deposit,0.3,BTC,,,,\n\
+        2025-02-04,canary-invalid_date,0.4,BTC,,,,\n\
+        2025-02-05,Withdrawal,0.5,BTC,,,,\n\
+        2025-02-06,Withdrawal,,,0.6,BTC,1,EUR\n\
+        2025-02-07,Deposit,canary-amount,BTC,,,,\n";
+    let (_temp, path) = written("issues.csv", csv.as_bytes());
+    let data = shown(&analysis::analyze_table(&path, None, 0, &Table::default()).unwrap());
+    assert_eq!(data["mapped"], 1, "{data}");
+    assert_eq!(data["errors"], 5);
+    assert_eq!(
+        data["row_issues"],
+        json!([
+            {"row":3,"issue":"invalid_date"},
+            {"row":4,"issue":"unknown_type"},
+            {"row":5,"issue":"type_direction_mismatch"},
+            {"row":6,"issue":"fee_currency_mismatch"},
+            {"row":7,"issue":"invalid_amount"}
+        ])
+    );
+}
+
+#[test]
+fn row_issues_use_sheet_coordinates_even_with_no_sample() {
+    let csv = "Date,Type,Amount,Asset,Fee,Note\n2025-01-02,Deposit,0.01,BTC,0,a\n\n2025-01-15,Withdrawal,0.005,BTC,0.0001,b\n";
+    let (_temp, path) = written("issues.csv", csv.as_bytes());
+    let analysis = shown(&analysis::analyze_table(&path, None, 0, &Table::default()).unwrap());
+    assert_eq!(analysis["preview"], json!([]));
+    assert_eq!(
+        analysis["row_issues"],
+        json!([{"row":4,"issue":"outbound_fee_convention"}])
+    );
+    assert_eq!(analysis["issues_truncated"], false);
+    assert_eq!(analysis["rows_needing_fee_answer"], 1);
+    assert_eq!(analysis["rows_parsed_without_fee_question"], 1);
+    let csv = format!(
+        "Title\nDate,Type,Amount,Asset,Fee\n{}",
+        "2025-01-15,Withdrawal,0.005,BTC,0.0001\n".repeat(26)
+    );
+    let (_temp, path) = written("titled.csv", csv.as_bytes());
+    let table = Table::from_python(&args(json!({"columns_row":2}))).unwrap();
+    let analysis = shown(&analysis::analyze_table(&path, None, 1, &table).unwrap());
+    assert_eq!(analysis["row_issues"].as_array().unwrap().len(), 25);
+    assert_eq!(analysis["row_issues"][24]["row"], 27);
+    assert_eq!(analysis["issues_truncated"], true);
+    assert_eq!(analysis["sends_with_fee"], 26);
+    assert_eq!(analysis["rows_needing_fee_answer"], 26);
+    assert_eq!(analysis["rows_parsed_without_fee_question"], 0);
+}
+
 /// Without a selection nothing changes: the importer's own analysis and
 /// import read the file as before, and add no key.
 #[test]

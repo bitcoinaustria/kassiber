@@ -122,8 +122,7 @@ fn import_run_records_the_screened_bytes_even_if_the_path_disappears() {
         },
         None,
         &ledger::Table::default(),
-        None,
-        Some(&captured),
+        import::Input::Reviewed(&captured),
         None,
     )
     .unwrap();

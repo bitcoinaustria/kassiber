@@ -30,6 +30,10 @@ pub fn execute(book: &mut dyn Book, ns: &Namespace) -> Result<Value, AppError> {
         ns.get("profile"),
         &Options {
             wallet: optional("wallet"),
+            view: optional("view"),
+            group_by: optional("group_by"),
+            kind: optional("kind"),
+            description: optional("description"),
             limit,
             direction: optional("direction"),
             asset: optional("asset"),

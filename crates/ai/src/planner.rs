@@ -46,7 +46,27 @@ pub struct AutoRead {
 }
 
 fn has_any(text: &str, needles: &[&str]) -> bool {
-    needles.iter().any(|needle| text.contains(needle))
+    needles.iter().any(|needle| match *needle {
+        "gain" => text.contains("capital_gain") || has_token(text, &["gain", "gains"]),
+        "current" => has_token(text, &["current"]),
+        _ => text.contains(needle),
+    })
+}
+
+fn asks_about_missing_prices(text: &str) -> bool {
+    has_any(
+        text,
+        &[
+            "missing prices",
+            "missing spot prices",
+            "unpriced transactions",
+            "price gaps",
+            "fehlende preise",
+            "preise fehlen",
+            "fehlen preise",
+            "ohne preis",
+        ],
+    )
 }
 
 fn token_pattern(token: &str) -> Regex {
@@ -475,7 +495,39 @@ pub fn planned_auto_reads(system_prompt_kind: Option<&str>, messages: &[Value]) 
     if kassiber_pytext::strip(&text).is_empty() {
         return Vec::new();
     }
-    let text = text.as_str();
+    let text = text.trim();
+    // General help can be answered without opening the book.
+    if !has_token(
+        text,
+        &[
+            "my", "our", "meine", "mein", "meiner", "meinen", "unser", "unsere",
+        ],
+    ) && ([
+        "what is ",
+        "what are ",
+        "what does ",
+        "how does ",
+        "how do i ",
+        "was ist ",
+        "was sind ",
+        "wie funktioniert ",
+        "wie kann ich ",
+    ]
+    .iter()
+    .any(|prefix| text.starts_with(prefix))
+        || has_any(
+            text,
+            &[
+                "chat history",
+                "chatverlauf",
+                "what model",
+                "which model",
+                "welches modell",
+            ],
+        ))
+    {
+        return Vec::new();
+    }
     let mut plan = Plan {
         planned: Vec::new(),
         seen: HashSet::new(),
@@ -623,7 +675,8 @@ pub fn planned_auto_reads(system_prompt_kind: Option<&str>, messages: &[Value]) 
             "vertrauenswürdig",
             "vertrauenswuerdig",
         ],
-    ) {
+    ) || asks_about_missing_prices(text)
+    {
         plan.add_empty("ui.report.blockers");
     }
 

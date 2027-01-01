@@ -1506,6 +1506,8 @@
         "problemRow": "Zeile {{row}}: {{message}}",
         "detected": "Erkannt: {{columns}}",
         "notRecognized": "Diese Spalten wurden nicht erkannt.",
+        "unitRequired": "Prüfe vor dem Import die Einheit des Betrags.",
+        "unitRequiredHint": "Eine Spalte könnte Einheiten wie BTC oder Sats enthalten. Nenne sie Asset oder ordne sie im Assistenten oder in der CLI zu.",
         "notRecognizedHint": "Lade die Vorlage herunter, fülle sie aus und importiere stattdessen diese.",
         "submitBlocked": "Behebe die Probleme in der Vorschau, bevor du dieses Journal importierst."
       }

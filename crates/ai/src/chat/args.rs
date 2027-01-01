@@ -481,12 +481,24 @@ pub struct Validated {
     /// A dict.
     pub options: Value,
     pub tools_enabled: bool,
+    /// Limit what reaches the model independently of permission to act.
+    pub private: bool,
+    /// A caller explicitly narrowed disclosure, independent of mode or wording.
+    pub(super) private_requested: bool,
+    /// A file-only send requests a read-only first pass over new tables.
+    pub analyze_tables: bool,
+    /// Attachment-only inspection, including local PDF and image readers.
+    pub inspect_files: bool,
+    /// Explicitly resume a minimized task from its bounded RAM checkpoint.
+    pub resume_work: bool,
     pub tool_profile: &'static str,
     /// `approval`, `auto` or `full_access` (#684).
     pub permission_mode: &'static str,
     pub timeout: f64,
     pub tool_loop_max_iterations: i64,
     pub system_prompt_kind: Option<PromptKind>,
+    /// Presentation hint only. Never grants tools, context or consent.
+    pub desktop_guidance: bool,
     pub system_prompt: Option<Value>,
     pub session_id: Option<PyStr>,
     /// Ephemeral identity for continuation notes when history is off.
@@ -508,6 +520,38 @@ pub struct Validated {
 }
 
 impl Validated {
+    pub(super) fn file_check(&self) -> bool {
+        self.analyze_tables || self.inspect_files
+    }
+
+    /// Resolve disclosure once, before binding the session, cursor and grants.
+    /// A legacy request may narrow the policy but never expand it.
+    pub fn bind_provider(&mut self, provider: &super::ProviderSnapshot) {
+        self.private |= !provider.full_access
+            || match self.permission_mode {
+                "full_access" => false,
+                "auto" => !(provider.on_device || provider.kind.as_deref() == Some("tee")),
+                _ => true,
+            };
+        if self.private {
+            set(&mut self.options, "stateless_session", Value::Bool(true));
+        }
+    }
+
+    /// An attachment-only check must not replay earlier answers.
+    pub(super) fn provider_messages(&self) -> &[Value] {
+        if self.file_check() {
+            return self
+                .messages
+                .iter()
+                .rev()
+                .find(|m| get(m, "role") == Some(&s("user")))
+                .map(std::slice::from_ref)
+                .unwrap_or_default();
+        }
+        &self.messages
+    }
+
     /// The fields `_ai_answer_provenance` reads from `validated`.
     pub fn provenance_view(&self) -> Value {
         dict([
@@ -757,7 +801,42 @@ pub fn validate(args: &Value) -> Result<Validated, AppError> {
     // Only the daemon can resume a native session. A supplied cursor could
     // replay hidden tool results from an earlier, broader disclosure.
     crate::pyval::pop(&mut options, "provider_session_id");
-    if persist == Value::Bool(false) {
+    let private_requested = match get(args, "sharing") {
+        None => false,
+        Some(Value::Str(mode)) if mode.is("full") => false,
+        Some(Value::Str(mode)) if mode.is("private") => true,
+        _ => return Err(validation("ai.chat sharing must be private or full")),
+    };
+    let analyze_tables = match get(args, "analyze_tables") {
+        None | Some(Value::Bool(false)) => false,
+        Some(Value::Bool(true)) if tools_enabled => true,
+        _ => {
+            return Err(validation(
+                "ai.chat analyze_tables must be a boolean and requires tools",
+            ))
+        }
+    };
+    let inspect_files = match get(args, "inspect_files") {
+        None | Some(Value::Bool(false)) => false,
+        Some(Value::Bool(true)) if tools_enabled && !analyze_tables => true,
+        _ => {
+            return Err(validation(
+                "inspect_files requires tools and cannot be combined with analyze_tables",
+            ))
+        }
+    };
+    let resume_work = match get(args, "resume_work") {
+        None | Some(Value::Bool(false)) => false,
+        Some(Value::Bool(true)) if tools_enabled && !inspect_files && !analyze_tables => true,
+        _ => {
+            return Err(validation(
+                "resume_work requires a tool chat without a file check",
+            ))
+        }
+    };
+    // Blank sends start with local checks, including on detailed routes.
+    let private = private_requested || inspect_files || analyze_tables;
+    if private || persist == Value::Bool(false) {
         // Incognito: a CLI provider is asked not to save its own session,
         // and no provider session cursor is kept.
         set(&mut options, "stateless_session", Value::Bool(true));
@@ -792,6 +871,11 @@ pub fn validate(args: &Value) -> Result<Validated, AppError> {
     };
     let seed_notices = seed_notices(get(args, "seed_notices"), &messages)?;
     let screen_context = screen_context(get(args, "screen_context"))?;
+    let desktop_guidance = match get(args, "desktop_guidance") {
+        None => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(_) => return Err(validation("ai.chat desktop_guidance must be a boolean")),
+    };
     let read_pinned_entity = match get(args, "read_pinned_entity") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(flag)) => *flag,
@@ -814,11 +898,17 @@ pub fn validate(args: &Value) -> Result<Validated, AppError> {
         messages,
         options,
         tools_enabled,
+        private,
+        private_requested,
+        analyze_tables,
+        inspect_files,
+        resume_work,
         tool_profile,
         permission_mode,
         timeout,
         tool_loop_max_iterations,
         system_prompt_kind,
+        desktop_guidance,
         system_prompt: system_prompt.cloned(),
         session_id,
         conversation_id,
@@ -857,6 +947,52 @@ mod tool_loop_tests {
 
     fn file() -> Value {
         Value::List(vec![dict([("token", s("grant-1"))])])
+    }
+
+    #[test]
+    fn desktop_guidance_is_opt_in_and_typed() {
+        assert!(!validate(&args(&[])).unwrap().desktop_guidance);
+        assert!(
+            validate(&args(&[("desktop_guidance", Value::Bool(true))]))
+                .unwrap()
+                .desktop_guidance
+        );
+        assert!(validate(&args(&[("desktop_guidance", s("yes"))])).is_err());
+    }
+
+    #[test]
+    fn permission_and_resolved_recipient_bound_disclosure() {
+        for (kind, device, full, mode, private) in [
+            ("local", true, true, "approval", true),
+            ("local", true, true, "auto", false),
+            ("local", false, true, "auto", true),
+            ("tee", false, true, "auto", false),
+            ("remote", false, true, "auto", true),
+            ("cli_proxy", false, true, "auto", true),
+            ("remote", false, true, "full_access", false),
+            ("tee", false, false, "full_access", true),
+            ("remote", false, false, "full_access", true),
+        ] {
+            let provider = crate::chat::ProviderSnapshot::from_value(&dict([
+                ("kind", s(kind)),
+                ("on_device", Value::Bool(device)),
+                ("full_access", Value::Bool(full)),
+            ]));
+            for legacy in ["full", "private"] {
+                let mut turn = validate(&args(&[
+                    ("permission_mode", s(mode)),
+                    ("sharing", s(legacy)),
+                ]))
+                .unwrap();
+                turn.bind_provider(&provider);
+                assert_eq!(
+                    turn.private,
+                    private || legacy == "private",
+                    "{mode} {kind}"
+                );
+                assert!(!turn.private || !turn.keeps_provider_session());
+            }
+        }
     }
 
     #[test]

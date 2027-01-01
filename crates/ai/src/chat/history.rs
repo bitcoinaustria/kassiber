@@ -313,7 +313,7 @@ fn next_visible(rows: &mut kassiber_store::rusqlite::Rows<'_>) -> Result<Option<
         let m = message_dict(row)?;
         if get(&m, "content") != Some(&s(""))
             || get(&m, "provenance")
-                .and_then(|p| get(p, "restore_point"))
+                .and_then(|p| get(p, "restore_point").or_else(|| get(p, "local_results")))
                 .is_some()
         {
             return Ok(Some(m));
@@ -363,6 +363,12 @@ pub fn append_messages(
         if let Some(m) = saved.filter(|_| role.is("assistant")) {
             if let Some(p) = get(&m, "provenance") {
                 copy_recovery(p, &mut provenance);
+                // Copy only the matching book history, never caller-supplied cards.
+                for key in ["local_results", "privacy_receipt"] {
+                    if let Some(value) = get(p, key) {
+                        set(&mut provenance, key, value.clone());
+                    }
+                }
             }
             if get(&m, "finish_reason") == Some(&s("error")) {
                 finish = Some("error");
@@ -371,7 +377,8 @@ pub fn append_messages(
         let content = match get(message, "content") {
             Some(Value::Str(content))
                 if content.code_points().next().is_some()
-                    || get(&provenance, "restore_point").is_some() =>
+                    || get(&provenance, "restore_point").is_some()
+                    || get(&provenance, "local_results").is_some() =>
             {
                 content
             }

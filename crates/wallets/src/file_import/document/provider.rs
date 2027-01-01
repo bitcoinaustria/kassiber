@@ -250,7 +250,7 @@ fn choose_model(
                 String::new()
             }
         })
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && !kassiber_ai::providers::cloud_tagged(s))
         .collect::<Vec<_>>();
     let find = |model: &str| {
         installed.iter().find(|s| {
@@ -261,6 +261,13 @@ fn choose_model(
     let hint = "Install a local vision model with Ollama, for example: ollama pull glm-ocr, ollama pull qwen3-vl:8b, ollama pull qwen3-vl:4b.";
     if let Some(requested) = requested.filter(|s| !s.is_empty()) {
         let requested = kassiber_pytext::strip(requested);
+        if kassiber_ai::providers::cloud_tagged(requested) {
+            return Err(AppError::new(
+                "document_import_remote_ai_disabled",
+                "Document OCR requires a local model. This model has a cloud tag.",
+            )
+            .with_hint(hint));
+        }
         let found = find(requested);
         if !installed.is_empty() && found.is_none() {
             return Err(AppError::new(

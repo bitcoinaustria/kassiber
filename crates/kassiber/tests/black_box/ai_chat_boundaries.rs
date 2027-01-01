@@ -1,0 +1,1523 @@
+//! Real CLI, MCP, daemon, consent loop and book. Only the provider is scripted.
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+
+const RANK: &str =
+    r#"{"direction":"outbound","asset":"BTC","kind":"withdrawal","which":"largest","limit":1}"#;
+const EDIT:&str="Set the note on my single largest BTC withdrawal to Equipment 42. Do not fetch prices or sync.";
+
+fn fixture() -> (Sandbox, ScriptedProvider, String, String) {
+    let sandbox = book();
+    let file = sandbox.path("synthetic.csv");
+    std::fs::write(&file,"Date,Type,Amount,Asset,Note\n2025-01-03,Deposit,0.12014783,BTC,canary-opening\n2025-02-02,Withdrawal,0.02117324,BTC,canary-hardware\n2025-04-04,Withdrawal,0.00210001,BTC,canary-other\n").unwrap();
+    for args in [
+        &[
+            "wallets",
+            "create",
+            "--label",
+            "canary-wallet",
+            "--kind",
+            "custom",
+        ][..],
+        &[
+            "wallets",
+            "import-ledger",
+            "--wallet",
+            "canary-wallet",
+            "--file",
+            file.to_str().unwrap(),
+        ],
+        &["journals", "process"],
+    ] {
+        let out = sandbox.machine(args);
+        assert_eq!(out.code, 0, "{}", out.text());
+    }
+    let rows = sandbox
+        .machine(&[
+            "transactions",
+            "list",
+            "--asset",
+            "BTC",
+            "--direction",
+            "outbound",
+            "--sort",
+            "amount",
+            "--order",
+            "desc",
+        ])
+        .json();
+    let ordered = rows["data"].as_array().unwrap();
+    assert_eq!(ordered.len(), 2);
+    assert_eq!(ordered[0]["amount_msat"], 2117324000_i64);
+    let id = |i: usize| ordered[i]["id"].as_str().unwrap().to_owned();
+    (sandbox, ScriptedProvider::new().unwrap(), id(0), id(1))
+}
+
+fn start(sandbox: &Sandbox, provider: &ScriptedProvider) -> Live {
+    let mut live = Live::start(sandbox);
+    let mut t = Transcript::new("ai_chat/boundaries");
+    let result=live.send(&mut t,sandbox,json!({"kind":"ai.providers.create","args":{"name":"tool-local","kind":"local","base_url":provider.base_url(),"default_model":"test-model"}}));
+    assert_ne!(result["kind"], "error", "{result}");
+    live
+}
+
+fn request(text: &str, sharing: &str) -> Value {
+    json!({"model":"test-model","provider":"tool-local","system_prompt_kind":"kassiber","tools_enabled":true,"persist":false,
+           "permission_mode":if sharing=="private" {"auto"} else {"full_access"},"tool_profile":"scoped","sharing":sharing,"messages":[{"role":"user","content":text}]})
+}
+
+fn run(
+    live: &mut Live,
+    id: &str,
+    args: Value,
+    decisions: &[&str],
+) -> (Vec<Value>, BTreeMap<String, Value>) {
+    live.write(&json!({"request_id":id,"kind":"ai.chat","args":args}));
+    let mut cards = Vec::new();
+    let mut results = BTreeMap::new();
+    loop {
+        let record: Value = serde_json::from_str(&live.read()).unwrap();
+        let data = &record["data"];
+        match record["kind"].as_str().unwrap() {
+            "error" => panic!("{record}"),
+            "ai.chat.tool_consent_required" => {
+                let decision = decisions
+                    .get(cards.len())
+                    .unwrap_or_else(|| panic!("unexpected consent {record}"));
+                assert_eq!(data["can_allow_session"], false);
+                live.write(&json!({"request_id":format!("{id}-{}",cards.len()),"kind":"ai.tool_call.consent",
+                    "args":{"target_request_id":id,"call_id":data["call_id"],"decision":decision}}));
+                cards.push(data.clone());
+            }
+            "ai.chat.tool_result" => {
+                results.insert(data["call_id"].as_str().unwrap().to_owned(), data.clone());
+            }
+            "ai.chat" => break,
+            _ => {}
+        }
+    }
+    assert_eq!(cards.len(), decisions.len(), "{results:?}");
+    (cards, results)
+}
+
+fn call(id: &str, name: &str, args: &str) -> Reply {
+    responses(vec![function_call(id, name, args)], None)
+}
+
+#[test]
+fn private_unrecognized_table_only_shares_approved_column_names() {
+    let sandbox = book();
+    let provider = ScriptedProvider::new().unwrap();
+    let mut live = start(&sandbox, &provider);
+    let source = sandbox.path("canary-exchange.csv");
+    std::fs::write(&source,"MovementUTC,EntryCategory,CoinQuantity,TokenSymbol,LocalNote\n2025-05-01,Deposit,0.01012345,BTC,canary-cell\n2025-05-02,Withdrawal,0.0007,BTC,canary-extra\n").unwrap();
+    let staged = live.send(
+        &mut Transcript::new("ai_chat/columns"),
+        &sandbox,
+        json!({"kind":"internal.document_import.stage","args":{"source_file":source,"purpose":"chat_attachment"}}),
+    );
+    let token = staged["data"]["document_token"].as_str().unwrap();
+    for (id, prompt, decisions) in [
+        ("deny", "Check my file.", &["deny"][..]),
+        ("summary", "Only counts. No raw data.", &[][..]),
+        ("allow", "Check my file.", &["allow_once"][..]),
+    ] {
+        let mut args = request(prompt, "private");
+        if id == "summary" {
+            // Explicit private sharing limits Full access in every language.
+            args["permission_mode"] = json!("full_access");
+        }
+        args["analyze_tables"] = json!(true);
+        args["attachments"] = json!([{"token":token,"new":true,"label":"canary-label"}]);
+        let before = provider.requests().len();
+        let mut replies = vec![
+            call("check", "ui_wallets_analyze_file", r#"{"file":"file-1"}"#),
+            call(
+                "again",
+                "ui_wallets_analyze_file",
+                r#"{"file":"file-1","sample_rows":2}"#,
+            ),
+        ];
+        if id == "allow" {
+            replies.push(call("map","ui_wallets_analyze_file",r#"{"file":"file-1","column_map":{"date":"MovementUTC","type":"EntryCategory","amount":"CoinQuantity","asset":"TokenSymbol","note":"LocalNote"}}"#));
+        }
+        replies.push(answer("Checked."));
+        provider.queue("POST", "responses", replies);
+        let (cards, results) = run(&mut live, id, args, decisions);
+        if let Some(card) = cards.first() {
+            assert_eq!(card["name"], "ai.share_result");
+            let shown: Value =
+                serde_json::from_str(card["arguments_preview"]["output"].as_str().unwrap())
+                    .unwrap();
+            assert_eq!(
+                shown,
+                json!({"ok":true,"columns":["MovementUTC","EntryCategory","CoinQuantity","TokenSymbol","LocalNote"]})
+            );
+        }
+        if id == "allow" {
+            assert_eq!(results["map"]["envelope"]["data"]["mapped"], 2);
+        }
+        let requests = provider.requests();
+        for (i, request) in requests[before..].iter().enumerate() {
+            let wire = String::from_utf8_lossy(&request.body);
+            assert_eq!(wire.contains("CoinQuantity"), id == "allow" && i > 0);
+            for marker in ["canary-", "0.01012345", "2025-05-02", token] {
+                assert!(!wire.contains(marker), "unexpected {marker}");
+            }
+        }
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+    assert!(sandbox
+        .query_strings("SELECT id FROM transactions")
+        .is_empty());
+}
+
+#[test]
+fn private_rank_is_shared_once_confirmed_once_and_verified_without_the_rest_of_the_row() {
+    let (sandbox, provider, big, small) = fixture();
+    let access = sandbox.path("agents.json");
+    std::fs::write(
+        &access,
+        r#"{"agent_access":"full","grant":"read","mcp_enabled":true,"schema_version":1}"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&access, std::fs::Permissions::from_mode(0o600)).unwrap();
+    for (name, args, key) in [
+        ("transactions_extremes", RANK, "largest"),
+        (
+            "transactions_search",
+            r#"{"query":"hardware","query_field":"description","sort":"amount","limit":1}"#,
+            "txs",
+        ),
+        (
+            "transactions_list",
+            r#"{"sort":"amount","direction":"outbound","limit":1}"#,
+            "txs",
+        ),
+    ] {
+        let mcp = sandbox
+            .machine(&[
+                "mcp",
+                "call",
+                "--workspace",
+                "Demo",
+                "--profile",
+                "Main",
+                "--tool",
+                name,
+                "--arguments",
+                args,
+            ])
+            .json();
+        let row = &mcp["data"]["data"][key][0];
+        assert_eq!(row["id"], big, "{mcp}");
+        assert_eq!(row["principal"], "0.02117324");
+    }
+    let mut live = start(&sandbox, &provider);
+    let edit = |id: &str, target: &str| {
+        call(
+            id,
+            "ui_transactions_metadata_update",
+            &json!({"transaction":target,"note":"Equipment 42"}).to_string(),
+        )
+    };
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            call(
+                "rank",
+                "ui_transactions_extremes",
+                &RANK.replace('{', r#"{"display_locally":false,"#),
+            ),
+            call(
+                "again",
+                "ui_transactions_extremes",
+                &RANK.replace('{', r#"{"display_locally":false,"#),
+            ),
+            call("more", "load_tools", r#"{"areas":["transactions"]}"#),
+            call(
+                "verify_id",
+                "ui_transactions_resolve",
+                &json!({"query":big}).to_string(),
+            ),
+            edit("wrong", &small),
+            edit("save", &big),
+            answer("Done."),
+        ],
+    );
+    let (cards, results) = run(
+        &mut live,
+        "save",
+        request(EDIT, "private"),
+        &["allow_once", "allow_once"],
+    );
+    assert_eq!(results["wrong"]["reason"], "rank_required");
+    assert_eq!(results["more"]["ok"], true);
+    assert_eq!(
+        results["verify_id"]["ok"], true,
+        "{:?}",
+        results["verify_id"]
+    );
+    assert_eq!(cards[0]["name"], "ai.share_result");
+    let output: Value =
+        serde_json::from_str(cards[0]["arguments_preview"]["output"].as_str().unwrap()).unwrap();
+    assert_eq!(output["observation"]["principal"], "0.02117324");
+    assert_eq!(output["observation"]["id"], big);
+    assert!(!output.to_string().contains("canary"));
+    assert_eq!(cards[1]["name"], "ui.transactions.metadata.update");
+    assert_eq!(cards[1]["requires_confirmation"], true);
+    let target = &cards[1]["arguments_preview"]["selected"];
+    assert_eq!(target["id"], big);
+    assert_eq!(target["account"], "canary-wallet");
+    assert_eq!(target["tied"], false);
+    assert_eq!(
+        results["save"]["envelope"]["data"]["verified_fields"],
+        json!(["note"])
+    );
+    let requests = provider.requests();
+    assert!(!String::from_utf8_lossy(&requests[0].body).contains(&big));
+    for req in &requests {
+        let body = String::from_utf8_lossy(&req.body);
+        assert!(!body.contains("canary-") && !body.contains("0.12014783"));
+    }
+    let last = String::from_utf8_lossy(&requests.last().unwrap().body);
+    assert!(last.contains("verified_fields") && !last.contains("history_event_id"));
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+    assert_eq!(
+        sandbox.query_strings("SELECT id FROM transactions WHERE note='Equipment 42'"),
+        [big]
+    );
+}
+
+#[test]
+fn terminal_yes_is_not_full_access_for_a_ranked_edit() {
+    for mode in ["auto", "full_access"] {
+        let (sandbox, provider, big, _) = fixture();
+        let mut live = start(&sandbox, &provider);
+        live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+        live.finish();
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                call("rank", "ui_transactions_extremes", RANK),
+                call(
+                    "save",
+                    "ui_transactions_metadata_update",
+                    &json!({"transaction":big,"note":"Equipment 42"}).to_string(),
+                ),
+                answer("Skipped."),
+            ],
+        );
+        let result = sandbox.machine(&[
+            "chat",
+            "--provider",
+            "tool-local",
+            "--incognito",
+            "--yes",
+            "--permission-mode",
+            mode,
+            "--allow-tool",
+            "ui.transactions.metadata.update",
+            EDIT,
+        ]);
+        assert_eq!(result.code, 0, "{}", result.text());
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(
+            String::from_utf8_lossy(&requests[2].body).contains("user_denied"),
+            mode == "auto"
+        );
+        let rows = sandbox.query_strings("SELECT id FROM transactions WHERE note='Equipment 42'");
+        if mode == "full_access" {
+            assert_eq!(rows, [big]);
+        } else {
+            assert!(rows.is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_model_cannot_make_a_small_payment_largest_by_searching_for_its_id() {
+    let (sandbox, provider, _, small) = fixture();
+    let mut live = start(&sandbox, &provider);
+    provider.queue("POST","responses",vec![
+        call("picked","ui_transactions_search",&json!({"query":small,"query_field":"any","direction":"outbound","asset":"BTC","sort":"amount","limit":1}).to_string()),
+        call("edit","ui_transactions_metadata_update",&json!({"transaction":small,"note":"Equipment 42"}).to_string()),
+        answer("Stopped."),
+    ]);
+    let (_, results) = run(&mut live, "pick", request(EDIT, "full"), &[]);
+    assert_eq!(results["picked"]["envelope"]["data"]["txs"][0]["id"], small);
+    assert_eq!(results["edit"]["reason"], "rank_required");
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+    assert!(sandbox
+        .query_strings("SELECT id FROM transactions WHERE note='Equipment 42'")
+        .is_empty());
+}
+
+#[test]
+fn a_tie_or_decline_stops_unattended_ranked_edits() {
+    let (sandbox, provider, big, _) = fixture();
+    let mut live = start(&sandbox, &provider);
+    let update = json!({"transaction":big,"note":"Equipment 42"}).to_string();
+    let attempt = || {
+        vec![
+            call("rank", "ui_transactions_extremes", RANK),
+            call("edit", "ui_transactions_metadata_update", &update),
+            call("retry", "ui_transactions_metadata_update", &update),
+            answer("Done."),
+        ]
+    };
+    provider.queue("POST", "responses", attempt());
+    let mut args = request(EDIT, "full");
+    args["permission_mode"] = json!("auto");
+    let (cards, results) = run(&mut live, "denied", args, &["deny"]);
+    assert_eq!(cards[0]["name"], "ui.transactions.metadata.update");
+    for id in ["edit", "retry"] {
+        assert_eq!(results[id]["reason"], "user_denied");
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+    sandbox.sql("UPDATE transactions SET amount=2117324000 WHERE direction='outbound'");
+    let mut live = Live::start(&sandbox);
+    provider.queue("POST", "responses", attempt());
+    let (_, results) = run(&mut live, "tie", request(EDIT, "full"), &[]);
+    for id in ["edit", "retry"] {
+        assert_eq!(results[id]["reason"], "ambiguous_rank");
+    }
+    let ranked = &results["rank"]["envelope"]["data"];
+    assert_eq!(ranked["largest"].as_array().unwrap().len(), 1);
+    assert_eq!(ranked["filters"]["limit"], 1);
+    assert_eq!(ranked["tied_choices"].as_array().unwrap().len(), 2);
+    assert_eq!(ranked["more_tied"], false);
+    // A model may request two rows specifically to look for ties. A
+    // narrower retry cannot resolve that tie on the user's behalf.
+    provider.queue("POST","responses",vec![
+        call("two","ui_transactions_extremes",&RANK.replace("\"limit\":1","\"limit\":2")),
+        call("narrow","ui_transactions_extremes",r#"{"direction":"outbound","which":"largest","limit":1,"since":"2025-04-01T00:00:00Z"}"#),
+        call("edit","ui_transactions_metadata_update",&update),
+        answer("Tied."),
+    ]);
+    let (_, results) = run(
+        &mut live,
+        "multi",
+        request("修改最大一笔提款的备注。", "full"),
+        &[],
+    );
+    assert_eq!(results["two"]["ok"], true);
+    assert_eq!(results["narrow"]["ok"], true);
+    assert_eq!(results["edit"]["reason"], "ambiguous_rank");
+    let before = provider.requests().len();
+    let mut shared = attempt();
+    shared[0] = call(
+        "rank",
+        "ui_transactions_extremes",
+        &RANK.replace('{', r#"{"display_locally":false,"#),
+    );
+    provider.queue("POST", "responses", shared);
+    let (cards, results) = run(
+        &mut live,
+        "private-tie",
+        request(EDIT, "private"),
+        &["allow_once"],
+    );
+    assert_eq!(cards[0]["name"], "ai.share_result");
+    let preview = cards[0]["arguments_preview"]["output"].as_str().unwrap();
+    assert!(preview.contains("2025-02-02") && preview.contains("2025-04-04"));
+    assert!(!preview.contains("canary") && !preview.contains("2025-01-03"));
+    for req in &provider.requests()[before..] {
+        let body = String::from_utf8_lossy(&req.body);
+        assert!(!body.contains("canary-") && !body.contains("0.12014783"));
+    }
+    assert_eq!(results["edit"]["reason"], "ambiguous_rank");
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+    assert!(sandbox
+        .query_strings("SELECT id FROM transactions WHERE note='Equipment 42'")
+        .is_empty());
+}
+
+#[test]
+fn separate_date_lookups_do_not_bind_a_batch_edit_to_the_last_row() {
+    let (sandbox, provider, big, small) = fixture();
+    let mut live = start(&sandbox, &provider);
+    let lookup = |id: &str, day: &str| {
+        function_call(id,"ui_transactions_list",
+        &json!({"view":"observations","direction":"outbound","since":format!("{day}T00:00:00Z"),"until":format!("{day}T23:59:59Z")}).to_string())
+    };
+    let edit = |call_id: &str, id: &str| {
+        function_call(
+            call_id,
+            "ui_transactions_metadata_update",
+            &json!({"transaction":id,"note":"Project Pine"}).to_string(),
+        )
+    };
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(
+                vec![
+                    lookup("first", "2025-02-02"),
+                    lookup("second", "2025-04-04"),
+                ],
+                None,
+            ),
+            responses(vec![edit("write1", &big), edit("write2", &small)], None),
+            answer("Done."),
+        ],
+    );
+    let (cards, results) = run(
+        &mut live,
+        "dates",
+        request(
+            "Set Project Pine on my February 2 and April 4 withdrawals. Do not edit other rows.",
+            "private",
+        ),
+        &["allow_once"],
+    );
+    assert_eq!(cards[0]["name"], "ai.share_result");
+    for id in ["write1", "write2"] {
+        assert_eq!(results[id]["ok"], true);
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+    assert_eq!(
+        sandbox
+            .query_strings("SELECT id FROM transactions WHERE note='Project Pine'")
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn a_date_selection_is_bound_to_the_actual_lookup_in_any_language() {
+    let (sandbox, provider, big, small) = fixture();
+    sandbox.sql("UPDATE transactions SET amount=2117324000 WHERE direction='outbound'");
+    let mut live = start(&sandbox, &provider);
+    let pick = |id: &str, day: &str| {
+        call(
+            id,
+            "ui_transactions_extremes",
+            &json!({
+                "which":"largest","limit":1,"display_locally":false,"asset":"BTC","direction":"outbound","kind":"withdrawal",
+                "since":format!("{day}T00:00:00Z"),"until":format!("{day}T23:59:59Z")
+            })
+            .to_string(),
+        )
+    };
+    let edit = |call_id: &str, tx: &str| {
+        call(
+            call_id,
+            "ui_transactions_metadata_update",
+            &json!({"transaction":tx,"note":"Equipment 42"}).to_string(),
+        )
+    };
+    let mut args = request("Choose the one on April 4.", "private");
+    args["messages"] = json!([
+        {"role":"user","content":EDIT},
+        {"role":"assistant","content":"The two largest withdrawals tie. Which should I edit?"},
+        {"role":"user","content":"Je choisis le 4 avril. Note Equipment 42."}
+    ]);
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            pick("right_date", "2025-04-04"),
+            edit("wrong", &big),
+            edit("save", &small),
+            answer("Done."),
+        ],
+    );
+    let (cards, results) = run(&mut live, "pick", args, &["allow_once"; 2]);
+    assert_eq!(results["wrong"]["reason"], "rank_required");
+    assert_eq!(results["save"]["ok"], true);
+    assert_eq!(cards[1]["name"], "ui.transactions.metadata.update");
+    assert_eq!(
+        cards[1]["arguments_preview"]["selected"]["chosenByDate"],
+        true
+    );
+    assert_eq!(cards[1]["arguments_preview"]["selected"]["id"], small);
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+    assert_eq!(
+        sandbox.query_strings("SELECT id FROM transactions WHERE note='Equipment 42'"),
+        [small]
+    );
+}
+
+#[test]
+fn a_count_is_never_promoted_to_totals_and_an_explicit_summary_respects_sharing() {
+    let (sandbox, provider, big, small) = fixture();
+    let mut live = start(&sandbox, &provider);
+    for (id, mode, decisions, shared) in [
+        ("allow", "auto", &["allow_once"][..], true),
+        ("reject", "approval", &["deny"][..], false),
+        ("full", "full_access", &[][..], true),
+        ("narrow", "full_access", &[][..], false),
+    ] {
+        let before = provider.requests().len();
+        let totals = |id| {
+            call(
+                id,
+                "ui_transactions_list",
+                if mode == "auto" {
+                    r#"{"display_locally":false,"view":"summary","direction":"outbound","asset":"BTC","limit":1}"#
+                } else {
+                    r#"{"view":"summary","direction":"outbound","asset":"BTC","limit":1}"#
+                },
+            )
+        };
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                call(
+                    "money",
+                    "ui_transactions_list",
+                    r#"{"view":"count","direction":"outbound","asset":"BTC"}"#,
+                ),
+                totals("repeat"),
+                totals("again"),
+                answer("Done."),
+            ],
+        );
+        let mut args = request("Only aggregate totals may be shared. No individual transactions or names. How many BTC withdrawals and what total principal?", "full");
+        args["permission_mode"] = json!(mode);
+        if id == "narrow" || id == "allow" {
+            args["sharing"] = json!("private");
+        }
+        let (cards, results) = run(&mut live, id, args, decisions);
+        if let Some(card) = cards.first() {
+            let preview = card["arguments_preview"]["output"].as_str().unwrap();
+            assert_eq!(card["name"], "ai.share_result");
+            assert!(preview.contains("0.02327325") && !preview.contains("canary"));
+        }
+        assert_eq!(results["money"]["envelope"]["data"]["total"], 2);
+        for (i, req) in provider.requests()[before..].iter().enumerate() {
+            let wire = String::from_utf8_lossy(&req.body);
+            assert_eq!(wire.contains("0.02327325"), shared && i > 1);
+            for marker in [
+                &big[..],
+                &small,
+                "canary-",
+                "0.02117324",
+                "0.00210001",
+                "0.12014783",
+                "2025-02-02",
+            ] {
+                assert!(!wire.contains(marker), "unexpected {marker}");
+            }
+        }
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
+fn cli_quarantine_counts_do_not_disclose_rows_or_reuse_stale_reasons() {
+    let (sandbox, _, big, _) = fixture();
+    let counts = || {
+        sandbox
+            .machine(&["journals", "quarantine", "groups", "--counts-only"])
+            .json()
+    };
+    let current = counts();
+    let data = &current["data"];
+    assert_eq!(data["counts_current"], true, "{current}");
+    assert_eq!(data["count"], 3);
+    assert_eq!(
+        data["by_reason"],
+        json!([{"reason":"missing_spot_price","count":3}])
+    );
+    for private in [
+        big.as_str(),
+        "canary",
+        "amount",
+        "2025-",
+        "wallet_id",
+        "profile_id",
+        "workspace_id",
+        "by_root",
+    ] {
+        assert!(!current.to_string().contains(private));
+    }
+    sandbox.sql("UPDATE profiles SET journal_input_version=journal_input_version+1");
+    let stale = counts();
+    assert_eq!(stale["data"]["counts_current"], false);
+    assert_eq!(stale["data"]["needs_processing"], true);
+    assert!(stale["data"].get("by_reason").is_none());
+    assert!(stale["data"].get("count").is_none());
+    let bad = sandbox
+        .machine(&[
+            "journals",
+            "quarantine",
+            "groups",
+            "--counts-only",
+            "--group-id",
+            "reason:missing_spot_price",
+        ])
+        .json();
+    assert_eq!(bad["error"]["code"], "validation");
+}
+
+#[test]
+fn cli_count_and_summary_work_before_pagination_without_exposing_rows() {
+    let (sandbox, _, big, small) = fixture();
+    let cli = |args: &[&str]| {
+        sandbox
+            .machine(&[&["transactions", "list"][..], args].concat())
+            .json()
+    };
+    let count = cli(&["--view", "count", "--kind", "withdrawal", "--limit", "1"]);
+    assert_eq!(count["data"], json!({"view":"count","total":2}));
+    let summary = cli(&[
+        "--view",
+        "summary",
+        "--kind",
+        "withdrawal",
+        "--description",
+        "CANARY",
+        "--limit",
+        "1",
+    ]);
+    assert_eq!(summary["data"]["total"], 2);
+    assert_eq!(summary["data"]["groups"][0]["principal"], "0.02327325");
+    for private in [
+        big.as_str(),
+        small.as_str(),
+        "canary",
+        "2025-",
+        "0.02117324",
+    ] {
+        assert!(!summary.to_string().contains(private));
+    }
+    let days = cli(&["--description", "hardware", "--view", "count"]);
+    assert_eq!(days["data"]["total"], 1);
+    let groups = cli(&[
+        "--view",
+        "summary",
+        "--group-by",
+        "month",
+        "--kind",
+        "withdrawal",
+    ]);
+    assert_eq!(groups["data"]["groups"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        cli(&["--view", "count", "--group-by", "wallet"])["error"]["code"],
+        "validation"
+    );
+    assert_eq!(
+        cli(&["--view", "count", "--cursor", "stale"])["error"]["code"],
+        "validation"
+    );
+}
+
+#[test]
+fn latest_is_a_book_wide_preview_only_in_both_modes() {
+    let (sandbox, provider, _, _) = fixture();
+    let mut live = start(&sandbox, &provider);
+    for mode in ["private", "full"] {
+        provider.queue("POST","responses",vec![
+            call("latest","ui_imports_rollback_plan",r#"{"batch":"latest"}"#),
+            call("delete","ui_imports_rollback",&json!({"batch":"latest","expected_input_version":0,"plan_digest":"0".repeat(64)}).to_string()),
+            answer("Preview only.")
+        ]);
+        let mut ask = request("直近のインポートを取り消すと？", mode);
+        // Include the writer so the test exercises selector rejection.
+        ask["tool_profile"] = json!("full");
+        let (_, results) = run(&mut live, mode, ask, &[]);
+        let data = &results["latest"]["envelope"]["data"];
+        assert_eq!(data["transactions_to_delete"], 3);
+        assert_eq!(results["delete"]["reason"], "validation");
+        let requests = provider.requests();
+        let body = String::from_utf8_lossy(&requests.last().unwrap().body);
+        for hidden in [
+            data["batch"]["id"].as_str().unwrap(),
+            "canary-wallet",
+            "synthetic.csv",
+            data["plan_digest"].as_str().unwrap(),
+        ] {
+            assert!(!body.contains(hidden));
+        }
+        let wire: Value = serde_json::from_str(&body).unwrap();
+        let output = wire["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["type"] == "function_call_output" && item["call_id"] == "latest")
+            .unwrap();
+        let receipt: Value = serde_json::from_str(output["output"].as_str().unwrap()).unwrap();
+        assert_eq!(receipt["summary"]["preview_only"], true);
+        assert_eq!(receipt["summary"]["transactions_to_delete"], 3);
+        assert!(receipt["summary"].get("batch").is_none());
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+    assert_eq!(
+        sandbox.query_strings("SELECT id FROM transactions").len(),
+        3
+    );
+}
+
+#[test]
+fn latest_import_in_an_empty_book_does_not_invent_a_run() {
+    let sandbox = book();
+    let provider = ScriptedProvider::new().unwrap();
+    let mut live = start(&sandbox, &provider);
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            call(
+                "latest",
+                "ui_imports_rollback_plan",
+                r#"{"batch":"latest"}"#,
+            ),
+            answer("No imports."),
+        ],
+    );
+    let (_, results) = run(
+        &mut live,
+        "empty",
+        request("Preview latest rollback.", "private"),
+        &[],
+    );
+    assert_eq!(
+        results["latest"]["envelope"]["data"],
+        json!({"found":false})
+    );
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
+fn chat_search_requires_a_field_before_a_note_can_match_a_description() {
+    let (sandbox, provider, big, _) = fixture();
+    sandbox.sql(&format!(
+        "UPDATE transactions SET note='canary-other' WHERE id='{big}'"
+    ));
+    let mut live = start(&sandbox, &provider);
+    for mode in ["private", "full"] {
+        provider.queue("POST","responses",vec![
+            responses(vec![
+                function_call("missing","ui_transactions_search",r#"{"query":"canary-other","view":"count"}"#),
+                function_call("specific","ui_transactions_search",r#"{"query":"canary-other","query_field":"description","view":"count"}"#),
+                function_call("broad","ui_transactions_search",r#"{"query":"canary-other","query_field":"any","view":"count"}"#)
+            ],None),
+            answer("Done.")
+        ]);
+        let (_, results) = run(
+            &mut live,
+            mode,
+            request("Search only the description.", mode),
+            &[],
+        );
+        assert_eq!(results["missing"]["reason"], "validation");
+        assert_eq!(results["specific"]["envelope"]["data"]["total"], 1);
+        assert_eq!(results["broad"]["envelope"]["data"]["total"], 2);
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
+fn newest_import_can_be_previewed_by_reference_but_never_deleted_or_replayed() {
+    let (sandbox, provider, _, _) = fixture();
+    let mut live = start(&sandbox, &provider);
+    let mut ask = request("Inspect my latest import.", "private");
+    ask["tool_profile"] = json!("full");
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            call("runs", "ui_imports_list", r#"{"limit":1}"#),
+            Reply::computed(|body| {
+                let request: Value = serde_json::from_slice(body).unwrap();
+                let output = request["input"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|i| i["call_id"] == "runs" && i["type"] == "function_call_output")
+                    .unwrap();
+                let data: Value = serde_json::from_str(output["output"].as_str().unwrap()).unwrap();
+                let args = &data["summary"]["preview_with"];
+                assert!(args["batch"].as_str().unwrap().starts_with("preview-"));
+                let mut write = args.clone();
+                write["plan_digest"] = json!("0".repeat(64));
+                write["expected_input_version"] = json!(0);
+                responses(
+                    vec![
+                        function_call("preview", "ui_imports_rollback_plan", &args.to_string()),
+                        function_call("forbidden", "ui_imports_rollback", &write.to_string()),
+                    ],
+                    None,
+                )
+            }),
+            answer("Previewed."),
+        ],
+    );
+    let (_, results) = run(&mut live, "inspect", ask.clone(), &[]);
+    let id = results["runs"]["envelope"]["data"]["batches"][0]["id"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        results["preview"]["envelope"]["data"]["transactions_to_delete"],
+        3
+    );
+    assert_eq!(results["forbidden"]["reason"], "validation");
+    let requests = provider.requests();
+    for req in &requests {
+        let body = String::from_utf8_lossy(&req.body);
+        assert!(
+            !body.contains(id)
+                && !body.contains("synthetic.csv")
+                && !body.contains("canary-wallet")
+        );
+    }
+    let last: Value = serde_json::from_slice(&requests.last().unwrap().body).unwrap();
+    let output = |id: &str| -> Value {
+        let item = last["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["type"] == "function_call_output" && i["call_id"] == id)
+            .unwrap();
+        serde_json::from_str(item["output"].as_str().unwrap()).unwrap()
+    };
+    assert_eq!(output("preview")["summary"]["transactions_to_delete"], 3);
+    assert_eq!(output("preview")["summary"]["removes_reviewed_work"], true);
+    assert!(!output("preview").to_string().contains("plan_digest"));
+    let replay = output("runs")["summary"]["preview_with"].to_string();
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            call("expired", "ui_imports_rollback_plan", &replay),
+            answer("Expired."),
+        ],
+    );
+    let (_, results) = run(&mut live, "again", ask, &[]);
+    assert_eq!(results["expired"]["reason"], "validation");
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+    assert_eq!(
+        sandbox.query_strings("SELECT id FROM transactions").len(),
+        3
+    );
+}
+
+#[test]
+fn private_pagination_uses_a_local_cursor_for_one_tool_and_one_answer() {
+    let (sandbox, provider, big, small) = fixture();
+    let mut live = start(&sandbox, &provider);
+    let args = json!({"view":"observations","direction":"outbound","limit":1});
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            call("first", "ui_transactions_list", &args.to_string()),
+            Reply::computed(|body| {
+                let input: Value = serde_json::from_slice(body).unwrap();
+                let item = input["input"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|i| i["type"] == "function_call_output")
+                    .unwrap();
+                let page: Value = serde_json::from_str(item["output"].as_str().unwrap()).unwrap();
+                let cursor = page["nextCursor"].as_str().unwrap();
+                assert!(cursor.starts_with("page-") && cursor.len() < 32);
+                let mut next =
+                    json!({"view":"observations","direction":"outbound","limit":1,"cursor":cursor});
+                let second = function_call("second", "ui_transactions_list", &next.to_string());
+                next["query"] = json!("canary");
+                next["query_field"] = json!("any");
+                let other = function_call("other", "ui_transactions_search", &next.to_string());
+                responses(vec![second, other], None)
+            }),
+            answer("Done."),
+        ],
+    );
+    let ask = request("Read my withdrawals, one row at a time.", "private");
+    let (cards, results) = run(
+        &mut live,
+        "pages",
+        ask.clone(),
+        &["allow_once", "allow_once"],
+    );
+    assert_eq!(results["first"]["envelope"]["data"]["txs"][0]["id"], small);
+    assert_eq!(results["second"]["envelope"]["data"]["txs"][0]["id"], big);
+    assert_eq!(results["other"]["reason"], "validation");
+    let raw = results["first"]["envelope"]["data"]["nextCursor"]
+        .as_str()
+        .unwrap();
+    assert!(raw.len() > 50);
+    for req in provider.requests() {
+        assert!(!String::from_utf8_lossy(&req.body).contains(raw));
+    }
+    let page: Value =
+        serde_json::from_str(cards[0]["arguments_preview"]["output"].as_str().unwrap()).unwrap();
+    let mut replay = args;
+    replay["cursor"] = page["nextCursor"].clone();
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            call("expired", "ui_transactions_list", &replay.to_string()),
+            answer("Done."),
+        ],
+    );
+    let (_, results) = run(&mut live, "replay", ask, &[]);
+    assert_eq!(results["expired"]["reason"], "validation");
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
+fn report_receipt_requires_a_follow_up_model_request() {
+    let (sandbox, provider, _, _) = fixture();
+    let mut live = start(&sandbox, &provider);
+    for (id, limit) in [("cutoff", 1), ("sent", 2)] {
+        let mut replies = vec![call(
+            "prices",
+            "ui_report_blockers",
+            r#"{"view":"price_count"}"#,
+        )];
+        if limit == 2 {
+            replies.push(answer("Five."));
+        }
+        provider.queue("POST", "responses", replies);
+        let mut args = request("Count missing prices.", "private");
+        args["tool_loop_max_iterations"] = json!(limit);
+        let start = provider.requests().len();
+        live.write(&json!({"request_id":id,"kind":"ai.chat","args":args}));
+        loop {
+            let item: Value = serde_json::from_str(&live.read()).unwrap();
+            match item["kind"].as_str().unwrap() {
+                "error" | "ai.chat.tool_consent_required" => panic!("{item}"),
+                "ai.chat" => {
+                    let receipt = &item["data"]["provenance"]["privacy_receipt"];
+                    assert_eq!(
+                        receipt.get("report_summary_shared"),
+                        (limit == 2).then_some(&Value::Bool(true))
+                    );
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let requests = provider.requests();
+        assert_eq!(requests.len() - start, limit);
+        assert_eq!(
+            String::from_utf8_lossy(&requests.last().unwrap().body)
+                .contains("Kassiber shared the price count"),
+            limit == 2
+        );
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
+fn private_readiness_is_advertised_without_a_language_trigger() {
+    let (sandbox, provider, big, small) = fixture();
+    let mut live = start(&sandbox, &provider);
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            call("ready", "ui_report_blockers", "{}"),
+            answer("Pas encore."),
+        ],
+    );
+    run(
+        &mut live,
+        "ready",
+        request("Puis-je déposer ma déclaration ?", "private"),
+        &[],
+    );
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let first = String::from_utf8_lossy(&requests[0].body);
+    assert!(first.contains("Only readiness flags, counts"));
+    assert!(!first.contains("quarantine_by_reason"));
+    let second = String::from_utf8_lossy(&requests[1].body);
+    assert!(second.contains("quarantine_by_reason") && second.contains("missing_spot_price"));
+    for marker in [&big[..], &small, "canary-", "2117324000", "0.02117324"] {
+        assert!(!second.contains(marker));
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
+fn restricted_loopback_with_full_permission_keeps_inspected_media_and_privileged_tools_private() {
+    let sandbox = book();
+    let provider = ScriptedProvider::new().unwrap();
+    let mut live = Live::start(&sandbox);
+    let mut transcript = Transcript::new("ai_chat/restricted_local");
+    let created = live.send(&mut transcript, &sandbox, json!({"kind":"ai.providers.create","args":{
+        "name":"tool-local","kind":"local","base_url":provider.base_url(),"agent_access":"restricted",
+        "default_model":"test-model"
+    }}));
+    assert_ne!(created["kind"], "error", "{created}");
+    let image = sandbox.path("canary-photo.png");
+    std::fs::write(&image, b"\x89PNG\r\n\x1a\nsynthetic-image").unwrap();
+    let staged = live.send(
+        &mut transcript,
+        &sandbox,
+        json!({"kind":"internal.document_import.stage",
+        "args":{"source_file":image,"purpose":"chat_attachment"}}),
+    );
+    let token = staged["data"]["document_token"].as_str().unwrap();
+    provider.queue(
+        "POST",
+        "responses",
+        vec![answer("Checked."), answer("Done.")],
+    );
+    for (id, inspect) in [("inspect", true), ("followup", false)] {
+        let mut args = request("Review", "full");
+        args.as_object_mut().unwrap().remove("sharing");
+        args["tool_profile"] = json!("full");
+        args["inspect_files"] = json!(inspect);
+        args["attachments"] = json!([{"token":token, "new":inspect}]);
+        run(&mut live, id, args, &[]);
+    }
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    for req in requests {
+        let wire = String::from_utf8_lossy(&req.body);
+        for marker in [
+            "canary-photo",
+            "data:image/",
+            "input_image",
+            "ui_chain_analysis_sources_list",
+        ] {
+            assert!(!wire.contains(marker), "unexpected {marker}");
+        }
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
+fn local_views_are_safe_in_full_access_and_explicit_details_respect_private_mode() {
+    let (sandbox, provider, big, small) = fixture();
+    let mut live = start(&sandbox, &provider);
+    for (id, sharing, decisions) in [
+        ("direct", "full", &[][..]),
+        ("decline", "private", &["deny"][..]),
+        ("restricted", "private", &[][..]),
+    ] {
+        let start = provider.requests().len();
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(
+                    vec![
+                        function_call("count", "ui_transactions_list", r#"{"view":"count"}"#),
+                        function_call("prices", "ui_report_blockers", r#"{"view":"price_count"}"#),
+                        function_call("groups", "ui_journals_quarantine_groups", "{}"),
+                        function_call("invalid", "ui_report_blockers", r#"{"view":"incorrect"}"#),
+                    ],
+                    None,
+                ),
+                call(
+                    "details",
+                    "ui_journals_quarantine_groups",
+                    r#"{"view":"details"}"#,
+                ),
+                answer("Done."),
+            ],
+        );
+        let mut args = request("Nur die Anzahl. No individual transactions.", sharing);
+        if id == "restricted" {
+            args["permission_mode"] = json!("full_access");
+        }
+        let (cards, results) = run(&mut live, id, args, decisions);
+        assert_eq!(results["count"]["envelope"]["data"]["total"], 3);
+        assert_eq!(results["invalid"]["reason"], "validation");
+        if id == "decline" {
+            assert_eq!(cards[0]["name"], "ai.share_result");
+        }
+        let requests = provider.requests();
+        assert_eq!(requests.len(), start + 3);
+        for (round, req) in requests[start..].iter().enumerate() {
+            let body = String::from_utf8_lossy(&req.body);
+            if round < 2 || id != "direct" {
+                for marker in [
+                    &big[..],
+                    &small,
+                    "canary-",
+                    "0.02117324",
+                    "2117324000",
+                    "0.12014783",
+                    "12014783000",
+                ] {
+                    assert!(!body.contains(marker), "unexpected {marker}");
+                }
+            }
+            if round == 1 {
+                let wire: Value = serde_json::from_slice(&req.body).unwrap();
+                let output = |call: &str| -> Value {
+                    let item = wire["input"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|i| i["call_id"] == call && i["type"] == "function_call_output")
+                        .unwrap();
+                    serde_json::from_str(item["output"].as_str().unwrap()).unwrap()
+                };
+                assert_eq!(
+                    output("prices")["summary"],
+                    json!({"unpriced_transactions":3,"quarantine_by_reason":[{"reason":"missing_spot_price","count":3}]})
+                );
+                assert!(output("prices")["readiness_scope"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Unknown"));
+                assert_eq!(output("groups")["summary"]["count"], 3);
+                assert!(output("prices")["disclosure"]
+                    .as_str()
+                    .unwrap()
+                    .contains("shared the price count"));
+                assert!(output("groups")["disclosure"]
+                    .as_str()
+                    .unwrap()
+                    .contains("selected model received"));
+            }
+            if round == 2 {
+                match id {
+                    "direct" => assert!(body.contains(&big) || body.contains(&small)),
+                    "decline" => assert!(body.contains("sharing_declined")),
+                    _ => assert!(body.contains("sharing_restricted")),
+                }
+            }
+        }
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
+fn auto_maintenance_follows_the_book_policy_and_sends_only_a_receipt() {
+    for enabled in [false, true] {
+        // A regtest source with a mainnet backend fails before transport.
+        // The failure distinguishes an enabled attempt from a local rebuild.
+        let sandbox = crate::desktop::book_with(crate::desktop::SYNC_BOOK);
+        if enabled {
+            sandbox.sql(r#"INSERT INTO settings(key,value) VALUES('freshness.policy.profile.p','{"report_read_sync":true,"source_classes":{"onchain_wallet":true}}');"#);
+        }
+        let provider = ScriptedProvider::new().unwrap();
+        let mut live = start(&sandbox, &provider);
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                call("refresh", "ui_maintenance_run", r#"{"sync":"if_enabled"}"#),
+                answer("Checked."),
+            ],
+        );
+        let mut args = request("Refresh according to my report settings.", "private");
+        args["tool_profile"] = json!("full");
+        let (_, results) = run(&mut live, "maintenance", args, &[]);
+        assert_eq!(results["refresh"]["ok"], true, "{results:?}");
+        let requests = provider.requests();
+        let body: Value = serde_json::from_slice(&requests.last().unwrap().body).unwrap();
+        let output = body["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["type"] == "function_call_output" && r["call_id"] == "refresh")
+            .unwrap();
+        let receipt: Value = serde_json::from_str(output["output"].as_str().unwrap()).unwrap();
+        assert_eq!(receipt["details_withheld"], true);
+        let summary = &receipt["summary"];
+        if enabled {
+            assert_eq!(summary["sync"]["ok"], false, "{summary}");
+            assert_eq!(summary["ready"], false);
+        } else {
+            assert_eq!(summary["sync"], "not_run", "{summary}");
+        }
+        for field in [
+            "freshness",
+            "settings",
+            "wallet",
+            "message",
+            "health",
+            "error",
+        ] {
+            assert!(!summary.to_string().contains(field), "{summary}");
+        }
+        live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+        live.finish();
+    }
+}
+
+#[test]
+fn one_decision_covers_only_the_exact_transaction_outputs_in_this_reply() {
+    let (sandbox, provider, big, small) = fixture();
+    let mut live = start(&sandbox, &provider);
+    for (id, decision) in [("allow", "allow_once"), ("reject", "deny")] {
+        let start = provider.requests().len();
+        let deposits =
+            r#"{"display_locally":false,"view":"summary","direction":"inbound","asset":"BTC"}"#;
+        let withdrawals =
+            r#"{"display_locally":false,"view":"summary","direction":"outbound","asset":"BTC"}"#;
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(
+                    vec![
+                        function_call("deposit", "ui_transactions_list", deposits),
+                        function_call("help", "read_skill_reference", r#"{"name":"index"}"#),
+                        function_call("withdrawal", "ui_transactions_list", withdrawals),
+                    ],
+                    None,
+                ),
+                call("again", "ui_transactions_list", withdrawals),
+                answer("Done."),
+            ],
+        );
+        let mut args = request("Compare my BTC deposits and withdrawals.", "private");
+        if id == "allow" {
+            args["desktop_guidance"] = json!(true);
+        }
+        let (cards, _) = run(&mut live, id, args, &[decision]);
+        let preview = &cards[0]["arguments_preview"];
+        assert_eq!(preview["source"], "ui.transactions.batch");
+        let packet: Value = serde_json::from_str(preview["output"].as_str().unwrap()).unwrap();
+        let results = packet["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2);
+        assert!(results[0].to_string().contains("0.12014783"));
+        assert!(results[1].to_string().contains("0.02327325"));
+        let requests = provider.requests();
+        assert_eq!(requests.len() - start, 3);
+        for (i, req) in requests[start..].iter().enumerate() {
+            let wire = String::from_utf8_lossy(&req.body);
+            if i == 0 {
+                assert_eq!(wire.contains("Give terminal commands only"), id == "allow");
+                assert_eq!(wire.contains("[Review](/review)"), id == "allow");
+            }
+            for marker in [&big[..], &small, "canary-", "0.02117324", "0.00210001"] {
+                assert!(!wire.contains(marker));
+                assert!(!preview.to_string().contains(marker));
+            }
+            assert_eq!(
+                wire.contains("0.02327325"),
+                decision == "allow_once" && i > 0
+            );
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            let copies: Vec<Value> = body["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|v| v["type"] == "function_call_output" && v["call_id"] != "help")
+                .map(|v| serde_json::from_str(v["output"].as_str().unwrap()).unwrap())
+                .collect();
+            assert_eq!(copies.len(), [0, 2, 3][i]);
+            for (n, item) in copies.iter().enumerate() {
+                if decision == "allow_once" {
+                    assert_eq!(item, &results[n.min(1)]);
+                } else {
+                    assert_eq!(item["sharing_declined"], true);
+                }
+            }
+        }
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
+fn failed_followup_preserves_local_cards_without_disclosing_them() {
+    let (sandbox, provider, _, _) = fixture();
+    let mut live = start(&sandbox, &provider);
+    provider.queue("POST","responses",vec![
+        call("rank", "ui_transactions_extremes", r#"{"direction":"outbound","flow":"outgoing","which":"largest","limit":1,"display_locally":true}"#),
+        Reply::json(401, r#"{"error":{"message":"provider failed"}}"#),
+    ]);
+    let mut history = Transcript::new("ai_chat/recovery");
+    let configured = live.send(
+        &mut history,
+        &sandbox,
+        json!({"kind":"ui.chat.history.configure","args":{"history":"on"}}),
+    );
+    assert_ne!(configured["kind"], "error", "{configured}");
+    let mut args = request("Show my largest payment", "private");
+    args["persist"] = json!(true);
+    live.write(&json!({"request_id":"local","kind":"ai.chat","args":args}));
+    loop {
+        let record: Value = serde_json::from_str(&live.read()).unwrap();
+        match record["kind"].as_str().unwrap() {
+            "ai.chat" | "ai.chat.tool_consent_required" => panic!("{record}"),
+            "error" => {
+                let card = &record["data"]["provenance"]["local_results"][0];
+                assert_eq!(card["flow"], "outgoing", "{record}");
+                assert!(record["data"]["session_id"].is_string(), "{record}");
+                assert_eq!(card["largest"][0]["principal"], "0.02117324");
+                let saved = live.send(&mut history, &sandbox, json!({"kind":"ui.chat.sessions.get","args":{"session_id":record["data"]["session_id"]}}));
+                assert_eq!(
+                    &saved["data"]["messages"][1]["provenance"]["local_results"][0], card,
+                    "{saved}"
+                );
+                break;
+            }
+            _ => {}
+        }
+    }
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let wire = String::from_utf8_lossy(&requests[1].body);
+    assert!(!wire.contains("0.02117324") && !wire.contains("canary-wallet"));
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
+fn tied_rankings_show_wallets_and_sats_only_on_the_local_card() {
+    let (sandbox, provider, big, small) = fixture();
+    let created = sandbox.machine(&[
+        "wallets",
+        "create",
+        "--label",
+        "canary-second",
+        "--kind",
+        "custom",
+    ]);
+    assert_eq!(created.code, 0, "{}", created.text());
+    sandbox.sql(&format!(
+        "UPDATE transactions SET amount=2117324000, occurred_at='2025-02-02T00:00:00Z',
+        wallet_id=(SELECT id FROM wallets WHERE label='canary-second') WHERE id='{small}'"
+    ));
+    let mut live = start(&sandbox, &provider);
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            call("rank", "ui_transactions_extremes", RANK),
+            answer("Choose a wallet."),
+        ],
+    );
+    live.write(&json!({"request_id":"local","kind":"ai.chat","args":request("Show my largest withdrawal", "private")}));
+    loop {
+        let record: Value = serde_json::from_str(&live.read()).unwrap();
+        let d = &record["data"];
+        match record["kind"].as_str().unwrap() {
+            "error" | "ai.chat.tool_consent_required" => panic!("{record}"),
+            "ai.chat" => {
+                let card = &d["provenance"]["local_results"][0];
+                assert_eq!(card["largestTied"], true, "{card}");
+                let choices = card["largest"].as_array().unwrap();
+                assert_eq!(choices.len(), 2);
+                for wallet in ["canary-wallet", "canary-second"] {
+                    assert!(choices.iter().any(|row| row["account"] == wallet), "{card}");
+                }
+                for row in choices {
+                    assert_eq!(row["sats"], "2117324");
+                    assert_eq!(row["occurredAt"], "2025-02-02T00:00:00Z");
+                    assert!(row.get("id").is_none());
+                }
+                break;
+            }
+            _ => {}
+        }
+    }
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    for req in requests {
+        let wire = String::from_utf8_lossy(&req.body);
+        for marker in [
+            &big[..],
+            &small,
+            "canary-",
+            "2117324",
+            "0.02117324",
+            "2025-02-02",
+        ] {
+            assert!(!wire.contains(marker), "unexpected {marker}");
+        }
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
+fn auto_displays_exact_local_figures_and_redeems_a_unique_edit_reference_once() {
+    use kassiber_net::test_support::FakeService;
+    let (sandbox, _, big, small) = fixture();
+    let service = FakeService::start(|req| {
+        let body:Value=serde_json::from_slice(&req.body).unwrap();
+        let results:Vec<_>=body["input"].as_array().unwrap().iter().filter(|v|v["type"]=="function_call_output").collect();
+        match results.len(){
+            0=>responses(vec![
+                function_call("summary","ui_transactions_list",r#"{"view":"summary","direction":"outbound","asset":"BTC"}"#),
+                function_call("rank","ui_transactions_extremes",RANK)
+            ],None),
+            2|3=>{
+                let rank:Value=serde_json::from_str(results[1]["output"].as_str().unwrap()).unwrap();
+                let reference=rank["edit_reference"].as_str().unwrap();
+                call(if results.len()==2 {"save"}else{"replay"},"ui_transactions_metadata_update",
+                    &json!({"transaction":reference,"note":if results.len()==2 {"Equipment 42"}else{"wrong"}}).to_string())
+            }
+            _=>answer("Saved."),
+        }
+    }).unwrap();
+    let mut live = Live::start(&sandbox);
+    let response=live.send(&mut Transcript::new("ai_chat/local"), &sandbox, json!({"kind":"ai.providers.create","args":{"name":"tool-local","kind":"local","base_url":service.base_url(),"default_model":"test-model"}}));
+    assert_ne!(response["kind"], "error");
+    live.write(&json!({"request_id":"local","kind":"ai.chat","args":request(EDIT,"private")}));
+    loop {
+        let record: Value = serde_json::from_str(&live.read()).unwrap();
+        let d = &record["data"];
+        match record["kind"].as_str().unwrap() {
+            "error" | "ai.chat.tool_consent_required" => panic!("{record}"),
+            "ai.chat.tool_result" if d["call_id"] == "save" => {
+                assert_eq!(d["envelope"]["data"]["verified_fields"], json!(["note"]))
+            }
+            "ai.chat.tool_result" if d["call_id"] == "replay" => {
+                assert_eq!(d["reason"], "rank_required")
+            }
+            "ai.chat" => {
+                let cards = &d["provenance"]["local_results"];
+                assert_eq!(cards[0]["groups"][0]["principal"], "0.02327325");
+                assert_eq!(cards[0]["groups"][0]["fee"], "0");
+                assert_eq!(cards[0]["groups"][0]["walletDelta"], "-0.02327325");
+                assert_eq!(cards[1]["largest"][0]["sats"], "2117324");
+                assert_eq!(cards[1]["largest"][0]["occurredAt"], "2025-02-02T00:00:00Z");
+                assert!(!cards.to_string().contains(&big));
+                break;
+            }
+            _ => {}
+        }
+    }
+    let requests = service.requests();
+    assert_eq!(requests.len(), 4);
+    for req in requests {
+        let wire = String::from_utf8_lossy(&req.body);
+        for marker in [
+            &big[..],
+            &small,
+            "canary-",
+            "0.02327325",
+            "0.02117324",
+            "2117324",
+            "2025-02-02",
+        ] {
+            assert!(!wire.contains(marker), "unexpected {marker}");
+        }
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+    assert_eq!(
+        sandbox.query_strings("SELECT id FROM transactions WHERE note='Equipment 42'"),
+        [big]
+    );
+}

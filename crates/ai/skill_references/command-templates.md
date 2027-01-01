@@ -49,12 +49,13 @@ kassiber chats config --history on
 
 `kassiber chat` is the only chat command. It mirrors the desktop Assistant and
 drives daemon `ai.chat`, `ai.tool_call.consent`, and `ai.chat.cancel`.
-Mutating tools prompt on a TTY in rendered mode; in the REPL, `/tools` lists
+The default Approval mode prompts on a TTY in rendered mode. In the REPL, `/tools` lists
 the tool catalog with consent classes, `/model` and `/provider` switch
 mid-session, `/allow` pre-approves a mutating tool, `/new` clears history,
 and Ctrl-C cancels the current turn. For scripts, `--allow-tool
-<daemon-tool-name>` approves only that tool; `--yes` approves all mutating
-tools for the chat session. `--machine` emits a single final `chat` envelope;
+<daemon-tool-name>` approves only that tool; `--yes` covers ordinary changes. Neither flag bypasses an exact
+review. A user who selects `--permission-mode full_access` authorizes
+all available chat tools, including network tools, without prompts. `--machine` emits a single final `chat` envelope;
 `--stream-json` emits the raw daemon stream records as NDJSON (both one-shot
 only); `chat -` reads the one-shot prompt from stdin. CLI chat defaults to
 `--tool-profile core`, which keeps common accounting/report/readiness tools
@@ -67,14 +68,13 @@ tool output, or transcripts. Neither machine mode ever prompts for consent;
 unapproved mutating tool requests are denied and fed back to the model. On a
 TTY, markdown renders with ANSI styling and tool results draw deterministic
 tables from the daemon envelope (`--plain` disables both). With piped stdout the
-raw answer is the only thing on stdout (chrome moves to stderr), so `kassiber
+answer includes any local result cards (chrome moves to stderr), so `kassiber
 chat "..." > answer.txt` is clean. Use `--no-tools` for a provider-only
 exchange without the tool loop, and `--transcript <path>` to keep a plaintext
 NDJSON audit log of the session's daemon records. `--fast` asks for the model's
 fast serving mode (Codex Fast service tier, Claude Opus fast mode), billed at a
 higher rate, so use it only when the user asks. Only models that offer it honour
-it; a declined request answers at standard speed with a `fast_mode_unavailable`
-notice.
+it. A fallback to standard speed is recorded in machine provenance.
 
 ## AI providers
 
@@ -332,6 +332,9 @@ Agents never run reveal commands; the user runs them locally.
 
 ```bash
 kassiber --machine transactions list
+kassiber --machine transactions list --view count --kind withdrawal --wallet <wallet>
+kassiber --machine transactions list --view summary --kind withdrawal --description <words>
+kassiber --machine transactions list --view summary --group-by month --asset BTC
 kassiber --machine transactions list --limit 100 --cursor <cursor>
 kassiber --machine transactions list --direction inbound --sort amount --order desc --limit 10
 kassiber --machine transactions list --direction outbound --sort amount --order desc --limit 10

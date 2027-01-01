@@ -17,6 +17,9 @@ use serde_json::{json, Value};
 
 use crate::support::{Live, Sandbox, Transcript};
 
+#[path = "ai_chat_boundaries.rs"]
+mod boundaries;
+
 const TIME: &str = "2026-11-05T12:00:00Z";
 const CHECKED_AT: &str = "2026-11-05T12:00:00.123456Z";
 const DESKTOP: &str = include_str!("../../../transactions/tests/data/desktop.sql");
@@ -246,7 +249,8 @@ fn undo_calls(body: &[u8], call_ids: &[&str]) -> Reply {
     let calls = call_ids
         .iter()
         .map(|id| {
-            let undo = &outputs[*id]["envelope"]["data"]["undo"];
+            let undo = &outputs[*id]["undo"];
+            assert!(undo["arguments"].to_string().contains("undo-"));
             function_call(
                 &format!("undo_{id}"),
                 undo["tool"].as_str().unwrap(),
@@ -255,6 +259,260 @@ fn undo_calls(body: &[u8], call_ids: &[&str]) -> Reply {
         })
         .collect();
     responses(calls, None)
+}
+
+/// The frozen requests include the full catalog. Verify transaction views
+/// and the chat-only plan reference before comparing the original catalog.
+fn frozen_chat_catalog(body: &[u8], minimized: Option<&[Value]>) -> String {
+    use kassiber_envelope::{get, s, set};
+    use kassiber_pyjson::{dumps, Key, Options, Value as Py};
+
+    fn field<'a>(v: &'a mut Py, key: &str) -> &'a mut Py {
+        let Py::Dict(fields) = v else {
+            panic!("expected object")
+        };
+        &mut fields
+            .iter_mut()
+            .find(|(k, _)| *k == Key::from(key))
+            .unwrap()
+            .1
+    }
+
+    let mut request = kassiber_pytext::loads(std::str::from_utf8(body).unwrap()).unwrap();
+    assert_eq!(
+        dumps(&request, &Options::default()).unwrap().as_bytes(),
+        body
+    );
+    // The historical first turn sent full receipts. Check the minimized
+    // wire content separately, then compare the resolved local records
+    // against that frozen transcript without changing the golden.
+    if let Some(records) = minimized {
+        let Py::List(input) = field(&mut request, "input") else {
+            panic!("input")
+        };
+        let context = input.remove(0);
+        assert!(
+            matches!(get(&context,"content"),Some(Py::Str(v)) if v.as_str().unwrap().starts_with("Private sharing."))
+        );
+        assert_eq!(get(&input[0], "content"), Some(&s("note it")));
+        for item in input {
+            let Some(Py::Str(id)) = get(item, "call_id") else {
+                continue;
+            };
+            let id = id.as_str().unwrap().to_owned();
+            let local = |kind: &str| {
+                records
+                    .iter()
+                    .find(|r| r["kind"] == kind && r["data"]["call_id"] == id)
+                    .unwrap()["data"]
+                    .clone()
+            };
+            if get(item, "type") == Some(&s("function_call_output")) {
+                let Py::Str(text) = field(item, "output") else {
+                    panic!("receipt")
+                };
+                let mut receipt: Value = serde_json::from_str(text.as_str().unwrap()).unwrap();
+                let mut data = local("ai.chat.tool_result");
+                data.as_object_mut().unwrap().remove("call_id");
+                if data["ok"] == true {
+                    if !id.starts_with("undo_") {
+                        let undo = receipt.as_object_mut().unwrap().remove("undo").unwrap();
+                        let hint = &data["envelope"]["data"]["undo"];
+                        assert_eq!(undo["tool"], hint["tool"]);
+                        assert_eq!(
+                            undo["arguments"].as_object().unwrap().len(),
+                            hint["arguments"].as_object().unwrap().len()
+                        );
+                        for k in hint["arguments"].as_object().unwrap().keys() {
+                            assert!(undo["arguments"][k].as_str().unwrap().starts_with("undo-"));
+                        }
+                    }
+                    let summary = match id.as_str() {
+                        "call_note" => {
+                            assert_eq!(
+                                receipt.as_object_mut().unwrap().remove("verification"),
+                                Some(json!("The book verified these fields against the requested values. No further read is needed to confirm this edit."))
+                            );
+                            assert_eq!(
+                                data["envelope"]["data"]
+                                    .as_object_mut()
+                                    .unwrap()
+                                    .remove("verified_fields"),
+                                Some(json!(["note"]))
+                            );
+                            json!({"updated":true,"verified_fields":["note"]})
+                        }
+                        "call_view" => json!({}),
+                        "undo_call_note" => json!({"updated":true,"reverted_fields":["note"]}),
+                        _ => panic!("unexpected call"),
+                    };
+                    assert_eq!(
+                        receipt,
+                        json!({"details_withheld":true,"ok":true,"summary":summary})
+                    );
+                    let py = kassiber_pytext::loads(&data.to_string()).unwrap();
+                    set(item, "output", s(kassiber_ai::planner::model_json(&py)));
+                }
+            } else if id.starts_with("undo_") {
+                set(
+                    item,
+                    "arguments",
+                    s(python_dumps(&local("ai.chat.tool_call")["arguments"])),
+                );
+            }
+        }
+    }
+    let Py::List(tools) = field(&mut request, "tools") else {
+        panic!("tools")
+    };
+    let rollback = kassiber_ai::get_tool("ui.imports.rollback.plan").unwrap();
+    let tool = tools
+        .iter_mut()
+        .find(|t| get(t, "name") == Some(&s(rollback.provider_name())))
+        .unwrap();
+    assert!(
+        matches!(get(tool,"description"),Some(Py::Str(d)) if d.as_str().unwrap().contains("batch=latest"))
+    );
+    set(tool, "description", s(rollback.description.as_str()));
+    assert_eq!(tool, &rollback.to_responses_tool());
+
+    // Chat offers a smaller view by default. Validate the additional
+    // selector and restore the old shape for the historical transcript.
+    for (name, projection, views) in [
+        (
+            "ui.report.blockers",
+            "Only readiness flags, counts",
+            vec![s("summary"), s("price_count"), s("details")],
+        ),
+        (
+            "ui.journals.quarantine.groups",
+            "No amounts or individual records",
+            vec![s("summary"), s("details")],
+        ),
+    ] {
+        let entry = kassiber_ai::get_tool(name).unwrap();
+        let tool = tools
+            .iter_mut()
+            .find(|t| get(t, "name") == Some(&s(entry.provider_name())))
+            .unwrap();
+        assert!(
+            matches!(get(tool, "description"), Some(Py::Str(d)) if d.as_str().unwrap().contains(projection))
+        );
+        let params = field(tool, "parameters");
+        if name == "ui.report.blockers" {
+            assert_eq!(get(params, "required"), Some(&Py::List(vec![s("view")])));
+            let Py::Dict(fields) = params else {
+                panic!("parameters")
+            };
+            fields.retain(|(k, _)| *k != Key::from("required"));
+        }
+        let properties = field(params, "properties");
+        assert_eq!(
+            field(properties, "view"),
+            &kassiber_envelope::dict([("type", s("string")), ("enum", Py::List(views))])
+        );
+        let Py::Dict(fields) = properties else {
+            panic!("properties")
+        };
+        fields.retain(|(k, _)| *k != Key::from("view"));
+        set(tool, "description", s(entry.description.as_str()));
+        assert_eq!(tool, &entry.to_responses_tool());
+    }
+    for (name, apply) in [
+        ("ui.wallets.import_attachment.plan", false),
+        ("ui.wallets.import_attachment.apply", true),
+        ("ui.review.apply", true),
+    ] {
+        let entry = kassiber_ai::get_tool(name).unwrap();
+        let tool = tools
+            .iter_mut()
+            .find(|t| get(t, "name") == Some(&s(entry.provider_name())))
+            .unwrap();
+        let Py::Str(description) = field(tool, "description") else {
+            panic!("description")
+        };
+        assert!(description.as_str().unwrap().contains("apply_with"));
+        let original = entry.to_responses_tool();
+        if apply {
+            let schema = field(tool, "parameters");
+            let expected = kassiber_pytext::loads(r#"{"type":"object","additionalProperties":false,"required":["plan_ref"],"properties":{"plan_ref":{"type":"string"}}}"#).unwrap();
+            assert_eq!(schema, &expected);
+            *schema = entry.parameters.clone();
+        }
+        set(tool, "description", s(entry.description.as_str()));
+        assert_eq!(tool, &original);
+    }
+    let review = kassiber_ai::get_tool("ui.review.plan").unwrap();
+    let tool = tools
+        .iter_mut()
+        .find(|t| get(t, "name") == Some(&s(review.provider_name())))
+        .unwrap();
+    assert_eq!(
+        get(
+            field(
+                field(field(tool, "parameters"), "properties"),
+                "include_effects"
+            ),
+            "type"
+        ),
+        Some(&s("boolean"))
+    );
+    assert!(
+        matches!(get(tool,"description"),Some(Py::Str(v)) if v.as_str().unwrap().contains("apply_with"))
+    );
+    set(tool, "description", s(review.description.as_str()));
+    *field(tool, "parameters") = review.parameters.clone();
+    assert_eq!(*tool, review.to_responses_tool());
+    // The frozen catalog predates mode-specific cross-book consent.
+    for (name, guidance, original) in [
+        ("ui_profiles_snapshot", "according to the chat mode", "Ask to include other books in this answer. After approval, read the current workspace's profiles and active profile summary."),
+        ("ui_workspace_overview_snapshot", "Full access already grants permission", "Request the overview across books in this chat's workspace. Kassiber asks once per answer before reading other books. Preserves per-book boundaries and never sums mixed fiat currencies. Each fiat row and the rollup carry completeness."),
+    ] {
+        let tool = tools.iter_mut().find(|t| get(t, "name") == Some(&s(name))).unwrap();
+        let Py::Str(text) = field(tool, "description") else { panic!("description") };
+        assert!(text.as_str().unwrap().contains(guidance));
+        set(tool, "description", s(original));
+    }
+    for (name, description) in [
+        ("ui_transactions_list", "Read a bounded list of transactions or aggregate the filtered history by UTC period. Timeline buckets count observations and documented gaps, not balances or wallet coverage."),
+        ("ui_transactions_search", "Search transactions by id, txid, wallet, note, description, counterparty, kind, or tag with safe bounded filters."),
+        ("ui_transactions_extremes", "Read exact largest and smallest transactions by amount for the active profile, with sorting applied before the limit."),
+    ] {
+        let tool = tools.iter_mut().find(|t| get(t,"name")==Some(&s(name))).unwrap();
+        let Py::Str(text) = field(tool, "description") else { panic!("description") };
+        let extremes = name == "ui_transactions_extremes";
+        assert!(text.as_str().unwrap().contains(if extremes {"exact unsigned principal"} else {"view=summary"}));
+        set(tool, "description", s(description));
+        let params = field(tool, "parameters");
+        if name == "ui_transactions_search" {
+            assert_eq!(field(params,"required"), &Py::List(vec![s("query"),s("query_field")]));
+            set(params, "required", Py::List(vec![s("query")]));
+        }
+        let props = field(params, "properties");
+        assert_eq!(field(field(props, "kind"), "type"), &s("string"));
+        let added: &[&str] = if extremes {
+            assert_eq!(field(field(props,"which"), "enum"), &Py::List(vec![s("largest"),s("smallest"),s("both")]));
+            assert_eq!(field(field(props,"until"), "type"), &s("string"));
+            &["kind", "which", "flow", "until"]
+        } else {
+            assert_eq!(field(field(props,"view"), "enum"), &Py::List(vec![s("count"),s("summary"),s("observations")]));
+            assert_eq!(field(field(props,"group_by"), "enum"), &Py::List(vec![s("wallet"),s("year"),s("month")]));
+            if name == "ui_transactions_search" {
+                assert_eq!(field(field(props,"query_field"), "enum"), &Py::List(vec![s("description"),s("note"),s("counterparty"),s("any")]));
+                assert_eq!(field(field(props,"cursor"),"type"), &s("string"));
+                &["kind", "view", "group_by", "query_field", "cursor"]
+            } else {
+                &["kind", "view", "group_by"]
+            }
+        };
+        if name != "ui_transactions_search" {
+            let Py::List(choices) = field(field(props,"flow"),"enum") else { panic!("flow") };
+            assert_eq!(choices.pop(), Some(s("payments")));
+        }
+        let Py::Dict(props) = props else { panic!("properties") };
+        props.retain(|(k,_)| !added.iter().any(|name| *k==Key::from(*name)));
+    }
+    dumps(&request, &Options::default()).unwrap()
 }
 
 #[test]
@@ -362,17 +620,56 @@ fn test_writes_ask_apply_and_undo_through_the_executor() {
             turn("process", Some("full_access"), vec![]),
         ],
     );
+    // Session grants no longer cover metadata edits. Resolving a local
+    // undo handle also preserves the original hint's field order.
+    let text = t.text_mut();
+    let once =
+        r#""note":"from chat"},"reversible":true,"egresses":false,"can_allow_session":false"#;
+    assert_eq!(text.matches(once).count(), 1);
+    *text = text
+        .replace(once, &once.replace("session\":false", "session\":true"))
+        .replace(r#","verified_fields":["note"]"#, "");
+    t.mask(|text| {
+        text.replace(
+            r#"{"transaction":"b","event":"<uuid#1>"},""#,
+            r#"{"event":"<uuid#1>","transaction":"b"},""#,
+        )
+    });
     let mut sent = String::new();
-    for request in provider.requests() {
-        let _ = writeln!(
-            sent,
-            "{} {} {:?}\n{}",
-            request.method,
-            request.path,
-            request.authorization,
-            String::from_utf8_lossy(&request.body)
-        );
+    let requests = provider.requests();
+    let mut legs = requests.iter();
+    for (rid, count) in [("r3", 3), ("r4", 2), ("r5", 2)] {
+        let mut actual = 0;
+        let mut frozen = 0;
+        for request in legs.by_ref().take(count) {
+            let body =
+                frozen_chat_catalog(&request.body, (rid == "r3").then_some(&records[rid][..]));
+            // Same method, target and explicit headers in each SSE request.
+            let overhead = request.method.len() + request.path.len()
+                + "Accept: text/event-stream\r\nUser-agent: kassiber/ai\r\nContent-type: application/json\r\n".len();
+            actual += overhead + request.body.len();
+            frozen += overhead + body.len();
+            let _ = writeln!(
+                sent,
+                "{} {} {:?}\n{}",
+                request.method, request.path, request.authorization, body
+            );
+        }
+        // Both the live and persisted receipts count the actual wire bytes.
+        let receipt = &records[rid].last().unwrap()["data"]["provenance"]["privacy_receipt"];
+        assert_eq!(receipt["egress_records"], count);
+        assert_eq!(receipt["egress_bytes_out"], actual);
+        t.mask(move |text| {
+            let mut result = text.to_owned();
+            for prefix in [r#""egress_bytes_out":"#, r#"\"egress_bytes_out\": "#] {
+                let key = format!("{prefix}{actual},");
+                assert!(result.contains(&key), "{rid} {key}");
+                result = result.replace(&key, &format!("{prefix}{frozen},"));
+            }
+            result
+        });
     }
+    assert!(legs.next().is_none());
     t.section("provider requests", &sandbox.scrub(&sent));
     t.changes(&sandbox, &before, "after the session");
     let results = |rid: &str| -> BTreeMap<String, Value> {
@@ -482,7 +779,7 @@ fn test_pinned_transaction_is_read_for_the_model() {
     let mut t = Transcript::new("ai_chat/pinned_transaction_read");
     let pinned = |id: &str, read: bool| {
         let mut args = json!({"model": "test-model", "tools_enabled": true,
-            "tool_profile": "full", "system_prompt_kind": "kassiber",
+            "tool_profile": "full", "permission_mode":"auto", "system_prompt_kind": "kassiber",
             "messages": [{"role": "user", "content": "Explain this transaction."}],
             "screen_context": {"route": "/transactions", "entity_type": "transaction",
                 "entity_id": id}});
@@ -575,7 +872,7 @@ fn test_pinned_custody_gap_is_read_for_the_model() {
     let mut t = Transcript::new("ai_chat/pinned_custody_gap_read");
     let pinned = |id: &str, read: bool| {
         let mut args = json!({"model": "test-model", "tools_enabled": true,
-            "tool_profile": "full", "system_prompt_kind": "kassiber",
+            "tool_profile": "full", "permission_mode":"auto", "system_prompt_kind": "kassiber",
             "messages": [{"role": "user", "content": "Explain this."}],
             "screen_context": {"route": "/transfers", "entity_type": "custody_gap",
                 "entity_id": id, "filters": {"tab": "gaps"}}});
@@ -835,4 +1132,300 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
     };
     assert_eq!(read(&before).as_deref(), Some(""));
     assert_eq!(sandbox.with_book(false, read).as_deref(), Some("Third"));
+}
+
+/// Compare a typed question, a bare drop and the CLI over the same file.
+/// Measure serialized requests, never infer provider latency or model quality.
+#[test]
+fn table_sharing_benchmark() {
+    let sandbox = book();
+    let source = sandbox.path("canary-exchange.csv");
+    std::fs::write(&source,"Date,Type,Amount,Asset,Note\n2025-01-02,Deposit,0.01012345,BTC,canary-private-1\n2025-01-03,Withdrawal,0.0007,BTC,canary-private-2\n").unwrap();
+    let cli = sandbox.machine(&[
+        "wallets",
+        "analyze-file",
+        "--file",
+        source.to_str().unwrap(),
+    ]);
+    let cli = cli.json();
+    assert_eq!(cli["data"]["mapped"], 2);
+    let mcp = sandbox.machine(&["mcp", "tools"]).json();
+    let catalog = mcp["data"]["tools"].as_array().unwrap();
+    assert!(!catalog.iter().any(|t| t["name"] == "wallets_analyze_file"));
+    eprintln!(
+        "MCP {} / {}: {} tools, no chat attachment grant",
+        mcp["data"]["grant"],
+        mcp["data"]["agent_access"],
+        catalog.len()
+    );
+    let provider = ScriptedProvider::new().unwrap();
+    let mut t = Transcript::new("ai_chat/table_sharing");
+    let mut live = Live::start(&sandbox);
+    for request in [
+        json!({"kind":"ai.providers.create","args":{"name":"tool-local","base_url":provider.base_url(),"kind":"local","default_model":"test-model"}}),
+        json!({"kind":"ai.providers.set_default","args":{"name":"tool-local"}}),
+    ] {
+        let reply = live.send(&mut t, &sandbox, request);
+        assert_ne!(reply["kind"], "error", "{reply}");
+    }
+    let stage=live.send(&mut t,&sandbox,json!({"kind":"internal.document_import.stage","args":{"source_file":source,"purpose":"chat_attachment"}}));
+    let stale=live.send(&mut t,&sandbox,chat(json!({
+        "model":"test-model", "expected_provider":{"name":"tool-local","kind":"local","base_url":"http://127.0.0.1:1"},
+        "messages":[{"role":"user","content":"old conversation"}]
+    })));
+    assert_eq!(stale["error"]["code"], "ai_provider_changed", "{stale}");
+    let changed = live.send(&mut t,&sandbox,chat(json!({
+        "model":"test-model", "expected_provider":{"name":"tool-local","kind":"local","base_url":provider.base_url(),"agent_access":"restricted"},
+        "messages":[{"role":"user","content":"stale permissions"}]
+    })));
+    assert_eq!(changed["error"]["code"], "ai_provider_changed", "{changed}");
+    let token = stage["data"]["document_token"]
+        .as_str()
+        .expect("staged table");
+    assert!(provider.requests().is_empty());
+    for mode in ["full", "private"] {
+        for bare in [false, true] {
+            let start = provider.requests().len();
+            let mut replies = vec![];
+            if !bare {
+                replies.push(responses(
+                    vec![function_call(
+                        "analysis",
+                        "ui_wallets_analyze_file",
+                        r#"{"file":"file-1"}"#,
+                    )],
+                    None,
+                ));
+            }
+            replies.push(answer("Checked."));
+            provider.queue("POST", "responses", replies);
+            live.write(&json!({"request_id":"check","kind":"ai.chat","args":{
+                "model":"test-model","system_prompt_kind":"kassiber","tools_enabled":true,
+                "sharing":mode,"analyze_tables":bare,"permission_mode":"full_access",
+                "messages":[{"role":"user","content":"Check this table."}],
+                "attachments":[{"token":token,"new":true,"label":"canary-label"}]}}));
+            let mut checked = false;
+            loop {
+                let record: Value = serde_json::from_str(&live.read()).unwrap();
+                match record["kind"].as_str().unwrap() {
+                    "ai.chat.tool_result" => {
+                        let data = &record["data"]["envelope"]["data"];
+                        for key in ["rows_read", "mapped", "errors", "next_step"] {
+                            assert_eq!(data[key], cli["data"][key], "{record}");
+                        }
+                        checked = true;
+                    }
+                    "error" | "ai.chat.tool_consent_required" => panic!("{record}"),
+                    "ai.chat" => break,
+                    _ => {}
+                }
+            }
+            assert!(checked);
+            let requests = provider.requests();
+            let requests = &requests[start..];
+            assert_eq!(requests.len(), if bare { 1 } else { 2 });
+            let body: Value = serde_json::from_slice(&requests.last().unwrap().body).unwrap();
+            let tools = body["tools"].as_array().unwrap();
+            if bare {
+                assert_eq!(tools.len(), 1);
+                assert_eq!(tools[0]["name"], "ui_wallets_analyze_file");
+            }
+            let wire = requests
+                .iter()
+                .map(|r| String::from_utf8_lossy(&r.body))
+                .collect::<String>();
+            assert!(wire.contains("rows_read") && wire.contains("mapped"));
+            for marker in ["canary-private-1", "0.01012345", "canary-exchange.csv"] {
+                assert_eq!(
+                    wire.contains(marker),
+                    mode == "full" && !bare,
+                    "{mode} bare={bare} {marker}"
+                );
+            }
+            assert!(!wire.contains(token));
+            if mode == "private" || bare {
+                assert!(!wire.contains("canary-label"));
+            }
+            eprintln!(
+                "{mode} bare={bare}: {} requests, {} schemas, {} bytes",
+                requests.len(),
+                tools.len(),
+                wire.len()
+            );
+        }
+    }
+    // A follow-up can plan and apply without receiving the cells. Give the
+    // scripted model only what it could have read from the HTTP request.
+    let start = provider.requests().len();
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(
+                vec![function_call(
+                    "plan",
+                    "ui_wallets_import_attachment_plan",
+                    r#"{"file":"file-1","new_wallet":{"label":"Example"}}"#,
+                )],
+                None,
+            ),
+            Reply::computed(|body| {
+                let input: Value = serde_json::from_slice(body).unwrap();
+                let output = input["input"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|i| i["type"] == "function_call_output")
+                    .unwrap();
+                let plan: Value = serde_json::from_str(output["output"].as_str().unwrap()).unwrap();
+                let args = plan["summary"]["apply_with"].clone();
+                assert_eq!(args.as_object().unwrap().len(), 1);
+                assert!(args["plan_ref"].as_str().unwrap().starts_with("import-"));
+                assert!(!output.to_string().contains("plan_digest"));
+                assert!(!output.to_string().contains("sha256"));
+                responses(
+                    vec![function_call(
+                        "apply",
+                        "ui_wallets_import_attachment_apply",
+                        &args.to_string(),
+                    )],
+                    None,
+                )
+            }),
+            answer("Done."),
+        ],
+    );
+    live.write(&json!({"request_id":"import","kind":"ai.chat","args":{
+        "model":"test-model","system_prompt_kind":"kassiber","tools_enabled":true,
+        "sharing":"private","permission_mode":"approval",
+        "messages":[{"role":"user","content":"Import the table into a new wallet Example."}],
+        "attachments":[{"token":token}]}}));
+    let mut approved = false;
+    let mut applied = false;
+    loop {
+        let record: Value = serde_json::from_str(&live.read()).unwrap();
+        let data = &record["data"];
+        match record["kind"].as_str().unwrap() {
+            "ai.chat.tool_consent_required" => {
+                assert_eq!(data["name"], "ui.wallets.import_attachment.apply", "{data}");
+                assert_eq!(data["arguments_preview"]["plan"]["rows"]["to_import"], 2);
+                assert_eq!(
+                    data["arguments_preview"]["plan"]["target"]["label"],
+                    "Example"
+                );
+                live.write(&json!({"request_id":"approve","kind":"ai.tool_call.consent","args":{"target_request_id":"import","call_id":data["call_id"],"decision":"allow_once"}}));
+                approved = true;
+            }
+            "ai.chat.tool_result" => {
+                assert_eq!(data["ok"], true, "{data}");
+                if data["call_id"] == "apply" {
+                    applied = data["envelope"]["data"]["applied"] == true;
+                    assert_eq!(data["envelope"]["data"]["wallet_transaction_count"], 2);
+                }
+            }
+            "error" => panic!("{record}"),
+            "ai.chat" => break,
+            _ => {}
+        }
+    }
+    assert!(approved && applied);
+    assert!(
+        String::from_utf8_lossy(&provider.requests().last().unwrap().body)
+            .contains("wallet_transaction_count")
+    );
+    for request in &provider.requests()[start..] {
+        let body = String::from_utf8_lossy(&request.body);
+        assert!(!body.contains("canary-") && !body.contains("0.01012345"));
+    }
+    // A real read on the newly imported book. Withhold the first result,
+    // then allow the second, and compare the rows with both external paths.
+    let mut local = Value::Null;
+    for decision in ["deny", "allow_once", "withhold"] {
+        let start = provider.requests().len();
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(
+                    vec![function_call("txs", "ui_transactions_list", "{}")],
+                    None,
+                ),
+                answer("Done."),
+            ],
+        );
+        live.write(&json!({"request_id":decision,"kind":"ai.chat","args":{
+            "model":"test-model","system_prompt_kind":"kassiber","tools_enabled":true,
+            "sharing":"private","permission_mode":if decision=="withhold" {"full_access"} else {"auto"},
+            "expected_provider":{"name":"tool-local","kind":"local","base_url":provider.base_url(),"agent_access":"full"},
+            "messages":[{"role":"user","content":"List my transactions."}]}}));
+        loop {
+            let record: Value = serde_json::from_str(&live.read()).unwrap();
+            let data = &record["data"];
+            match record["kind"].as_str().unwrap() {
+                "ai.chat.tool_consent_required" => {
+                    assert_ne!(decision, "withhold");
+                    assert_eq!(data["name"], "ai.share_result", "{data}");
+                    assert_eq!(data["arguments_preview"]["source"], "ui.transactions.list");
+                    live.write(&json!({"request_id":"share","kind":"ai.tool_call.consent","args":{"target_request_id":decision,"call_id":data["call_id"],"decision":decision}}));
+                }
+                "ai.chat.tool_result" if data["call_id"] == "txs" => {
+                    assert_eq!(data["ok"], true, "{data}");
+                    local = data["envelope"]["data"]["txs"].clone();
+                    assert_eq!(local.as_array().map(Vec::len), Some(2), "{data}");
+                }
+                "error" => panic!("{record}"),
+                "ai.chat" => break,
+                _ => {}
+            }
+        }
+        let requests = provider.requests();
+        assert_eq!(requests.len(), start + 2);
+        let wire = String::from_utf8_lossy(&requests[start + 1].body);
+        assert_eq!(wire.contains("sharing_declined"), decision == "deny");
+        assert_eq!(wire.contains("sharing_restricted"), decision == "withhold");
+        for row in local.as_array().unwrap() {
+            assert_eq!(
+                wire.contains(row["id"].as_str().unwrap()),
+                decision == "allow_once"
+            );
+        }
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+    use std::os::unix::fs::PermissionsExt;
+    let access = sandbox.path("agents.json");
+    std::fs::write(
+        &access,
+        r#"{"agent_access":"full","grant":"read","mcp_enabled":true,"schema_version":1}"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&access, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mcp = sandbox
+        .machine(&[
+            "mcp",
+            "call",
+            "--workspace",
+            "Demo",
+            "--profile",
+            "Main",
+            "--tool",
+            "transactions_list",
+            "--arguments",
+            "{}",
+        ])
+        .json();
+    let cli = sandbox.machine(&["transactions", "list"]).json();
+    let ids = |rows: &Value| {
+        let mut ids = rows
+            .as_array()
+            .expect("transaction rows")
+            .iter()
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        ids.sort();
+        ids
+    };
+    assert!(mcp["data"]["data"]["txs"].is_array(), "{mcp}");
+    assert_eq!(ids(&local), ids(&mcp["data"]["data"]["txs"]));
+    assert_eq!(ids(&local), ids(&cli["data"]));
 }

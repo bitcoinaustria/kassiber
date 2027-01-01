@@ -177,8 +177,7 @@ impl Job {
             request,
             None,
             &import::ledger::Table::default(),
-            None,
-            Some(src),
+            import::Input::Reviewed(src),
             None,
         )?;
         let field = |key| get(&outcome, key).map(to_json).unwrap_or(Value::Null);

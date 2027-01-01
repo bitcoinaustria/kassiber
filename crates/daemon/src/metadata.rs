@@ -186,6 +186,7 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
     let allowed: &[&str] = match kind {
         "ui.transactions.metadata.update" => &[
             "transaction",
+            "rank_guard",
             "note",
             "tags",
             "excluded",
@@ -277,7 +278,7 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
                 "pricing_external_ref",
             ];
             let value = |key| get(args, key).cloned().unwrap_or(Value::Null);
-            Command::Update(Box::new(GroupedUpdate {
+            let update = Box::new(GroupedUpdate {
                 transaction: required(args, "transaction", "transaction id")?,
                 source: optional(args, "source")?.unwrap_or_else(|| "gui".into()),
                 reason: optional(args, "reason")?.map(Into::into),
@@ -304,7 +305,14 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
                 refund_of: get(args, "refund_of").cloned(),
                 // Only a review plan accepts coarse prices.
                 accept_coarse_price: false,
-            }))
+            });
+            match get(args, "rank_guard") {
+                Some(selection) => Command::RankedUpdate {
+                    update,
+                    selection: selection.clone(),
+                },
+                None => Command::Update(update),
+            }
         }
         "ui.activity.stale" => Command::Stale,
         "ui.transactions.history.revert" if get(args, "require_current_exclusion").is_some() => {

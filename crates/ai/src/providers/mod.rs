@@ -24,7 +24,9 @@ use crate::pyval::{field, opt, s, str_or_none};
 pub mod checks;
 pub mod cli_proxy;
 pub mod gates;
+mod model_route;
 pub use gates::*;
+pub use model_route::cloud_tagged;
 
 /// The privacy kinds, plus `cli_proxy` (Rust only): a CLIProxyAPI server,
 /// off this device like `remote`, whose models each speak their own format.

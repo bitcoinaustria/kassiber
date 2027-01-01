@@ -5,6 +5,10 @@ use serde_json::Value;
 
 use crate::assistant::model::Provider;
 
+#[path = "../../../../ai/src/providers/model_route.rs"]
+mod model_route;
+pub use model_route::cloud_tagged;
+
 /// A model row (`AiModelRow`) as a cached listing or the selection names it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModelRow {
@@ -186,6 +190,9 @@ pub fn posture(kind: &str) -> &'static str {
 }
 
 pub fn model_posture(p: &Provider, m: &ModelRow) -> &'static str {
+    if p.kind == "local" && cloud_tagged(&m.id) {
+        return "remote";
+    }
     m.privacy_posture
         .as_deref()
         .map(posture)
@@ -235,10 +242,9 @@ pub fn url_host(url: &str) -> Option<String> {
 
 fn is_loopback(host: &str) -> bool {
     host == "localhost"
-        || host.ends_with(".localhost")
-        || host.starts_with("127.")
-        || host == "::1"
-        || host == "0.0.0.0"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 fn is_private(host: &str) -> bool {
@@ -317,7 +323,7 @@ pub fn where_prompts_go(p: &Provider) -> Where {
         ("local", Some(h)) if is_loopback(&h) => Where::ThisDevice,
         ("local", Some(h)) if is_private(&h) => Where::Network,
         ("local", Some(h)) => Where::Host(h),
-        ("local", None) => Where::ThisDevice,
+        ("local", None) => Where::Remote,
         (_, Some(h)) if p.kind == "remote" && !is_loopback(&h) && !is_private(&h) => {
             Where::Vendor(vendor(&h).map(str::to_owned).unwrap_or(h))
         }
@@ -833,8 +839,12 @@ mod tests {
         );
         assert_eq!(url_host("http://[::1]:11434/v1").as_deref(), Some("::1"));
         let ollama = provider("ollama", "http://localhost:11434/v1", "local");
-        let mut cloud = ModelRow::bare("gpt-oss:120b-cloud");
-        assert_eq!(model_where(&ollama, &cloud), None);
+        assert_eq!(
+            model_where(&ollama, &ModelRow::bare("gpt-oss:120b-cloud")),
+            Some(Where::Remote)
+        );
+        assert!(!is_loopback("127.example.com"));
+        let mut cloud = ModelRow::bare("custom-model");
         cloud.privacy_posture = Some("remote".into());
         assert_eq!(model_where(&ollama, &cloud), Some(Where::Remote));
     }

@@ -744,22 +744,23 @@ pub(crate) fn control(
             .with_details(dict([("permission_mode", mode)]))
             .into());
         };
-        // Releases every waiting call the new mode approves.
-        let released = daemon
+        // A changed mode stops this answer. No pending call is released.
+        let cancelled = daemon
             .chats
             .registry
-            .set_permission_mode(&py_str(&Value::Str(target.clone())), mode_text);
+            .cancel_if_mode_changed(&py_str(&Value::Str(target.clone())), mode_text);
         let mut payload = dict([
             ("permission_mode", s(*mode_text)),
-            (
-                "released_call_ids",
-                Value::List(released.iter().flatten().map(|id| s(id.as_str())).collect()),
-            ),
-            ("updated", Value::Bool(released.is_some())),
+            ("released_call_ids", Value::List(vec![])),
+            ("updated", Value::Bool(false)),
+            ("cancelled", Value::Bool(cancelled == Some(true))),
         ]);
-        if released.is_none() {
-            kassiber_envelope::set(&mut payload, "reason", s("not_found"));
-        }
+        let reason = match cancelled {
+            None => "not_found",
+            Some(true) => "restart_required",
+            Some(false) => "unchanged",
+        };
+        kassiber_envelope::set(&mut payload, "reason", s(reason));
         payload
     } else {
         let Some(target) = text_arg(&args, "target_request_id") else {
@@ -913,7 +914,7 @@ fn start_chat(
             include_messages: false,
         })?;
     }
-    let provider_args = dict([
+    let mut provider_args = dict([
         (
             "provider",
             validated.provider.clone().unwrap_or(Value::Null),
@@ -925,6 +926,9 @@ fn start_chat(
             validated.desktop_secret_store_bridge.clone(),
         ),
     ]);
+    if let Some(expected) = get(args, "expected_provider") {
+        kassiber_envelope::set(&mut provider_args, "expected_provider", expected.clone());
+    }
     let mut keys = KeyHost {
         output: daemon.output.clone(),
         request_id,
@@ -942,6 +946,7 @@ fn start_chat(
         return Err(Failure::Closed);
     }
     let provider = ProviderSnapshot::from_value(&resolved?);
+    validated.bind_provider(&provider);
     let scope = daemon.book_mut()?.context()?;
     if let Some(context) = validated.screen_context.take() {
         let bound = daemon.book_mut()?.ai_chat(Op::BindScreen {
@@ -977,10 +982,13 @@ fn start_chat(
         RequestId::Missing => None,
         RequestId::Value(value) => Some(value),
     });
-    let session_id = validated
-        .session_id
-        .as_ref()
-        .map(|id| py_str(&Value::Str(id.clone())));
+    let session_id = validated.session_id.as_ref().map(|id| {
+        format!(
+            "{}:{}",
+            chat::turn::recipient(&provider, &validated, &state),
+            py_str(&Value::Str(id.clone()))
+        )
+    });
     let chat = daemon
         .chats
         .registry
