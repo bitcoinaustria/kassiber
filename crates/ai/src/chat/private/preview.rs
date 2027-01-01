@@ -531,11 +531,13 @@ impl Disclosures {
         if self.declined.contains(purpose) {
             return Ok(withheld("sharing_declined"));
         }
-        // A model sometimes resolves the exact ID just shared to confirm
-        // the date. Reply with the already shared identity fields only.
-        // A different row, changed values or a request for richer context
-        // still needs its own decision.
-        if name == "ui.transactions.resolve" && !self.approved_identities.is_empty() {
+        // In Approval mode, reuse only the identity already shared. Auto
+        // must still project the signed leg and valuation below, or ask
+        // for review if the request includes richer context.
+        if !self.auto_book
+            && name == "ui.transactions.resolve"
+            && !self.approved_identities.is_empty()
+        {
             let tx = field(field(field(safe, "envelope"), "data"), "transaction");
             if get(args, "query") == get(tx, "id") {
                 if let Some((identity, hash)) = identity(tx) {
@@ -1063,6 +1065,63 @@ mod tests {
             )
             .unwrap();
         assert!(out.contains("details_withheld") && !out.contains("canary"));
+    }
+
+    #[test]
+    fn approved_auto_search_keeps_financial_fields_on_exact_pair_lookup() {
+        let mut sharing = Disclosures {
+            auto_book: true,
+            ..Default::default()
+        };
+        let page = kassiber_pytext::loads(
+            r#"{"ok":true,"envelope":{"data":{"txs":[{
+            "id":"leg-a","asset":"BTC","kind":"withdrawal","occurredAt":"2025-02-01"
+        }]}}}"#,
+        )
+        .unwrap();
+        sharing
+            .output(
+                "ui.transactions.search",
+                &dict([("view", s("observations")), ("query", s("transfer"))]),
+                &page,
+                None,
+                |_, _| Ok::<_, ()>(true),
+            )
+            .unwrap();
+        assert_eq!(sharing.approved_identities.len(), 1);
+        let lookup = kassiber_pytext::loads(
+            r#"{"ok":true,"envelope":{"data":{"transaction":{
+            "id":"leg-a","asset":"BTC","kind":"withdrawal","occurredAt":"2025-02-01",
+            "amountRole":"principal","amountSat":-12000,"feeSat":45,"fiatValue":-12,
+            "fiatCurrency":"EUR","pair":{"type":"transfer"},"note":"canary"
+        }}}}"#,
+        )
+        .unwrap();
+        let name = "ui.transactions.resolve";
+        let mut args = dict([("query", s("leg-a"))]);
+        let out = sharing
+            .output(name, &args, &lookup, None, |_, _| -> Result<bool, ()> {
+                panic!("ordinary Auto lookup")
+            })
+            .unwrap();
+        assert!(!out.contains("canary"));
+        let payload = kassiber_pytext::loads(&out).unwrap();
+        let tx = field(field(field(&payload, "envelope"), "data"), "transaction");
+        assert_eq!(field(tx, "amountRole"), &s("principal"));
+        assert_eq!(field(tx, "amountSat"), &Value::from(-12000));
+        assert_eq!(field(tx, "fiatValue"), &Value::from(-12));
+        let ordinary = args.clone();
+        set(&mut args, "include_evidence", Value::Bool(true));
+        let declined = sharing
+            .output(name, &args, &lookup, None, |_, _| Ok::<_, ()>(false))
+            .unwrap();
+        assert!(declined.contains("sharing_declined"));
+        let later = sharing
+            .output(name, &ordinary, &lookup, None, |_, _| -> Result<bool, ()> {
+                panic!("previously declined")
+            })
+            .unwrap();
+        assert!(later.contains("sharing_declined"));
     }
 
     #[test]

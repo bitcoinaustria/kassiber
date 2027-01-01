@@ -1284,7 +1284,7 @@ fn scene_bar(a: &mut App, mode: &'static str, position: &'static str, working: b
 
 /// The finished turn's timeline opened, with one read opened to its card.
 fn worked_open(a: &mut App) {
-    for k in ["asst-work-wa1", "asst-step-wc1-open"] {
+    for k in ["asst-work-wa1", "asst-step-call-wa1-wc1-open"] {
         a.assistant.thread.toggles.insert(k.into(), true);
     }
     synthetic::load_worked(a);
@@ -1668,9 +1668,9 @@ pub const SCENES: &[crate::app::Scene] = &[
         synthetic::load_basics(a);
         for k in [
             "asst-work-a1",
-            "asst-step-c1-open",
-            "asst-tool-c5",
-            "asst-tool-c4",
+            "asst-step-call-a1-c1-open",
+            "asst-tool-a1-c5",
+            "asst-tool-a1-c4",
             "asst-visual-c7-table",
         ] {
             a.assistant.thread.toggles.insert(k.into(), true);
