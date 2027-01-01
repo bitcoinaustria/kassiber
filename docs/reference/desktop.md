@@ -1575,9 +1575,10 @@ Where a list is missing for another reason, the tab names it and offers the
 step that changes it: refresh, replace the BTCPay key, choose a server, or
 edit the wallet, for example to add a Liquid blinding key.
 
-On an active Bitcoin descriptor wallet, open **Addresses** to browse the
-receive and change branches independently. This requires a bound book, matching
-account branches and a fresh local BDK observation from an Electrum sync.
+On an active Bitcoin descriptor wallet or an account key with a single
+script type, open **Addresses** to browse receive and change independently.
+This requires a bound book, matching account branches and a fresh local BDK
+observation from an Electrum sync.
 The tab is hidden while sensitive details are hidden. Enter an index such as
 `42` or `#42` to jump both lists to that row. Clear the field to start at zero.
 Scrolling loads 50 more entries on that branch. Bitcoin addresses are shown in

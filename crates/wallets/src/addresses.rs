@@ -176,18 +176,25 @@ pub(crate) fn snapshot(
         ));
     }
     let (network, instance) = network::binding(conn, &profile)?.ok_or_else(unavailable)?;
-    let observer = observer_state::instance_id(id, id, "descriptor:default");
-    let (raw, state, checkpoint, epoch): (String, String, String, i64) = conn.query_row(
-        "SELECT w.config_json,o.state_json,f.checkpoint_json,o.state_epoch FROM wallets w
+    let raw: String = conn.query_row(
+        "SELECT config_json FROM wallets WHERE profile_id=?1 AND workspace_id=?2 AND id=?3 AND kind='descriptor'",
+        params![profile, workspace, id], |r| r.get(0),
+    ).optional().map_err(database_error)?.ok_or_else(unavailable)?;
+    let config = serde_json::from_str(&raw).map_err(|_| unavailable())?;
+    let source = crate::fetch::single_bdk_source_key(id, &config).ok_or_else(unavailable)?;
+    let observer = observer_state::instance_id(id, id, &source);
+    // Bind the lookup to the same configuration used to select the observer.
+    let (state, checkpoint, epoch): (String, String, i64) = conn.query_row(
+        "SELECT o.state_json,f.checkpoint_json,o.state_epoch FROM wallets w
          JOIN chain_observer_instances o ON o.source_wallet_id=w.id AND o.logical_wallet_id=w.id
              AND o.profile_id=w.profile_id AND o.workspace_id=w.workspace_id
          JOIN freshness_source_states f ON f.profile_id=w.profile_id AND f.source_key='onchain_wallet:' || w.id
          WHERE w.profile_id=?1 AND w.workspace_id=?2 AND w.id=?3 AND w.kind='descriptor' AND o.id=?4
-             AND o.observer_kind='bdk' AND o.source_key='descriptor:default' AND o.state_version=1
+             AND o.observer_kind='bdk' AND o.source_key=?6 AND o.state_version=1 AND w.config_json=?7
              AND o.chain='bitcoin' AND o.network=?5 AND f.status='fresh' AND f.paused=0
              AND f.last_success_at IS NOT NULL AND f.blocking_reports=0",
-        params![profile, workspace, id, observer, network],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        params![profile, workspace, id, observer, network, source, raw],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     ).optional().map_err(database_error)?.ok_or_else(unavailable)?;
     let account = policy(conn, &profile, &network, instance.as_deref(), &raw)?;
     let state: Value = serde_json::from_str(&state).map_err(|_| unavailable())?;
