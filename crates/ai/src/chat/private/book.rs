@@ -163,13 +163,16 @@ pub(crate) fn prepare_figures(name: &str, args: &Value, data: &mut Value) {
             match key.as_str() {
                 Some("fiat") => {
                     let c = field(row, "completeness");
-                    let available = text(field(row, "fiatCurrency")).is_some_and(|s| currency(&s))
-                        && !matches!(
-                            text(field(c, "state")).as_deref(),
-                            Some("unavailable" | "stale")
-                        );
-                    let market = available && field(c, "marketRateMissing") == &Value::Bool(false);
-                    let basis = available
+                    let state = text(field(c, "state"));
+                    let current = text(field(row, "fiatCurrency")).is_some_and(|s| currency(&s))
+                        && state.as_deref() != Some("stale");
+                    let missing = field(c, "marketRateMissing");
+                    // The overview also uses "unavailable" for a missing quote
+                    // with complete journals. Only market figures need that quote.
+                    let available = state.as_deref() != Some("unavailable");
+                    let market = current && available && missing == &Value::Bool(false);
+                    let basis = current
+                        && (available || missing == &Value::Bool(true))
                         && (field(c, "costBasisComplete") == &Value::Bool(true)
                             || field(c, "bookedBasisOnly") == &Value::Bool(true));
                     money(row, "eurBalance", "marketValue", market);
@@ -704,6 +707,38 @@ mod tests {
             field(field(item(&prices, "pairs", 0), "latest"), "rate_exact"),
             &s("12345.6789")
         );
+    }
+
+    #[test]
+    fn missing_market_quote_keeps_booked_figures_only_for_current_journals() {
+        let name = "ui.overview.snapshot";
+        for (state, missing, complete, expected) in [
+            ("unavailable", true, true, true),
+            ("unavailable", false, false, false),
+            ("incomplete", true, false, false),
+            ("stale", true, true, false),
+        ] {
+            let json = format!(
+                r#"{{"fiat":{{"fiatCurrency":"USD","eurBalance":0,"eurCostBasis":250,
+                "eurUnrealized":-250,"eurRealizedYTD":-15,
+                "completeness":{{"state":"{state}","marketRateMissing":{missing},"costBasisComplete":{complete}}}}}}}"#
+            );
+            let mut detailed = loads(&json).unwrap();
+            prepare_figures(name, &Value::Null, &mut detailed);
+            for data in [detailed, projected(name, &json)] {
+                let fiat = field(&data, "fiat");
+                assert_eq!(get(fiat, "marketValue"), Some(&Value::Null));
+                assert_eq!(get(fiat, "unrealized"), Some(&Value::Null));
+                for (key, amount) in [("costBasis", 250), ("realizedYTD", -15)] {
+                    let value = if expected {
+                        Value::from(amount)
+                    } else {
+                        Value::Null
+                    };
+                    assert_eq!(get(fiat, key), Some(&value), "{state} {key}");
+                }
+            }
+        }
     }
 
     #[test]

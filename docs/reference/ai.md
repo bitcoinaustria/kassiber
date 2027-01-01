@@ -2225,7 +2225,9 @@ Looking up a paired transaction by its exact internal ID returns that leg's
 signed principal (`amountRole: principal`) and its own fee separately.
 An external transaction ID keeps the grouped amount.
 Overview results distinguish a missing quote, incomplete basis and
-booked-only basis. The quote time belongs to `marketRate`.
+booked-only basis. Without a current quote, market value and unrealized
+gains are `null`. Current journals can still supply cost basis and realized
+year-to-date gains. The quote time belongs to `marketRate`.
 
 The core supplies the tax figures.
 
