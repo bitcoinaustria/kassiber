@@ -10,9 +10,10 @@
 use rune::{Color, El, col, row, text};
 use serde_json::Value;
 
+use super::action::{fact, observation_date, principal};
 use super::{is_open, toggle};
 use crate::app::App;
-use crate::assistant::model::{Consent, ToolCall, ToolStatus};
+use crate::assistant::model::{Consent, SharedOutput, ToolCall, ToolStatus};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
@@ -141,23 +142,6 @@ pub fn custody_msat(v: &Value, asset: &str) -> String {
     } else {
         format!("{sign}{whole}.{frac} {asset}")
     }
-}
-
-/// A `<dl>` row: label left (`text-xs muted`), value right (`font-medium tabular-nums`).
-fn fact(tk: &Tk, label: &str, value: El) -> El {
-    row()
-        .w_full()
-        .flex_wrap()
-        .gap(tk.r(0.75))
-        .child(
-            text(label.to_owned())
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-                .wrap()
-                .grow(1.0)
-                .shrink(),
-        )
-        .child(value)
 }
 
 /// A fact's value on one line: a long wallet name cuts at its end, an id or file name in its
@@ -309,7 +293,7 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
             };
             fact(
                 tk,
-                &t(label),
+                t(label),
                 text(value).font(tk.tsm(500.0)).color(tk.fg).wrap_anywhere(),
             )
         };
@@ -409,7 +393,7 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
     if name == "ui.imports.rollback" {
         dl = dl.child(fact(
             tk,
-            &t("assistant:consent.plan.rowsToDelete"),
+            t("assistant:consent.plan.rowsToDelete"),
             value_text(tk, num(&plan["transactions_to_delete"])),
         ));
         if let Some(at) = plan["batch"]["imported_at"]
@@ -418,7 +402,7 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
         {
             dl = dl.child(fact(
                 tk,
-                &t("assistant:consent.plan.importedAt"),
+                t("assistant:consent.plan.importedAt"),
                 value_text(tk, at),
             ));
         }
@@ -428,7 +412,7 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
         {
             dl = dl.child(fact(
                 tk,
-                &t("assistant:consent.plan.sourceFormat"),
+                t("assistant:consent.plan.sourceFormat"),
                 value_text(tk, f),
             ));
         }
@@ -468,7 +452,7 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
         );
         dl = dl.child(fact(
             tk,
-            &t("assistant:consent.plan.target"),
+            t("assistant:consent.plan.target"),
             value_text(tk, into),
         ));
         if !hide
@@ -478,7 +462,7 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
         {
             dl = dl.child(fact(
                 tk,
-                &t("assistant:consent.plan.file"),
+                t("assistant:consent.plan.file"),
                 value_text(tk, file),
             ));
         }
@@ -488,23 +472,23 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
             ("last_row", "assistant:consent.plan.lastRow"),
         ] {
             if let Some(position) = plan["table"][field].as_u64() {
-                dl = dl.child(fact(tk, &t(label), value_text(tk, position.to_string())));
+                dl = dl.child(fact(tk, t(label), value_text(tk, position.to_string())));
             }
         }
         dl = dl.child(fact(
             tk,
-            &t("assistant:consent.plan.rowsToImport"),
+            t("assistant:consent.plan.rowsToImport"),
             value_text(tk, num(&plan["rows"]["to_import"])),
         ));
         dl = dl.child(fact(
             tk,
-            &t("assistant:consent.plan.rowsPresent"),
+            t("assistant:consent.plan.rowsPresent"),
             value_text(tk, num(&plan["rows"]["already_present"])),
         ));
         if plan["rows"]["would_update_existing"].as_u64().unwrap_or(0) > 0 {
             dl = dl.child(fact(
                 tk,
-                &t("assistant:consent.plan.rowsUpdated"),
+                t("assistant:consent.plan.rowsUpdated"),
                 value_text(tk, num(&plan["rows"]["would_update_existing"])),
             ));
         }
@@ -520,13 +504,13 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
         };
         dl = dl.child(fact(
             tk,
-            &t("assistant:consent.plan.dateRange"),
+            t("assistant:consent.plan.dateRange"),
             value_text(tk, dates),
         ));
         if let Some(included) = plan["amount_includes_fee"].as_bool() {
             dl = dl.child(fact(
                 tk,
-                &t("connections:add.feeConvention.label"),
+                t("connections:add.feeConvention.label"),
                 value_text(
                     tk,
                     t(if included {
@@ -548,11 +532,7 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
             ),
         ] {
             if plan["overlap"][k].as_u64().unwrap_or(0) > 0 {
-                dl = dl.child(fact(
-                    tk,
-                    &t(label),
-                    value_text(tk, num(&plan["overlap"][k])),
-                ));
+                dl = dl.child(fact(tk, t(label), value_text(tk, num(&plan["overlap"][k]))));
             }
         }
         c = c.child(dl);
@@ -679,7 +659,7 @@ fn effects_view(tk: &Tk, before: Option<&Value>, after: &Value) -> El {
                     .label(t("assistant:review.effects.becomes")),
             );
         }
-        dl = dl.child(fact(tk, &label, v.child(value_text(tk, a))));
+        dl = dl.child(fact(tk, label, v.child(value_text(tk, a))));
     }
     col()
         .w_full()
@@ -1538,38 +1518,42 @@ fn book_permission(app: &App, tk: &Tk, r: &Consent) -> El {
     card.child(actions)
 }
 
-/// Only substitute a short label for a known, complete disclosure. An
-/// unexpected field must stay visible in the ordinary full preview.
-fn shared_observation(preview: &Value) -> Option<Value> {
+#[derive(Clone, Copy, PartialEq)]
+enum RowKind {
+    Page,
+    Ranked,
+    Extreme,
+}
+
+// A short preview must account for every field. Keep fields specific to
+// one layout out of the others, even if they are valid in another result.
+fn preview_row(row: &Value, kind: RowKind) -> bool {
+    use RowKind::*;
+    super::action::valid_observation(row)
+        && (kind != Ranked
+            || row["tied"].is_boolean()
+                && matches!(row["rank"].as_str(), Some("largest" | "smallest")))
+        && row.as_object().is_some_and(|obj| {
+            obj.iter().all(|(key, value)| match key.as_str() {
+                "id" | "principal" | "asset" | "occurredAt" | "direction" => true,
+                "kind" => value.is_string(),
+                "timeUnknown" => value.is_boolean(),
+                "account" => kind == Page && value.is_string(),
+                "feeMsat" => kind == Page && value.is_i64(),
+                "rank" | "tied" => kind == Ranked,
+                _ => false,
+            })
+        })
+}
+
+fn shared_observation<'a>(output: &'a SharedOutput<'_>) -> Option<&'a Value> {
     if !matches!(
-        preview["source"].as_str(),
-        Some("ui.transactions.extremes" | "ui.transactions.list" | "ui.transactions.search")
+        output.source,
+        "ui.transactions.extremes" | "ui.transactions.list" | "ui.transactions.search"
     ) {
         return None;
     }
-    let value: Value = serde_json::from_str(preview["output"].as_str()?).ok()?;
-    let valid = |row: &Value, ranked: bool| {
-        super::action::valid_observation(row)
-            && (!ranked
-                || row["tied"].is_boolean()
-                    && matches!(row["rank"].as_str(), Some("largest" | "smallest")))
-            && row.get("kind").is_none_or(|v| v.is_string())
-            && row.get("timeUnknown").is_none_or(|v| v.is_boolean())
-            && row.as_object().is_some_and(|obj| {
-                obj.keys().all(|k| {
-                    (ranked && matches!(k.as_str(), "tied" | "rank"))
-                        || matches!(
-                            k.as_str(),
-                            "id" | "principal"
-                                | "asset"
-                                | "occurredAt"
-                                | "timeUnknown"
-                                | "direction"
-                                | "kind"
-                        )
-                })
-            })
-    };
+    let value = &output.value;
     if value["ok"] != true {
         return None;
     }
@@ -1580,11 +1564,11 @@ fn shared_observation(preview: &Value) -> Option<Value> {
             || !(2..=3).contains(&rows.len())
             || !rows
                 .iter()
-                .all(|row| row["tied"] == true && valid(row, true))
+                .all(|row| row["tied"] == true && preview_row(row, RowKind::Ranked))
         {
             return None;
         }
-    } else if value.get("total").is_some() && preview["source"] == "ui.transactions.extremes" {
+    } else if value.get("total").is_some() && output.source == "ui.transactions.extremes" {
         let total = value["total"].as_u64()?;
         let mut keys = 2;
         let mut shown = 0;
@@ -1594,7 +1578,7 @@ fn shared_observation(preview: &Value) -> Option<Value> {
                 if rows.is_empty()
                     || rows.len() as u64 > total
                     || !value[format!("{side}Tied")].is_boolean()
-                    || !rows.iter().all(|row| valid(row, false))
+                    || !rows.iter().all(|row| preview_row(row, RowKind::Extreme))
                 {
                     return None;
                 }
@@ -1605,7 +1589,8 @@ fn shared_observation(preview: &Value) -> Option<Value> {
         if !(1..=4).contains(&shown) || value.as_object()?.len() != keys {
             return None;
         }
-    } else if value.as_object()?.len() != 2 || !valid(&value["observation"], true) {
+    } else if value.as_object()?.len() != 2 || !preview_row(&value["observation"], RowKind::Ranked)
+    {
         return None;
     }
     Some(value)
@@ -1684,7 +1669,7 @@ fn valid_totals(value: &Value) -> Option<&[Value]> {
 }
 
 fn totals_body(tk: &Tk, groups: &[Value]) -> El {
-    use super::action::{fact, value_text};
+    use super::action::value_text;
     let mut body = col().w_full().min_w(0.0).gap(tk.r(0.375));
     for group in groups {
         let direction = if group["direction"] == "inbound" {
@@ -1718,7 +1703,7 @@ fn totals_body(tk: &Tk, groups: &[Value]) -> El {
             continue;
         }
         let amount = |k: &str| format!("{} {asset}", group[k].as_str().unwrap_or_default());
-        body = body.child(fact(tk, title, value_text(tk, amount("principal"))));
+        body = body.child(fact(tk, title, principal(tk, group)));
         let mut detail = tr(
             "assistant:consent.totals.feesAndChange",
             &[("fee", &amount("fee")), ("change", &amount("walletDelta"))],
@@ -1767,29 +1752,7 @@ fn observation_page(value: &Value) -> Option<&[Value]> {
         || ["hasMore", "firstTied"]
             .iter()
             .any(|k| value.get(k).is_some_and(|v| !v.is_boolean()))
-        || !rows.iter().all(|r| {
-            super::action::valid_observation(r)
-                && r.get("feeMsat").is_none_or(|v| v.is_i64())
-                && r.get("account").is_none_or(Value::is_string)
-                && r.get("kind").is_none_or(Value::is_string)
-                && r.get("timeUnknown").is_none_or(Value::is_boolean)
-                && r.as_object().is_some_and(|o| {
-                    o.keys().all(|k| {
-                        matches!(
-                            k.as_str(),
-                            "asset"
-                                | "direction"
-                                | "id"
-                                | "principal"
-                                | "occurredAt"
-                                | "kind"
-                                | "account"
-                                | "feeMsat"
-                                | "timeUnknown"
-                        )
-                    })
-                })
-        })
+        || !rows.iter().all(|r| preview_row(r, RowKind::Page))
     {
         return None;
     }
@@ -1803,29 +1766,13 @@ fn observation_rows(tk: &Tk, rows: &[Value]) -> El {
         if let Some(wallet) = r["account"].as_str() {
             labels.push(wallet.to_owned());
         }
-        let at = r["occurredAt"].as_str().unwrap_or_default();
-        labels.push(
-            if r["timeUnknown"] == true || crate::format::is_unknown_time(at) {
-                t("journals:review.unknownDate")
-            } else {
-                at.replace('T', " ").replace('Z', " UTC")
-            },
-        );
+        labels.push(observation_date(r));
         labels.push(t(if r["direction"] == "inbound" {
             "assistant:facts.inbound"
         } else {
             "assistant:facts.outbound"
         }));
-        let amount = format!(
-            "{} {}",
-            r["principal"].as_str().unwrap_or_default(),
-            r["asset"].as_str().unwrap_or_default()
-        );
-        body = body.child(super::action::fact(
-            tk,
-            labels.join(" · "),
-            super::action::value_text(tk, amount),
-        ));
+        body = body.child(fact(tk, labels.join(" · "), principal(tk, r)));
     }
     body
 }
@@ -1853,16 +1800,12 @@ struct SharePreview<'a> {
 }
 
 impl<'a> SharePreview<'a> {
-    fn parse(source: &str, value: &'a Value) -> Option<Self> {
-        let items = match source {
-            "ui.transactions.batch" => {
-                let items = value["results"].as_array()?;
-                if value.as_object()?.len() != 1 || !(2..=8).contains(&items.len()) {
-                    return None;
-                }
-                items.as_slice()
+    fn parse(output: &'a SharedOutput<'_>) -> Option<Self> {
+        let items = match output.source {
+            "ui.transactions.batch" => output.batch()?,
+            "ui.transactions.list" | "ui.transactions.search" => {
+                std::slice::from_ref(&output.value)
             }
-            "ui.transactions.list" | "ui.transactions.search" => std::slice::from_ref(value),
             _ => return None,
         };
         let mut preview = Self {
@@ -2062,16 +2005,11 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     let hidden = r.requires_visible_preview() && app.prefs.hide_sensitive();
     let ranked = r.name == "ui.transactions.metadata.update"
         && r.arguments_preview.get("selected").is_some();
-    let selected = share
-        .then(|| shared_observation(&r.arguments_preview))
-        .flatten();
-    let columns = r.shared_columns();
-    let page = share
-        .then(|| serde_json::from_str::<Value>(r.arguments_preview["output"].as_str()?).ok())
-        .flatten();
-    let preview = page
-        .as_ref()
-        .and_then(|v| SharePreview::parse(r.arguments_preview["source"].as_str()?, v));
+    let output = r.shared_output();
+    let output = output.as_ref();
+    let selected = output.and_then(shared_observation);
+    let columns = output.and_then(SharedOutput::columns);
+    let preview = output.and_then(SharePreview::parse);
     let visible = preview.as_ref().filter(|_| !hidden);
     let provider = r.arguments_preview["provider"].as_str().unwrap_or_default();
     let kind = if r.name == "ui.review.apply" {
@@ -2169,7 +2107,7 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
             _ if selected.is_some() => {
                 tr("assistant:composer.shareEntries", &[("provider", provider)])
             }
-            _ => r.display_summary(),
+            _ => r.summary_for(output),
         },
         |n| n.title(),
     );
@@ -2253,16 +2191,11 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                 .color(tk.fg)
                 .wrap(),
         );
-    } else if let (Some(preview), Some(output)) = (&preview, &page) {
-        body = body.child(preview.view(app, tk, &key)).child(raw_json(
-            app,
-            tk,
-            format!("{key}-raw"),
-            output,
-        ));
-    } else if let Some(output) = columns {
+    } else if let Some(preview) = &preview {
+        body = body.child(preview.view(app, tk, &key));
+    } else if let Some(columns) = columns {
         let mut labels = col().w_full().min_w(0.0).gap(tk.r(0.25));
-        for label in output["columns"].as_array().into_iter().flatten() {
+        for label in columns {
             labels = labels.child(
                 text(label.as_str().unwrap_or_default().to_owned())
                     .font(tk.tsm(400.0).mono())
@@ -2270,17 +2203,15 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                     .wrap_anywhere(),
             );
         }
-        body = body
-            .child(
-                super::nested_scroll(col().w_full().max_h(tk.r(11.0)))
-                    .radius(tk.r(0.5))
-                    .fill(tk.background.alpha(0.6))
-                    .padding(tk.r(0.625))
-                    .label(t("assistant:consent.arguments"))
-                    .focusable(true)
-                    .child(labels),
-            )
-            .child(raw_json(app, tk, format!("{key}-raw"), &output));
+        body = body.child(
+            super::nested_scroll(col().w_full().max_h(tk.r(11.0)))
+                .radius(tk.r(0.5))
+                .fill(tk.background.alpha(0.6))
+                .padding(tk.r(0.625))
+                .label(t("assistant:consent.arguments"))
+                .focusable(true)
+                .child(labels),
+        );
     } else if let Some(output) = selected {
         if let Some(rows) = output["tied_choices"].as_array() {
             body = body.child(super::action::observation_group(tk, rows));
@@ -2314,7 +2245,6 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         } else {
             body = body.child(super::action::observation(tk, &output["observation"]));
         }
-        body = body.child(raw_json(app, tk, format!("{key}-raw"), &output));
     } else if file_import {
         // Keep the interpretation, omitted fields and totals in the thread.
         // A nested scroll box can put Import above warnings the user never saw.
@@ -2419,23 +2349,23 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                 )),
         );
     } else {
-        // Nativ's `tc-code`: what will run, the call and its arguments, in a quieter inset.
-        let args = r
+        let code = if share {
+            output
+                .and_then(|v| serde_json::to_string_pretty(&v.value).ok())
+                .unwrap_or_else(|| {
+                    r.arguments_preview["output"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned()
+                })
+        } else if r
             .arguments_preview
             .as_object()
-            .filter(|o| !o.is_empty())
-            .map(|_| serde_json::to_string_pretty(&r.arguments_preview).unwrap_or_default());
-        let code = if share {
-            let output = r.arguments_preview["output"].as_str().unwrap_or_default();
-            serde_json::from_str::<Value>(output)
-                .ok()
-                .and_then(|v| serde_json::to_string_pretty(&v).ok())
-                .unwrap_or_else(|| output.to_owned())
+            .is_some_and(|o| !o.is_empty())
+        {
+            format!("{} {:#}", r.name, r.arguments_preview)
         } else {
-            match args {
-                Some(a) => format!("{} {a}", r.name),
-                None => r.name.clone(),
-            }
+            r.name.clone()
         };
         body = body.child(
             super::nested_scroll(col().w_full().max_h(tk.r(10.0)))
@@ -2452,6 +2382,12 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                         .wrap_anywhere(),
                 ),
         );
+    }
+    if !hidden
+        && (preview.is_some() || columns.is_some() || selected.is_some())
+        && let Some(output) = output
+    {
+        body = body.child(raw_json(app, tk, format!("{key}-raw"), &output.value));
     }
     if !risks.is_empty() {
         let mut line = row()
@@ -2745,29 +2681,21 @@ mod tests {
 
     #[test]
     fn large_batches_count_only_included_rows_and_check_every_page() {
-        let mut batch = json!({"results":vec![observations(500);8]});
-        let parse =
-            |v: &Value| SharePreview::parse("ui.transactions.batch", v).map(|p| (p.rows, p.totals));
+        let mut batch = SharedOutput {
+            source: "ui.transactions.batch",
+            value: json!({"results":vec![observations(500);8]}),
+        };
+        let parse = |v: &SharedOutput<'_>| SharePreview::parse(v).map(|p| (p.rows, p.totals));
         assert_eq!(parse(&batch), Some((4000, 0)));
-        assert!(
-            SharePreview::parse("ui.transactions.batch", &batch)
-                .unwrap()
-                .date_span()
-                .is_some()
-        );
-        batch["results"][7]["observations"][499]["timeUnknown"] = json!(true);
-        assert!(
-            SharePreview::parse("ui.transactions.batch", &batch)
-                .unwrap()
-                .date_span()
-                .is_none()
-        );
-        batch["results"][7]["observations"][499]["note"] = json!("sensitive");
+        assert!(SharePreview::parse(&batch).unwrap().date_span().is_some());
+        batch.value["results"][7]["observations"][499]["timeUnknown"] = json!(true);
+        assert!(SharePreview::parse(&batch).unwrap().date_span().is_none());
+        batch.value["results"][7]["observations"][499]["note"] = json!("sensitive");
         assert_eq!(parse(&batch), None);
-        batch["results"][7] = json!({"ok":true,"total":42,"includes_excluded":true,"individual_legs":true,
+        batch.value["results"][7] = json!({"ok":true,"total":42,"includes_excluded":true,"individual_legs":true,
             "groups":[{"asset":"BTC","count":42,"direction":"inbound","principal":"1","fee":"0","walletDelta":"1"}]});
         assert_eq!(parse(&batch), Some((3500, 1)));
-        batch["results"][6]["nextCursor"] = json!("private cursor");
+        batch.value["results"][6]["nextCursor"] = json!("private cursor");
         assert_eq!(parse(&batch), None);
     }
 
@@ -2831,6 +2759,9 @@ mod tests {
     fn short_page_only_for_known_observations() {
         let mut v = json!({"ok":true,"total":1,"hasMore":false,"observations":[{"id":"a","asset":"BTC","direction":"outbound","occurredAt":"2025-02-02T00:00:00Z","principal":"0.01","feeMsat":1000}]});
         assert!(observation_page(&v).is_some());
+        v["observations"][0]["feeMsat"] = json!("not a number");
+        assert!(observation_page(&v).is_none());
+        v["observations"][0]["feeMsat"] = json!(1000);
         v["observations"][0]["note"] = json!("additional field");
         assert!(observation_page(&v).is_none());
         v["observations"][0].as_object_mut().unwrap().remove("note");
@@ -2851,14 +2782,23 @@ mod tests {
             can_allow_session: false,
         };
         let mut labels = json!({"ok":true,"columns":["MovementUTC","CoinQuantity"]});
-        assert!(preview(labels.clone()).shared_columns().is_some());
+        assert!(
+            preview(labels.clone())
+                .shared_output()
+                .unwrap()
+                .columns()
+                .is_some()
+        );
         labels["filename"] = json!("sensitive.csv");
-        assert!(preview(labels).shared_columns().is_none());
+        assert!(preview(labels).shared_output().unwrap().columns().is_none());
     }
 
     #[test]
     fn a_short_sharing_card_cannot_hide_an_additional_field_or_a_mismatched_target() {
-        let preview = |v: &Value| json!({"source":"ui.transactions.list","output":v.to_string()});
+        let preview = |v: &Value| SharedOutput {
+            source: "ui.transactions.list",
+            value: v.clone(),
+        };
         let mut totals = json!({"ok":true,"total":3,"includes_excluded":true,"individual_legs":true,
             "groups":[{"asset":"BTC","count":3,"direction":"outbound","principal":"0.07719812","fee":"0","walletDelta":"-0.07719812"}]});
         assert!(valid_totals(&totals).is_some());
@@ -2874,8 +2814,10 @@ mod tests {
         assert!(shared_observation(&preview(&ties)).is_none());
         ranked["observation"]["account"] = json!("private");
         assert!(shared_observation(&preview(&ranked)).is_none());
-        let page_preview =
-            |v: &Value| json!({"source":"ui.transactions.extremes","output":v.to_string()});
+        let page_preview = |v: &Value| SharedOutput {
+            source: "ui.transactions.extremes",
+            value: v.clone(),
+        };
         let mut page = json!({"ok":true,"total":3,"largestTied":false,"largest":[
             {"id":"a","direction":"outbound","principal":"2","asset":"BTC","occurredAt":"2025-01-02T00:00:00Z"},
             {"id":"b","direction":"outbound","principal":"1","asset":"BTC","occurredAt":"2025-01-03T00:00:00Z"}

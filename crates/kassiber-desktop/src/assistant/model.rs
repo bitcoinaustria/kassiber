@@ -150,6 +150,37 @@ pub fn tool_area(name: &str) -> Option<String> {
     crate::i18n::has(&key).then(|| crate::i18n::t(&key))
 }
 
+/// Decode a disclosure once per card, including its title and exact payload.
+pub struct SharedOutput<'a> {
+    pub source: &'a str,
+    pub value: Value,
+}
+
+impl SharedOutput<'_> {
+    pub fn batch(&self) -> Option<&[Value]> {
+        let items = self.value["results"].as_array()?;
+        (self.source == "ui.transactions.batch"
+            && self.value.as_object()?.len() == 1
+            && (2..=8).contains(&items.len())
+            && items.iter().all(|v| v["ok"] == true))
+        .then_some(items)
+    }
+
+    /// Never label a disclosure as column names if it contains other data.
+    pub fn columns(&self) -> Option<&[Value]> {
+        let labels = self.value["columns"].as_array()?;
+        (self.source == "ui.wallets.analyze_file"
+            && self.value["ok"] == true
+            && self.value.as_object()?.len() == 2
+            && (2..=120).contains(&labels.len())
+            && labels.iter().all(|v| {
+                v.as_str()
+                    .is_some_and(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
+            }))
+        .then_some(labels)
+    }
+}
+
 impl Consent {
     pub fn requires_visible_preview(&self) -> bool {
         matches!(
@@ -159,42 +190,34 @@ impl Consent {
             && self.arguments_preview.get("selected").is_some()
     }
 
-    pub fn shared_batch(&self) -> Option<Vec<Value>> {
-        let preview = &self.arguments_preview;
-        if self.name != "ai.share_result" || preview["source"] != "ui.transactions.batch" {
-            return None;
-        }
-        let mut value: Value = serde_json::from_str(preview["output"].as_str()?).ok()?;
-        if value.as_object()?.len() != 1 {
-            return None;
-        }
-        let Value::Array(items) = value["results"].take() else {
-            return None;
-        };
-        ((2..=8).contains(&items.len()) && items.iter().all(|v| v["ok"] == true)).then_some(items)
+    fn source(&self) -> &str {
+        self.arguments_preview["source"]
+            .as_str()
+            .unwrap_or_default()
     }
 
-    /// Only call a disclosure column names if the entire output fits.
-    /// A future result carrying more fields must use the complete preview.
-    pub fn shared_columns(&self) -> Option<Value> {
-        let preview = &self.arguments_preview;
-        if self.name != "ai.share_result" || preview["source"] != "ui.wallets.analyze_file" {
+    pub fn shared_output(&self) -> Option<SharedOutput<'_>> {
+        if self.name != "ai.share_result" {
             return None;
         }
-        let value: Value = serde_json::from_str(preview["output"].as_str()?).ok()?;
-        let labels = value["columns"].as_array()?;
-        (value["ok"] == true
-            && value.as_object()?.len() == 2
-            && (2..=120).contains(&labels.len())
-            && labels.iter().all(|v| {
-                v.as_str()
-                    .is_some_and(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
-            }))
-        .then_some(value)
+        Some(SharedOutput {
+            source: self.source(),
+            value: serde_json::from_str(self.arguments_preview["output"].as_str()?).ok()?,
+        })
     }
 
     /// Keep the card, notice and screen reader announcement in the same language.
     pub fn display_summary(&self) -> String {
+        // Timeline entries need no payload unless their title depends on it.
+        match self.source() {
+            "ui.wallets.analyze_file" | "ui.transactions.batch" => {
+                self.summary_for(self.shared_output().as_ref())
+            }
+            _ => self.summary_for(None),
+        }
+    }
+
+    pub fn summary_for(&self, output: Option<&SharedOutput<'_>>) -> String {
         use crate::i18n::{t, tc, tr};
         match self.name.as_str() {
             "ui.wallets.import_attachment.apply" => t("assistant:consent.plan.fileTitle"),
@@ -202,18 +225,14 @@ impl Consent {
                 let provider = self.arguments_preview["provider"]
                     .as_str()
                     .unwrap_or_default();
-                if self.shared_columns().is_some() {
+                if output.and_then(SharedOutput::columns).is_some() {
                     return tr("assistant:composer.shareColumns", &[("provider", provider)]);
                 }
-                let source = self.arguments_preview["source"]
-                    .as_str()
-                    .unwrap_or_default();
-                if source == "ui.transactions.batch"
-                    && let Some(n) = self.shared_batch().map(|items| items.len())
-                {
+                let source = self.source();
+                if let Some(items) = output.and_then(SharedOutput::batch) {
                     return tr(
                         "assistant:composer.shareBatch",
-                        &[("count", &n.to_string()), ("provider", provider)],
+                        &[("count", &items.len().to_string()), ("provider", provider)],
                     );
                 }
                 let area = match source {

@@ -712,17 +712,10 @@ fn local_result(tk: &Tk, result: &Value) -> El {
             if let Some(n) = item["count"].as_u64() {
                 labels.push(tc("assistant:facts.rows", n as usize, &[]));
             }
-            let amount = format!(
-                "{} {}",
-                crate::format::decimal_input(item["principal"].as_str().unwrap_or("—")),
-                item["asset"].as_str().unwrap_or("")
-            );
-            let mut figures = col().min_w(0.0).items_end().child(
-                text(amount)
-                    .font(tk.tsm(500.0).features("'tnum' 1"))
-                    .color(tk.fg)
-                    .wrap_anywhere(),
-            );
+            let mut figures = col()
+                .min_w(0.0)
+                .items_end()
+                .child(super::action::principal(tk, item));
             if let Some(sats) = item["sats"].as_str() {
                 figures = figures.child(label(format!(
                     "{} sats",

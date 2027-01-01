@@ -729,13 +729,13 @@ pub fn poll(app: &mut App) -> bool {
 // ---- Views -----------------------------------------------------------------------------------
 
 /// A label/value row (the proposal's `<dl>` row).
-pub(super) fn fact(tk: &Tk, label: String, value: El) -> El {
+pub(super) fn fact(tk: &Tk, label: impl Into<String>, value: El) -> El {
     row()
         .w_full()
         .flex_wrap()
         .gap(tk.r(0.75))
         .child(
-            text(label)
+            text(label.into())
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
                 .wrap()
@@ -821,17 +821,12 @@ fn observation_amount(tk: &Tk, row: &Value) -> El {
             (_, false, false) => "assistant:action.edit.smallestIn",
         },
     );
-    let amount = format!(
-        "{} {}",
-        row["principal"].as_str().unwrap_or_default(),
-        row["asset"].as_str().unwrap_or_default()
-    );
     let mut body =
         col()
             .w_full()
             .min_w(0.0)
             .gap(tk.r(0.25))
-            .child(fact(tk, title, value_text(tk, amount)));
+            .child(fact(tk, title, principal(tk, row)));
     if let Some(wallet) = row["account"].as_str() {
         body = body.child(fact(
             tk,
@@ -874,15 +869,24 @@ fn observation_amount(tk: &Tk, row: &Value) -> El {
     body
 }
 
-fn observation_identity(tk: &Tk, row: &Value) -> El {
+pub(super) fn principal(tk: &Tk, row: &Value) -> El {
+    let n = crate::format::decimal_input(row["principal"].as_str().unwrap_or("—"));
+    let asset = row["asset"].as_str().unwrap_or_default();
+    value_text(tk, format!("{n} {asset}"))
+}
+
+pub(super) fn observation_date(row: &Value) -> String {
     let at = row["occurredAt"].as_str().unwrap_or_default();
-    let date = if row["timeUnknown"] == true || crate::format::is_unknown_time(at) {
+    if row["timeUnknown"] == true || crate::format::is_unknown_time(at) {
         t("journals:review.unknownDate")
     } else {
         at.replace('T', " ").replace('Z', " UTC")
-    };
+    }
+}
+
+fn observation_identity(tk: &Tk, row: &Value) -> El {
     let mut body = col().w_full().min_w(0.0).gap(tk.r(0.125)).child(
-        text(date)
+        text(observation_date(row))
             .font(tk.txs(500.0).features("'tnum' 1"))
             .color(tk.fg)
             .wrap_anywhere(),
