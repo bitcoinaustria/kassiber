@@ -429,6 +429,11 @@ fn active(app: &App) -> Option<&Preview> {
     (selection(app, p.selection.form)? == p.selection).then_some(p)
 }
 fn load(app: &mut App, selection: Selection, options: Value, page: u64, zoom: Zoom) {
+    if app.cycle.phase == crate::app::Phase::StartRev {
+        // A disclosure change must never leave the old document visible.
+        close(app);
+        return;
+    }
     let args = json!({"report":selection.report,"options":options,"page":page,"expected_scope":selection.scope});
     let ticket = app.send_ticket("ui.reports.preview_layout", args, "reports.print.layout");
     let viewer = Viewer::new(
@@ -541,7 +546,8 @@ fn sync_dialog(app: &mut App) -> bool {
         let data = ui.current()?.ready()?;
         let austrian = super::model::region(data["jurisdictionCode"].as_str().unwrap_or(""))
             == super::model::Region::At;
-        if super::waiting_for_journals(app)
+        if app.cycle.phase == crate::app::Phase::StartRev
+            || super::waiting_for_journals(app)
             || ui.year.is_some_and(|year| data["year"] != year)
             || busy(app, Form::Report(fmt, false))
             || (fmt == Fmt::Pdf && austrian && !ui.full_report && data["e1kvApplies"] == false)
@@ -697,7 +703,10 @@ pub(crate) fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
         close(app);
         return true;
     }
-    if let Some(p) = active(app)
+    // Until the revision reply advances book_generation the visible pages
+    // can still belong to the previous snapshot.
+    if app.cycle.phase != crate::app::Phase::StartRev
+        && let Some(p) = active(app)
         && let Some(page) = p.viewer.needed()
     {
         let args = json!({"report":p.selection.report,"options":p.options,"page":page,"expected_scope":p.selection.scope});
@@ -725,7 +734,8 @@ pub(crate) fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
 }
 pub(crate) fn reply(app: &mut App, r: &Reply) {
     super::sheets::reply(app, r);
-    if let Some(viewer) = active(app).and_then(|p| p.viewer.response(app, r))
+    if app.cycle.phase != crate::app::Phase::StartRev
+        && let Some(viewer) = active(app).and_then(|p| p.viewer.response(app, r))
         && let Some(p) = app.reports.print.as_mut()
     {
         p.viewer.receive(viewer, r);
@@ -3824,6 +3834,59 @@ mod tests {
         super::super::on_export(&mut app, &reply);
         assert!(app.reports.report.pending_save.is_some());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn deliver_page(app: &mut App, id: &str, page: u64, width: u32, height: u32) {
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}"><rect width="100" height="100" fill="red"/></svg>"#
+        );
+        app.pending.remove(id);
+        app.deliver_as(
+            "reports.print.layout",
+            id,
+            Reply {
+                kind: "ui.reports.preview_layout".into(),
+                data: json!({"language":"de","pages":15,"sheets":[{"page":page,"svg":svg}]}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            },
+        );
+        active(app).unwrap().viewer.wait_decoded();
+    }
+
+    #[test]
+    fn page_fetch_waits_for_revision_and_zoom_uses_the_selected_sheet() {
+        use crate::app::Phase;
+        for refreshing in [true, false] {
+            let mut app = summary_app();
+            open(&mut app, Fmt::SummaryPdf, false);
+            let first = app.pending.keys().next().unwrap().clone();
+            deliver_page(&mut app, &first, 1, 600, 800);
+            let portrait = active(&app).unwrap().viewer.page_geometry();
+            assert_eq!(portrait, (0.75, 800.));
+            assert_eq!(active(&app).unwrap().viewer.needed(), Some(2));
+            app.cycle.phase = Phase::StartRev;
+            poll(&mut app, &mut rune::Tx::default());
+            assert!(app.pending.is_empty());
+            app.cycle.phase = Phase::Idle;
+            poll(&mut app, &mut rune::Tx::default());
+            let second = app.pending.keys().next().unwrap().clone();
+            if refreshing {
+                app.refresh_reads();
+                assert_eq!(app.cycle.phase, Phase::StartRev);
+            }
+            // All layout metadata agrees even across different revisions.
+            deliver_page(&mut app, &second, 2, 900, 600);
+            let viewer = &mut app.reports.print.as_mut().unwrap().viewer;
+            viewer.select(2, true);
+            assert_eq!(
+                viewer.page_geometry(),
+                if refreshing { portrait } else { (1.5, 1200.) }
+            );
+            viewer.select(1, true);
+            assert_eq!(viewer.page_geometry(), portrait);
+        }
     }
 
     #[test]
