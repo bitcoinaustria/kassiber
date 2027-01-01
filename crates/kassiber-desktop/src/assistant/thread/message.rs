@@ -1156,11 +1156,14 @@ fn failure(app: &App, tk: &Tk, m: &Msg, key: &str) -> El {
             .on_press(move |a: &mut App| chat::retry(a, &id)),
         );
     }
-    if app
-        .assistant
-        .messages
-        .last()
-        .is_some_and(|last| last.id == m.id)
+    let calculation =
+        code.starts_with("ai_calculation") || matches!(code, "ai_chart" | "ai_prices");
+    if !calculation
+        && app
+            .assistant
+            .messages
+            .last()
+            .is_some_and(|last| last.id == m.id)
         && !app.assistant.streaming
     {
         actions = actions.child(
@@ -1194,7 +1197,7 @@ fn failure(app: &App, tk: &Tk, m: &Msg, key: &str) -> El {
             .on_press(move |a: &mut App| super::toggle(a, &details, false)),
         );
         if expanded {
-            if code.starts_with("ai_calculation") || matches!(code, "ai_chart" | "ai_prices") {
+            if calculation {
                 card = card.child(
                     text(t("assistant:message.calculationPrivacy"))
                         .font(tk.txs(400.))

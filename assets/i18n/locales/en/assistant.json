@@ -286,7 +286,7 @@
     "calculationSheet": "Kassiber couldn’t use the selected cells. Check the sheet and ranges. Skip formulas without saved values.",
     "calculationDates": "The calculation couldn’t prepare the dates for price lookup. Check the timestamps and time zones.",
     "calculationPrices": "Price lookup failed. Check the currency pair and UTC offsets.",
-    "calculationScript": "The assistant’s JavaScript failed while processing the inputs. Ask it to check field names, units and missing values.",
+    "calculationScript": "The calculation failed on the input data. Ask the assistant to check the columns, units and missing values.",
     "calculationOutput": "The result couldn’t be displayed. Ask for a short answer with labelled decimal values.",
     "calculationStopped": "The calculator stopped before returning a result. Try fewer rows or columns.",
     "calculationLimit": "The calculation exceeded its size limit. Try fewer rows or columns.",
@@ -388,7 +388,7 @@
     "note": "Progress note"
   },
   "facts": {
-    "localCalculation": "Calculated on this device. The calculation didn’t edit the book. The model can’t see this result.",
+    "localCalculation": "Local result · No book changes",
     "localSimulation": "Calculated on this device",
     "walletRules": "Wallet signing rules",
     "simulationCaution": "Check the assumptions before relying on this result.",

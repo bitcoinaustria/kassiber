@@ -3181,6 +3181,11 @@ fn arithmetic_needs_no_book_and_narrow_profiles_cannot_request_signers() {
             assert!(!wire.contains("wallet_signing_rules"));
             if input == "none" {
                 assert!(dumps(host.terminal()).contains(r#""calculation": "42""#));
+                assert!(host
+                    .records
+                    .iter()
+                    .any(|r| get(r, "kind") == Some(&s("ai.chat.tool_call"))
+                        && get(get(r, "data").unwrap(), "name") == Some(&s("execute_javascript"))));
             } else {
                 assert!(String::from_utf8_lossy(&provider.bodies("responses")[1])
                     .contains("invalid_calculation"));

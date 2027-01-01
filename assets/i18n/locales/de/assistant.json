@@ -286,7 +286,7 @@
     "calculationSheet": "Kassiber konnte die gewählten Zellen nicht verwenden. Prüfe Blatt und Bereiche. Lass Formeln ohne gespeichertes Ergebnis aus.",
     "calculationDates": "Die Zeitangaben für die Kurssuche ließen sich nicht bestimmen. Prüfe Zeitstempel und Zeitzonen.",
     "calculationPrices": "Die Kurssuche ist fehlgeschlagen. Prüfe Währungspaar und UTC-Versatz.",
-    "calculationScript": "Das JavaScript des Assistenten ist bei der Verarbeitung der Eingaben fehlgeschlagen. Lass Feldnamen, Einheiten und fehlende Werte prüfen.",
+    "calculationScript": "Die Berechnung ist bei der Verarbeitung der Eingaben fehlgeschlagen. Lass den Assistenten Spalten, Einheiten und fehlende Werte prüfen.",
     "calculationOutput": "Das Ergebnis lässt sich nicht anzeigen. Bitte um eine kurze Antwort mit beschrifteten Dezimalwerten.",
     "calculationStopped": "Die Berechnung wurde ohne Ergebnis beendet. Versuch es mit weniger Zeilen oder Spalten.",
     "calculationLimit": "Die Berechnung überschreitet das Größenlimit. Versuch es mit weniger Zeilen oder Spalten.",
@@ -388,7 +388,7 @@
     "note": "Zwischenstand"
   },
   "facts": {
-    "localCalculation": "Auf diesem Gerät berechnet. Die Berechnung hat das Buch nicht geändert. Das Modell sieht dieses Ergebnis nicht.",
+    "localCalculation": "Lokales Ergebnis · Buch unverändert",
     "localSimulation": "Auf diesem Gerät berechnet",
     "walletRules": "Signaturregeln der Wallets",
     "simulationCaution": "Prüfe die Annahmen, bevor du dich auf das Ergebnis verlässt.",

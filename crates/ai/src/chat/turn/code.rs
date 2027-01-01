@@ -542,6 +542,7 @@ impl Worker {
         drop(self.client.take());
 
         let mut reads = Vec::new();
+        let mut prepared = None;
         let version;
         let mut labels = Vec::new();
         let Calculation {
@@ -552,7 +553,8 @@ impl Worker {
         match input {
             Input::None => version = Some(self.book_revision(host)?),
             Input::Ready(rendered) => {
-                return self.show_calculation(host, content, rendered, labels)
+                prepared = Some(rendered);
+                version = None;
             }
             Input::Previous(shared, revision) => {
                 reads.push(s(shared));
@@ -588,15 +590,20 @@ impl Worker {
         }
         let id = self.local_id("code-run".into());
         local_step(host, &id, EXECUTE)?;
-        let result = options
-            .run(self, host, body, reads, version.as_deref())
-            .and_then(|value| {
-                value
-                    .as_ref()
-                    .map(render)
-                    .transpose()
-                    .map_err(|_| Stop::from(output_error()))
-            });
+        let result = if prepared.is_some() {
+            // Arithmetic without local input already ran during validation.
+            Ok(prepared)
+        } else {
+            options
+                .run(self, host, body, reads, version.as_deref())
+                .and_then(|value| {
+                    value
+                        .as_ref()
+                        .map(render)
+                        .transpose()
+                        .map_err(|_| Stop::from(output_error()))
+                })
+        };
         let outcome = match &result {
             Err(Stop::Closed) => return Err(Stop::Closed),
             Err(Stop::Cancelled) => dict([("ok", Value::Bool(false)), ("reason", s("cancelled"))]),
