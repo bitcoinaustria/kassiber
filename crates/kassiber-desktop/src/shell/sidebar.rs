@@ -85,7 +85,11 @@ pub fn shortcut(key: &str, shift: bool) -> String {
     }
 }
 
-fn is_active(path: &str, href: &str) -> bool {
+fn is_active(app: &App, href: &str) -> bool {
+    if crate::assistant::expanded(app) {
+        return href == "/assistant";
+    }
+    let path = app.route.path();
     path == href || path.starts_with(&format!("{href}/"))
 }
 
@@ -155,7 +159,7 @@ pub(crate) fn nav_button(
 }
 
 fn main_row(app: &App, tk: &Tk, item: &super::NavItem, folded: bool) -> El {
-    let active = is_active(app.route.path(), item.href);
+    let active = is_active(app, item.href);
     let href = item.href;
     let mut r = nav_button(
         tk,
@@ -231,7 +235,7 @@ fn action_row(
     folded: bool,
 ) -> El {
     let locked = DEV_LOCKED.contains(&href) && !app.prefs.developer_tools;
-    let active = is_active(app.route.path(), href);
+    let active = is_active(app, href);
     let r = nav_button(
         tk,
         format!("sh-act{href}"),
@@ -318,7 +322,7 @@ fn sub_row(
     href: Option<&'static str>,
 ) -> El {
     let locked = href.is_some_and(|h| DEV_LOCKED.contains(&h)) && !app.prefs.developer_tools;
-    let active = href.is_some_and(|h| is_active(app.route.path(), h));
+    let active = href.is_some_and(|h| is_active(app, h));
     let ink = if active {
         tk.sidebar_fg
     } else {

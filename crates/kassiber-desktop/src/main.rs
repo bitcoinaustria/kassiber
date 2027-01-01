@@ -270,7 +270,6 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
         p if wallets::owns(p) => wallets::view(app, cx, &tk, &mut layer),
         p if review::owns(p) => review::view(app, cx, &tk, &mut layer),
         p if reports::owns(p) => reports::view(app, cx, &tk, &mut layer),
-        p if assistant::owns(p) => assistant::view(app, cx, &tk, &mut layer),
         p if custody::owns(p) => custody::view(app, cx, &tk, &mut layer),
         p if provenance::owns(p) => provenance::view(app, cx, &tk, &mut layer),
         _ => ui::not_found_page(app, &tk),
@@ -434,6 +433,11 @@ fn on_key_app(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if shell::find::key(app, ev, tx) {
         return true;
+    }
+    if assistant::expanded(app) {
+        return assistant::on_key(app, ev, tx)
+            || shell::on_key(app, ev, tx)
+            || native::on_key(app, ev, tx);
     }
     // Innermost first: an open chart dialog or detail sheet takes Escape before the shell.
     onboarding::on_key(app, ev, tx)
@@ -876,7 +880,7 @@ fn prime_route(a: &mut App) {
         review::prime(a);
     } else if reports::owns(&path) {
         reports::prime(a);
-    } else if assistant::owns(&path) {
+    } else if assistant::assistant_in_view(a) {
         assistant::prime(a);
     } else if custody::owns(&path) {
         custody::prime(a);

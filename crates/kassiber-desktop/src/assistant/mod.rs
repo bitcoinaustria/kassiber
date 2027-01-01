@@ -1,4 +1,4 @@
-//! The Assistant (`/assistant`) and the right-hand assistant panel.
+//! The Assistant lives in one panel, docked or expanded over the current page.
 //!
 //! Registered in `main.rs` (view, poll, keys, scenes) and `app.rs` (state, replies, stream
 //! records) through the functions below; everything else for this area lives under
@@ -67,12 +67,10 @@ impl PermissionMode {
 /// Which overlay of this area is open (one at a time, as Radix menus are).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Menu {
-    /// The page's "More actions" (…) menu.
+    /// The Assistant tab's "More actions" (…) menu.
     More,
     /// The same menu with its History submenu open.
     History,
-    /// The panel tab bar's … menu (Clear chat).
-    PanelMore,
     /// The panel's `+` (Open in side panel) menu.
     PanelAdd,
 }
@@ -180,6 +178,9 @@ pub struct Ui {
     pub session_id: Option<String>,
     pub conversation_id: String,
     pub incognito: bool,
+    pub recipient: Option<chat::Recipient>,
+    pub pending_send: Option<chat::PendingSend>,
+    pub retry: Option<chat::Turn>,
     /// The composer's files: what the next message adds to the chat.
     pub files: Vec<ChatFile>,
     /// Files a sent message already carried. Every turn names their tokens again (the daemon
@@ -221,8 +222,6 @@ pub struct Ui {
     pub shown: std::collections::HashSet<String>,
     /// `assistantChatPermissionModes`: the mode each saved chat last used.
     pub chat_modes: std::collections::HashMap<String, PermissionMode>,
-    /// The last page the user was on (the assistant page answers about it).
-    pub last_screen: Option<Value>,
     /// The open item the user removed from the tray, kept out until another opens.
     pub hidden_open: Option<(Kind, String)>,
     /// The Transactions chart selection removed from the tray, kept out until it changes.
@@ -249,7 +248,7 @@ pub struct Ui {
     pub resume_asked: std::collections::VecDeque<u64>,
     pub evidence: evidence::State,
     pub checks: checks::State,
-    /// "Set up the assistant" on the page and panel while no model is chosen (its own copy of
+    /// "Set up the assistant" in the panel while no model is chosen (its own copy of
     /// the provider form; nothing is contacted until Test connection or an agent's Use).
     pub setup: crate::settings::aiform::AiForm,
     /// The answer being read aloud (its key) and the system voice process.
@@ -333,6 +332,9 @@ impl Default for Ui {
             session_id: None,
             conversation_id: crate::settings::model::uuid_v4(),
             incognito: false,
+            recipient: None,
+            pending_send: None,
+            retry: None,
             files: vec![],
             chat_files: vec![],
             queue_menu: None,
@@ -353,7 +355,6 @@ impl Default for Ui {
             seed_pending: None,
             shown: Default::default(),
             chat_modes: Default::default(),
-            last_screen: None,
             hidden_open: None,
             hidden_chart: None,
             page_off: false,
@@ -415,24 +416,29 @@ impl Ui {
     }
 }
 
-/// Whether this area renders `path` (the route without its query).
+/// A navigation target that expands the panel over the current route.
 pub fn owns(path: &str) -> bool {
     path == "/assistant"
 }
 
-/// The page for a route this area owns. Overlays (menus, dialogs, sheets) go into `layer`.
-pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
-    page::view(app, cx, tk, layer)
+pub fn expanded(app: &App) -> bool {
+    app.detail.maximized && assistant_in_view(app)
+}
+
+pub fn expand(app: &mut App) {
+    if !hosts_panel(app) {
+        return;
+    }
+    open_panel(app);
+    app.detail.add_open = false;
+    app.detail.maximized = true;
+    app.assistant.draft.focused = true;
 }
 
 /// The panel exists at all (`AssistantLayout` mounts only with AI features on); otherwise
 /// `txdetail` keeps drawing its details on its own, as before.
 pub fn hosts_panel(app: &App) -> bool {
     app.prefs.ai_features && !app.locked
-}
-
-fn on_assistant_page(app: &App) -> bool {
-    owns(app.route.path())
 }
 
 /// `assistantColumnClaimed`: the expanded Transactions table holds the whole column
@@ -449,22 +455,14 @@ fn release_column(app: &mut App) {
     }
 }
 
-/// The panel holds only what a page opens (a transaction): on the full assistant page, and
-/// while a page holds the column.
-fn detail_only(app: &App) -> bool {
-    on_assistant_page(app) || column_claimed(app)
-}
-
-/// The panel's tabs in the web's order: the assistant, the surfaces developer tools allow, then
-/// the open transaction's details. The full assistant page shows only a detail it opens
-/// (`AssistantLayout`: `showPanel = panelOpen && (hasDetail || enabled)`); the other tabs wait.
+/// An expanded Transactions table only admits the detail it opens.
 pub fn tabs(app: &App) -> Vec<Front> {
     let mut v = Vec::new();
-    let page = detail_only(app);
-    if app.assistant.tab_open && !page {
+    let claimed = column_claimed(app);
+    if app.assistant.tab_open && !claimed {
         v.push(Front::Assistant);
     }
-    if app.prefs.developer_tools && !page {
+    if app.prefs.developer_tools && !claimed {
         v.extend(app.assistant.surfaces.iter().map(|s| Front::Surface(*s)));
     }
     if app.detail.open.is_some() {
@@ -478,10 +476,11 @@ pub fn front(app: &App) -> Option<Front> {
     pick_front(&tabs(app), app.assistant.front)
 }
 
-/// Whether the right panel is on screen. On the full assistant page (the assistant itself) it
-/// shows only other tabs, never the assistant or the launcher.
+/// Whether the right panel is on screen.
 pub fn panel_shown(app: &App) -> bool {
-    app.prefs.right_panel_open && hosts_panel(app) && (!detail_only(app) || !tabs(app).is_empty())
+    app.prefs.right_panel_open
+        && hosts_panel(app)
+        && (!column_claimed(app) || !tabs(app).is_empty())
 }
 
 /// The assistant's conversation is on screen in the panel.
@@ -550,17 +549,7 @@ pub fn hide_panel(app: &mut App) {
     app.detail.add_open = false;
 }
 
-/// Whether the title-bar side-panel button shows: wherever the panel can be (AI features on),
-/// except on the full assistant page while the panel has nothing but the assistant to offer
-/// (the web hides the toggle there; it returns once a transaction or a surface is a tab).
-pub fn toggle_available(app: &App) -> bool {
-    hosts_panel(app) && (!on_assistant_page(app) || !tabs(app).is_empty())
-}
-
-/// ⌘I / Ctrl+I and the title-bar side-panel button (owner's request, replacing the web's
-/// assistant-only toggle): hide the whole panel when it is shown; otherwise show it again with
-/// the tab that was in front. With no tab to come back to it opens on the Assistant. On the full
-/// assistant page the panel holds only other tabs, so there it shows them or does nothing.
+/// The shortcut and title bar toggle the entire panel, preserving its tabs.
 pub fn toggle_side_panel(app: &mut App, tx: &mut Tx) {
     if !hosts_panel(app) {
         return;
@@ -576,43 +565,17 @@ pub fn toggle_side_panel(app: &mut App, tx: &mut Tx) {
         app.assistant.draft.focused = true;
         return;
     }
-    let has_tabs = !tabs(app).is_empty();
-    match toggle_step(panel_shown(app), has_tabs, on_assistant_page(app)) {
-        Toggle::Hide => hide_panel(app),
-        Toggle::Nothing => {}
-        Toggle::OpenAssistant => {
-            open_panel(app);
+    if panel_shown(app) {
+        hide_panel(app);
+    } else if tabs(app).is_empty() {
+        open_panel(app);
+        app.assistant.draft.focused = true;
+    } else {
+        app.assistant.menu = None;
+        app.prefs.right_panel_open = true;
+        if front(app) == Some(Front::Assistant) {
             app.assistant.draft.focused = true;
         }
-        Toggle::Restore => {
-            app.assistant.menu = None;
-            app.prefs.right_panel_open = true;
-            if front(app) == Some(Front::Assistant) {
-                app.assistant.draft.focused = true;
-            }
-        }
-    }
-}
-
-/// What the side-panel toggle does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Toggle {
-    Hide,
-    /// Show the panel again with its remembered front tab.
-    Restore,
-    /// No tab to come back to: open on the Assistant.
-    OpenAssistant,
-    Nothing,
-}
-
-/// The toggle's decision: hide a shown panel; else bring back its tabs; else the Assistant
-/// (which the full assistant page never shows in the panel).
-pub fn toggle_step(shown: bool, has_tabs: bool, on_assistant_page: bool) -> Toggle {
-    match (shown, has_tabs, on_assistant_page) {
-        (true, _, _) => Toggle::Hide,
-        (false, true, _) => Toggle::Restore,
-        (false, false, true) => Toggle::Nothing,
-        (false, false, false) => Toggle::OpenAssistant,
     }
 }
 
@@ -629,16 +592,9 @@ pub fn pick_front(tabs: &[Front], remembered: Front) -> Option<Front> {
 /// True when anything changed.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = false;
-    // AI features off: the assistant page is not a place to be (`navigate({to: "/overview",
-    // replace: true})`).
-    if owns(app.route.path()) && !app.prefs.ai_features {
-        app.route = crate::app::Route("/overview".into());
-        crate::shell::sidebar::reveal_route(app);
-        changed = true;
-    }
-    let on_page = owns(app.route.path());
+    let visible = assistant_in_view(app);
     // The closed bar's composer sends too, so it reads the providers as the panel does.
-    if (on_page || panel_shown(app) || closed::bar_mode(app).is_some())
+    if (panel_shown(app) || closed::bar_mode(app).is_some())
         && app.prefs.ai_features
         && app.daemon.is_some()
         && !app.assistant.mounted
@@ -647,7 +603,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         load_providers(app);
         changed = true;
     }
-    if on_page
+    if visible
         && app.assistant.messages.is_empty()
         && !app.assistant.recent_requested
         && app.daemon.is_some()
@@ -660,7 +616,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         );
         changed = true;
     }
-    if !on_page {
+    if !visible || !app.assistant.messages.is_empty() {
         app.assistant.recent_requested = false;
     }
     // A transaction opened since the last frame comes to the panel's front and shows a hidden
@@ -713,13 +669,22 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     changed |= closed::poll(app, tx);
     changed |= thread::action::poll(app);
     changed |= chat::poll(app);
+    if app
+        .assistant
+        .pending_send
+        .as_ref()
+        .is_some_and(|p| !assistant_in_view(app) || !p.current(app))
+    {
+        app.assistant.pending_send = None;
+        changed = true;
+    }
     changed |= synthetic::replay_poll(app);
     changed |= thread::work::poll(app, tx);
     changed |= evidence::poll(app, tx);
     changed |= motion::poll(app, tx);
     if std::mem::take(&mut app.assistant.thread.anchor_new_turn) {
-        app.assistant.thread.far = [false, false];
-        app.assistant.thread.free = [false, false];
+        app.assistant.thread.far = false;
+        app.assistant.thread.free = false;
         // The fresh question anchors near the top while its answer streams in below it.
         app.assistant.thread.anchor = app
             .assistant
@@ -728,22 +693,16 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             .rev()
             .find(|m| m.role == model::Role::User)
             .map(|m| m.id.clone());
-        app.assistant.thread.anchor_top = [f32::NAN; 2];
-        app.assistant.thread.content_bottom = [f32::NAN; 2];
-        tx.scroll_to_bottom("asst-thread-page");
+        app.assistant.thread.anchor_top = f32::NAN;
+        app.assistant.thread.content_bottom = f32::NAN;
         tx.scroll_to_bottom("asst-thread-panel");
         changed = true;
     }
     // A settled turn that outgrew the view needs no anchor: the thread just follows its end.
     if app.assistant.thread.anchor.is_some() && !app.assistant.streaming {
         let th = &app.assistant.thread;
-        let outgrown = |i: usize| {
-            !th.anchor_top[i].is_nan()
-                && thread::anchor_room(th.view_h[i], th.anchor_top[i], th.content_bottom[i])
-                    .is_none()
-        };
-        if (0..2).all(|i| outgrown(i) || th.anchor_top[i].is_nan())
-            && (0..2).any(|i| !th.anchor_top[i].is_nan())
+        if !th.anchor_top.is_nan()
+            && thread::anchor_room(th.view_h, th.anchor_top, th.content_bottom).is_none()
         {
             app.assistant.thread.anchor = None;
             changed = true;
@@ -1172,10 +1131,9 @@ pub fn gap_focus(gap_id: &str, started: Option<&str>, book: chat::Book) -> Optio
 
 /// The transaction panel's "Assistant" surface: the transaction on screen becomes the pinned
 /// context (the user's draft stays as it is), then the panel opens as its own launcher opens it
-/// (`panel::open_surface`). With no record loaded it only opens the panel; on the assistant
-/// page, where the panel is not offered, it does nothing.
+/// (panel::open_surface). With no record loaded it only opens the panel.
 pub fn open_about_detail(app: &mut App) {
-    if app.route.path() == "/assistant" {
+    if !hosts_panel(app) {
         return;
     }
     let record = app.detail.open.as_ref().and_then(|o| o.record.clone());
@@ -1237,6 +1195,9 @@ pub fn fix_quarantine(app: &mut App, attention_count: usize) {
 
 /// Key presses before the shell sees them; true when handled.
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if matches!(ev.key, Key::Escape) && app.assistant.pending_send.take().is_some() {
+        return true;
+    }
     if matches!(ev.key, Key::Escape) && checks::on_escape(app) {
         return true;
     }
@@ -1331,7 +1292,7 @@ fn worked_open(a: &mut App) {
 
 /// SYNTHETIC: every name the assistant shows made too long for its box: staged and sent files,
 /// the model id, and an item pinned with a long label. `panel`: in the side panel over the
-/// Transactions page instead of the assistant page.
+/// Transactions page at docked width instead of expanded.
 fn scene_overflow(a: &mut App, panel: bool) {
     choose_here(a, "ollama", synthetic::LONG_MODEL);
     a.navigate("/transactions");
@@ -1365,7 +1326,33 @@ fn scene_panel(a: &mut App) {
     prime(a);
 }
 
-/// The assistant page with one way of the setup opened, and a preset chosen.
+fn scene_tool_consent(a: &mut App, prompt: &str, name: &str) {
+    scene_model(a);
+    scene_panel(a);
+    a.assistant.permission = PermissionMode::Approval;
+    synthetic::load_consent(a);
+    a.assistant.messages[0].content = prompt.into();
+    let response = &mut a.assistant.messages[1];
+    response.thinking_segments[0].content = "Checking the local book.".into();
+    let call = &mut response.tool_calls[0];
+    call.name = name.into();
+    call.result = Some(json!({"kind":name,"data":{}}));
+}
+
+fn scene_share(a: &mut App, prompt: &str, source: &str, output: Value) {
+    scene_tool_consent(a, prompt, source);
+    let card = &mut a.assistant.pending_consents[0];
+    card.name = "ai.share_result".into();
+    card.egresses = true;
+    card.reversible = false;
+    card.can_allow_session = false;
+    card.arguments_preview = json!({"provider":"Example","model":"Local model","source":source,"output":output.to_string()});
+    let call = &mut a.assistant.messages[1].tool_calls[1];
+    call.name = card.name.clone();
+    call.arguments = card.arguments_preview.clone();
+}
+
+/// The expanded Assistant with one way of the setup opened, and a preset chosen.
 fn setup_way(a: &mut App, route: &'static str, preset: Option<&str>) {
     use crate::settings::aiform::{self as af, Slot};
     scene_page(a);
@@ -1452,6 +1439,12 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("assistant-page", scene_page),
     ("assistant-more-menu", |a| {
         scene_page(a);
+        a.assistant.menu = Some(Menu::More);
+    }),
+    ("assistant-chat-menu", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_basics(a);
         a.assistant.menu = Some(Menu::More);
     }),
     ("assistant-history", |a| {
@@ -1785,6 +1778,35 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_panel(a);
         synthetic::load(a);
     }),
+    // SYNTHETIC: an empty reply in a maximized chat, then a wider disclosure.
+    ("assistant-panel-max-sharing", |a| {
+        choose_here(a, "claude", "opus");
+        scene_panel(a);
+        // Bind the selection to the freshly loaded row before recording who
+        // received the first turn, just as a manual send does.
+        picker::poll(a, &mut Tx::default());
+        let mut opus = picker::data::ModelRow::bare("opus");
+        opus.display_name = Some("Claude Opus".into());
+        opus.supports_reasoning_effort = Some(true);
+        a.assistant.picker.listings.insert(
+            "claude".into(),
+            picker::data::Snapshot {
+                models: vec![opus],
+                endpoint: Some("claude-cli://default".into()),
+                ..Default::default()
+            },
+        );
+        a.assistant.effort = "medium".into();
+        a.assistant.effort_chosen = true;
+        a.detail.maximized = true;
+        a.assistant.messages = vec![
+            Msg::new("q", model::Role::User, "Hello?"),
+            Msg::new("a", model::Role::Assistant, ""),
+        ];
+        a.assistant.permission = PermissionMode::Auto;
+        chat::accept_recipient(a);
+        chat::set_permission_mode(a, PermissionMode::FullAccess);
+    }),
     // A short question typed with a model chosen: the send button is live.
     ("assistant-typed-send", |a| {
         scene_model(a);
@@ -1826,6 +1848,21 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_model(a);
         scene_page(a);
         synthetic::load_pending(a);
+    }),
+    ("assistant-panel-credential", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_pending(a);
+        if let Some(m) = a.assistant.messages.last_mut() {
+            stream::apply_record(
+                m,
+                &serde_json::json!({
+                    "kind": "ai.chat.status",
+                    "data": {"phase": "reading_credential", "label": "Reading provider key"}
+                }),
+                false,
+            );
+        }
     }),
     // SYNTHETIC: the loader while a tool reads the books, and while a figure is drawn.
     ("assistant-thread-reading", |a| {
@@ -1873,6 +1910,185 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_model(a);
         scene_page(a);
         synthetic::load_consent(a);
+    }),
+    ("assistant-panel-private", |a| {
+        scene_share(
+            a,
+            "Which wallets are in this book?",
+            "ui.wallets.list",
+            json!({"wallets":[{"label":"Cold storage"},{"label":"Exchange"}]}),
+        );
+    }),
+    ("assistant-panel-columns-share", |a| {
+        scene_share(
+            a,
+            "Check the attached table.",
+            "ui.wallets.analyze_file",
+            json!({"ok":true,"columns":["MovementUTC","EntryCategory","CoinQuantity","TokenSymbol","LocalNote"]}),
+        );
+    }),
+    ("assistant-panel-mapped-import", |a| {
+        scene_tool_consent(
+            a,
+            "Import both entries into Summit. The fee is on top.",
+            "ui.wallets.analyze_file",
+        );
+        let card = &mut a.assistant.pending_consents[0];
+        card.name = "ui.wallets.import_attachment.apply".into();
+        card.reversible = true;
+        card.egresses = false;
+        card.can_allow_session = false;
+        card.arguments_preview = json!({"status":"ready","kind":card.name,"plan":{
+            "attachment":{"filename":"spring.csv"},
+            "target":{"action":"existing","label":"Summit"},
+            "rows":{"to_import":2,"already_present":0,"would_update_existing":0},
+            "date_range":{"first":"2025-05-01","last":"2025-05-02"},
+            "amount_includes_fee":false,
+            "column_map":{"date":"MovementUTC","type":"EntryCategory","asset":"TokenSymbol","amount":"CoinQuantity","fee":"Cost"},
+            "unused_column_numbers":[6],
+            "totals":[
+                {"direction":"inbound","rows":1,"asset":"BTC","amount_msat":12000,"fee_msat":0},
+                {"direction":"outbound","rows":1,"asset":"BTC","amount_msat":70000000,"fee_msat":1532000}
+            ]
+        }});
+        let call = &mut a.assistant.messages[1].tool_calls[1];
+        call.name = card.name.clone();
+        call.arguments = card.arguments_preview.clone();
+    }),
+    ("assistant-panel-entry-share", |a| {
+        scene_share(
+            a,
+            "Which payments match these invoices?",
+            "ui.transactions.search",
+            json!({"ok":true,"total":2,"hasMore":false,"observations":[
+                {"id":"entry-1","account":"Summit","direction":"outbound","asset":"BTC","principal":"0.00302311","occurredAt":"2025-01-04T00:00:00Z","kind":"withdrawal","feeMsat":0},
+                {"id":"entry-2","account":"Summit","direction":"outbound","asset":"BTC","principal":"0.00210001","occurredAt":"2025-04-04T00:00:00Z","kind":"withdrawal","feeMsat":0}
+            ]}),
+        );
+    }),
+    ("assistant-panel-many-share", |a| {
+        let results: Vec<_> = (0..8)
+            .map(|i| {
+                let rows: Vec<_> = (1..=12).map(|day| json!({
+                "id":format!("entry-{i}-{day}"), "account":if i%2==0 {"Summit"} else {"Ridge"},
+                "direction":"outbound","asset":"BTC","principal":format!("0.00{i}{day:02}311"),
+                "occurredAt":format!("2025-{:02}-{day:02}T00:00:00Z",i+1),
+                "kind":"withdrawal","feeMsat":0
+            })).collect();
+                json!({"ok":true,"total":12,"hasMore":false,"observations":rows})
+            })
+            .collect();
+        scene_share(
+            a,
+            "Compare my withdrawals across these eight months.",
+            "ui.transactions.batch",
+            json!({"results":results}),
+        );
+    }),
+    ("assistant-panel-batch-share", |a| {
+        scene_share(
+            a,
+            "Compare my 2025 deposits and withdrawals.",
+            "ui.transactions.batch",
+            json!({"results":[
+                {"ok":true,"total":3,"individual_legs":true,"includes_excluded":true,"groups":[{"count":3,"asset":"BTC","direction":"inbound","principal":"0.12014783","fee":"0","walletDelta":"0.12014783"}]},
+                {"ok":true,"total":5,"individual_legs":true,"includes_excluded":true,"groups":[{"count":5,"asset":"BTC","direction":"outbound","principal":"0.07719812","fee":"0.00000123","walletDelta":"-0.07719935"}]}
+            ]}),
+        );
+    }),
+    ("assistant-panel-totals-share", |a| {
+        scene_share(
+            a,
+            "How much BTC did I withdraw? Only share totals.",
+            "ui.transactions.list",
+            json!({"ok":true,"total":5,"individual_legs":true,"includes_excluded":true,
+                "groups":[{"count":5,"asset":"BTC","direction":"outbound","principal":"0.07719812","fee":"0.00000123","walletDelta":"-0.07719935"}]}),
+        );
+    }),
+    ("assistant-panel-ranked-share", |a| {
+        scene_share(
+            a,
+            "Set the note on my largest BTC withdrawal to Equipment 42.",
+            "ui.transactions.extremes",
+            json!({"ok":true,"observation":{"id":"a4537420-bc25-4792-a811-f96266335a91","direction":"outbound","asset":"BTC","principal":"0.02117324","occurredAt":"2025-02-02T00:00:00Z","kind":"withdrawal","rank":"largest","tied":false}}),
+        );
+    }),
+    ("assistant-panel-ranking-page", |a| {
+        scene_share(
+            a,
+            "When was my second largest BTC withdrawal?",
+            "ui.transactions.extremes",
+            json!({"ok":true,"total":3,"largestTied":false,"largest":[
+                {"id":"a4537420-bc25-4792-a811-f96266335a91","direction":"outbound","asset":"BTC","principal":"0.02117324","occurredAt":"2025-02-02T00:00:00Z","kind":"withdrawal"},
+                {"id":"a31b81c6-643f-4019-a1f9-c53f10928ba3","direction":"outbound","asset":"BTC","principal":"0.00302311","occurredAt":"2025-01-04T00:00:00Z","kind":"withdrawal"}
+            ]}),
+        );
+    }),
+    ("assistant-panel-tied-share", |a| {
+        let choice = |id: &str, at: &str| json!({"id":id,"direction":"outbound","asset":"BTC","principal":"0.02117324","occurredAt":at,"kind":"withdrawal","rank":"largest","tied":true});
+        let output = json!({"ok":true, "more_tied":false, "tied_choices":[
+            choice("a4537420-bc25-4792-a811-f96266335a91","2025-02-02T00:00:00Z"),
+            choice("a31b81c6-643f-4019-a1f9-c53f10928ba3","2025-05-14T00:00:00Z")
+        ]});
+        scene_share(
+            a,
+            "Set a note on my largest withdrawal. If tied, let me choose.",
+            "ui.transactions.extremes",
+            output,
+        );
+    }),
+    ("assistant-panel-ranked-edit", |a| {
+        scene_tool_consent(
+            a,
+            "Set the note on my largest BTC withdrawal to Equipment 42.",
+            "ui.transactions.extremes",
+        );
+        let card = &mut a.assistant.pending_consents[0];
+        card.name = "ui.transactions.metadata.update".into();
+        card.egresses = false;
+        card.reversible = true;
+        card.can_allow_session = false;
+        card.arguments_preview = json!({"transaction":"a4537420-bc25-4792-a811-f96266335a91","note":"Equipment 42","selected":
+            {"id":"a4537420-bc25-4792-a811-f96266335a91","account":"Summit","direction":"outbound","asset":"BTC","principal":"0.02117324","occurredAt":"2025-02-02T00:00:00Z","query":{"order":"desc","asset":"BTC","kind":"withdrawal"},"tied":false,"inputVersion":2}});
+        let call = &mut a.assistant.messages[1].tool_calls[1];
+        call.name = card.name.clone();
+        call.arguments = card.arguments_preview.clone();
+    }),
+    ("assistant-panel-chosen-edit", |a| {
+        scene_tool_consent(
+            a,
+            "Choose May 14 and save the note.",
+            "ui.transactions.list",
+        );
+        let card = &mut a.assistant.pending_consents[0];
+        card.name = "ui.transactions.metadata.update".into();
+        card.egresses = false;
+        card.reversible = true;
+        card.can_allow_session = false;
+        card.arguments_preview = json!({"transaction":"a31b81c6-643f-4019-a1f9-c53f10928ba3","note":"Equipment 42","selected":
+            {"id":"a31b81c6-643f-4019-a1f9-c53f10928ba3","account":"Summit","direction":"outbound","asset":"BTC","principal":"0.02117324",
+             "occurredAt":"2025-05-14T00:00:00Z","chosenByDate":true,"tied":false,"inputVersion":2,
+             "query":{"order":"desc","asset":"BTC","kind":"withdrawal","since":"2025-05-14T00:00:00Z","until":"2025-05-14T23:59:59Z"}}});
+        let call = &mut a.assistant.messages[1].tool_calls[1];
+        call.name = card.name.clone();
+        call.arguments = card.arguments_preview.clone();
+    }),
+    ("assistant-send-review", |a| {
+        scene_model(a);
+        scene_page(a);
+        // Bind the chosen model to its loaded provider row before the
+        // simulated click, just as the first interactive frame would.
+        picker::poll(a, &mut Tx::default());
+        synthetic::load_worked(a);
+        a.assistant.book = chat::book_now(a);
+        a.assistant.draft = TextEdit::new("Continue");
+        // Exercise the same pre-send check as the composer without ever sending.
+        chat::review_draft(a);
+    }),
+    ("assistant-panel-recipient", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_worked(a);
     }),
     ("assistant-panel-consent", |a| {
         scene_model(a);
@@ -2063,20 +2279,38 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page_shared(a);
         a.assistant.page_off = true;
     }),
-    // SYNTHETIC: a failed turn's error under the thread (the page's alert and the message's line).
+    // SYNTHETIC: one failure, with the same message in both state fields.
     ("assistant-thread-error", |a| {
-        scene_model(a);
+        choose_here(a, "claude", "opus");
         scene_page(a);
         synthetic::load_pending(a);
         a.assistant.streaming = false;
         if let Some(m) = a.assistant.messages.last_mut() {
             m.status = model::MsgStatus::Error;
-            m.error_code = Some("provider_unreachable".into());
-            m.error_message =
-                Some("Could not reach the model provider at http://127.0.0.1:11434/v1.".into());
+            m.error_code = Some("ai_auth_failed".into());
+            m.provider = Some("claude".into());
+            m.error_message = Some("Claude Code could not authenticate.".into());
         }
-        a.assistant.error =
-            Some("Could not reach the model provider at http://127.0.0.1:11434/v1.".into());
+        a.assistant.error = Some("Claude Code could not authenticate.".into());
+        if let Some(book) = chat::book_now(a) {
+            a.assistant.book = Some(book.clone());
+            a.assistant.retry = Some(chat::Turn {
+                request_id: "synthetic".into(),
+                assistant_id: "la1".into(),
+                user_id: "lu1".into(),
+                observed: Default::default(),
+                no_persist: true,
+                provider: "claude".into(),
+                model: "opus".into(),
+                started: true,
+                stopping: false,
+                prompt: a.assistant.messages[0].content.clone(),
+                parked: Some(tray::capture(a, book)),
+                previous_page: None,
+                new_files: vec![],
+                carried: vec![],
+            });
+        }
     }),
     ("assistant-panel-error", |a| {
         scene_model(a);
@@ -2304,12 +2538,6 @@ pub fn docked_width(app: &App) -> f32 {
         _ if app.detail.maximized || sheet => -details,
         _ => panel::width(app, window) - details,
     }
-}
-
-/// The right panel (title bar toggle) beside the page frame: empty, since the panel docks
-/// inside the page frame (`dock`), where the web's `RightPanel` sits.
-pub fn right_panel(_app: &App, _cx: &mut Cx<App>, _tk: &Tk) -> El {
-    rune::el()
 }
 
 /// The panel docked inside the page frame, beside the page. This module decides what the dock

@@ -369,11 +369,24 @@ largest or smallest observations. Local totals include fees and signed
 wallet changes. Tied observations show wallet names and BTC amounts in
 sats so you can distinguish entries with identical timestamps. The model
 receives a count and display status, plus tie information for rankings.
-If the model needs the figures for analysis, Kassiber asks before sharing them.
+If the model needs the figures for analysis, Kassiber asks you to
+review them before sharing. Choose **Keep local** to decline, or
+**Share once** for the displayed set. Expand **Technical details** to
+inspect exact fields. The info button on a finished reply shows its
+privacy receipt.
 
 Every mode normally sends your messages and conversation text to the
 chosen provider. Pasted text and details repeated in an answer can travel
 again. A provider can retain them. Start a new chat to leave them behind.
+After reopening history or changing the recipient, pressing Send offers
+the destination in a small menu. Choose it to send or cancel to keep your
+draft. Use **… → Clear chat** to leave the previous conversation behind.
+Changing permissions in a text chat with the same model needs no confirmation.
+If the next message could send previously withheld attachments, the Send
+menu shows the destination and says the chat includes attachments.
+The page chip shows context for the next send. Changing mode alone sends
+nothing and holds queued work.
+Saving evidence with a file waits for an explicit continuation.
 
 When the model asks to analyze the largest withdrawal in Private,
 Kassiber can ask to share one result with its ID, timestamp, direction, asset and
@@ -386,8 +399,14 @@ fields. A different result needs its own decision. Declining a transaction
 result withholds further transaction and transfer details for that answer.
 If the model requests transaction lists, searches, rankings or transfer
 comparisons together in a round of up to eight read calls, compact
-results can share one preview. Help lookups can accompany them. The decision
-applies to the entire preview once. Separate rounds can still need separate reviews. Changes and network
+results can share one preview. Help lookups can accompany them. The desktop
+shows the number of included rows and totals, which can include repeated
+entries across lookups. Longer lists scroll within the card, in pages of
+up to 50. The date range covers all included rows when their dates are known.
+Use **Technical details** for the complete payload. Unrecognized results
+show the full payload directly. Browsing pages stays local. **Share all**
+applies to the entire preview, including other pages, once.
+Separate rounds can still need separate reviews. Changes and network
 requests keep their own authorization rules.
 
 For a table it cannot map, the assistant can ask to share just the proposed
@@ -544,7 +563,8 @@ require clarification. A stale plan cannot run in any mode.
 The [provider access limit](#agent-access) applies in every mode. A
 restricted provider or the daemon option `sharing=private` gets summaries in
 Full access. Withheld details stay local without an offer to widen access.
-
+The review before carrying a conversation to a different recipient or
+sharing previously withheld files is separate from tool approvals.
 
 The CLI option `--permission-mode approval|auto|full_access` and daemon
 `permission_mode` argument on a new chat default to `approval`.
@@ -620,7 +640,7 @@ Completions work through the detected or chosen format.
 ### Setting up the assistant in the desktop
 
 One setup, **Set up the assistant**, chooses how Kassiber reaches a model. It
-appears on the Assistant page and in the side panel while no model is
+appears in the Assistant panel while no model is
 chosen, in place of the composer. Settings → Assistant → **Add provider**
 uses the same form with Cancel and Add or Save in the page footer.
 First-run book setup leaves provider configuration to these screens.
@@ -674,7 +694,7 @@ whose prompts leave this device the way says so and what does not leave
 which test and save require, and **Restrict what the assistant can use**,
 unticked, which sets the provider's [agent access](#agent-access) to
 restricted. **Test connection** is the only thing that contacts the provider;
-once it lists models they appear as choices, and on the Assistant page
+once it lists models they appear as choices, and in the Assistant panel
 **Use** *model* saves the provider, makes it the default and the chat's model.
 In Settings the footer saves without a test. Editing a saved provider opens
 its fields in one column (name, address, key, privacy, model and test).
@@ -960,16 +980,6 @@ A regular `claude auth status` can therefore show a login that Kassiber cannot
 use, for example when it depends on an `apiKeyHelper` in a settings file.
 Use `claude --setting-sources "" auth status --json` to check a direct login.
 
-If Claude Code supplies the answer only in its successful final result,
-Kassiber displays that text once. A result flagged as an error never
-supplies fallback text. An empty result without a tool call reports a
-failure.
-For failed turns, Kassiber uses Claude's structured error category and
-terminal status to distinguish sign-in, access, usage limits, model,
-context size and availability errors. It discards the raw failure text.
-An explicit Claude retry notice with HTTP 401 or 403 ends the turn before
-a timeout can mask the login or access issue. Other CLI retries continue.
-
 OpenCode discovery and chat support the 1.x CLI (tested with 1.18.10) and stable
 2.x (tested with 2.2.0). Version 2 uses its current model/provider HTTP endpoints
 and a random-password-authenticated loopback server. Its provider settings are
@@ -1106,13 +1116,9 @@ standard speed after usage credits ran out, which leaves the state `on` and is
 recognised by its fixed key or its leading "Fast mode disabled", never
 forwarded), the turn continues at
 standard speed and the daemon emits an `ai.chat.status` with phase
-`fast_mode_unavailable`, which the desktop shows under the answer and
-`kassiber chat` prints. The answer keeps it too: the terminal `ai.chat`
-provenance lists it in `notices` (so `kassiber chat --machine` returns it), and
-a stored assistant message keeps that provenance, from which the desktop shows
-the notice again when a saved chat is reopened, including in a branched or
-edited chat that copied the answer (see `seed_notices` below). Only
-recognised notice phases are listed, never provider text: this one and
+`fast_mode_unavailable`. The desktop and rendered CLI quietly continue.
+The phase stays available in machine provenance and saved history.
+The desktop only shows the separate notice for
 `reasoning_effort_unavailable` (see [Reasoning effort over
 HTTP](#reasoning-effort-over-http)). Copilot, OpenCode
 and HTTP providers have no fast mode, and no provider stores it as a default.
@@ -1150,7 +1156,7 @@ native CLI must not refresh global runtime status or start other providers.
 Stored configuration and cached models remain visible without discovery.
 First use still requires Kassiber's off-device acknowledgement.
 
-Until a model is chosen, the empty chat (the Assistant page and the panel)
+Until a model is chosen, the empty chat in either panel size
 shows **Set up the assistant** (see
 [Setting up the assistant](#setting-up-the-assistant-in-the-desktop)) in place
 of the composer. Showing it reads only the provider list and cached check
@@ -1169,27 +1175,48 @@ the current selection. The picker is keyboard-driven: Mod+Shift+M opens it
 from the composer, the arrow keys and Enter pick a row, Mod+1…9 pick the nth
 row, Mod+D stars or unstars the highlighted row, and Mod+Shift+Up/Down switch
 provider. Keys that confirm an input-method composition never pick or star a
-model. The collapsed trigger shows the provider name, model and privacy
-posture, then the chosen reasoning level (none for Auto), a bolt while fast
-mode is on, and an open lock while the chat runs in Full access.
+model. The composer shows the provider mark, model name, chosen reasoning
+level (none for Auto) and a bolt while fast mode is on. Hover or use a
+screen reader for the provider name, full model name and where prompts go.
+The Claude CLI picker shows built-in aliases. **Check models** checks
+Claude Code's sign-in and version. It cannot confirm which models your
+account can use. **Claude default** leaves the choice of model to the installed Claude agent.
+Choosing a family such as **Claude Sonnet** passes its alias to Claude,
+which resolves the version at runtime. The list shows the full name and
+the composer omits the repeated Claude prefix. The destination
+below the list follows the highlighted model, including Ollama cloud routes.
+Searching hides the provider rail until the search is cleared.
 
-The picker is also where the model's traits live, laid out after T3 Code's
-composer picker: there are no separate effort or permission menus in the
-composer toolbar.
+If Claude Code supplies the answer only in its successful final result,
+Kassiber displays that text once. A result flagged as an error never
+supplies fallback text. An empty result without a tool call reports a
+failure. The desktop also labels blank replies in older chats locally.
+For failed turns, Kassiber uses Claude's structured error category and
+terminal status to distinguish sign-in, access, usage limits, model,
+context size and availability errors. It discards the raw failure text.
+An explicit Claude retry notice with HTTP 401 or 403 ends the turn before
+a timeout can mask the login or access issue. Other CLI retries continue.
+The desktop shows the failure once in the conversation. **Details** exposes
+the error code. **Switch model** opens the picker. **Retry** is available for
+an unanswered question with its original files still present and no tool
+activity or recovery receipt. Retrying preserves a separate draft and keeps
+queued questions on hold. Changing the recipient still requires review.
 
 - **Reasoning column.** Beside the list, under the selected model's name:
   **Auto** (the default, which sends no level) and only the levels the
   model advertises in its capability data (Kassiber's known levels low through
-  ultra, nothing made up). A model that takes no effort has no column,
-  including a native agent's model whose checked row says so, and a stored
-  level drops back to Auto. A native agent whose model is not checked yet
-  lists only Auto and a stored choice, with a hint that Check models names
+  ultra, nothing made up). For models without effort levels, a stored
+  choice drops back to Auto. Wide pickers show **No effort levels** in
+  place of controls. Narrow pickers omit the empty column. A native agent
+  whose model is not checked yet lists only Auto and a stored choice,
+  with a hint that Check models names
   the rest; Claude and Copilot list their published fixed levels. While an
   answer streams the column is shown locked.
 - **Footer.** A **Standard | Fast** toggle, only for a model whose checked
   row offers fast mode, with the higher-rate billing note shown beside it
-  while Fast is on, and the chat's permission mode as a menu of the
-  three modes with their descriptions. Changing the mode there behaves as
+  while Fast is on, and the chat's permission mode. Hover over a mode icon
+  or use the arrow keys to preview its effects. Click or press Enter to
+  choose it. Changing the mode there behaves as
   described under [Permission modes](#permission-modes).
 
 Picking a model with reasoning levels keeps the picker open and moves focus to
@@ -1962,7 +1989,11 @@ the catalog through the broker's 0600 manifest file or Codex's JSON-RPC, well un
 The desktop sends `tool_profile` with every turn: the provider's tool set
 from Settings → Assistant, **All tools** (`full`), **Focused** (`scoped`)
 or **Minimal** (`core`), kept with the UI preferences by provider name.
-The default is **All tools**. The tool set follows the provider. The chat's permission mode governs both
+HTTP providers start with **Focused**. Common transaction, transfer and
+table questions start with a small set of relevant tools and can load
+other areas. Native CLI providers start with **All tools** because their
+catalog is fixed for the turn. An existing explicit choice takes precedence.
+The tool set follows the provider. The chat's permission mode governs both
 sharing and actions within that tool set.
 
 Small local models are the reason `scoped` and `core` exist: every schema
@@ -2103,8 +2134,8 @@ it.
 The context is
 inserted as untrusted navigation state immediately before the current user
 turn; it never grants filesystem access and is not a replacement for a typed
-read tool. Every question shares the page it is asked on, shown as a page card
-beside the attached files in the composer; removing it leaves the page (route,
+read tool. When page sharing is active, the composer shows the page beside
+the attached files as a card or a compact chip. Removing it leaves the page (route,
 filters, counts and the chart selection) out of the next question only, so a
 pinned or open item then travels as its typed entity and capability packs
 alone, and with no item the turn carries no `screen_context`. A page's
@@ -2443,7 +2474,38 @@ and starts the chosen message after the daemon finishes saving the stopped
 turn. Stop alone lets the next queued message run. Editing a queued message
 restores its files, original page selection, chart filters and pinned item.
 Edit waits for uploads to finish. A draft with attachments stays separate
-even before you type. Use Edit to add text to a file-only draft before sending it.
+even before you type. Sending a PDF or image without a message starts
+a read-only check, including any newly attached tables. Only the new
+files are available. The chat model gets file IDs and types. Approval
+and Auto ask before using the separate local reader and again before
+sharing its detailed result. Full access can send the extracted rows
+and summary directly to an unrestricted model. The original stays local.
+Editing a queued check or retrying a failed send restores the files
+with an empty message. Sending again without typing keeps the check read-only.
+A later turn that widens sharing requires recipient review before the
+original can travel with the conversation.
+
+With only CSV, TSV, XLSX or XLSM files attached,
+pressing Send without a message checks the newly attached tables locally
+and asks the model to explain the result. All modes withhold filenames and
+sample cell values for this check. If a mapping is unclear, the model can
+request filtered column names. Approval and Auto ask before sharing them.
+Full access can share them directly. A typed follow-up can include more
+file details under the active sharing settings. The only tool available on that
+turn is the table analyzer. It can test a proposed column mapping on the
+file. No rows are imported. Follow up to resolve ambiguous fees or request
+a reviewed import. The generic ledger
+check cannot confirm that a dedicated exchange importer supports the file.
+The check can identify up to 25 issues per table by original one-based row
+number, including the header and blank rows in the numbering. A truncation
+flag means there may be more. An outbound fee warning asks whether the
+amount already includes the fee. Confirm that convention before importing.
+For a custom map, check any omitted column numbers against the file, especially
+units, fees and descriptions. The importer refuses a possible omitted unit
+when the amount would otherwise default to BTC. A mapping that passes can
+still select the wrong column. See [mapping an export](imports.md#mapping-the-columns-yourself---column-map).
+After a successful attachment import the receipt includes the wallet's
+actual transaction count, including existing rows.
 Page requests, chart follow-ups and edits to posted messages leave the
 composer's unsent files in place. A chart follow-up uses the current page
 selection and leaves a separate draft's selection intact.
@@ -2455,7 +2517,8 @@ puts waiting questions on hold. Opening a saved chat in the same book also
 holds the current draft and its ready files, cancels unfinished uploads and
 leaves previously sent files behind. These drafts require **Send now** or editing
 and resubmitting. They never run automatically in the new conversation.
-The page card collapses to a removable chip only after sending. Sent files leave the composer
+In an ongoing chat, the current page appears as a removable chip. A pending
+page request keeps its original page card. Sent files leave the composer
 and can be removed from **Files in this chat** to exclude them from later turns.
 
 A chat holds up to eight files, from the **+** button's native picker or

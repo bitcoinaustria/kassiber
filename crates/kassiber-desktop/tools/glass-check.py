@@ -88,9 +88,9 @@ ov("txdetail-add-menu", S("detail-details"), [("tap", "txd-add-surface")], "txd-
 ov("assistant-more-menu", R("/assistant"), [("tap", "asst-more")], "asst-more-menu", "menu")
 ov("assistant-history-menu", R("/assistant"), [("tap", "asst-more"), ("tap", "asst-menu-history")], "asst-history-menu", "submenu")
 ov("assistant-panel-add-menu", [], [("key", "i", "cmd"), ("tap", "asst-add-surface")], "asst-add-menu", "menu")
-ov("assistant-panel-more-menu", S("assistant-thread-panel"), [("tap", "asst-panel-more")], "asst-panel-more-menu", "menu")
-ov("assistant-picker", R("/assistant"), [("tap", "asst-picker-page")], "asst-pick-pop-page", "popover (cached reads only)")
-ov("assistant-picker-permission", R("/assistant"), [("tap", "asst-picker-page"), ("tap", "asst-pick-perm")], "asst-pick-perm-menu", "menu")
+ov("assistant-panel-more-menu", S("assistant-thread-panel"), [("tap", "asst-more")], "asst-more-menu", "menu")
+ov("assistant-picker", R("/assistant"), [("tap", "asst-picker-panel")], "asst-pick-pop-panel", "popover (cached reads only)")
+ov("assistant-picker-permission", R("/assistant"), [("tap", "asst-picker-panel"), ("tap", "asst-pick-perm-footer-panel")], "asst-pick-perm-menu", "menu")
 ov("assistant-sheet", [], [("key", "i", "cmd")], "asst-sheet-scrim", "root-level blur scrim; the sheet slides in", size="1000x800")
 # ---- review / reconcile ----
 ov("reconcile-tools-year", R("/reconcile?mode=tools"), [("tap", "rc-tools-choose"), ("file", CSV), ("wait", 0.8), ("tap", "rc-tools-year")], "*rc-year-(all|[0-9]{4})", "popover (local cross-check)")

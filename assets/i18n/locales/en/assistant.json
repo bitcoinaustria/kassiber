@@ -64,6 +64,40 @@
     }
   },
   "composer": {
+    "privateHint": "Your model gets the chat and summaries. Kassiber asks before sharing book or file details.",
+    "fullHint": "Your model can read book and file details, make changes and use the network without asking.",
+    "restrictedFullHint": "This provider has limited access. Full access runs available tools without sharing withheld details.",
+    "restrictedHint": "This provider is restricted. Sharing book or file details still needs approval.",
+    "sendWithHistory": "Send chat to {{provider}} · {{model}}",
+    "sendWithFiles": "Send chat and attachments to {{provider}} · {{model}}",
+    "inspectFiles": "Check the new attachments. Which transactions can you identify, what is missing and what should I do next? Leave the book unchanged.",
+    "shareBatch": "Share {{count}} transaction results with {{provider}}?",
+    "analyzeTableHint": "Send to check the file, or ask a question",
+    "analyzeTable": "Check the attached tables locally. Tell me what can be imported, which rows need attention and what to do next. Don’t change the book.",
+    "resumeEvidence": "Continue the evidence review. Ask before sharing details.",
+    "shareAll": "Share all {{count}}",
+    "previousRows": "Previous rows",
+    "nextRows": "Next rows",
+    "previewRange": "Rows {{first}}–{{last}} of {{total}}",
+    "resultNumber": "Result {{n}}",
+    "shareMixed": "Share {{rows}} and {{totals}} with {{provider}}?",
+    "rows_one": "1 transaction",
+    "rows_other": "{{count}} transactions",
+    "groupTotals_one": "1 total",
+    "groupTotals_other": "{{count}} totals",
+    "shareOnce": "Share once",
+    "shareArea": "Share details about {{area}} with {{provider}}?",
+    "selectedItem": "the selected item",
+    "shareTitle": "Share these details with {{provider}}?",
+    "shareColumns": "Share these column names with {{provider}}?",
+    "columnReason": "The model can match columns using only the text below. Check that the names contain no private information.",
+    "shareReason": "Details may appear in chat history.",
+    "shareRows_one": "Share 1 transaction with {{provider}}?",
+    "shareRows_other": "Share {{count}} transactions with {{provider}}?",
+    "entryFields": "Includes transaction IDs, types and any fees.",
+    "keepLocal": "Keep local",
+    "shareTotals": "Share totals with {{provider}}?",
+    "shareEntries": "Share transaction details with {{provider}}?",
     "placeholder": "Ask anything",
     "followUpPlaceholder": "Add a follow-up…",
     "stopGenerating": "Stop generating",
@@ -117,7 +151,7 @@
       "claudeHint": "Faster Opus output, billed at a higher rate"
     },
     "permission": {
-      "label": "Permission mode",
+      "label": "Permissions",
       "approval": {
         "label": "Approval",
         "description": "Ask before sharing details, changing the book or contacting other services."
@@ -138,7 +172,7 @@
       },
       "scoped": {
         "label": "Focused",
-        "description": "Picks the tools for each question, and the model can load more areas. Suits small local models."
+        "description": "Starts with the tools for your question. HTTP models can request more as they work."
       },
       "core": {
         "label": "Minimal",
@@ -165,7 +199,9 @@
       "hint": "Sent with every question. Remove one to stop sending it.",
       "remove": "Remove",
       "removeNamed": "Remove {{filename}} from this chat"
-    }
+    },
+    "autoTrusted": "This local or confidential model can read details and use refreshes enabled for reports. Other network requests and tax decisions need approval.",
+    "modeStops": "Changing mode stops this answer and pauses queued messages."
   },
   "prompts": {
     "reviewQuarantine": {
@@ -186,8 +222,6 @@
     "scrollToLatestShort": "Scroll to latest"
   },
   "message": {
-    "readingKey": "Reading provider key…",
-    "readingKeychain": "Waiting for Keychain…",
     "imageReference": "Image reference",
     "openImage": "Open image: {{name}}",
     "imageOpenFailed": "The image could not be opened.",
@@ -196,6 +230,23 @@
     "thoughtFor": "Thought for {{duration}}",
     "generating": "Generating",
     "chatFailed": "Chat failed",
+    "preparingChat": "Preparing chat…",
+    "readingKey": "Reading provider key…",
+    "readingKeychain": "Waiting for Keychain…",
+    "keyUnavailable": "Couldn’t read the provider key. Retry or check the key in Settings → Assistant.",
+    "keychainUnavailable": "Couldn’t read the provider key. Retry and allow Keychain access if prompted.",
+    "retry": "Retry",
+    "switchModel": "Switch model",
+    "details": "Details",
+    "claudeLogin": "For a direct Claude account, run `claude auth login` in Terminal. For a gateway, check its credentials.",
+    "unreachable": "Couldn’t reach the provider. Check the connection or switch models.",
+    "claudeAuth": "Claude Code couldn’t sign in. Check your Claude login or gateway, then try again.",
+    "accessDenied": "The provider denied access. Check your account and plan or switch models.",
+    "rateLimit": "Usage limit reached. Wait for it to reset or switch models.",
+    "modelUnavailable": "The model or endpoint wasn’t found. Check the provider or switch models.",
+    "contextLimit": "This request is too long. Shorten it or start a new chat.",
+    "unavailable": "Claude is temporarily unavailable. Try again later or switch models.",
+    "noAnswer": "No reply received. Check the selected model and try again.",
     "stoppedByUser": "Stopped by user.",
     "paused": "Paused after the round limit. It can pick up where it stopped.",
     "keepGoing": "Keep going",
@@ -213,7 +264,6 @@
     "showLess": "Show less",
     "code": "Code",
     "notice": {
-      "fast_mode_unavailable": "Fast mode was unavailable for this answer; it ran at standard speed.",
       "reasoning_effort_unavailable": "The model did not accept the reasoning effort; it answered without it."
     },
     "toolGroup_one": "Used {{count}} tool",
@@ -224,6 +274,7 @@
   "work": {
     "thinking": "Thinking",
     "thought": "Thought",
+    "progress": "{{steps}} steps finished",
     "workedFor": "Worked for {{duration}}",
     "worked_one": "Worked through {{count}} step",
     "worked_other": "Worked through {{count}} steps",
@@ -315,6 +366,7 @@
     "syncMode": "sync {{mode}}"
   },
   "provenance": {
+    "details": "Answer details and privacy",
     "localTools_one": "{{count}} local tool",
     "localTools_other": "{{count}} local tools",
     "activeTx": "{{count}} active tx",
@@ -327,14 +379,14 @@
     "syncChecked": "sync checked",
     "localProvider": "local provider",
     "remoteProvider": "remote provider",
+    "reportSummaryShared": "report summary shared with the model",
     "advertisedTools_one": "{{count}} tool schema",
     "advertisedTools_other": "{{count}} tool schemas",
     "deniedTools_one": "{{count}} denied tool",
     "deniedTools_other": "{{count}} denied tools",
     "crossBookRead": "book-set data shared",
     "egressReceipt": "{{records}} outbound events / {{bytes}} bytes",
-    "answeredAt": "answered {{time}}",
-    "reportSummaryShared": "report summary shared with the model"
+    "answeredAt": "answered {{time}}"
   },
   "tool": {
     "summaryLabel": "Summary",
@@ -524,7 +576,9 @@
     "deleteChat": "Delete chat \"{{title}}\""
   },
   "modelPicker": {
-    "cliDefault": "CLI default",
+    "providerDefault": "{{provider}} default",
+    "noEffort": "No effort levels",
+    "effortHeading": "Effort",
     "selectModel": "Select model",
     "addProvider": "Add a provider",
     "noProviderConfigured": "No provider configured",
@@ -538,10 +592,10 @@
     "searchModels": "Search models…",
     "checkingProvider": "Checking local provider status…",
     "staleModels": "Showing last known models · {{error}}",
-    "unusableModelsHidden_one": "{{count}} model hidden that can't use tools or answer in text.",
-    "unusableModelsHidden_other": "{{count}} models hidden that can't use tools or answer in text.",
-    "unusableModelsShown_one": "Showing {{count}} model that can't use tools or answer in text.",
-    "unusableModelsShown_other": "Showing {{count}} models that can't use tools or answer in text.",
+    "unusableModelsHidden_one": "{{count}} model hidden",
+    "unusableModelsHidden_other": "{{count}} models hidden",
+    "unusableModelsShown_one": "{{count}} extra model",
+    "unusableModelsShown_other": "{{count}} extra models",
     "showAllModels": "Show all models",
     "showAllModelsHint": "Hidden are models whose listing says they take no tools or give no text answer, and models a listing says nothing about whose name marks them as embedding, speech, image, moderation or realtime models. Your selected, default and favorite models always stay listed.",
     "remoteConfirm": "Use {{provider}} for chat? It reuses the provider's existing local CLI login/configuration, but prompts and selected Kassiber data may leave this device. Kassiber's typed tools stay capability-scoped; mutations and network access require consent. Provider-native coding tools are disabled.",
@@ -557,6 +611,8 @@
     "noUsableModels": "No model from this provider can run the assistant.",
     "noUsableModelsHint": "Use Show all models to pick one anyway.",
     "checkModelsHint": "Ask {{provider}} for its models now. Nothing is checked until you click.",
+    "aliases": "{{provider}} aliases",
+    "claudeCheckHint": "Check Claude Code’s sign-in and version. These are built-in aliases. Claude chooses the version when you send a message.",
     "staleShort": "last check failed",
     "posture": {
       "local": "local",
@@ -677,6 +733,21 @@
     "continuationDetails": "Continuation details"
   },
   "consent": {
+    "ranking": {
+      "largest": "Largest first · {{shown}} of {{total}}",
+      "smallest": "Smallest first · {{shown}} of {{total}}",
+      "tied": "The first amount is tied"
+    },
+    "totals": {
+      "incoming_one": "{{count}} incoming entry",
+      "incoming_other": "{{count}} incoming entries",
+      "outgoing_one": "{{count}} outgoing entry",
+      "outgoing_other": "{{count}} outgoing entries",
+      "feesAndChange": "Fees {{fee}} · Net change {{change}}",
+      "excluded": "{{n}} excluded from reports",
+      "withheld": "Amount kept private",
+      "scope": "Totals include entries excluded from reports and count both sides of transfers."
+    },
     "workbook": {
       "checks": {
         "no_such_key": "This key reference is missing from the file.",
@@ -728,6 +799,32 @@
     },
     "plan": {
       "description": "Kassiber recalculated this plan from the current book and file. Approving runs exactly this plan once.",
+      "fileTitle": "Review the file import",
+      "file": "File",
+      "sheet": "Sheet",
+      "columnsRow": "Column names on row",
+      "lastRow": "Last row",
+      "columns": "Column mapping",
+      "unused": "Columns left out of the import",
+      "roles": {
+        "date": "Date",
+        "type": "Type",
+        "direction": "Direction",
+        "amount": "Amount",
+        "asset": "Asset or unit",
+        "received": "Received",
+        "received_asset": "Unit received",
+        "sent": "Sent",
+        "sent_asset": "Unit sent",
+        "fee": "Fee",
+        "fee_asset": "Fee unit",
+        "note": "Description",
+        "counterparty": "Counterparty",
+        "txid": "Transaction ID",
+        "fiat_rate": "Rate",
+        "fiat_currency": "Currency",
+        "fiat_value": "Value"
+      },
       "target": "Into",
       "newWallet": "new connection {{label}}",
       "existingWallet": "{{label}}",
@@ -749,7 +846,9 @@
       "warnings": "Check before approving",
       "warning": {
         "type_map_decides_tax_kind": "The mapping translates the file's types into tax types. Check each one.",
-        "transfers_only_confirmed": "Every row imports as a deposit or withdrawal, as you confirmed.",
+        "transfers_only_confirmed": "Every row will be a deposit or withdrawal. Check that there are no trades.",
+        "non_entry_rows_skipped": "Rows that look like headings, totals or notes will be skipped.",
+        "non_entry_rows_imported": "Rows that look like headings, totals or notes will be imported as transactions.",
         "rows_already_present": "Some rows are already in this connection and are skipped.",
         "updates_existing_rows_not_rolled_back": "Existing transactions get the file's prices. A rollback does not undo that.",
         "overlaps_existing_history": "This connection already has transactions in the same period.",
@@ -763,10 +862,13 @@
         "wallet_label_taken": "A connection with this name already exists.",
         "nothing_to_import": "There are no new transactions in this file.",
         "amount_units_unconfirmed": "The file does not say which unit its amounts are in.",
+        "asset_column_unmapped": "Map the column containing the unit before importing these amounts.",
+        "fee_column_unmapped": "Map the fee column so the import includes the fees.",
+        "fee_convention_unconfirmed": "Check whether the amounts include the fees.",
         "row_kinds_from_amount_sign": "The file has no type column. Confirm it holds transfers only, or map the type column.",
         "rows_rejected": "Some rows would be rejected. Fix the column mapping first.",
         "columns_not_recognized": "The columns were not recognized.",
-        "header_is_preamble": "The first row is not the header. Remove the lines above it.",
+        "header_is_preamble": "Choose the row with the column names below the title.",
         "attachment_not_tabular": "Photos and PDFs use the on-device document import.",
         "rollback_removes_reviewed_work": "Rolling back would also delete reviewed work on these transactions.",
         "rollback_detaches_checkpoint_attachments": "Rolling back would unlink evidence from balance checkpoints. Review the links locally.",
@@ -806,11 +908,7 @@
     },
     "announce": "Approval needed: {{summary}}",
     "allow": "Allow",
-    "deny": "Deny",
-    "totals": {
-      "excluded": "{{n}} excluded from reports",
-      "feesAndChange": "Fees {{fee}} · Net change {{change}}"
-    }
+    "deny": "Deny"
   },
   "evidence": {
     "label": "Evidence needed",
@@ -960,8 +1058,6 @@
       "generic": "a visual"
     },
     "drawing": "Drawing {{source}} from your books…",
-    "provenance": "Drawn by Kassiber from your local books, not from the model's text.",
-    "provenanceShort": "Drawn by Kassiber from your books",
     "asOf": "as of {{date}}",
     "unknownValue": "unknown",
     "measure": {
@@ -1295,6 +1391,23 @@
     "edit": {
       "title": "Edit a transaction",
       "transaction": "Transaction",
+      "largestOut": "Largest outgoing amount",
+      "selectedOut": "Selected outgoing amount",
+      "selectedIn": "Selected incoming amount",
+      "largestIn": "Largest incoming amount",
+      "smallestOut": "Smallest outgoing amount",
+      "smallestIn": "Smallest incoming amount",
+      "tie": "Several transactions have this amount. Choose one before editing.",
+      "moreTied": "Other transactions also have this amount. Only the first three are shown.",
+      "internalId": "Transaction ID · {{id}}",
+      "withinWallet": "Ranked within wallet",
+      "fromDate": "From",
+      "toDate": "Through",
+      "matching": "Matching text",
+      "matchingDescription": "Description contains",
+      "matchingNote": "Note contains",
+      "matchingCounterparty": "Counterparty contains",
+      "flow": "Flow filter",
       "cleared": "Cleared",
       "unset": "Not set",
       "noTags": "No tags",

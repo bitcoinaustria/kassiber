@@ -64,6 +64,40 @@
     }
   },
   "composer": {
+    "privateHint": "Dein Modell erhält den Chat und Zusammenfassungen. Kassiber fragt nach, bevor es Details aus Buch oder Dateien teilt.",
+    "fullHint": "Dein Modell kann Buch- und Dateidetails lesen, Änderungen vornehmen und das Netzwerk nutzen, ohne nachzufragen.",
+    "restrictedFullHint": "Dieser Anbieter hat eingeschränkten Zugriff. Bei Vollzugriff laufen verfügbare Werkzeuge ohne Rückfrage. Gesperrte Details bleiben privat.",
+    "restrictedHint": "Dieser Anbieter ist eingeschränkt. Details aus Buch und Dateien erfordern weiterhin deine Freigabe.",
+    "sendWithHistory": "Chat an {{provider}} · {{model}} senden",
+    "sendWithFiles": "Chat und Anhänge an {{provider}} · {{model}} senden",
+    "inspectFiles": "Prüfe die neuen Anhänge. Welche Buchungen sind erkennbar, welche Angaben fehlen und wie geht es weiter? Ändere nichts im Buch.",
+    "shareBatch": "{{count}} Ergebnisse zu Buchungen mit {{provider}} teilen?",
+    "analyzeTableHint": "Zum Prüfen senden oder eine Frage stellen",
+    "analyzeTable": "Prüfe die angehängten Tabellen lokal. Was kann ich importieren, welche Zeilen muss ich prüfen und was ist der nächste Schritt? Ändere nichts im Buch.",
+    "resumeEvidence": "Setze die Belegprüfung fort. Frag nach, bevor du Details teilst.",
+    "shareAll": "Alle {{count}} teilen",
+    "previousRows": "Vorherige Zeilen",
+    "nextRows": "Nächste Zeilen",
+    "previewRange": "Zeilen {{first}}–{{last}} von {{total}}",
+    "resultNumber": "Ergebnis {{n}}",
+    "shareMixed": "{{rows}} und {{totals}} mit {{provider}} teilen?",
+    "rows_one": "1 Buchung",
+    "rows_other": "{{count}} Buchungen",
+    "groupTotals_one": "1 Summe",
+    "groupTotals_other": "{{count}} Summen",
+    "shareOnce": "Einmal teilen",
+    "shareArea": "Details zu „{{area}}“ mit {{provider}} teilen?",
+    "selectedItem": "Auswahl",
+    "shareTitle": "Diese Details mit {{provider}} teilen?",
+    "shareColumns": "Diese Spaltennamen an {{provider}} senden?",
+    "columnReason": "Zur Zuordnung der Spalten erhält das Modell nur den folgenden Text. Prüfe, ob die Namen private Angaben enthalten.",
+    "shareReason": "Details können im Chatverlauf erscheinen.",
+    "shareRows_one": "1 Buchung mit {{provider}} teilen?",
+    "shareRows_other": "{{count}} Buchungen mit {{provider}} teilen?",
+    "entryFields": "Enthält Buchungs-IDs, Arten und etwaige Gebühren.",
+    "keepLocal": "Lokal behalten",
+    "shareTotals": "Summen mit {{provider}} teilen?",
+    "shareEntries": "Buchungsdetails mit {{provider}} teilen?",
     "placeholder": "Frag mich etwas",
     "followUpPlaceholder": "Nachfrage hinzufügen…",
     "stopGenerating": "Generierung stoppen",
@@ -117,7 +151,7 @@
       "claudeHint": "Schnellere Opus-Antworten, zu einem höheren Tarif abgerechnet"
     },
     "permission": {
-      "label": "Berechtigungsmodus",
+      "label": "Berechtigungen",
       "approval": {
         "label": "Freigabe",
         "description": "Vor dem Teilen von Details, Änderungen am Buch und externen Abfragen nachfragen."
@@ -138,7 +172,7 @@
       },
       "scoped": {
         "label": "Fokussiert",
-        "description": "Wählt die Tools pro Frage aus; das Modell kann weitere Bereiche nachladen. Passt zu kleinen lokalen Modellen."
+        "description": "Startet mit den Tools für deine Frage. HTTP-Modelle können bei Bedarf weitere Tools nachladen."
       },
       "core": {
         "label": "Minimal",
@@ -165,7 +199,9 @@
       "hint": "Werden mit jeder Frage gesendet. Entferne eine, damit sie nicht mehr gesendet wird.",
       "remove": "Entfernen",
       "removeNamed": "{{filename}} aus diesem Chat entfernen"
-    }
+    },
+    "autoTrusted": "Dieses lokale oder vertrauliche Modell darf Details lesen und für Berichte aktivierte Aktualisierungen nutzen. Andere Netzwerkzugriffe und Steuerentscheidungen brauchen eine Freigabe.",
+    "modeStops": "Ein Wechsel stoppt die Antwort und pausiert wartende Nachrichten."
   },
   "prompts": {
     "reviewQuarantine": {
@@ -186,8 +222,6 @@
     "scrollToLatestShort": "Zum Neuesten"
   },
   "message": {
-    "readingKey": "Anbieterschlüssel wird gelesen…",
-    "readingKeychain": "Warte auf den Schlüsselbund…",
     "imageReference": "Bildverweis",
     "openImage": "Bild öffnen: {{name}}",
     "imageOpenFailed": "Das Bild konnte nicht geöffnet werden.",
@@ -196,6 +230,23 @@
     "thoughtFor": "{{duration}} nachgedacht",
     "generating": "Wird generiert",
     "chatFailed": "Chat fehlgeschlagen",
+    "preparingChat": "Chat wird vorbereitet…",
+    "readingKey": "Anbieterschlüssel wird gelesen…",
+    "readingKeychain": "Warte auf den Schlüsselbund…",
+    "keyUnavailable": "Anbieterschlüssel konnte nicht gelesen werden. Versuche es erneut oder prüfe den Schlüssel unter Einstellungen → Assistent.",
+    "keychainUnavailable": "Anbieterschlüssel konnte nicht gelesen werden. Versuche es erneut und erlaube bei Nachfrage den Zugriff auf den Schlüsselbund.",
+    "retry": "Erneut versuchen",
+    "switchModel": "Modell wechseln",
+    "details": "Details",
+    "claudeLogin": "Für ein direktes Claude-Konto führe `claude auth login` im Terminal aus. Bei einem Gateway prüfe die Zugangsdaten.",
+    "unreachable": "Anbieter nicht erreichbar. Prüfe die Verbindung oder wechsle das Modell.",
+    "claudeAuth": "Anmeldung bei Claude Code fehlgeschlagen. Prüfe deine Claude-Anmeldung oder dein Gateway und versuch es erneut.",
+    "accessDenied": "Der Anbieter hat den Zugriff verweigert. Prüfe dein Konto und Abo oder wechsle das Modell.",
+    "rateLimit": "Nutzungslimit erreicht. Warte, bis es zurückgesetzt wird, oder wechsle das Modell.",
+    "modelUnavailable": "Modell oder Endpunkt nicht gefunden. Prüfe den Anbieter oder wechsle das Modell.",
+    "contextLimit": "Diese Anfrage ist zu lang. Kürze sie oder starte einen neuen Chat.",
+    "unavailable": "Claude ist vorübergehend nicht verfügbar. Versuch es später erneut oder wechsle das Modell.",
+    "noAnswer": "Keine Antwort erhalten. Prüfe das gewählte Modell und versuche es erneut.",
     "stoppedByUser": "Von dir gestoppt.",
     "paused": "Nach dem Rundenlimit pausiert. Die Arbeit kann dort weitergehen, wo sie aufgehört hat.",
     "keepGoing": "Weitermachen",
@@ -213,7 +264,6 @@
     "confirmEdit": "Bearbeitung bestätigen",
     "cancelEdit": "Bearbeitung abbrechen",
     "notice": {
-      "fast_mode_unavailable": "Der Schnellmodus war für diese Antwort nicht verfügbar; sie lief mit Standardtempo.",
       "reasoning_effort_unavailable": "Das Modell hat den Denkaufwand nicht angenommen; es hat ohne ihn geantwortet."
     },
     "toolGroup_one": "{{count}} Tool verwendet",
@@ -224,6 +274,7 @@
   "work": {
     "thinking": "Denkt nach",
     "thought": "Nachgedacht",
+    "progress": "{{steps}} Schritte abgeschlossen",
     "workedFor": "{{duration}} gearbeitet",
     "worked_one": "{{count}} Arbeitsschritt",
     "worked_other": "{{count}} Arbeitsschritte",
@@ -315,6 +366,7 @@
     "syncMode": "Sync {{mode}}"
   },
   "provenance": {
+    "details": "Antwortdetails und Datenschutz",
     "localTools_one": "{{count}} lokales Tool",
     "localTools_other": "{{count}} lokale Tools",
     "activeTx": "{{count}} aktive Tx",
@@ -327,14 +379,14 @@
     "syncChecked": "Sync geprüft",
     "localProvider": "lokaler Provider",
     "remoteProvider": "Remote-Provider",
+    "reportSummaryShared": "Berichtszusammenfassung an das Modell gesendet",
     "advertisedTools_one": "{{count}} Tool-Schema",
     "advertisedTools_other": "{{count}} Tool-Schemas",
     "deniedTools_one": "{{count}} abgelehntes Tool",
     "deniedTools_other": "{{count}} abgelehnte Tools",
     "crossBookRead": "Bücher-Set-Daten geteilt",
     "egressReceipt": "{{records}} ausgehende Ereignisse / {{bytes}} Bytes",
-    "answeredAt": "beantwortet {{time}}",
-    "reportSummaryShared": "Berichtszusammenfassung an das Modell gesendet"
+    "answeredAt": "beantwortet {{time}}"
   },
   "tool": {
     "summaryLabel": "Zusammenfassung",
@@ -524,7 +576,9 @@
     "deleteChat": "Chat „{{title}}“ löschen"
   },
   "modelPicker": {
-    "cliDefault": "CLI-Standard",
+    "providerDefault": "Standard von {{provider}}",
+    "noEffort": "Keine Denkstufen",
+    "effortHeading": "Denkaufwand",
     "selectModel": "Modell wählen",
     "addProvider": "Provider hinzufügen",
     "noProviderConfigured": "Kein Provider konfiguriert",
@@ -538,10 +592,10 @@
     "searchModels": "Modelle suchen…",
     "checkingProvider": "Status des lokalen Providers wird geprüft…",
     "staleModels": "Letzte bekannte Modelle werden angezeigt · {{error}}",
-    "unusableModelsHidden_one": "{{count}} Modell ausgeblendet, das keine Tools nutzen oder nicht in Text antworten kann.",
-    "unusableModelsHidden_other": "{{count}} Modelle ausgeblendet, die keine Tools nutzen oder nicht in Text antworten können.",
-    "unusableModelsShown_one": "{{count}} Modell wird angezeigt, das keine Tools nutzen oder nicht in Text antworten kann.",
-    "unusableModelsShown_other": "{{count}} Modelle werden angezeigt, die keine Tools nutzen oder nicht in Text antworten können.",
+    "unusableModelsHidden_one": "{{count}} Modell ausgeblendet",
+    "unusableModelsHidden_other": "{{count}} Modelle ausgeblendet",
+    "unusableModelsShown_one": "{{count}} Modell zusätzlich",
+    "unusableModelsShown_other": "{{count}} Modelle zusätzlich",
     "showAllModels": "Alle Modelle anzeigen",
     "showAllModelsHint": "Ausgeblendet sind Modelle, die laut Modellliste keine Tools unterstützen oder keine Textantwort geben, und Modelle ohne solche Angaben, deren Name sie als Embedding-, Sprach-, Bild-, Moderations- oder Realtime-Modelle ausweist. Dein gewähltes Modell, das Standardmodell und deine Favoriten bleiben immer sichtbar.",
     "remoteConfirm": "{{provider}} für den Chat verwenden? Die vorhandene lokale CLI-Anmeldung/-Konfiguration wird wiederverwendet, Prompts und ausgewählte Kassiber-Daten können dieses Gerät aber verlassen. Kassibers typisierte Tools bleiben auf ihre Berechtigungen beschränkt; Änderungen und Netzwerkzugriffe erfordern deine Freigabe. Provider-eigene Coding-Tools sind deaktiviert.",
@@ -557,6 +611,8 @@
     "noUsableModels": "Kein Modell dieses Providers eignet sich für den Assistenten.",
     "noUsableModelsHint": "Wähle über „Alle Modelle anzeigen“ trotzdem eines aus.",
     "checkModelsHint": "{{provider}} jetzt nach seinen Modellen fragen. Ohne Klick wird nichts geprüft.",
+    "aliases": "{{provider}}-Kurznamen",
+    "claudeCheckHint": "Anmeldung und Version von Claude Code prüfen. Die Modellnamen sind voreingestellt. Claude wählt die Version beim Senden aus.",
     "staleShort": "letzte Prüfung fehlgeschlagen",
     "posture": {
       "local": "lokal",
@@ -677,6 +733,21 @@
     "continuationDetails": "Details zum Fortsetzen"
   },
   "consent": {
+    "ranking": {
+      "largest": "Größte zuerst · {{shown}} von {{total}}",
+      "smallest": "Kleinste zuerst · {{shown}} von {{total}}",
+      "tied": "Der erste Betrag kommt mehrmals vor"
+    },
+    "totals": {
+      "incoming_one": "{{count}} Eingang",
+      "incoming_other": "{{count}} Eingänge",
+      "outgoing_one": "{{count}} Ausgang",
+      "outgoing_other": "{{count}} Ausgänge",
+      "feesAndChange": "Gebühren {{fee}} · Nettoänderung {{change}}",
+      "excluded": "{{n}} von Berichten ausgeschlossen",
+      "withheld": "Betrag bleibt privat",
+      "scope": "Die Summen berücksichtigen auch ausgeschlossene Buchungen und beide Seiten von Transfers."
+    },
     "workbook": {
       "checks": {
         "no_such_key": "Dieser Schlüsselverweis fehlt in der Datei.",
@@ -728,6 +799,32 @@
     },
     "plan": {
       "description": "Kassiber hat diesen Plan aus dem aktuellen Buch und der Datei neu berechnet. Die Freigabe führt genau diesen Plan einmal aus.",
+      "fileTitle": "Dateiimport prüfen",
+      "file": "Datei",
+      "sheet": "Tabellenblatt",
+      "columnsRow": "Zeile mit Spaltennamen",
+      "lastRow": "Letzte Zeile",
+      "columns": "Spaltenzuordnung",
+      "unused": "Spalten, die beim Import entfallen",
+      "roles": {
+        "date": "Datum",
+        "type": "Art",
+        "direction": "Richtung",
+        "amount": "Betrag",
+        "asset": "Währung oder Einheit",
+        "received": "Empfangen",
+        "received_asset": "Empfangene Einheit",
+        "sent": "Gesendet",
+        "sent_asset": "Gesendete Einheit",
+        "fee": "Gebühr",
+        "fee_asset": "Gebühreneinheit",
+        "note": "Beschreibung",
+        "counterparty": "Gegenpartei",
+        "txid": "Transaktions-ID",
+        "fiat_rate": "Kurs",
+        "fiat_currency": "Währung",
+        "fiat_value": "Wert"
+      },
       "target": "In",
       "newWallet": "neue Verbindung {{label}}",
       "existingWallet": "{{label}}",
@@ -749,7 +846,9 @@
       "warnings": "Vor der Freigabe prüfen",
       "warning": {
         "type_map_decides_tax_kind": "Die Zuordnung übersetzt die Typen der Datei in steuerliche Kategorien. Prüfe jede einzelne.",
-        "transfers_only_confirmed": "Jede Zeile wird wie bestätigt als Einzahlung oder Auszahlung importiert.",
+        "transfers_only_confirmed": "Jede Zeile wird als Einzahlung oder Auszahlung importiert. Prüfe, ob die Datei wirklich keine Käufe, Verkäufe oder Tauschgeschäfte enthält.",
+        "non_entry_rows_skipped": "Zeilen, die wie Überschriften, Summen oder Notizen aussehen, werden übersprungen.",
+        "non_entry_rows_imported": "Zeilen, die wie Überschriften, Summen oder Notizen aussehen, werden als Transaktionen importiert.",
         "rows_already_present": "Einige Zeilen sind bereits in dieser Verbindung und werden übersprungen.",
         "updates_existing_rows_not_rolled_back": "Bestehende Transaktionen erhalten die Preise aus der Datei. Ein Zurücknehmen macht das nicht rückgängig.",
         "overlaps_existing_history": "Diese Verbindung hat im selben Zeitraum bereits Transaktionen.",
@@ -763,10 +862,13 @@
         "wallet_label_taken": "Eine Verbindung mit diesem Namen gibt es bereits.",
         "nothing_to_import": "Diese Datei enthält keine neuen Transaktionen.",
         "amount_units_unconfirmed": "Die Datei gibt nicht an, in welcher Einheit die Beträge stehen.",
+        "asset_column_unmapped": "Ordne vor dem Import die Spalte mit der Einheit zu.",
+        "fee_column_unmapped": "Ordne die Gebührenspalte zu, damit die Gebühren übernommen werden.",
+        "fee_convention_unconfirmed": "Prüfe, ob die Beträge die Gebühren enthalten.",
         "row_kinds_from_amount_sign": "Die Datei hat keine Typ-Spalte. Bestätige, dass sie nur Übertragungen enthält, oder ordne die Typ-Spalte zu.",
         "rows_rejected": "Einige Zeilen würden abgelehnt. Korrigiere zuerst die Spaltenzuordnung.",
         "columns_not_recognized": "Die Spalten wurden nicht erkannt.",
-        "header_is_preamble": "Die erste Zeile ist nicht die Kopfzeile. Entferne die Zeilen darüber.",
+        "header_is_preamble": "Wähle die Zeile mit den Spaltennamen unterhalb des Titels aus.",
         "attachment_not_tabular": "Fotos und PDFs laufen über den Dokumentimport auf diesem Gerät.",
         "rollback_removes_reviewed_work": "Das Zurücknehmen würde auch deine geprüften Änderungen an diesen Transaktionen löschen.",
         "rollback_detaches_checkpoint_attachments": "Beim Zurücknehmen verlieren gespeicherte Kontostände ihre Belegverknüpfungen. Prüfe die Zuordnungen in der App.",
@@ -806,11 +908,7 @@
     },
     "announce": "Freigabe nötig: {{summary}}",
     "allow": "Erlauben",
-    "deny": "Ablehnen",
-    "totals": {
-      "excluded": "{{n}} von Berichten ausgeschlossen",
-      "feesAndChange": "Gebühren {{fee}} · Nettoänderung {{change}}"
-    }
+    "deny": "Ablehnen"
   },
   "evidence": {
     "label": "Fehlender Nachweis",
@@ -960,8 +1058,6 @@
       "generic": "eine Darstellung"
     },
     "drawing": "{{source}} wird aus deinen Büchern gezeichnet…",
-    "provenance": "Von Kassiber aus deinen lokalen Büchern gezeichnet, nicht aus dem Text des Modells.",
-    "provenanceShort": "Von Kassiber aus deinen Büchern gezeichnet",
     "asOf": "Stand {{date}}",
     "unknownValue": "unbekannt",
     "measure": {
@@ -1295,6 +1391,23 @@
     "edit": {
       "title": "Transaktion bearbeiten",
       "transaction": "Transaktion",
+      "largestOut": "Größter Ausgang",
+      "selectedOut": "Ausgewählter Ausgang",
+      "selectedIn": "Ausgewählter Eingang",
+      "largestIn": "Größter Eingang",
+      "smallestOut": "Kleinster Ausgang",
+      "smallestIn": "Kleinster Eingang",
+      "tie": "Mehrere Transaktionen haben diesen Betrag. Wähle vor dem Bearbeiten eine davon aus.",
+      "moreTied": "Weitere Transaktionen haben denselben Betrag. Hier siehst du nur die ersten drei.",
+      "internalId": "Transaktions-ID · {{id}}",
+      "withinWallet": "Vergleich innerhalb der Wallet",
+      "fromDate": "Ab",
+      "toDate": "Bis",
+      "matching": "Suchtext",
+      "matchingDescription": "Beschreibung enthält",
+      "matchingNote": "Notiz enthält",
+      "matchingCounterparty": "Gegenpartei enthält",
+      "flow": "Filter für Geldfluss",
       "cleared": "Entfernt",
       "unset": "Nicht gesetzt",
       "noTags": "Keine Tags",

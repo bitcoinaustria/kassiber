@@ -826,7 +826,7 @@ pub fn view(
             .label(t("chrome:shell.lockKassiber"))
             .on_press(|s: &mut App| super::overlays::lock(s)),
         );
-    if crate::assistant::toggle_available(app) {
+    if crate::assistant::hosts_panel(app) {
         let open = crate::assistant::panel_shown(app);
         right = right.child(
             bar_button(

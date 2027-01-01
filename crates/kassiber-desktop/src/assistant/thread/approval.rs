@@ -186,6 +186,57 @@ fn amber_box(tk: &Tk) -> El {
         .padding(tk.r(0.75))
 }
 
+/// The field labels are local. File and type names are untrusted text.
+fn mapped_columns(tk: &Tk, plan: &Value) -> Option<El> {
+    let columns = plan["column_map"].as_object().filter(|o| !o.is_empty())?;
+    let mut group = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(tk.r(0.375))
+        .child(h4(tk, t("assistant:consent.plan.columns")));
+    let entry = |role: &str, value: &str| {
+        fact(
+            tk,
+            role,
+            text(value.to_owned())
+                .font(tk.tsm(500.0))
+                .color(tk.fg)
+                .wrap_anywhere(),
+        )
+    };
+    for (role, column) in columns {
+        if role == "type_map" {
+            for (original, kind) in column.as_object().into_iter().flatten() {
+                if let Some(kind) = kind.as_str() {
+                    group = group.child(entry(original, kind));
+                }
+            }
+        } else if let Some(label) = column.as_str() {
+            let key = format!("assistant:consent.plan.roles.{role}");
+            let field = if crate::i18n::has(&key) {
+                t(&key)
+            } else {
+                role.replace('_', " ")
+            };
+            group = group.child(entry(&field, label));
+        }
+    }
+    if let Some(unused) = plan["unused_column_numbers"]
+        .as_array()
+        .filter(|v| !v.is_empty())
+    {
+        let positions = unused
+            .iter()
+            .filter_map(Value::as_u64)
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        group = group
+            .child(amber_box(tk).child(entry(&t("assistant:consent.plan.unused"), &positions)));
+    }
+    Some(group)
+}
+
 fn blockers(tk: &Tk, list: &Value) -> Option<El> {
     let items = list.as_array().filter(|a| !a.is_empty())?;
     let mut b = amber_box(tk).role("alert").child(
@@ -420,6 +471,26 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
             &t("assistant:consent.plan.target"),
             value_text(tk, into),
         ));
+        if !hide
+            && let Some(file) = plan["attachment"]["filename"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+        {
+            dl = dl.child(fact(
+                tk,
+                &t("assistant:consent.plan.file"),
+                value_text(tk, file),
+            ));
+        }
+        for (field, label) in [
+            ("sheet", "assistant:consent.plan.sheet"),
+            ("columns_row", "assistant:consent.plan.columnsRow"),
+            ("last_row", "assistant:consent.plan.lastRow"),
+        ] {
+            if let Some(position) = plan["table"][field].as_u64() {
+                dl = dl.child(fact(tk, &t(label), value_text(tk, position.to_string())));
+            }
+        }
         dl = dl.child(fact(
             tk,
             &t("assistant:consent.plan.rowsToImport"),
@@ -452,6 +523,20 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
             &t("assistant:consent.plan.dateRange"),
             value_text(tk, dates),
         ));
+        if let Some(included) = plan["amount_includes_fee"].as_bool() {
+            dl = dl.child(fact(
+                tk,
+                &t("connections:add.feeConvention.label"),
+                value_text(
+                    tk,
+                    t(if included {
+                        "connections:add.feeConvention.included"
+                    } else {
+                        "connections:add.feeConvention.onTop"
+                    }),
+                ),
+            ));
+        }
         for (k, label) in [
             (
                 "existing_rows_in_date_range",
@@ -524,6 +609,9 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
                 s = s.child(line);
             }
             c = c.child(s);
+        }
+        if !hide && let Some(mapping) = mapped_columns(tk, plan) {
+            c = c.child(mapping);
         }
         if let Some(warnings) = plan["warnings"].as_array().filter(|a| !a.is_empty()) {
             let mut s = col()
@@ -956,10 +1044,10 @@ pub(super) fn disclosure(tk: &Tk, key: String, label: &str, open: bool) -> El {
 }
 
 fn raw_json(app: &App, tk: &Tk, key: String, v: &Value) -> El {
-    let body = serde_json::to_string_pretty(v).unwrap_or_default();
     // The raw call names every amount it books (fees included): hidden like any amount.
     let hide = app.prefs.hide_sensitive();
     details(app, tk, key, t("assistant:review.rawJson"), || {
+        let body = serde_json::to_string_pretty(v).unwrap_or_default();
         super::nested_scroll(col().w_full().max_h(tk.r(16.0)))
             .radius(tk.r(0.375))
             .fill(tk.muted)
@@ -1450,6 +1538,517 @@ fn book_permission(app: &App, tk: &Tk, r: &Consent) -> El {
     card.child(actions)
 }
 
+/// Only substitute a short label for a known, complete disclosure. An
+/// unexpected field must stay visible in the ordinary full preview.
+fn shared_observation(preview: &Value) -> Option<Value> {
+    if !matches!(
+        preview["source"].as_str(),
+        Some("ui.transactions.extremes" | "ui.transactions.list" | "ui.transactions.search")
+    ) {
+        return None;
+    }
+    let value: Value = serde_json::from_str(preview["output"].as_str()?).ok()?;
+    let valid = |row: &Value, ranked: bool| {
+        super::action::valid_observation(row)
+            && (!ranked
+                || row["tied"].is_boolean()
+                    && matches!(row["rank"].as_str(), Some("largest" | "smallest")))
+            && row.get("kind").is_none_or(|v| v.is_string())
+            && row.get("timeUnknown").is_none_or(|v| v.is_boolean())
+            && row.as_object().is_some_and(|obj| {
+                obj.keys().all(|k| {
+                    (ranked && matches!(k.as_str(), "tied" | "rank"))
+                        || matches!(
+                            k.as_str(),
+                            "id" | "principal"
+                                | "asset"
+                                | "occurredAt"
+                                | "timeUnknown"
+                                | "direction"
+                                | "kind"
+                        )
+                })
+            })
+    };
+    if value["ok"] != true {
+        return None;
+    }
+    if let Some(rows) = value.get("tied_choices") {
+        let rows = rows.as_array()?;
+        if value.as_object()?.len() != 3
+            || !value["more_tied"].is_boolean()
+            || !(2..=3).contains(&rows.len())
+            || !rows
+                .iter()
+                .all(|row| row["tied"] == true && valid(row, true))
+        {
+            return None;
+        }
+    } else if value.get("total").is_some() && preview["source"] == "ui.transactions.extremes" {
+        let total = value["total"].as_u64()?;
+        let mut keys = 2;
+        let mut shown = 0;
+        for side in ["largest", "smallest"] {
+            if let Some(rows) = value.get(side) {
+                let rows = rows.as_array()?;
+                if rows.is_empty()
+                    || rows.len() as u64 > total
+                    || !value[format!("{side}Tied")].is_boolean()
+                    || !rows.iter().all(|row| valid(row, false))
+                {
+                    return None;
+                }
+                keys += 2;
+                shown += rows.len();
+            }
+        }
+        if !(1..=4).contains(&shown) || value.as_object()?.len() != keys {
+            return None;
+        }
+    } else if value.as_object()?.len() != 2 || !valid(&value["observation"], true) {
+        return None;
+    }
+    Some(value)
+}
+
+/// Present every field of a known summary, leaving the exact payload one
+/// click away. Additional fields or unknown units use the full preview.
+fn valid_totals(value: &Value) -> Option<&[Value]> {
+    let precision = value.get("precision");
+    let groups = value["groups"].as_array()?;
+    if value["ok"] != true
+        || value.as_object()?.len() != 5 + usize::from(precision.is_some())
+        || precision.is_some_and(|v| v != "Exact decimal amounts. Copy each requested principal with all digits, including in tables. Do not round BTC.")
+        || value["includes_excluded"] != true
+        || value["individual_legs"] != true
+        || groups.is_empty()
+        || groups.len() > 500
+    {
+        return None;
+    }
+    let mut total = 0u64;
+    for group in groups {
+        let count = group["count"].as_u64()?;
+        total = total.checked_add(count)?;
+        if count == 0
+            || !matches!(group["direction"].as_str(), Some("inbound" | "outbound"))
+            || group["asset"].as_str()?.is_empty()
+            || group
+                .get("excluded")
+                .is_some_and(|n| !n.as_u64().is_some_and(|x| x <= count))
+            || ["wallet", "month", "year"]
+                .iter()
+                .any(|k| group.get(k).is_some_and(|v| !v.is_string()))
+            || !group.as_object()?.keys().all(|k| {
+                matches!(
+                    k.as_str(),
+                    "count"
+                        | "asset"
+                        | "direction"
+                        | "principal"
+                        | "fee"
+                        | "walletDelta"
+                        | "wallet"
+                        | "month"
+                        | "year"
+                        | "excluded"
+                        | "single_entry_amount_withheld"
+                )
+            })
+        {
+            return None;
+        }
+        let amounts = ["principal", "fee", "walletDelta"];
+        if group.get("single_entry_amount_withheld").is_some() {
+            if group["single_entry_amount_withheld"] != true
+                || count != 1
+                || amounts.iter().any(|k| group.get(k).is_some())
+            {
+                return None;
+            }
+        } else {
+            for k in amounts {
+                let raw = group[k].as_str()?;
+                let n = if k == "walletDelta" {
+                    raw.strip_prefix('-').unwrap_or(raw)
+                } else {
+                    raw
+                };
+                if n != "0" && !super::action::btc_decimal(n) {
+                    return None;
+                }
+            }
+        }
+    }
+    (value["total"].as_u64()? == total).then_some(groups)
+}
+
+fn totals_body(tk: &Tk, groups: &[Value]) -> El {
+    use super::action::{fact, value_text};
+    let mut body = col().w_full().min_w(0.0).gap(tk.r(0.375));
+    for group in groups {
+        let direction = if group["direction"] == "inbound" {
+            "incoming"
+        } else {
+            "outgoing"
+        };
+        let mut title = ["wallet", "year", "month"]
+            .iter()
+            .filter_map(|k| group[k].as_str())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        if !title.is_empty() {
+            title.push_str(" · ");
+        }
+        title.push_str(&tc(
+            &format!("assistant:consent.totals.{direction}"),
+            group["count"].as_u64().unwrap_or(0) as usize,
+            &[],
+        ));
+        let asset = group["asset"].as_str().unwrap_or_default();
+        if group["single_entry_amount_withheld"] == true {
+            body = body.child(fact(
+                tk,
+                title,
+                value_text(
+                    tk,
+                    format!("{asset} · {}", t("assistant:consent.totals.withheld")),
+                ),
+            ));
+            continue;
+        }
+        let amount = |k: &str| format!("{} {asset}", group[k].as_str().unwrap_or_default());
+        body = body.child(fact(tk, title, value_text(tk, amount("principal"))));
+        let mut detail = tr(
+            "assistant:consent.totals.feesAndChange",
+            &[("fee", &amount("fee")), ("change", &amount("walletDelta"))],
+        );
+        if let Some(n) = group["excluded"].as_u64().filter(|n| *n > 0) {
+            detail.push_str(" · ");
+            detail.push_str(&tr(
+                "assistant:consent.totals.excluded",
+                &[("n", &n.to_string())],
+            ));
+        }
+        body = body.child(
+            text(detail)
+                .font(tk.txs(400.0).features("'tnum' 1"))
+                .color(tk.muted_fg)
+                .wrap_anywhere(),
+        );
+    }
+    body
+}
+
+fn totals_scope(tk: &Tk) -> El {
+    text(t("assistant:consent.totals.scope"))
+        .font(tk.txs(400.0))
+        .color(tk.muted_fg)
+        .wrap()
+}
+
+/// A summary may replace the raw payload only for recognized fields.
+/// Keep every date and amount visible, even when the query returned more
+/// entries than the user requested. IDs and exact fees remain inspectable.
+fn observation_page(value: &Value) -> Option<&[Value]> {
+    let rows = value["observations"].as_array()?;
+    if !(1..=500).contains(&rows.len())
+        || value["ok"] != true
+        || value["total"].as_u64()? < rows.len() as u64
+        || !value.as_object()?.keys().all(|k| {
+            matches!(
+                k.as_str(),
+                "ok" | "total" | "observations" | "hasMore" | "nextCursor" | "firstTied"
+            )
+        })
+        || value.get("nextCursor").is_some_and(|v| {
+            !v.is_null() && !(value["hasMore"] == true && v.as_str().is_some_and(page_reference))
+        })
+        || ["hasMore", "firstTied"]
+            .iter()
+            .any(|k| value.get(k).is_some_and(|v| !v.is_boolean()))
+        || !rows.iter().all(|r| {
+            super::action::valid_observation(r)
+                && r.get("feeMsat").is_none_or(|v| v.is_i64())
+                && r.get("account").is_none_or(Value::is_string)
+                && r.get("kind").is_none_or(Value::is_string)
+                && r.get("timeUnknown").is_none_or(Value::is_boolean)
+                && r.as_object().is_some_and(|o| {
+                    o.keys().all(|k| {
+                        matches!(
+                            k.as_str(),
+                            "asset"
+                                | "direction"
+                                | "id"
+                                | "principal"
+                                | "occurredAt"
+                                | "kind"
+                                | "account"
+                                | "feeMsat"
+                                | "timeUnknown"
+                        )
+                    })
+                })
+        })
+    {
+        return None;
+    }
+    Some(rows.as_slice())
+}
+
+fn observation_rows(tk: &Tk, rows: &[Value]) -> El {
+    let mut body = col().w_full().gap(tk.r(0.375));
+    for r in rows {
+        let mut labels = Vec::new();
+        if let Some(wallet) = r["account"].as_str() {
+            labels.push(wallet.to_owned());
+        }
+        let at = r["occurredAt"].as_str().unwrap_or_default();
+        labels.push(
+            if r["timeUnknown"] == true || crate::format::is_unknown_time(at) {
+                t("journals:review.unknownDate")
+            } else {
+                at.replace('T', " ").replace('Z', " UTC")
+            },
+        );
+        labels.push(t(if r["direction"] == "inbound" {
+            "assistant:facts.inbound"
+        } else {
+            "assistant:facts.outbound"
+        }));
+        let amount = format!(
+            "{} {}",
+            r["principal"].as_str().unwrap_or_default(),
+            r["asset"].as_str().unwrap_or_default()
+        );
+        body = body.child(super::action::fact(
+            tk,
+            labels.join(" · "),
+            super::action::value_text(tk, amount),
+        ));
+    }
+    body
+}
+
+// Only the daemon's temporary page handles may be summarized as pagination.
+fn page_reference(cursor: &str) -> bool {
+    cursor
+        .strip_prefix("page-")
+        .and_then(|s| s.split_once('-'))
+        .is_some_and(|(key, n)| {
+            key.len() == 8
+                && key.bytes().all(|b| b.is_ascii_hexdigit())
+                && n.parse::<u64>().is_ok_and(|n| n > 0)
+        })
+}
+
+// Keep the decision visible and bound the number of row widgets built per frame.
+const INLINE_ROWS: usize = 4;
+const PREVIEW_SIZE: usize = 50;
+struct SharePreview<'a> {
+    // One segment per result, preserving the daemon's order and repeated rows.
+    segments: Vec<(&'a [Value], bool)>,
+    rows: usize,
+    totals: usize,
+}
+
+impl<'a> SharePreview<'a> {
+    fn parse(source: &str, value: &'a Value) -> Option<Self> {
+        let items = match source {
+            "ui.transactions.batch" => {
+                let items = value["results"].as_array()?;
+                if value.as_object()?.len() != 1 || !(2..=8).contains(&items.len()) {
+                    return None;
+                }
+                items.as_slice()
+            }
+            "ui.transactions.list" | "ui.transactions.search" => std::slice::from_ref(value),
+            _ => return None,
+        };
+        let mut preview = Self {
+            segments: Vec::new(),
+            rows: 0,
+            totals: 0,
+        };
+        for item in items {
+            if let Some(rows) = observation_page(item) {
+                preview.rows += rows.len();
+                preview.segments.push((rows, false));
+            } else {
+                // A single unknown field anywhere requires the complete payload.
+                let groups = valid_totals(item)?;
+                preview.totals += groups.len();
+                preview.segments.push((groups, true));
+            }
+        }
+        Some(preview)
+    }
+
+    fn len(&self) -> usize {
+        self.rows + self.totals
+    }
+
+    // The span describes the entire set being sent. A missing time or
+    // summary group makes a date range incomplete, so omit it.
+    fn date_span(&self) -> Option<String> {
+        use crate::format::{Day, is_unknown_time};
+        if self.totals != 0 {
+            return None;
+        }
+        let mut dates = self
+            .segments
+            .iter()
+            .flat_map(|(rows, _)| rows.iter())
+            .map(|r| {
+                let at = r["occurredAt"].as_str()?;
+                if r["timeUnknown"] == true || is_unknown_time(at) {
+                    return None;
+                }
+                Day::parse(at)
+            });
+        let first = dates.next()??;
+        let (min, max) = dates.try_fold((first, first), |(min, max), day| {
+            let day = day?;
+            Some((min.min(day), max.max(day)))
+        })?;
+        Some(if min == max {
+            min.long_ui()
+        } else {
+            format!("{} – {}", min.long_ui(), max.long_ui())
+        })
+    }
+
+    fn view(&self, app: &App, tk: &Tk, key: &str) -> El {
+        let mut body = col().w_full().min_w(0.0).gap(tk.r(0.375));
+        let last = (self.len() - 1) / PREVIEW_SIZE;
+        let page = app
+            .assistant
+            .thread
+            .choices
+            .get(key)
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or_default()
+            .min(last);
+        let start = page * PREVIEW_SIZE;
+        let end = (start + PREVIEW_SIZE).min(self.len());
+        if self.len() > INLINE_ROWS
+            && let Some(span) = self.date_span()
+        {
+            body = body.child(text(span).font(tk.tsm(500.0)).color(tk.fg).wrap());
+        }
+        if last > 0 {
+            let arrow = |back: bool| {
+                let (id, icon, label, enabled, next) = if back {
+                    (
+                        "prev",
+                        &I::CHEVRON_LEFT,
+                        "assistant:composer.previousRows",
+                        page > 0,
+                        page.saturating_sub(1),
+                    )
+                } else {
+                    (
+                        "next",
+                        &I::CHEVRON_RIGHT,
+                        "assistant:composer.nextRows",
+                        page < last,
+                        page + 1,
+                    )
+                };
+                let k = key.to_owned();
+                let button = button::icon_button(
+                    tk,
+                    format!("{key}-{id}"),
+                    Variant::Ghost,
+                    tk.r(1.75),
+                    icon,
+                    tk.r(0.875),
+                    t(label),
+                );
+                if enabled {
+                    button.on_press(move |a: &mut App| {
+                        a.assistant
+                            .thread
+                            .choices
+                            .insert(k.clone(), next.to_string());
+                    })
+                } else {
+                    button.disabled(true).focusable(false).opacity(0.5)
+                }
+            };
+            let range = tr(
+                "assistant:composer.previewRange",
+                &[
+                    ("first", &crate::format::count(start + 1)),
+                    ("last", &crate::format::count(end)),
+                    ("total", &crate::format::count(self.len())),
+                ],
+            );
+            body = body.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(tk.r(0.25))
+                    .child(
+                        text(range)
+                            .font(tk.txs(500.0).features("'tnum' 1"))
+                            .color(tk.fg)
+                            .grow(1.0)
+                            .role("status"),
+                    )
+                    .child(arrow(true))
+                    .child(arrow(false)),
+            );
+        }
+        let mut list = col().w_full().min_w(0.0).gap(tk.r(0.375));
+        let mut offset = 0;
+        for (i, &(items, totals)) in self.segments.iter().enumerate() {
+            let from = start.saturating_sub(offset);
+            let to = end.saturating_sub(offset).min(items.len());
+            offset += items.len();
+            if from >= to {
+                continue;
+            }
+            if self.segments.len() > 1 && self.len() > INLINE_ROWS {
+                list = list.child(
+                    text(tr(
+                        "assistant:composer.resultNumber",
+                        &[("n", &(i + 1).to_string())],
+                    ))
+                    .font(tk.txs(500.0))
+                    .color(tk.muted_fg),
+                );
+            }
+            let slice = &items[from..to];
+            list = list.child(if totals {
+                totals_body(tk, slice)
+            } else {
+                observation_rows(tk, slice)
+            });
+        }
+        if self.len() > INLINE_ROWS {
+            list = super::nested_scroll(list.max_h(tk.r(10.0)))
+                .key(format!("{key}-rows-{page}"))
+                .scroll_edge_fade(tk.r(1.5))
+                .label(t("assistant:consent.arguments"))
+                .focusable(true);
+        }
+        body = body.child(list);
+        if self.rows > 0 {
+            body = body.child(
+                text(t("assistant:composer.entryFields"))
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+                    .wrap(),
+            );
+        }
+        if self.totals > 0 {
+            body = body.child(totals_scope(tk));
+        }
+        body
+    }
+}
+
 /// `PendingApprovalRow`, drawn as Nativ's consent card (`tcard`): a soft filled panel with
 /// the request's icon and title, what will run (the plan, or the call in a code block), the
 /// risks, then Deny and the one primary decision as pills and the rarer choices under ⋯.
@@ -1458,7 +2057,23 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         return book_permission(app, tk, r);
     }
     let key = format!("asst-approval-{}", r.call_id);
+    let share = r.name == "ai.share_result";
+    let file_import = r.name == "ui.wallets.import_attachment.apply";
     let hidden = r.requires_visible_preview() && app.prefs.hide_sensitive();
+    let ranked = r.name == "ui.transactions.metadata.update"
+        && r.arguments_preview.get("selected").is_some();
+    let selected = share
+        .then(|| shared_observation(&r.arguments_preview))
+        .flatten();
+    let columns = r.shared_columns();
+    let page = share
+        .then(|| serde_json::from_str::<Value>(r.arguments_preview["output"].as_str()?).ok())
+        .flatten();
+    let preview = page
+        .as_ref()
+        .and_then(|v| SharePreview::parse(r.arguments_preview["source"].as_str()?, v));
+    let visible = preview.as_ref().filter(|_| !hidden);
+    let provider = r.arguments_preview["provider"].as_str().unwrap_or_default();
     let kind = if r.name == "ui.review.apply" {
         "review"
     } else if PLAN_BOUND.contains(&r.name.as_str()) {
@@ -1481,6 +2096,7 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         None
     };
     let glyph: &'static rune::Icon = match kind {
+        _ if share => &I::SHIELD_CHECK,
         _ if native.is_some() => native.as_ref().map_or(&I::SQUARE_PEN, |n| n.glyph()),
         "review" => &I::LIST_CHECKS,
         "import" => &I::FILE_UP,
@@ -1491,17 +2107,25 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         .review_preview
         .as_ref()
         .is_some_and(|p| p["status"].as_str() == Some("applied"));
-    let approve = t(match kind {
-        "wallets" => "assistant:consent.workbook.own",
-        "reference" => "assistant:consent.workbook.save",
-        "review" if applied => "assistant:consent.apply.returnReceipt",
-        "review" => "assistant:consent.apply.confirm",
-        "import" => "assistant:consent.plan.confirmImport",
-        "rollback" => "assistant:consent.plan.confirmRollback",
-        _ if native.is_some() => "assistant:action.apply",
-        _ => "assistant:consent.allow",
-    });
+    let approve = if let Some(p) = visible.filter(|p| p.len() > INLINE_ROWS) {
+        tc("assistant:composer.shareAll", p.len(), &[])
+    } else {
+        t(match kind {
+            _ if share => "assistant:composer.shareOnce",
+            "wallets" => "assistant:consent.workbook.own",
+            "reference" => "assistant:consent.workbook.save",
+            "review" if applied => "assistant:consent.apply.returnReceipt",
+            "review" => "assistant:consent.apply.confirm",
+            "import" => "assistant:consent.plan.confirmImport",
+            "rollback" => "assistant:consent.plan.confirmRollback",
+            _ if native.is_some() => "assistant:action.apply",
+            _ => "assistant:consent.allow",
+        })
+    };
     let reason = match kind {
+        _ if columns.is_some() => Some(t("assistant:composer.columnReason")),
+        _ if share => None,
+        _ if file_import => None,
         "wallets" => Some(t("assistant:consent.workbook.ownership")),
         "reference" => Some(t("assistant:consent.workbook.privacy")),
         "review" => Some(t("assistant:consent.apply.description")),
@@ -1509,16 +2133,42 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         _ => Some(t("assistant:consent.plan.description")),
     };
     let mut risks = vec![];
-    if r.egresses {
+    if r.egresses && !share {
         risks.push(t("assistant:consent.risk.network"));
     }
-    if !r.reversible {
+    if !r.reversible && !share {
         risks.push(t("assistant:consent.risk.permanent"));
     }
     let title = native.as_ref().map_or_else(
-        || match kind {
-            "wallets" => t("assistant:consent.workbook.walletTitle"),
-            "reference" => t("assistant:consent.workbook.linkTitle"),
+        || match (kind, visible) {
+            ("wallets", _) => t("assistant:consent.workbook.walletTitle"),
+            ("reference", _) => t("assistant:consent.workbook.linkTitle"),
+            (_, Some(p)) => {
+                if p.totals == 0 {
+                    tc(
+                        "assistant:composer.shareRows",
+                        p.rows,
+                        &[("provider", provider)],
+                    )
+                } else if p.rows == 0 {
+                    tr("assistant:composer.shareTotals", &[("provider", provider)])
+                } else {
+                    tr(
+                        "assistant:composer.shareMixed",
+                        &[
+                            ("rows", &tc("assistant:composer.rows", p.rows, &[])),
+                            (
+                                "totals",
+                                &tc("assistant:composer.groupTotals", p.totals, &[]),
+                            ),
+                            ("provider", provider),
+                        ],
+                    )
+                }
+            }
+            _ if selected.is_some() => {
+                tr("assistant:composer.shareEntries", &[("provider", provider)])
+            }
             _ => r.display_summary(),
         },
         |n| n.title(),
@@ -1540,7 +2190,7 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                 .pt(2.0)
                 .child(
                     text(title.clone())
-                        .font(tk.tsm(500.0).lh(tk.r(0.875) * 1.625))
+                        .font(tk.tbase(500.0))
                         .color(tk.fg)
                         .wrap_anywhere(),
                 )
@@ -1551,7 +2201,7 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                             .color(tk.muted_fg),
                     ),
                     // A plain call names itself in its code block.
-                    None if kind == "tool" => None,
+                    None if kind == "tool" || file_import => None,
                     None => Some(
                         text(r.name.clone())
                             .font(tk.t2xs(400.0).mono())
@@ -1574,6 +2224,20 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                 .wrap(),
         );
     }
+    let has_body = kind != "tool";
+    if share {
+        let model = r.arguments_preview["model"]
+            .as_str()
+            .filter(|m| !m.is_empty());
+        let note = t("assistant:composer.shareReason");
+        let text_line = model.map_or_else(|| note.clone(), |m| format!("{m} · {note}"));
+        body = body.child(
+            text(text_line)
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap_anywhere(),
+        );
+    }
     if let Some(reason) = reason {
         body = body.child(
             text(reason)
@@ -1582,14 +2246,79 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                 .wrap_anywhere(),
         );
     }
-    let has_body = kind != "tool";
     if hidden {
         body = body.child(
             text(t("assistant:consent.workbook.hidden"))
-                .font(tk.txs(500.0))
+                .font(tk.tsm(500.0))
                 .color(tk.fg)
                 .wrap(),
         );
+    } else if let (Some(preview), Some(output)) = (&preview, &page) {
+        body = body.child(preview.view(app, tk, &key)).child(raw_json(
+            app,
+            tk,
+            format!("{key}-raw"),
+            output,
+        ));
+    } else if let Some(output) = columns {
+        let mut labels = col().w_full().min_w(0.0).gap(tk.r(0.25));
+        for label in output["columns"].as_array().into_iter().flatten() {
+            labels = labels.child(
+                text(label.as_str().unwrap_or_default().to_owned())
+                    .font(tk.tsm(400.0).mono())
+                    .color(tk.fg)
+                    .wrap_anywhere(),
+            );
+        }
+        body = body
+            .child(
+                super::nested_scroll(col().w_full().max_h(tk.r(11.0)))
+                    .radius(tk.r(0.5))
+                    .fill(tk.background.alpha(0.6))
+                    .padding(tk.r(0.625))
+                    .label(t("assistant:consent.arguments"))
+                    .focusable(true)
+                    .child(labels),
+            )
+            .child(raw_json(app, tk, format!("{key}-raw"), &output));
+    } else if let Some(output) = selected {
+        if let Some(rows) = output["tied_choices"].as_array() {
+            body = body.child(super::action::observation_group(tk, rows));
+            if output["more_tied"] == true {
+                body = body.child(
+                    text(t("assistant:action.edit.moreTied"))
+                        .font(tk.tsm(400.0))
+                        .color(tk.fg)
+                        .wrap(),
+                );
+            }
+        } else if let Some(total) = output["total"].as_u64() {
+            for side in ["largest", "smallest"] {
+                if let Some(rows) = output[side].as_array() {
+                    let mut heading = tr(
+                        &format!("assistant:consent.ranking.{side}"),
+                        &[
+                            ("shown", &rows.len().to_string()),
+                            ("total", &total.to_string()),
+                        ],
+                    );
+                    if output[format!("{side}Tied")] == true {
+                        heading.push_str(" · ");
+                        heading.push_str(&t("assistant:consent.ranking.tied"));
+                    }
+                    body = body
+                        .child(text(heading).font(tk.tsm(500.0)).color(tk.fg).wrap())
+                        .child(super::action::observation_group(tk, rows));
+                }
+            }
+        } else {
+            body = body.child(super::action::observation(tk, &output["observation"]));
+        }
+        body = body.child(raw_json(app, tk, format!("{key}-raw"), &output));
+    } else if file_import {
+        // Keep the interpretation, omitted fields and totals in the thread.
+        // A nested scroll box can put Import above warnings the user never saw.
+        body = body.child(plan_body(app, tk, &r.name, &r.arguments_preview));
     } else if has_body {
         let bkey = format!("{key}-body");
         let open = is_open(app, &bkey, true);
@@ -1696,9 +2425,17 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
             .as_object()
             .filter(|o| !o.is_empty())
             .map(|_| serde_json::to_string_pretty(&r.arguments_preview).unwrap_or_default());
-        let code = match args {
-            Some(a) => format!("{} {a}", r.name),
-            None => r.name.clone(),
+        let code = if share {
+            let output = r.arguments_preview["output"].as_str().unwrap_or_default();
+            serde_json::from_str::<Value>(output)
+                .ok()
+                .and_then(|v| serde_json::to_string_pretty(&v).ok())
+                .unwrap_or_else(|| output.to_owned())
+        } else {
+            match args {
+                Some(a) => format!("{} {a}", r.name),
+                None => r.name.clone(),
+            }
         };
         body = body.child(
             super::nested_scroll(col().w_full().max_h(tk.r(10.0)))
@@ -1738,6 +2475,10 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     // Plan-bound and review approvals run exactly the plan the daemon showed.
     let can_approve = match kind {
         _ if hidden => false,
+        _ if share => r.arguments_preview["output"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()),
+        _ if ranked => true,
         "review" => r
             .review_preview
             .as_ref()
@@ -1762,7 +2503,11 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         Variant::Outline,
         Size::Xs,
         None,
-        &t("assistant:consent.deny"),
+        &t(if share {
+            "assistant:composer.keepLocal"
+        } else {
+            "assistant:consent.deny"
+        }),
         live,
     );
     if live {
@@ -1985,6 +2730,173 @@ pub fn wallet_request_card(app: &App, tk: &Tk, c: &ToolCall) -> Option<El> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn observations(n: usize) -> Value {
+        let rows: Vec<_> = (1..=n)
+            .map(|i| {
+                json!({
+                    "id":format!("tx-{i}"), "asset":"BTC", "direction":"outbound",
+                    "occurredAt":"2025-02-02T00:00:00Z", "principal":format!("0.{i:08}")
+                })
+            })
+            .collect();
+        json!({"ok":true,"total":n+20,"hasMore":true,"nextCursor":"page-aabb0011-1","observations":rows})
+    }
+
+    #[test]
+    fn large_batches_count_only_included_rows_and_check_every_page() {
+        let mut batch = json!({"results":vec![observations(500);8]});
+        let parse =
+            |v: &Value| SharePreview::parse("ui.transactions.batch", v).map(|p| (p.rows, p.totals));
+        assert_eq!(parse(&batch), Some((4000, 0)));
+        assert!(
+            SharePreview::parse("ui.transactions.batch", &batch)
+                .unwrap()
+                .date_span()
+                .is_some()
+        );
+        batch["results"][7]["observations"][499]["timeUnknown"] = json!(true);
+        assert!(
+            SharePreview::parse("ui.transactions.batch", &batch)
+                .unwrap()
+                .date_span()
+                .is_none()
+        );
+        batch["results"][7]["observations"][499]["note"] = json!("sensitive");
+        assert_eq!(parse(&batch), None);
+        batch["results"][7] = json!({"ok":true,"total":42,"includes_excluded":true,"individual_legs":true,
+            "groups":[{"asset":"BTC","count":42,"direction":"inbound","principal":"1","fee":"0","walletDelta":"1"}]});
+        assert_eq!(parse(&batch), Some((3500, 1)));
+        batch["results"][6]["nextCursor"] = json!("private cursor");
+        assert_eq!(parse(&batch), None);
+    }
+
+    #[test]
+    fn paging_never_grants_consent_and_the_decision_is_per_call() {
+        fn setup() -> App {
+            let mut app = crate::assistant::chat::tests::ready_app();
+            crate::assistant::synthetic::load_consent(&mut app);
+            let item = &mut app.assistant.pending_consents[0];
+            item.call_id = "first".into();
+            item.name = "ai.share_result".into();
+            item.can_allow_session = false;
+            item.arguments_preview = json!({"source":"ui.transactions.list","provider":"Example","output":observations(101).to_string()});
+            let mut other = item.clone();
+            other.call_id = "second".into();
+            app.assistant.pending_consents.push(other);
+            app
+        }
+        fn view(app: &App, _: &mut rune::Cx<App>) -> El {
+            let mut layer = vec![];
+            let mut cards = col().w_full();
+            for item in &app.assistant.pending_consents {
+                cards = cards.child(pending_row(app, &app.tk(), item, &mut layer));
+            }
+            rune_kit::root(cards, layer)
+        }
+        let size = (460., 1200.);
+        let mut rt = rune::App::new(rune::AppSpec::new("share", size, setup, view))
+            .headless_runtime(size, rune::Env::new(true, 1.0));
+        rt.frame(0.);
+        let press = |rt: &mut rune::Runtime<App>, suffix: &str| {
+            let (x, y) = rt.find(&format!("asst-approval-first-{suffix}")).unwrap();
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1. / 60.);
+        };
+        let shown = |rt: &rune::Runtime<App>, label: &str| {
+            rt.elements()
+                .iter()
+                .filter(|e| !e.exiting && e.text.as_deref() == Some(label))
+                .count()
+        };
+        assert_eq!(shown(&rt, "0.00000001 BTC"), 2);
+        press(&mut rt, "next");
+        assert_eq!(shown(&rt, "0.00000051 BTC"), 1);
+        assert_eq!(shown(&rt, "0.00000001 BTC"), 1);
+        press(&mut rt, "next");
+        assert_eq!(shown(&rt, "0.00000101 BTC"), 1);
+        press(&mut rt, "prev");
+        assert_eq!(shown(&rt, "0.00000051 BTC"), 1);
+        assert_eq!(rt.state.assistant.pending_consents.len(), 2);
+        assert!(rt.state.assistant.thread.decided.is_empty());
+        press(&mut rt, "approve");
+        assert_eq!(rt.state.assistant.pending_consents.len(), 1);
+        assert_eq!(rt.state.assistant.pending_consents[0].call_id, "second");
+        assert!(rt.state.assistant.thread.decided["first"].allowed);
+    }
+
+    #[test]
+    fn short_page_only_for_known_observations() {
+        let mut v = json!({"ok":true,"total":1,"hasMore":false,"observations":[{"id":"a","asset":"BTC","direction":"outbound","occurredAt":"2025-02-02T00:00:00Z","principal":"0.01","feeMsat":1000}]});
+        assert!(observation_page(&v).is_some());
+        v["observations"][0]["note"] = json!("additional field");
+        assert!(observation_page(&v).is_none());
+        v["observations"][0].as_object_mut().unwrap().remove("note");
+        v["metadata"] = json!("additional field");
+        assert!(observation_page(&v).is_none());
+    }
+
+    #[test]
+    fn column_name_card_requires_the_complete_disclosure_to_be_column_names() {
+        let preview = |v: Value| Consent {
+            call_id: "columns".into(),
+            name: "ai.share_result".into(),
+            summary: String::new(),
+            arguments_preview: json!({"source":"ui.wallets.analyze_file","output":v.to_string()}),
+            review_preview: None,
+            reversible: false,
+            egresses: true,
+            can_allow_session: false,
+        };
+        let mut labels = json!({"ok":true,"columns":["MovementUTC","CoinQuantity"]});
+        assert!(preview(labels.clone()).shared_columns().is_some());
+        labels["filename"] = json!("sensitive.csv");
+        assert!(preview(labels).shared_columns().is_none());
+    }
+
+    #[test]
+    fn a_short_sharing_card_cannot_hide_an_additional_field_or_a_mismatched_target() {
+        let preview = |v: &Value| json!({"source":"ui.transactions.list","output":v.to_string()});
+        let mut totals = json!({"ok":true,"total":3,"includes_excluded":true,"individual_legs":true,
+            "groups":[{"asset":"BTC","count":3,"direction":"outbound","principal":"0.07719812","fee":"0","walletDelta":"-0.07719812"}]});
+        assert!(valid_totals(&totals).is_some());
+        totals["groups"][0]["note"] = json!("private");
+        assert!(valid_totals(&totals).is_none());
+        let mut ranked = json!({"ok":true,"observation":{"id":"a","direction":"inbound","rank":"smallest","principal":"0.00000000001","asset":"BTC","occurredAt":"2025-01-02T00:00:00Z","tied":false}});
+        assert!(shared_observation(&preview(&ranked)).is_some());
+        let mut row = ranked["observation"].clone();
+        row["tied"] = json!(true);
+        let mut ties = json!({"ok":true,"tied_choices":[row,row],"more_tied":false});
+        assert!(shared_observation(&preview(&ties)).is_some());
+        ties["tied_choices"][1]["note"] = json!("sensitive");
+        assert!(shared_observation(&preview(&ties)).is_none());
+        ranked["observation"]["account"] = json!("private");
+        assert!(shared_observation(&preview(&ranked)).is_none());
+        let page_preview =
+            |v: &Value| json!({"source":"ui.transactions.extremes","output":v.to_string()});
+        let mut page = json!({"ok":true,"total":3,"largestTied":false,"largest":[
+            {"id":"a","direction":"outbound","principal":"2","asset":"BTC","occurredAt":"2025-01-02T00:00:00Z"},
+            {"id":"b","direction":"outbound","principal":"1","asset":"BTC","occurredAt":"2025-01-03T00:00:00Z"}
+        ]});
+        assert!(shared_observation(&page_preview(&page)).is_some());
+        page["largest"][1]["note"] = json!("sensitive");
+        assert!(shared_observation(&page_preview(&page)).is_none());
+        let mut edit = json!({"transaction":"a","note":"equipment","selected":{
+            "id":"a","direction":"outbound","account":"Summit","principal":"0.01","asset":"BTC","occurredAt":"2025-01-02T00:00:00Z","tied":false,"inputVersion":3,"query":{"order":"desc"}}});
+        let action = |v: &Value| super::super::action::parse("ui.transactions.metadata.update", v);
+        assert!(action(&edit).is_some());
+        edit["selected"]["query"]["query_field"] = json!("description");
+        assert!(action(&edit).is_none());
+        edit["selected"]["query"]["query"] = json!("Invoice");
+        assert!(action(&edit).is_some());
+        edit["transaction"] = json!("b");
+        assert!(action(&edit).is_none());
+        edit["transaction"] = json!("a");
+        edit["selected"]["tied"] = json!(true);
+        assert!(action(&edit).is_none());
+    }
 
     #[test]
     fn hidden_details_cannot_be_approved_through_an_old_button() {

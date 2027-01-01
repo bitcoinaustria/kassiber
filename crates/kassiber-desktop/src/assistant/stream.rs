@@ -22,7 +22,7 @@ pub fn make_id(prefix: &str) -> String {
 }
 
 /// `AI_CHAT_NOTICE_PHASES`: status phases that describe the answer rather than progress.
-pub const NOTICE_PHASES: [&str; 2] = ["fast_mode_unavailable", "reasoning_effort_unavailable"];
+pub const NOTICE_PHASES: [&str; 1] = ["reasoning_effort_unavailable"];
 
 /// `AI_TOOL_ONCE_ONLY_CONSENT`.
 const ONCE_ONLY: [&str; 11] = [
@@ -211,6 +211,9 @@ pub fn apply_record(m: &mut Msg, record: &Value, aborted: bool) {
         }
         Some("ai.chat.status") => {
             let phase = d["phase"].as_str().unwrap_or("");
+            if phase == "fast_mode_unavailable" {
+                return;
+            }
             if NOTICE_PHASES.contains(&phase) {
                 if !m.notices.iter().any(|n| n == phase) {
                     m.notices.push(phase.to_owned());
@@ -583,7 +586,14 @@ mod tests {
             &rec("ai.chat.status", json!({"phase": "fast_mode_unavailable"})),
             false,
         );
-        assert_eq!(m.notices, vec!["fast_mode_unavailable".to_owned()]);
+        assert!(m.notices.is_empty());
+        assert_eq!(
+            notices(&json!([
+                "fast_mode_unavailable",
+                "reasoning_effort_unavailable"
+            ])),
+            ["reasoning_effort_unavailable"]
+        );
         assert_eq!(m.activity_label.as_deref(), Some("Connecting"));
     }
 

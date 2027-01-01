@@ -1,6 +1,6 @@
 //! Assistant visuals (components/ai/visuals/**): a `ui.visuals.render` result drawn as a card —
 //! icon, title and scope, the table / CSV / expand / open-in-app actions, the source's body,
-//! caveats, follow-up questions and the "drawn by Kassiber" note — plus the skeleton shown while
+//! caveats, follow-up questions and local data — plus the skeleton shown while
 //! one is being drawn. Bodies: overview, balance history, holdings, tax years, cash flow,
 //! transactions, transaction flow and report readiness. Charts are drawn with Rune's canvas
 //! (lines and areas) and plain bars; the recharts tooltips and mount animations are not ported.
@@ -1311,8 +1311,7 @@ fn follow_ups(source: &str) -> &'static [&'static str] {
 }
 
 /// Under a reply with figures, once: the last figure's follow-up questions (asked through the
-/// session, `onAsk`) as quiet rows that fade in one after another, and a small mark that
-/// Kassiber drew the figures from the local books.
+/// session, `onAsk`) as quiet rows that fade in one after another.
 pub fn reply_footer(tk: &Tk, key: &str, visuals: &[Visual]) -> El {
     let mut foot = col().w_full().gap(2.0).mt(tk.r(0.375));
     let last = visuals.last().map_or("", |v| v.source);
@@ -1347,24 +1346,7 @@ pub fn reply_footer(tk: &Tk, key: &str, visuals: &[Visual]) -> El {
                 ),
         );
     }
-    let note = t("assistant:visual.provenance");
-    foot.child(
-        row()
-            .key(format!("{key}-provenance"))
-            .gap(tk.r(0.375))
-            .center_y()
-            .mt(tk.r(0.5))
-            .px(tk.r(0.5))
-            .role("note")
-            .label(note.clone())
-            .help(note)
-            .child(ic(&I::SHIELD_CHECK, tk.r(0.75), tk.muted_fg.alpha(0.7)).a11y_hidden())
-            .child(
-                text(t("assistant:visual.provenanceShort"))
-                    .font(tk.t2xs(400.0))
-                    .color(tk.muted_fg.alpha(0.7)),
-            ),
-    )
+    foot
 }
 
 /// The "Open larger" dialog for the visual whose key is `asst-visual-<call id>`.

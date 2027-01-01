@@ -88,7 +88,7 @@ pub struct Msg {
     pub content: String,
     pub thinking_segments: Vec<ThinkingSegment>,
     pub activity_label: Option<String>,
-    /// Provider notices by status phase (e.g. `fast_mode_unavailable`).
+    /// Provider notices by status phase.
     pub notices: Vec<String>,
     pub tool_calls: Vec<ToolCall>,
     pub status: MsgStatus,
@@ -143,6 +143,13 @@ pub struct Consent {
     pub can_allow_session: bool,
 }
 
+/// Use the same localized area in the timeline and the sharing preview.
+pub fn tool_area(name: &str) -> Option<String> {
+    let area = name.strip_prefix("ui.")?.split('.').next()?;
+    let key = format!("assistant:work.area.{area}");
+    crate::i18n::has(&key).then(|| crate::i18n::t(&key))
+}
+
 impl Consent {
     pub fn requires_visible_preview(&self) -> bool {
         matches!(
@@ -152,10 +159,78 @@ impl Consent {
             && self.arguments_preview.get("selected").is_some()
     }
 
+    pub fn shared_batch(&self) -> Option<Vec<Value>> {
+        let preview = &self.arguments_preview;
+        if self.name != "ai.share_result" || preview["source"] != "ui.transactions.batch" {
+            return None;
+        }
+        let mut value: Value = serde_json::from_str(preview["output"].as_str()?).ok()?;
+        if value.as_object()?.len() != 1 {
+            return None;
+        }
+        let Value::Array(items) = value["results"].take() else {
+            return None;
+        };
+        ((2..=8).contains(&items.len()) && items.iter().all(|v| v["ok"] == true)).then_some(items)
+    }
+
+    /// Only call a disclosure column names if the entire output fits.
+    /// A future result carrying more fields must use the complete preview.
+    pub fn shared_columns(&self) -> Option<Value> {
+        let preview = &self.arguments_preview;
+        if self.name != "ai.share_result" || preview["source"] != "ui.wallets.analyze_file" {
+            return None;
+        }
+        let value: Value = serde_json::from_str(preview["output"].as_str()?).ok()?;
+        let labels = value["columns"].as_array()?;
+        (value["ok"] == true
+            && value.as_object()?.len() == 2
+            && (2..=120).contains(&labels.len())
+            && labels.iter().all(|v| {
+                v.as_str()
+                    .is_some_and(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
+            }))
+        .then_some(value)
+    }
+
     /// Keep the card, notice and screen reader announcement in the same language.
     pub fn display_summary(&self) -> String {
         use crate::i18n::{t, tc, tr};
         match self.name.as_str() {
+            "ui.wallets.import_attachment.apply" => t("assistant:consent.plan.fileTitle"),
+            "ai.share_result" => {
+                let provider = self.arguments_preview["provider"]
+                    .as_str()
+                    .unwrap_or_default();
+                if self.shared_columns().is_some() {
+                    return tr("assistant:composer.shareColumns", &[("provider", provider)]);
+                }
+                let source = self.arguments_preview["source"]
+                    .as_str()
+                    .unwrap_or_default();
+                if source == "ui.transactions.batch"
+                    && let Some(n) = self.shared_batch().map(|items| items.len())
+                {
+                    return tr(
+                        "assistant:composer.shareBatch",
+                        &[("count", &n.to_string()), ("provider", provider)],
+                    );
+                }
+                let area = match source {
+                    "selected_item" => Some(t("assistant:composer.selectedItem")),
+                    _ if source.starts_with("ui.chat_files.") => {
+                        Some(t("assistant:work.area.attachments"))
+                    }
+                    _ => tool_area(source),
+                };
+                match area {
+                    Some(area) => tr(
+                        "assistant:composer.shareArea",
+                        &[("area", &area), ("provider", provider)],
+                    ),
+                    None => tr("assistant:composer.shareTitle", &[("provider", provider)]),
+                }
+            }
             "ui.wallets.addresses" => {
                 let args = &self.arguments_preview;
                 let (Some(wallet), Some(index), Some(count)) = (
@@ -359,6 +434,12 @@ impl RowId {
     }
 }
 
+/// HTTP providers can pick up additional schemas during an answer.
+/// A CLI provider receives its entire catalog when the process starts.
+pub fn default_tool_profile(cli: bool) -> &'static str {
+    if cli { "full" } else { "scoped" }
+}
+
 pub fn is_cli_locator(url: &str) -> bool {
     [
         "claude-cli://",
@@ -412,12 +493,7 @@ pub fn stored_messages(v: &Value) -> Vec<Msg> {
             msg.finish_reason = finish.map(str::to_owned);
             msg.status = super::stream::terminal_status(finish, false);
             msg.provenance = local_provenance(prov);
-            msg.notices = prov["notices"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|n| n.as_str().map(str::to_owned))
-                .collect();
+            msg.notices = super::stream::notices(&prov["notices"]);
         } else {
             msg.attachments = prov["attachments"]
                 .as_array()

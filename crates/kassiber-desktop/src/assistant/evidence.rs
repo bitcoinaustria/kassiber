@@ -299,8 +299,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
 }
 
-/// `completeEvidence`: the file joins the chat (when there is room), then the review continues
-/// on its own if nothing else is going on.
+/// A saved file waits for a separate, explicit continuation.
 fn complete(
     app: &mut App,
     id: &str,
@@ -374,7 +373,12 @@ fn complete(
         .as_ref()
         .map(|p| (p.origin, p.revision))
         .unwrap_or((0, 0));
-    let can_auto = origin == app.assistant.generation
+    // Saving a document is not a request to send it to the provider.
+    let can_auto = app.assistant.files.is_empty()
+        && app.assistant.chat_files.is_empty()
+        && !chat::private(app)
+        && !chat::review_recipient(app)
+        && origin == app.assistant.generation
         && revision == app.assistant.prompt_revision
         && !app.assistant.streaming
         && chat::has_model(app)
@@ -410,6 +414,7 @@ pub fn resume(app: &mut App, req: Value, unavailable: bool) {
         });
     }
     if !chat::has_model(app)
+        || chat::review_recipient(app)
         || app.assistant.streaming
         || !app.assistant.queued.is_empty()
         || !app.assistant.draft.text.trim().is_empty()
@@ -449,16 +454,20 @@ pub fn resume(app: &mut App, req: Value, unavailable: bool) {
     } else {
         "assistant:evidence.continuePrompt"
     };
-    let prompt = crate::i18n::tr(
-        key,
-        &[
-            (
-                "outcome",
-                &t(&format!("assistant:evidence.outcome.{outcome}")),
-            ),
-            ("cases", &cases.join(", ")),
-        ],
-    );
+    let prompt = if chat::private(app) {
+        t("assistant:composer.resumeEvidence")
+    } else {
+        crate::i18n::tr(
+            key,
+            &[
+                (
+                    "outcome",
+                    &t(&format!("assistant:evidence.outcome.{outcome}")),
+                ),
+                ("cases", &cases.join(", ")),
+            ],
+        )
+    };
     let context = (req["domain"] == "source_funds").then(|| {
         json!({"route": "/source-of-funds", "capabilities": ["source_funds"], "entity_type": "transaction", "entity_id": req["target_transaction"], "filters": {"source_funds_recipe": req["recipe"]}})
     });

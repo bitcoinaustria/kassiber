@@ -353,24 +353,10 @@ fn with_snapshot(app: &App, mut c: Value) -> Value {
     c
 }
 
-/// `currentPageScreenContext`: the page on screen, or `None` on the full assistant page.
-pub fn current_page(app: &App) -> Option<Value> {
-    let (path, search) = current_location(app);
-    if path == "/assistant" {
-        return None;
-    }
-    Some(with_snapshot(app, context_for(&path, &search)))
-}
-
-/// `currentAssistantScreenContext(fallback)`: the page on screen, or on the assistant page the
-/// last page the user was on (`AppShell`'s remembered context).
+/// The same page stays underneath the conversation at either panel size.
 pub fn current(app: &App) -> Value {
-    current_page(app).unwrap_or_else(|| {
-        app.assistant
-            .last_screen
-            .clone()
-            .unwrap_or_else(|| context_for("/overview", ""))
-    })
+    let (path, search) = current_location(app);
+    with_snapshot(app, context_for(&path, &search))
 }
 
 #[cfg(test)]

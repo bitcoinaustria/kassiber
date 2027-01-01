@@ -77,7 +77,7 @@ fn visual(
 }
 
 /// The basic turn: a question with a file, reasoning, routine and notable tool calls, a
-/// readiness visual, a markdown answer with facts, a notice and the provenance line.
+/// readiness visual, a markdown answer with in-app links and report facts.
 fn basics() -> Vec<Msg> {
     let mut u1 = Msg::new(
         "u1",
@@ -92,7 +92,7 @@ fn basics() -> Vec<Msg> {
 
     let mut a1 = assistant(
         "a1",
-        "## Report readiness for 2025\n\nThe book is **almost ready**. Two things block the report:\n\n1. One Kraken withdrawal has no price (`tx-2025-0311-kraken`).\n2. Journals were processed before the last import.\n\n| Check | Status | Count |\n| --- | --- | ---: |\n| Quarantine | Needs attention | 1 |\n| Prices | Needs attention | 1 |\n| Custody | OK | 0 |\n\nTo fix the price, set it in the transaction's **Pricing** tab, then process journals:\n\n```sh\nkassiber journals process\n```\n\n> Supplying a price does not settle the case by itself; the journal is rebuilt and checked again.\n\nSee [Reports](/reports) for the readiness checklist, or the [Austrian handoff guide](https://kassiber.org/docs/austrian-handoff).",
+        "## Report readiness for 2025\n\nThe book is **almost ready**. Two things block the report:\n\n1. One Kraken withdrawal has no price (`tx-2025-0311-kraken`).\n2. Journals were processed before the last import.\n\n| Check | Status | Count |\n| --- | --- | ---: |\n| Quarantine | Needs attention | 1 |\n| Prices | Needs attention | 1 |\n| Custody | OK | 0 |\n\nOpen [Review](/review) to check the missing price. Once you’ve verified it, I can reprocess the journals and check [Reports](/reports) again.",
     );
     a1.thinking_segments = vec![
         seg(
@@ -172,13 +172,16 @@ fn basics() -> Vec<Msg> {
         ]}),
     );
     a1.tool_calls = vec![q, rc, rb, upd, fail, denied, ready];
-    a1.notices = vec!["fast_mode_unavailable".into()];
     a1.provenance = Some(json!({
         "generated_at": "2026-11-14T16:42:00Z",
+        "local_results": [{"groups":[
+            {"wallet":"Summit","direction":"inbound","count":3,"principal":"0.09560007","fee":"0","walletDelta":"0.09560007","asset":"BTC"},
+            {"wallet":"Summit","direction":"outbound","count":2,"principal":"0.05090176","fee":"0.00001234","walletDelta":"-0.0509141","asset":"BTC"}
+        ]},{"largest":[{"occurredAt":"2025-02-02T00:00:00Z","direction":"outbound","account":"Summit","principal":"0.02117324","asset":"BTC","sats":"2117324"}]}],
         "tools_used": ["ui.journals.quarantine", "ui.rates.coverage", "ui.report.blockers", "ui.transactions.metadata.update"],
         "active_transactions": 393, "quarantines": 1, "missing_price_transactions": 1,
         "journals_processed_at": "2026-11-02T09:00:00Z",
-        "privacy_receipt": {"remote_provider": false, "advertised_tool_count": 42, "tools_denied": 1}
+        "privacy_receipt": {"remote_provider": false, "report_summary_shared": true, "advertised_tool_count": 42, "tools_denied": 1}
     }));
     vec![u1, a1]
 }

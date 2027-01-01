@@ -503,12 +503,7 @@ pub(crate) fn call_label(c: &ToolCall, live: bool) -> String {
             "assistant:work.loadedTools"
         });
     }
-    let area = c
-        .name
-        .strip_prefix("ui.")
-        .and_then(|r| r.split('.').next())
-        .map(|a| format!("assistant:work.area.{a}"))
-        .filter(|k| crate::i18n::has(k));
+    let area = crate::assistant::model::tool_area(&c.name);
     cap_first(match area {
         Some(k) => {
             let changes = c.kind_class == "mutating";
@@ -519,7 +514,7 @@ pub(crate) fn call_label(c: &ToolCall, live: bool) -> String {
                     (true, true) => "assistant:work.updating",
                     (true, false) => "assistant:work.updated",
                 },
-                &[("area", &t(&k))],
+                &[("area", &k)],
             )
         }
         None => tr(
@@ -588,6 +583,29 @@ pub fn view(app: &App, tk: &Tk, m: &Msg, w: &Work, layer: &mut Vec<El>) -> Optio
     let fold = Fold::of(app, m, w);
     if !w.steps.is_empty() && !w.live {
         c = c.child(summary(tk, m, w, &fold));
+    } else if w.live {
+        let finished = m
+            .tool_calls
+            .iter()
+            .filter(|call| {
+                call.name != "ai.share_result"
+                    && matches!(
+                        call.status,
+                        ToolStatus::Done | ToolStatus::Denied | ToolStatus::Error
+                    )
+            })
+            .count();
+        if finished >= 2 {
+            c = c.child(
+                text(tr(
+                    "assistant:work.progress",
+                    &[("steps", &finished.to_string())],
+                ))
+                .font(label_font(tk))
+                .color(tk.muted_fg)
+                .mb(tk.r(0.5)),
+            );
+        }
     }
     let mut at = 0;
     let mut group = 0;

@@ -486,10 +486,8 @@ fn tab_bar(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) -> El {
         .child(right)
 }
 
-/// The menu's Assistant entry, as the assistant panel's own (`surfaces`): AI features on, and
-/// not while the assistant page itself shows.
 fn assistant_available(app: &App) -> bool {
-    app.prefs.ai_features && app.route.path() != "/assistant"
+    crate::assistant::hosts_panel(app)
 }
 
 /// `AddSurfaceMenu`: the panel's surfaces with their single-key shortcuts.

@@ -47,27 +47,27 @@ pub struct State {
     pub choices: HashMap<String, String>,
     /// The visual open in its "Open larger" dialog (`asst-visual-<call id>`).
     pub expanded_visual: Option<String>,
-    /// The thread scrolled far from its end: [page, panel].
-    pub far: [bool; 2],
-    /// The user scrolled the thread back (`mode === "free"`): [page, panel].
-    pub free: [bool; 2],
-    /// The thread does not show its end: [page, panel].
-    pub off_bottom: [bool; 2],
-    /// The thread column's width as laid out: [page, panel].
-    pub width: [f32; 2],
+    /// The thread scrolled far from its end.
+    pub far: bool,
+    /// The user scrolled the thread back (`mode === "free"`).
+    pub free: bool,
+    /// The thread does not show its end.
+    pub off_bottom: bool,
+    /// The thread column's width as laid out.
+    pub width: f32,
     /// The approval row whose More menu is open (its call id).
     pub consent_menu: Option<String>,
     /// The visual card whose More menu is open (its call id).
     pub visual_menu: Option<String>,
-    /// A turn was just sent: scroll both threads to their end on the next poll.
+    /// A turn was just sent: scroll the thread to its end on the next poll.
     pub anchor_new_turn: bool,
     /// The question of the turn being anchored near the thread's top (`anchorIdRef`).
     pub anchor: Option<String>,
     /// As laid out, in window points: the anchored question's top, the content's bottom and the
-    /// thread's height, [page, panel].
-    pub anchor_top: [f32; 2],
-    pub content_bottom: [f32; 2],
-    pub view_h: [f32; 2],
+    /// thread's height.
+    pub anchor_top: f32,
+    pub content_bottom: f32,
+    pub view_h: f32,
     /// Each visual chart's laid-out width (its key), for the axis ticks that fit.
     pub chart_w: HashMap<String, f32>,
     /// The visual chart under the pointer and its hovered point (chart key, index): the
@@ -89,16 +89,9 @@ impl State {
     }
 }
 
-/// The thread column's laid-out width; before its first layout, the page's or panel's usual one.
-pub(crate) fn width(app: &App, page: bool) -> f32 {
-    let w = app.assistant.thread.width[if page { 0 } else { 1 }];
-    if w > 0.0 {
-        w
-    } else if page {
-        728.0
-    } else {
-        360.0
-    }
+pub(crate) fn width(app: &App) -> f32 {
+    let w = app.assistant.thread.width;
+    if w > 0.0 { w } else { 360.0 }
 }
 
 pub(crate) fn is_open(app: &App, key: &str, default: bool) -> bool {
@@ -121,8 +114,8 @@ pub(crate) fn mark_copied(app: &mut App, tx: &mut Tx, key: &str) {
     tx.wake_after(std::time::Duration::from_millis(1600));
 }
 
-/// A thread's key and index, and where it is scrolled to.
-type Host = (&'static str, usize, Rc<Cell<[f32; 2]>>);
+/// The thread key and current scroll offset and extent.
+type Host = (&'static str, Rc<Cell<[f32; 2]>>);
 
 thread_local! {
     /// The thread being built, for the scroll boxes inside it (`nested_scroll`).
@@ -170,7 +163,7 @@ pub(crate) fn nested_scroll(el: El) -> El {
     let el = el.scroll(rune::ScrollSpec {
         stick_bottom: false,
     });
-    let Some((key, idx, host)) = HOST.with(|h| h.borrow().clone()) else {
+    let Some((key, host)) = HOST.with(|h| h.borrow().clone()) else {
         return el;
     };
     let own = Rc::new(Cell::new([f32::NAN; 2]));
@@ -183,7 +176,7 @@ pub(crate) fn nested_scroll(el: El) -> El {
             };
             host.set([to, host.get()[1]]);
             if ev.dy > 0.0 {
-                s.assistant.thread.free[idx] = true;
+                s.assistant.thread.free = true;
                 s.assistant.thread.anchor = None;
             }
             tx.scroll_to_instant(key, 0.0, to);
@@ -197,44 +190,29 @@ pub(crate) fn open_transaction(app: &mut App, id: &str) {
     crate::txdetail::open(app, id, "details");
 }
 
-/// The thread for `app.assistant.messages`. `page`: the full page's centered `max-w-3xl px-5`
-/// column; otherwise the panel's `px-3 py-3`.
-pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, page: bool, layer: &mut Vec<El>) -> El {
-    let idx = if page { 0 } else { 1 };
-    let key = if page {
-        "asst-thread-page"
-    } else {
-        "asst-thread-panel"
-    };
+pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
+    let key = "asst-thread-panel";
     let host = Rc::new(Cell::new([f32::NAN; 2]));
-    HOST.with(|h| *h.borrow_mut() = Some((key, idx, host.clone())));
+    HOST.with(|h| *h.borrow_mut() = Some((key, host.clone())));
     let mut content = col()
         .w_full()
         .gap(tk.r(1.25))
-        .on_layout(move |s: &mut App, r: [f32; 4]| s.assistant.thread.width[idx] = r[2]);
-    content = if page {
-        content.max_w(tk.r(48.0)).px(tk.r(1.25))
-    } else {
-        content.px(tk.r(0.75)).py(tk.r(0.75))
-    };
+        .on_layout(move |s: &mut App, r: [f32; 4]| s.assistant.thread.width = r[2]);
+    content = content.padding(tk.r(0.75));
     let th = &app.assistant.thread;
     // One column per turn (a question and the replies after it). The anchored turn reserves its
     // room as a minimum height, so layout holds the thread's height steady in the frame the
     // reply grows. A spacer sized from the last frame's measurement let the height grow for a
     // frame and shrink back on the next, and the end-following scroll bounced on every line.
-    let bottom_pad = if page { 0.0 } else { tk.r(0.75) };
-    let turn_min_h =
-        (th.view_h[idx] > 0.0).then(|| (th.view_h[idx] - ANCHOR_OFFSET - bottom_pad).max(0.0));
+    let bottom_pad = tk.r(0.75);
+    let turn_min_h = (th.view_h > 0.0).then(|| (th.view_h - ANCHOR_OFFSET - bottom_pad).max(0.0));
     let mut turns: Vec<(Option<&str>, Vec<El>)> = vec![];
     for m in &app.assistant.messages {
         let el = match m.role {
-            Role::User if th.anchor.as_deref() == Some(m.id.as_str()) => {
-                message::user(app, tk, m, page).on_layout(move |s: &mut App, r: [f32; 4]| {
-                    s.assistant.thread.anchor_top[idx] = r[1]
-                })
-            }
-            Role::User => message::user(app, tk, m, page),
-            _ => message::assistant(app, tk, m, page, layer),
+            Role::User if th.anchor.as_deref() == Some(m.id.as_str()) => message::user(app, tk, m)
+                .on_layout(move |s: &mut App, r: [f32; 4]| s.assistant.thread.anchor_top = r[1]),
+            Role::User => message::user(app, tk, m),
+            _ => message::assistant(app, tk, m, layer),
         };
         match turns.last_mut() {
             Some((_, els)) if m.role != Role::User => els.push(el),
@@ -258,8 +236,8 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, page: bool, layer: &mut Vec<E
     }
     if th.anchor.is_some() {
         content = content.on_layout(move |s: &mut App, r: [f32; 4]| {
-            s.assistant.thread.width[idx] = r[2];
-            s.assistant.thread.content_bottom[idx] = r[1] + r[3];
+            s.assistant.thread.width = r[2];
+            s.assistant.thread.content_bottom = r[1] + r[3];
         });
     }
     HOST.with(|h| *h.borrow_mut() = None);
@@ -271,15 +249,16 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, page: bool, layer: &mut Vec<E
         .role("log")
         .label(t("assistant:dock.conversation"))
         .scroll(rune::ScrollSpec { stick_bottom: true })
+        .scroll_anchor()
         .on_scroll_offset(move |p: rune::ScrollPos| host.set([p.offset[1], p.max[1]]))
         .on_far_from_bottom(120.0, move |s: &mut App, far: bool| {
-            s.assistant.thread.far[idx] = far
+            s.assistant.thread.far = far
         })
         .on_at_bottom(move |s: &mut App, at: bool| {
-            s.assistant.thread.off_bottom[idx] = !at;
+            s.assistant.thread.off_bottom = !at;
             // Back at the end: following resumes.
             if at {
-                s.assistant.thread.free[idx] = false;
+                s.assistant.thread.free = false;
             }
         })
         .child(
@@ -288,8 +267,8 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, page: bool, layer: &mut Vec<E
                 .justify_center()
                 // A wheel back up opts out of following before the scroll lands (it still scrolls).
                 .on_wheel(move |s: &mut App, ev: rune::WheelEvent, _tx: &mut Tx| {
-                    if ev.dy > 0.0 && !s.assistant.thread.free[idx] {
-                        s.assistant.thread.free[idx] = true;
+                    if ev.dy > 0.0 && !s.assistant.thread.free {
+                        s.assistant.thread.free = true;
                         // Free scrolling drops the anchored turn's room.
                         s.assistant.thread.anchor = None;
                     }
@@ -302,9 +281,9 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, page: bool, layer: &mut Vec<E
         .w_full()
         .h_full()
         .min_h(0.0)
-        .on_layout(move |s: &mut App, r: [f32; 4]| s.assistant.thread.view_h[idx] = r[3])
+        .on_layout(move |s: &mut App, r: [f32; 4]| s.assistant.thread.view_h = r[3])
         .child(scroll);
-    if shows_jump(th.far[idx], th.free[idx], th.off_bottom[idx]) {
+    if shows_jump(th.far, th.free, th.off_bottom) {
         let label = t("assistant:thread.scrollToLatest");
         // An `Xs` ghost pill that floats over the thread, so it keeps an opaque card fill and a
         // hairline to stay readable over the text under it.
@@ -335,8 +314,8 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, page: bool, layer: &mut Vec<E
             .help(label)
             .focusable(true)
             .on_press(move |s: &mut App, tx: &mut Tx| {
-                s.assistant.thread.far[idx] = false;
-                s.assistant.thread.free[idx] = false;
+                s.assistant.thread.far = false;
+                s.assistant.thread.free = false;
                 tx.scroll_to_bottom(key);
             })
             .child(ic(&I::CHEVRON_DOWN, tk.r(0.75), tk.muted_fg).a11y_hidden())
@@ -409,7 +388,7 @@ mod layout_tests {
         let mut layer = vec![];
         col()
             .size(800.0, 600.0)
-            .child(view(app, cx, &tk, true, &mut layer))
+            .child(view(app, cx, &tk, &mut layer))
     }
 
     fn top_of(rt: &rune::Runtime<App>, key: &str) -> f32 {
