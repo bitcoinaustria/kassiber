@@ -1253,7 +1253,10 @@ fn preview_with(
             .any(|(name, value)| *name == key && *value == Py::Bool(true))
     };
     // Where the header was not recognized there is no table to class yet.
-    let unread = truthy("header_is_preamble") || !truthy("confident");
+    // A unit refusal still has a recognized header. Recheck the units
+    // after excluding non-entries, just as the eventual import does.
+    let unread =
+        truthy("header_is_preamble") || (!truthy("confident") && !truthy("asset_column_unmapped"));
     let (header, end) = frame(&sheet.rows, table)?;
     let non_entries: Vec<(usize, RowClass)> = if unread {
         vec![]

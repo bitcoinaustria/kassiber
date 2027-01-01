@@ -925,7 +925,7 @@ pub fn plan_or_apply(
                     )?);
                 }
                 let (wallet_id, _) = wallet.as_ref().expect("target wallet");
-                super::execute_ledger_table(
+                super::run(
                     conn,
                     Request {
                         profile_id: profile_id.to_owned(),
@@ -940,6 +940,7 @@ pub fn plan_or_apply(
                     },
                     mapping.as_ref(),
                     &table,
+                    super::Input::Attachment,
                     identities.import,
                 )
             })();

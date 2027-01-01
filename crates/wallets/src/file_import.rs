@@ -2206,7 +2206,7 @@ pub fn execute_ledger_table(
     table: &ledger::Table,
     identity: Option<&Identity>,
 ) -> Result<Py, AppError> {
-    run(conn, request, column_map, table, None, None, identity)
+    run(conn, request, column_map, table, Input::File, identity)
 }
 
 /// `import_wasabi_bundle_payload_into_wallet`: the desktop's inline Wasabi
@@ -2222,8 +2222,7 @@ pub fn execute_wasabi_payload(
         request,
         None,
         &ledger::Table::default(),
-        Some(payload),
-        None,
+        Input::Wasabi(payload),
         identity,
     )?;
     kassiber_envelope::set(&mut result, "source", s("inline:wasabi_bundle"));
@@ -2425,15 +2424,29 @@ impl Drop for PreparedOnce<'_> {
     }
 }
 
+enum Input<'a> {
+    File,
+    Reviewed(&'a inbox::SelectedFile),
+    Wasabi(Py),
+    Attachment,
+}
+
 fn run(
     conn: &Connection,
     request: Request,
     column_map: Option<&ledger::ColumnMap>,
     table: &ledger::Table,
-    inline: Option<Py>,
-    reviewed: Option<&inbox::SelectedFile>,
+    input: Input<'_>,
     identity: Option<&Identity>,
 ) -> Result<Py, AppError> {
+    // An attachment's reviewed plan is authoritative even when the fee
+    // question was inapplicable. Only ordinary imports inherit defaults.
+    let use_saved = !matches!(input, Input::Attachment);
+    let (inline, reviewed) = match input {
+        Input::Wasabi(payload) => (Some(payload), None),
+        Input::Reviewed(file) => (None, Some(file)),
+        Input::File | Input::Attachment => (None, None),
+    };
     let _prepared = PreparedOnce::on(conn)?;
     let mut ids = Ids { identity, at: 0 };
     let mode = if request.format.active() {
@@ -2576,7 +2589,9 @@ fn run(
     };
     let mut rows = rows;
     let stated = match (request.amount_includes_fee, &wallet) {
-        (None, Some(wallet)) => fee_convention::saved(conn, &wallet.id, request.format)?,
+        (None, Some(wallet)) if use_saved => {
+            fee_convention::saved(conn, &wallet.id, request.format)?
+        }
         (stated, _) => stated,
     };
     fee_convention::apply(request.format, stated, &mut rows)?;

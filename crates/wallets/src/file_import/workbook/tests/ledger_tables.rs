@@ -553,6 +553,16 @@ fn an_attachment_without_send_fees_cannot_acquire_a_model_suggested_fee_reading(
         let state = chat_state(&path, "delimited", true);
         for choice in [true, false] {
             let conn = fixture();
+            if !choice {
+                assert_eq!(
+                    conn.execute(
+                        "UPDATE wallets SET config_json=? WHERE label='Source'",
+                        [r#"{"source_format":"generic_ledger","source_amount_includes_fee":true}"#]
+                    )
+                    .unwrap(),
+                    1
+                );
+            }
             let bare = call(&conn, &state, "plan", json!({"wallet":"Source"})).unwrap();
             let request = json!({"wallet":"Source","amount_includes_fee":choice});
             let plan = call(&conn, &state, "plan", request.clone()).unwrap();
@@ -578,6 +588,26 @@ fn an_attachment_without_send_fees_cannot_acquire_a_model_suggested_fee_reading(
             }
         }
     }
+}
+
+#[test]
+fn units_in_skipped_subtotals_do_not_block_the_reviewed_table() {
+    let csv = "Date,Type,Amount,Extra\n2025-01-02,Deposit,0.01,\nSubtotal,,0.01,BTC\n";
+    let (_temp, path) = written("subtotal.csv", csv.as_bytes());
+    let state = chat_state(&path, "delimited", true);
+    let conn = fixture();
+    let mut request = json!({"wallet":"Source","non_entry_rows":"import"});
+    let refused = call(&conn, &state, "plan", request.clone()).unwrap();
+    assert!(
+        blocker_codes(&refused).contains(&"asset_column_unmapped"),
+        "{refused}"
+    );
+    request["non_entry_rows"] = json!("skip");
+    let plan = call(&conn, &state, "plan", request.clone()).unwrap();
+    assert_eq!(plan["ready"], true, "{plan}");
+    assert_eq!(plan["non_entry_rows"]["count"], 1);
+    call(&conn, &state, "apply", approved(request, &plan)).unwrap();
+    assert_eq!(scalar(&conn, "SELECT COUNT(*) FROM transactions"), 1);
 }
 
 #[test]
