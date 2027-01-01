@@ -68,7 +68,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
         .layout_size("sh-root")
         .map(|[w, _]| w)
         .unwrap_or(app.shell.window_w);
-    let sheet = window > 0.0 && window < SHEET_BELOW;
+    let sheet = window > 0.0 && window < SHEET_BELOW && !super::expanded(app);
     let front = super::front(app);
     let front_label = match front {
         Some(Front::Assistant) => t("assistant:panel.title"),
@@ -132,7 +132,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
         return None;
     }
     let mut outer = row().key("asst-dock").h_full().min_h(0.0);
-    outer = if app.detail.maximized {
+    outer = if super::expanded(app) {
+        outer.w(0.).min_w(0.).grow(1.)
+    } else if app.detail.maximized {
         // Maximized: the panel takes the whole page column (the page squeezes to nothing).
         let w = cx.layout_size("app-main").map(|[w, _]| w).unwrap_or(0.0)
             + cx.layout_size("asst-dock")
@@ -145,9 +147,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
             .w(w)
             .min_w(w)
             .border_sides([0.0, 0.0, 0.0, 1.0], tk.border)
-            .child(resize_handle(tk))
     };
-    Some(outer.child(panel.grow(1.0).min_w(0.0)))
+    // The resize handle is absent when expanded. Keep the conversation in
+    // the first child slot so Rune retains the same scroll viewport.
+    outer = outer.child(panel.grow(1.0).min_w(0.0));
+    if !app.detail.maximized {
+        outer = outer.child(resize_handle(tk));
+    }
+    Some(outer)
 }
 
 /// The left-edge separator: drag, arrows, Home/End, Enter or a double press resets.
@@ -486,50 +493,23 @@ fn tab_bar(app: &App, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
                     .child(text(label).font(tk.t2xs(500.0)).color(tk.primary)),
             );
         }
-        if !a.messages.is_empty() {
-            let open = a.menu == Some(Menu::PanelMore);
-            right = right.child(crate::ui::popup::trigger(
-                icon_xs(
-                    tk,
-                    "asst-panel-more",
-                    &I::ELLIPSIS,
-                    t("assistant:page.moreActions"),
-                ),
-                crate::ui::popup::Kind::Menu,
-                open,
-                |s: &mut App| {
-                    s.assistant.menu = if s.assistant.menu == Some(Menu::PanelMore) {
-                        None
-                    } else {
-                        Some(Menu::PanelMore)
-                    }
-                },
-            ));
-            if open {
-                let mut p = crate::ui::popup::Popup::menu("asst-panel-more", |s: &mut App| {
-                    s.assistant.menu = None
-                })
-                .list_key("asst-panel-more-menu");
-                let l = t("assistant:page.clearChat");
-                p.item(
-                    page::destructive_item(tk, "asst-panel-clear", &l).on_press(super::reset),
-                    "asst-panel-clear",
-                    l,
-                    true,
-                    false,
-                );
-                p.mount(
-                    tk,
-                    layer,
-                    col()
-                        .min_w(tk.r(11.0))
-                        .padding(tk.r(0.25))
-                        .label(t("assistant:page.moreActions")),
-                    |l| crate::shell::glass(tk, l),
-                    rune_kit::Placement::BottomEnd,
-                    4.0,
-                );
-            }
+        if a.incognito {
+            right = right.child(page::incognito_marker(app, tk));
+        }
+        let open = matches!(a.menu, Some(Menu::More | Menu::History));
+        right = right.child(
+            icon_xs(
+                tk,
+                "asst-more",
+                &I::ELLIPSIS,
+                t("assistant:page.moreActions"),
+            )
+            .menu_trigger(open, move |s: &mut App| {
+                s.assistant.menu = (!open).then_some(Menu::More);
+            }),
+        );
+        if open {
+            page::more_menu(app, tk, layer);
         }
     }
     if sheet {
@@ -579,7 +559,7 @@ fn surfaces(app: &App) -> Vec<(&'static rune::Icon, String, &'static str, bool, 
             &I::SPARKLES,
             t("assistant:panel.title"),
             "A",
-            app.route.path() != "/assistant",
+            super::hosts_panel(app),
             t("assistant:panel.assistantUnavailable"),
         ),
         (
@@ -619,7 +599,7 @@ pub fn open_surface(a: &mut App, i: usize) {
     a.assistant.menu = None;
     a.detail.add_open = false;
     match i {
-        0 if a.route.path() != "/assistant" => {
+        0 if super::hosts_panel(a) => {
             super::open_panel(a);
             a.assistant.draft.focused = true;
         }
@@ -788,9 +768,7 @@ fn launcher(app: &App, tk: &Tk) -> El {
 /// like the page when maximized.
 fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
     let a = &app.assistant;
-    if !super::owns(app.route.path()) {
-        super::checks::dialog(app, tk, layer);
-    }
+    super::checks::dialog(app, tk, layer);
     let c = col()
         .key("asst-panel-body")
         .w_full()
@@ -839,10 +817,21 @@ fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, sheet: bool, layer: &mut Vec<El>) 
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .child(super::thread::view(app, cx, tk, false, layer)),
+            .child(super::thread::view(app, cx, tk, sheet, layer)),
     );
-    let mut foot = col().w_full().gap(tk.r(0.5)).padding(tk.r(0.5));
-    if let Some(e) = &a.error {
+    let maximized = app.detail.maximized && !sheet;
+    let mut foot = col()
+        .w_full()
+        .gap(tk.r(0.5))
+        .py(tk.r(0.5))
+        .px(tk.r(if maximized { 0.75 } else { 0.5 }));
+    // A turn failure already has its own recovery controls in the thread.
+    if let Some(e) = &a.error
+        && !a
+            .messages
+            .last()
+            .is_some_and(|m| m.error_message.as_ref() == Some(e))
+    {
         foot = foot.child(
             row()
                 .w_full()
@@ -874,7 +863,20 @@ fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, sheet: bool, layer: &mut Vec<El>) 
         },
         layer,
     ));
-    c.child(foot)
+    // The same layout path and scroll key survive a resize in either direction.
+    let mut conversation = c.child(foot).h_full();
+    if super::expanded(app) {
+        crate::shell::find::mount(app, tk, &mut conversation, layer);
+    }
+    if maximized {
+        conversation = conversation.max_w(tk.r(48.0));
+    }
+    row()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .justify_center()
+        .child(conversation)
 }
 
 /// The panel's other tabs for `txdetail`'s tab bar while a transaction is in front (the
@@ -885,6 +887,277 @@ pub fn detail_bar_tab(app: &App, tk: &Tk) -> Vec<El> {
         return vec![];
     }
     own_tabs(app, tk)
+}
+
+#[test]
+fn maximized_conversation_and_composer_share_a_centered_column() {
+    use super::{
+        chat,
+        model::{Msg, Role},
+    };
+    let size = (1764., 1028.);
+    let spec = rune::AppSpec::new("maximized", size, chat::tests::ready_app, |app, cx| {
+        let mut layer = vec![];
+        let panel = body(app, cx, &app.tk(), false, &mut layer);
+        rune_kit::root(col().w_full().h_full().child(panel), layer)
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.state.detail.maximized = true;
+    rt.state.assistant.messages = vec![
+        Msg::new("q", Role::User, "Hello?"),
+        Msg::new("a", Role::Assistant, ""),
+    ];
+    chat::accept_recipient(&mut rt.state);
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    let bounds = |key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .expect(key)
+            .rect
+    };
+    let composer = bounds("asst-composer-panel");
+    let answer = bounds("asst-msg-a");
+    assert!(composer[2] <= rt.state.tk().r(48.0), "{composer:?}");
+    assert!((composer[0] * 2. + composer[2] - size.0).abs() < 2.);
+    assert!((answer[0] - composer[0]).abs() < 2.);
+    assert!((answer[2] - composer[2]).abs() < 2.);
+    assert!(
+        answer[3] > rt.state.tk().r(1.),
+        "empty reply needs a visible explanation"
+    );
+}
+
+#[test]
+fn an_unanswered_failure_can_be_dismissed_inspected_and_retried() {
+    use super::chat;
+    let size = (480., 720.);
+    let spec = rune::AppSpec::new("Assistant", size, chat::tests::ready_app, |app, cx| {
+        let mut layer = vec![];
+        let p = body(app, cx, &app.tk(), false, &mut layer);
+        rune_kit::root(col().w_full().h_full().child(p), layer)
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    assert!(chat::send_prompt(&mut rt.state, "Question", None));
+    crate::app::tests::drop_answers(&mut rt.state);
+    let turn = rt.state.assistant.turn.as_ref().unwrap();
+    let key = format!("asst-msg-{}", turn.assistant_id);
+    let rid = turn.request_id.clone();
+    crate::app::tests::answer_error(
+        &mut rt.state,
+        &rid,
+        serde_json::json!({"code":"ai_auth_failed","message":"Claude Code could not authenticate."}),
+    );
+    rt.state.pump();
+    let settle = |rt: &mut rune::Runtime<App>| {
+        for _ in 0..4 {
+            rt.frame(1. / 60.);
+        }
+    };
+    settle(&mut rt);
+    assert!(rt.find(&format!("{key}-failure")).is_some());
+    rt.click(&format!("{key}-details"));
+    settle(&mut rt);
+    assert!(super::thread::is_open(
+        &rt.state,
+        &format!("{key}-details"),
+        false
+    ));
+    rt.click(&format!("{key}-dismiss"));
+    settle(&mut rt);
+    assert!(rt.find(&format!("{key}-failure")).is_none());
+    rt.click(&format!("{key}-dismiss"));
+    settle(&mut rt);
+    rt.click(&format!("{key}-retry"));
+    assert_eq!(
+        rt.state.sent.iter().filter(|(k, _)| k == "ai.chat").count(),
+        2
+    );
+}
+
+#[test]
+fn the_sidebar_expands_and_restores_one_conversation() {
+    use super::{
+        chat,
+        model::{Msg, Role},
+    };
+    let size = (1720., 980.);
+    let spec = rune::AppSpec::new("Assistant", size, chat::tests::ready_app, |app, cx| {
+        let mut layer = vec![];
+        let body = crate::shell::view(app, cx, &app.tk(), col().key("underneath"), &mut layer);
+        rune_kit::root(body, layer)
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.update(|a, tx| {
+        tx.instant();
+        a.onboarding.identity = Some(Default::default());
+        a.locked = false;
+        a.shell.window_w = size.0;
+        a.shell.window_h = size.1;
+        a.route = crate::app::Route("/transactions?tab=pricing".into());
+        a.assistant.book = chat::book_now(a);
+        a.assistant.messages = (0..24)
+            .map(|i| Msg::new(format!("q{i}"), Role::User, "Hello?"))
+            .collect();
+        a.assistant.draft = rune::TextEdit::new("unfinished");
+        a.assistant.panel_width = 512.;
+        super::open_panel(a);
+    });
+    let settle = |rt: &mut rune::Runtime<App>| {
+        for _ in 0..8 {
+            rt.frame(1. / 60.);
+        }
+    };
+    settle(&mut rt);
+    // Scroll away from both ends before switching sizes. The questions fit on
+    // one line in either size, so the same question should keep its position.
+    rt.update(|_, tx| tx.scroll_to_instant("asst-thread-panel", 0., 280.));
+    settle(&mut rt);
+    let question_y = |rt: &rune::Runtime<App>| rt.find("asst-msg-q6").unwrap().1;
+    let before = question_y(&rt);
+    assert!(rt.state.assistant.thread.off_bottom);
+    let context = super::screen::current(&rt.state);
+    let back = rt.state.back.len();
+    let dock = |rt: &rune::Runtime<App>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("asst-dock"))
+            .unwrap()
+            .rect[2]
+    };
+    assert_eq!(dock(&rt), 512.);
+    for (key, expanded) in [
+        ("sh-nav/assistant", true),
+        ("asst-maximize", false),
+        ("asst-maximize", true),
+        ("sh-nav/transactions", false),
+    ] {
+        rt.click(key);
+        settle(&mut rt);
+        assert_eq!(super::expanded(&rt.state), expanded, "{key}");
+        assert_eq!(dock(&rt) > 1000., expanded, "{key}");
+        assert_eq!(rt.state.assistant.draft.text, "unfinished");
+        assert_eq!(rt.state.assistant.messages[0].content, "Hello?");
+        assert!(rt.find("asst-thread-panel").is_some());
+        assert!(rt.find("asst-msg-q6-edit-btn").is_some());
+        assert!(
+            (question_y(&rt) - before).abs() < 2.,
+            "scroll changed after {key}: {before} -> {}",
+            question_y(&rt)
+        );
+        assert_eq!(rt.state.back.len(), back);
+        assert_eq!(super::screen::current(&rt.state), context);
+        rt.click("asst-more");
+        settle(&mut rt);
+        for action in [
+            "asst-menu-history",
+            "asst-menu-incognito",
+            "asst-export",
+            "asst-menu-clear",
+        ] {
+            assert!(rt.find(action).is_some(), "{action} after {key}");
+        }
+        let rect = |key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let menu = rect("asst-more-menu");
+        let last = rect("asst-menu-clear");
+        assert!(
+            (menu[1] + menu[3] - last[1] - last[3]).abs() < 12.,
+            "{menu:?} {last:?}"
+        );
+        rt.update(|a, _| a.assistant.menu = None);
+        settle(&mut rt);
+    }
+    assert_eq!(dock(&rt), 512.);
+    // Reopened history has no known recipient. Opening it or changing its
+    // permissions never puts a question in the composer.
+    assert!(rt.find("asst-send-review").is_none());
+    assert!(rt.find("asst-recipient-panel").is_none());
+    rt.click("asst-send-panel");
+    settle(&mut rt);
+    assert!(rt.find("asst-send-reviewed").is_some());
+    rt.click("asst-cancel-send");
+    settle(&mut rt);
+    assert!(rt.find("asst-send-review").is_none());
+    assert_eq!(rt.state.assistant.draft.text, "unfinished");
+    assert!(rt.state.sent.iter().all(|(k, _)| k != "ai.chat"));
+    rt.click("asst-send-panel");
+    settle(&mut rt);
+    rt.click("asst-send-reviewed");
+    settle(&mut rt);
+    assert_eq!(
+        rt.state.sent.iter().filter(|(k, _)| k == "ai.chat").count(),
+        1
+    );
+}
+
+#[test]
+fn restore_into_a_narrow_sheet_keeps_the_reading_position() {
+    use super::model::{Msg, Role};
+    let size = (880., 760.);
+    let spec = rune::AppSpec::new(
+        "Assistant",
+        size,
+        super::chat::tests::ready_app,
+        |app, cx| {
+            let mut layer = vec![];
+            let body = crate::shell::view(app, cx, &app.tk(), col(), &mut layer);
+            rune_kit::root(body, layer)
+        },
+    );
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.update(|a, tx| {
+        tx.instant();
+        a.onboarding.identity = Some(Default::default());
+        a.locked = false;
+        a.shell.window_w = size.0;
+        a.shell.window_h = size.1;
+        a.assistant.messages = (0..24)
+            .map(|i| Msg::new(format!("q{i}"), Role::User, "Hello?"))
+            .collect();
+        super::expand(a);
+    });
+    let settle = |rt: &mut rune::Runtime<App>| {
+        for _ in 0..20 {
+            rt.frame(1. / 60.);
+        }
+    };
+    settle(&mut rt);
+    rt.update(|_, tx| tx.scroll_to_instant("asst-thread-panel", 0., 280.));
+    settle(&mut rt);
+    let offset = |rt: &rune::Runtime<App>| {
+        // The sheet has a different height. Compare top edges, not element centres.
+        let elements = rt.elements();
+        let top = |key: &str| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect[1]
+        };
+        top("asst-msg-q6") - top("asst-thread-panel")
+    };
+    let before = offset(&rt);
+    assert!(rt.state.assistant.thread.off_bottom);
+    rt.click("asst-maximize");
+    settle(&mut rt);
+    assert!(rt.find("asst-sheet-scrim").is_some());
+    assert_eq!(
+        rt.state.assistant.thread.reading_position,
+        Some((true, 280.))
+    );
+    assert!(
+        (offset(&rt) - before).abs() < 2.,
+        "{before} -> {}",
+        offset(&rt)
+    );
 }
 
 #[test]

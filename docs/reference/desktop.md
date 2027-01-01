@@ -77,13 +77,17 @@ The desktop translates their stable codes. See [i18n.md](i18n.md) for the
 translation workflow and [i18n-glossary.md](i18n-glossary.md) for Austrian
 German terminology and the informal `du` register.
 
-The shell assistant opens in the right panel, laid out after T3 Code's: it
-docks beside the page, which keeps working at its width minus the panel's (at
-least 480px), and carries a tab per open thing: the assistant, the panel's own
-surfaces, and open transactions' details, which open as tabs instead of a
-second sheet. Every tab shares one width, dragged at the panel's left edge,
-so switching tabs resizes neither the panel nor the page and does not fold or
-unfold the side nav. The surfaces are the review queue (the causes the journals hold
+Choosing **Assistant** in the sidebar, search or the native menu expands
+the right panel over the current page. An Assistant deep link does the same.
+**Restore panel size** or Back returns to the underlying page with its filters
+intact. The chat, draft and scroll position stay in the same panel.
+The Assistant tab's **…** menu includes History and, before a saved session
+starts, Incognito. Once there are messages, it also offers Export and Clear chat.
+You can edit a question in either size.
+
+The docked panel leaves the page at least 480px wide. Its tabs include
+the assistant, the panel's own surfaces and open transactions' details.
+The surfaces are the review queue (the causes the journals hold
 transactions for, transfers still to match, and journals waiting to be
 processed, read with the same daemon calls as the Review screen and the
 sidebar's Review badge), Changes (recent edit history as a diff, with undo, from
@@ -113,12 +117,12 @@ keyboard; a row that cannot open says why. The title-bar toggle shows and
 hides the panel and keeps all its tabs, including transaction details and
 their unsaved edits, for when it reopens; explicitly closing a detail that
 opened the panel closes it again. Reopening does not repeat a public graph
-lookup: it needs another explicit ask. Mod+I shows the panel with the
-assistant in front, brings it forward from another tab, or hides the panel
-while the assistant is in view. The tab bar's maximize button gives the
-panel the whole page column; the page stays mounted underneath. Details
-remember one width and the assistant and the surfaces another, dragged from
-the panel's left edge. Below 1024px the panel is a sheet over the page instead: it slides in
+lookup without another explicit request. Mod+I toggles the panel and
+remembers its active tab. The tab bar's maximize button gives the
+panel the whole page column. In an expanded chat, messages and the
+composer share a centered column up to 48 rem wide. The assistant
+remembers its own width when you drag the panel's left edge.
+Below 1024px the unexpanded panel appears as a sheet. It slides in
 from the right (always leaving a 48px strip in view) on a dimmed, softly
 blurred backdrop and is modal (focus moves in, the page is hidden from
 assistive tech, Escape, the backdrop or its close button hides it, and focus
@@ -2333,7 +2337,7 @@ narrow `ai.providers.set_api_key` daemon kind and receives only redacted
 metadata back. A connection test sends a newly typed key for that one test
 only, else the daemon uses the stored key, and only on the stored base URL's
 origin (scheme, host and port).
-The assistant setup (one form for the Assistant page, panel and Settings), its presets, posture and API format are described in
+The Assistant panel and Settings share a setup form. Its presets, posture and API format are described in
 [the AI reference](ai.md#setting-up-the-assistant-in-the-desktop). Settings can
 move an existing provider key between `sqlcipher_inline` and the native store
 with `ai.providers.move_api_key`. macOS production-signed builds may default to

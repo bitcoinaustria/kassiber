@@ -747,7 +747,10 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
         .filter(|m| !m.is_empty())
         .map(|m| {
             if cli && m == "default" {
-                t("assistant:modelPicker.cliDefault")
+                tr(
+                    "assistant:modelPicker.providerDefault",
+                    &[("provider", &name)],
+                )
             } else {
                 m.to_owned()
             }
@@ -1015,13 +1018,14 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
         },
     );
     grid = grid.child(dl(t("settings:ai.defaultEffort"), row().child(effort)));
+    let default_tools = crate::assistant::model::default_tool_profile(cli);
     let profile = app
         .settings
         .prefs
         .tool_profiles
         .get(&pname)
         .cloned()
-        .unwrap_or_else(|| "full".into());
+        .unwrap_or_else(|| default_tools.into());
     let pn = pname.clone();
     let tools = select(
         app,
@@ -1044,7 +1048,7 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
         true,
         None,
         move |a, v| {
-            if v == "full" {
+            if v == default_tools {
                 a.settings.prefs.tool_profiles.remove(&pn);
             } else {
                 a.settings

@@ -68,7 +68,7 @@ pub const PROMPTS: [(&Icon, &str); 3] = [
 /// How a host shows the composer.
 #[derive(Clone, Copy)]
 pub struct Opts {
-    /// `"page"` or `"panel"`: keys the field and the picker.
+    /// Keys the field and the picker.
     pub host: &'static str,
     /// The empty page's hero: a taller box (`min-h-[96px]`) and `gap-4`.
     pub hero: bool,
@@ -136,6 +136,69 @@ pub fn format_size(bytes: u64) -> String {
     format!("{n} {}", units[u])
 }
 
+/// A single action beside Send when existing history or files would travel
+/// to a different recipient. Escape and outside clicks leave the draft alone.
+fn recipient_menu(app: &App, tk: &Tk, pending: &chat::PendingSend, layer: &mut Vec<El>) {
+    let Some((provider, model)) = &app.assistant.selection else {
+        return;
+    };
+    let name = picker::selected(app)
+        .0
+        .map_or_else(|| provider.clone(), |p| p.label());
+    let label = tr(
+        if !chat::private(app) && pending.includes_files(app) {
+            "assistant:composer.sendWithFiles"
+        } else {
+            "assistant:composer.sendWithHistory"
+        },
+        &[("provider", &name), ("model", model)],
+    );
+    let mut popup = crate::ui::popup::Popup::menu("asst-composer-panel", |s: &mut App| {
+        s.assistant.pending_send = None;
+    })
+    .list_key("asst-send-review");
+    let request = pending.clone();
+    let action = row()
+        .key("asst-send-reviewed")
+        .w_full()
+        .padding(tk.r(0.625))
+        .role("menuitem")
+        .label(label.clone())
+        .focusable(true)
+        .radius(tk.r(0.5))
+        .hover(tk.accent)
+        .focus_highlight(tk.accent)
+        .child(
+            text(label.clone())
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .wrap_anywhere()
+                .shrink(),
+        )
+        .on_press(move |s: &mut App| request.confirm(s));
+    popup.item(action, "asst-send-reviewed", label, true, false);
+    let cancel = t("common:actions.cancel");
+    popup.item(
+        crate::shell::menu_row(tk, "asst-cancel-send", None, &cancel, None)
+            .on_press(|s: &mut App| s.assistant.pending_send = None),
+        "asst-cancel-send",
+        cancel.clone(),
+        true,
+        false,
+    );
+    popup.mount(
+        tk,
+        layer,
+        col()
+            .w(tk.r(18.))
+            .padding(tk.r(0.25))
+            .label(t("assistant:composer.sendMessage")),
+        |l| crate::shell::glass(tk, l),
+        rune_kit::Placement::TopEnd,
+        4.,
+    );
+}
+
 /// The composer: box, then the suggestion chips below it.
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) -> El {
     let a = &app.assistant;
@@ -154,6 +217,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) 
         attach_paths(s, files);
     })
     .on_drop_hover(|s: &mut App, over: bool, _tx: &mut Tx| s.assistant.thread_drop = over);
+    if !o.compact
+        && let Some(pending) = a.pending_send.as_ref().filter(|p| p.current(app))
+    {
+        recipient_menu(app, tk, pending, layer);
+    }
     let context = context_cards(app, tk, o.host, o.compact);
     // The files earlier messages brought into the chat, as one pill that lists them. The
     // folded dock leaves it out, as it leaves out the page.
@@ -162,6 +230,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) 
     if !context.is_empty() || !a.files.is_empty() || sent_files.is_some() {
         // What the next question carries: the page and other context first, then the files.
         let mut files = row()
+            .key(format!("asst-attachments-{}", o.host))
             .w_full()
             .flex_wrap()
             .gap(tk.r(0.375))
@@ -640,7 +709,14 @@ fn field(app: &App, tk: &Tk, o: Opts) -> El {
         .key(format!("asst-input-{host}"))
         .w_full()
         .color(tk.fg)
-        .placeholder(t("assistant:composer.placeholder"), tk.muted_fg.alpha(0.45))
+        .placeholder(
+            t(if chat::files_ready(app) {
+                "assistant:composer.analyzeTableHint"
+            } else {
+                "assistant:composer.placeholder"
+            }),
+            tk.muted_fg.alpha(0.45),
+        )
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(t("assistant:composer.placeholder"))
         .on_edit(|s: &mut App| &mut s.assistant.draft)
@@ -784,18 +860,30 @@ fn toolbar(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) -
     if app.assistant.picker.open == Some(o.host) {
         picker::mount(app, cx, tk, o.host, layer);
     }
-    let pick = row()
+    // Keep the model and any chat override together by Send. Measure the actual
+    // composer, since the panel and page can be resized independently.
+    let compact = cx
+        .layout_size(&format!("asst-composer-{}", o.host))
+        .is_some_and(|[w, _]| w < tk.r(30.0));
+    let mut pick = row()
         .grow(1.0)
         .min_w(0.0)
+        .shrink()
+        .justify_end()
         .gap(2.0)
         .center_y()
         .child(picker::trigger(app, tk, o.host));
+    if app.assistant.permission != chat::default_mode(app) {
+        pick = pick.child(picker::view::permission_trigger(
+            app, tk, o.host, false, compact,
+        ));
+    }
     let streaming = app.assistant.streaming;
     let mut actions = row().gap(tk.r(0.5)).center_y();
     if streaming {
         actions = actions.child(stop_button(tk, o.host));
     }
-    if !streaming || !app.assistant.draft.text.trim().is_empty() {
+    if !streaming || !app.assistant.draft.text.trim().is_empty() || chat::files_ready(app) {
         actions = actions.child(send_button(app, tk, o.host));
     }
     let bar = row()
@@ -806,6 +894,9 @@ fn toolbar(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) -
         .gap(tk.r(0.25))
         .center_y()
         .child(attach);
+    if app.assistant.picker.perm_open == Some(o.host) {
+        picker::view::permission_menu(app, tk, o.host, layer);
+    }
     bar.child(pick).child(actions)
 }
 
@@ -911,33 +1002,42 @@ pub fn fill_prompt(s: &mut App, prompt: &str) {
 /// left out stays as a dimmed card; a press shares it again. The folded dock shows only the
 /// parts beyond the page, so nothing is shared that the user cannot see before Send.
 ///
-/// The page is a card while it is news to this chat (its first question, another page, a
-/// page's own request) and a one-line pill once a question shared it (`tray::page_known`): the
-/// page travels with every question either way, and either shape removes and restores it.
+/// A new chat or a parked page request shows the page as a card. Ongoing chats use
+/// a one-line pill. Both shapes let the user remove or restore the page before sending.
 pub fn context_cards(app: &App, tk: &Tk, host: &str, compact: bool) -> Vec<El> {
     let mut cards = Vec::new();
-    if !compact && let Some((page, on)) = tray::page_chip(app) {
+    if !compact
+        && !chat::private(app)
+        && let Some((page, on)) = tray::page_chip(app)
+    {
         let key = format!("asst-context-page-{host}");
         let press = if on {
             ContextPress::Remove(Box::new(tray::toggle_page))
         } else {
             ContextPress::Restore(Box::new(tray::toggle_page))
         };
-        cards.push(if tray::page_known(app) {
-            context_pill(tk, key, &I::LAYOUT_DASHBOARD, page.to_owned(), press)
-        } else {
-            context_card(
-                tk,
-                key,
-                &I::LAYOUT_DASHBOARD,
-                page.to_owned(),
-                t("assistant:composer.contextPage"),
-                press,
-            )
-        });
+        cards.push(
+            if tray::page_known(app)
+                || (!app.assistant.messages.is_empty() && app.assistant.parked.is_none())
+            {
+                context_pill(tk, key, &I::LAYOUT_DASHBOARD, page.to_owned(), press)
+            } else {
+                context_card(
+                    tk,
+                    key,
+                    &I::LAYOUT_DASHBOARD,
+                    page.to_owned(),
+                    t("assistant:composer.contextPage"),
+                    press,
+                )
+            },
+        );
     }
     for (i, c) in tray::build(app).chips.into_iter().enumerate() {
         let part = c.part;
+        if chat::private(app) && !matches!(part, tray::Part::Pinned) {
+            continue;
+        }
         let (glyph, kind): (&'static Icon, &str) = match part {
             tray::Part::Pinned => (&I::PIN, "assistant:composer.contextPinned"),
             tray::Part::Open => (&I::FOCUS, "assistant:composer.contextOpen"),
@@ -1635,6 +1735,98 @@ mod tests {
         };
         let composer = view(app, cx, &tk, o, &mut layer);
         rune_kit::root(col().w(420.0).padding(tk.r(1.0)).child(composer), layer)
+    }
+
+    #[test]
+    fn picker_footer_and_compact_override_change_the_same_chat_mode() {
+        use crate::assistant::PermissionMode;
+        let size = (420., 840.);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "permissions",
+            size,
+            chat::tests::ready_app,
+            queue_view,
+        ))
+        .headless_runtime(size, rune::Env::new(true, 1.0));
+        let settle = |rt: &mut rune::Runtime<App>| {
+            rt.frame(1. / 60.);
+            rt.frame(0.3);
+            rt.frame(0.);
+        };
+        let press = |rt: &mut rune::Runtime<App>, key: &str| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            settle(rt);
+        };
+        rt.state.settings.prefs.permission_mode = "approval";
+        rt.state.assistant.permission = PermissionMode::Approval;
+        settle(&mut rt);
+        let shortcut = "asst-pick-perm-panel";
+        assert!(rt.find(shortcut).is_none());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("stub-model"))
+        );
+        assert!(
+            rt.accessibility_json()
+                .to_string()
+                .contains("stub · stub-model")
+        );
+        press(&mut rt, "asst-picker-panel");
+        press(&mut rt, "asst-pick-perm-footer-panel");
+        let (x, y) = rt.find("asst-pick-perm-full_access").unwrap();
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+        assert_eq!(
+            rt.state.assistant.picker.perm_preview,
+            Some(PermissionMode::FullAccess)
+        );
+        assert_eq!(rt.state.assistant.permission, PermissionMode::Approval);
+        rt.pointer_move(2., 810.);
+        settle(&mut rt);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Down,
+            mods: rune::Mods::default(),
+        });
+        settle(&mut rt);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Right,
+            mods: rune::Mods::default(),
+        });
+        settle(&mut rt);
+        assert_eq!(
+            rt.state.assistant.picker.perm_preview,
+            Some(PermissionMode::Auto)
+        );
+        assert_eq!(rt.state.assistant.permission, PermissionMode::Approval);
+        press(&mut rt, "asst-pick-perm-full_access");
+        assert_eq!(rt.state.assistant.permission, PermissionMode::FullAccess);
+        assert_eq!(rt.state.assistant.picker.open, Some("panel"));
+        rt.pointer_move(2., 810.);
+        rt.pointer_down(2., 810.);
+        rt.pointer_up(2., 810.);
+        settle(&mut rt);
+        assert!(rt.state.assistant.picker.open.is_none());
+        let full = t("assistant:composer.permission.full_access.label");
+        assert!(rt.accessibility_json().to_string().contains(&full));
+        let controls = rt.elements();
+        let button = controls
+            .iter()
+            .find(|e| e.key.as_deref() == Some(shortcut))
+            .unwrap();
+        assert!(
+            button.rect[2] <= rt.state.tk().r(2.),
+            "compact permission button {:?}",
+            button.rect
+        );
+        press(&mut rt, shortcut);
+        assert_eq!(rt.state.assistant.picker.perm_open, Some("panel"));
+        press(&mut rt, "asst-pick-perm-approval");
+        assert_eq!(rt.state.assistant.permission, PermissionMode::Approval);
+        assert!(rt.find(shortcut).is_none());
     }
 
     /// The queue tray as the composer draws it, headless, in both languages: a labelled list

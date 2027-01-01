@@ -1,12 +1,4 @@
-//! The assistant's one empty state, shared by the page (/assistant), the maximized side panel
-//! and the docked side panel: a centred column with the greeting, one muted line, then either
-//! "Set up the assistant" (`setup.rs`, while no model is chosen) or the composer in its place,
-//! then any recent chats. The page and the maximized panel draw it identically; the docked
-//! panel draws the same structure at its own width with a smaller greeting.
-//!
-//! A deliberate change from the Tauri app (owner feedback): the web's panel put a different
-//! empty hint and the chooser at the bottom above a docked composer, and its page used another
-//! layout; here all three look the same.
+//! The shared setup, composer and recent chats for both panel sizes.
 
 use rune::{Cx, El, col, row, text};
 
@@ -21,23 +13,17 @@ pub const COLUMN: f32 = 40.0;
 /// Where the empty state is drawn.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Host {
-    /// The Assistant page.
-    Page,
-    /// The side panel, maximized over the page column: drawn exactly like the page.
     Maximized,
     /// The side panel docked beside the page.
     Docked,
 }
 
 impl Host {
-    fn composer(self) -> &'static str {
-        if self == Host::Page { "page" } else { "panel" }
-    }
     fn setup(self) -> super::setup::Host {
         if self == Host::Docked {
             super::setup::Host::Docked
         } else {
-            super::setup::Host::Page
+            super::setup::Host::Maximized
         }
     }
 }
@@ -65,7 +51,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, host: Host, layer: &mut Vec<El
     let docked = host == Host::Docked;
     let setup = needs_setup(app);
     let mut c = col()
-        .key(format!("asst-empty-{}", host.composer()))
+        .key("asst-empty-panel")
         .w_full()
         .max_w(tk.r(COLUMN))
         .gap(if docked { tk.r(1.25) } else { tk.r(1.5) })
@@ -83,7 +69,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, host: Host, layer: &mut Vec<El
         .align(rune::Align::Center)
         .wrap()
         .role("heading");
-    let line = text(t("assistant:panel.emptyBody"))
+    let line = text(super::chat::disclosure_hint(app))
         .font(tk.tsm(400.0).lh(tk.r(1.25)))
         .color(tk.muted_fg)
         .align(rune::Align::Center)
@@ -102,14 +88,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, host: Host, layer: &mut Vec<El
         // No dead composer under it: the setup is the way to start.
         c = c.child(
             col()
-                .key(format!("asst-setup-{}", host.composer()))
+                .key("asst-setup-panel")
                 .w_full()
                 .transition(swap())
                 .child(super::setup::view(app, tk, host.setup(), layer)),
         );
     } else {
         let mut box_col = col()
-            .key(format!("asst-empty-composer-{}", host.composer()))
+            .key("asst-empty-composer-panel")
             .w_full()
             .transition(swap());
         box_col = box_col.child(composer::view(
@@ -117,7 +103,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, host: Host, layer: &mut Vec<El
             cx,
             tk,
             Opts {
-                host: host.composer(),
+                host: "panel",
                 hero: !docked,
                 suggestions: a.selection.as_ref().is_some_and(|(_, m)| !m.is_empty()),
                 compact: false,

@@ -14,11 +14,6 @@ use crate::theme::Tk;
 use crate::ui::button::{self, Size, Variant};
 use crate::ui::{Cut, ic, oneline};
 
-/// `enabled`: everywhere the panel can be but the full assistant page (the assistant itself).
-fn enabled(app: &App) -> bool {
-    super::hosts_panel(app) && !super::owns(app.route.path())
-}
-
 /// `showAssistant`: the panel is shown with the assistant as one of its tabs.
 fn assistant_shown(app: &App) -> bool {
     super::panel_shown(app) && super::tabs(app).contains(&super::Front::Assistant)
@@ -27,7 +22,10 @@ fn assistant_shown(app: &App) -> bool {
 /// Whether the closed bar shows, and in which mode.
 pub fn bar_mode(app: &App) -> Option<&'static str> {
     let mode = app.settings.prefs.closed_bar;
-    (enabled(app) && !assistant_shown(app) && !super::column_claimed(app) && mode != "hidden")
+    (super::hosts_panel(app)
+        && !assistant_shown(app)
+        && !super::column_claimed(app)
+        && mode != "hidden")
         .then_some(mode)
 }
 
@@ -37,11 +35,10 @@ fn open_focused(s: &mut App) {
     s.assistant.draft.focused = true;
 }
 
-/// Hook for the shell: the elements under the page's scroll, in order (none on the assistant
-/// page, while locked, or with AI features off).
+/// Hook for the shell: the elements under the page's scroll, in order (none while locked or with AI features off).
 pub fn below_page(app: &App, cx: &mut rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     let mut v = Vec::new();
-    if !enabled(app) || app.locked {
+    if !super::hosts_panel(app) || app.locked {
         return v;
     }
     if !super::assistant_in_view(app) && !app.assistant.pending_consents.is_empty() {
@@ -250,7 +247,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         app.assistant.bar_unfolded = unfolded;
         changed = true;
     }
-    let on = enabled(app);
+    let on = super::hosts_panel(app);
     // A new approval, or a failed turn, asks for the column once (the page holding it gives
     // it back); closing the panel again is the user's choice.
     let newest = app

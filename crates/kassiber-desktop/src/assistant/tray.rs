@@ -68,6 +68,7 @@ pub fn capture(app: &App, book: Book) -> Parked {
         context: screen::current(app),
         book,
         page_off: app.assistant.page_off,
+        file_check: false,
         selection: Some(Selection {
             item: current_item(app),
             chart: chart(app).cloned(),
@@ -748,6 +749,7 @@ mod tests {
     fn the_tray_is_labelled_and_translated() {
         fn tx_app() -> App {
             let mut app = crate::app::tests::quiet_app();
+            app.assistant.permission = crate::assistant::PermissionMode::FullAccess;
             app.route = crate::app::Route("/transactions".into());
             app.prefs.ai_features = true;
             app.assistant.focus = Some(pin("tx-2", true));
@@ -756,6 +758,7 @@ mod tests {
         }
         fn gap_app() -> App {
             let mut app = crate::app::tests::quiet_app();
+            app.assistant.permission = crate::assistant::PermissionMode::FullAccess;
             app.prefs.ai_features = true;
             open_book(&mut app, "p");
             review_gap(&mut app, "cg_1", true);

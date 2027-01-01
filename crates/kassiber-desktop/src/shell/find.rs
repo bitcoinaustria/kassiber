@@ -294,6 +294,32 @@ mod tests {
     use crate::app::{Privacy, tests::quiet_app};
 
     #[test]
+    fn expanded_assistant_searches_the_conversation_instead_of_the_page() {
+        use crate::assistant::model::{Msg, Role};
+        let size = (1440., 900.);
+        let spec = rune::AppSpec::new("Find", size, quiet_app, crate::view);
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, tx| {
+            a.locked = false;
+            a.onboarding.identity = Some(Default::default());
+            a.route = crate::app::Route("/overview".into());
+            a.prefs.privacy = Privacy::Normal;
+            a.prefs.ai_features = true;
+            a.assistant
+                .messages
+                .push(Msg::new("question", Role::User, "Unique chat phrase"));
+            crate::assistant::expand(a);
+            open(a, tx);
+            a.native.find.as_mut().unwrap().edit.text = "Unique chat phrase".into();
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.native.find.as_ref().unwrap().count(), 1);
+        rt.update(|a, _| a.go_back());
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.native.find.as_ref().unwrap().count(), 0);
+    }
+
+    #[test]
     fn cached_row_matches_track_appends_replacements_and_filter_changes() {
         let mut a = quiet_app();
         let mut row = crate::transactions::model::Row::parse(&serde_json::json!({"id":"a"}));

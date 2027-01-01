@@ -1,8 +1,7 @@
 //! The composer's model picker (ProviderModelPicker.tsx, ModelPickerContent.tsx,
 //! ModelPickerSidebar.tsx, ModelListRow.tsx, ComposerModelTraits.tsx, ProviderGlyph.tsx): a
 //! quiet trigger in the composer toolbar, a provider rail with Favorites, ranked search across
-//! every provider, the model list, the reasoning column, and a footer with speed and the
-//! permission mode.
+//! every provider, the model list, the reasoning column and a footer for speed and permissions.
 //!
 //! Privacy: opening, hovering, searching and switching providers read only what the daemon
 //! already has (`ai.providers.list`, and `cached_only` listings of providers that were checked
@@ -54,7 +53,7 @@ pub enum Focus {
 
 #[derive(Default)]
 pub struct State {
-    /// Which composer's picker is open: `"page"` or `"panel"`.
+    /// Which composer owns the open picker.
     pub open: Option<&'static str>,
     /// The rail's view; `None` until resolved (the selection's provider, else the default).
     pub view: Option<View>,
@@ -67,8 +66,10 @@ pub struct State {
     pub show_all: bool,
     /// `assistantModelFavorites`, in starring order.
     pub favorites: Vec<(String, String)>,
-    /// The footer's permission-mode menu.
-    pub perm_open: bool,
+    /// The composer's permission-mode menu.
+    pub perm_open: Option<&'static str>,
+    /// Hover or keyboard preview only. A press commits the choice.
+    pub perm_preview: Option<super::PermissionMode>,
     /// Why a pick was refused (an off-device provider needs an acknowledgement this build won't
     /// give).
     pub footer_error: Option<String>,
@@ -154,10 +155,33 @@ pub struct Group {
     pub hidden: usize,
 }
 
+impl Group {
+    /// A saved selection or favorite can outlive its entry in the catalog.
+    fn model(&self, id: &str) -> ModelRow {
+        self.models
+            .iter()
+            .find(|m| m.id == id)
+            .cloned()
+            .unwrap_or_else(|| {
+                let mut model = ModelRow::bare(id);
+                if data::is_cli(&self.provider) && id == "default" {
+                    model.display_name = Some(provider_default(&self.provider));
+                }
+                model
+            })
+    }
+}
+
+fn provider_default(p: &Provider) -> String {
+    crate::i18n::tr(
+        "assistant:modelPicker.providerDefault",
+        &[("provider", &p.label())],
+    )
+}
+
 pub fn groups(app: &App) -> Vec<Group> {
     let sel = app.assistant.selection.as_ref();
     let favorites = &app.assistant.picker.favorites;
-    let cli_default = crate::i18n::t("assistant:modelPicker.cliDefault");
     providers(app)
         .into_iter()
         .map(|p| {
@@ -186,8 +210,10 @@ pub fn groups(app: &App) -> Vec<Group> {
             }
             if cli {
                 for m in &mut models {
-                    if m.id == "default" && m.display_name.is_none() {
-                        m.display_name = Some(cli_default.clone());
+                    // This sentinel delegates model choice to the provider, even
+                    // when its cached catalog supplies an English display label.
+                    if m.id == "default" {
+                        m.display_name = Some(provider_default(&p));
                     }
                 }
                 return Group {
@@ -263,12 +289,7 @@ fn favorite_items(app: &App, groups: &[Group]) -> Vec<Item> {
     let mut out = vec![];
     for (fp, fm) in &app.assistant.picker.favorites {
         for g in groups.iter().filter(|g| g.provider.name == *fp) {
-            let m = g
-                .models
-                .iter()
-                .find(|m| m.id == *fm)
-                .cloned()
-                .unwrap_or_else(|| ModelRow::bare(fm));
+            let m = g.model(fm);
             out.push(item(app, &g.provider, &m));
         }
     }
@@ -433,7 +454,7 @@ pub fn open(app: &mut App, host: &'static str, to_effort: bool) {
     s.highlight = None;
     s.keyboard_highlight = false;
     s.footer_error = None;
-    s.perm_open = false;
+    s.perm_open = None;
     s.focus = if to_effort {
         Focus::Effort
     } else {
@@ -445,7 +466,7 @@ pub fn open(app: &mut App, host: &'static str, to_effort: bool) {
 pub fn close(app: &mut App) {
     let s = &mut app.assistant.picker;
     s.open = None;
-    s.perm_open = false;
+    s.perm_open = None;
     s.footer_error = None;
 }
 
@@ -677,15 +698,9 @@ pub fn search_key(app: &mut App, ev: &KeyEvent) -> bool {
     }
 }
 
-/// Which composer a shortcut aims at: the page's on `/assistant`, else the panel's.
+/// A shortcut always targets the visible panel composer.
 fn host_for_shortcut(app: &App) -> Option<&'static str> {
-    if crate::assistant::owns(app.route.path()) {
-        Some("page")
-    } else if crate::assistant::assistant_in_view(app) {
-        Some("panel")
-    } else {
-        None
-    }
+    crate::assistant::assistant_in_view(app).then_some("panel")
 }
 
 /// Every frame: the local restore reads, the seeded selection, and dropping a level the
@@ -922,8 +937,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     let s = &app.assistant.picker;
     if matches!(ev.key, Key::Escape) {
-        if s.perm_open {
-            app.assistant.picker.perm_open = false;
+        if s.perm_open.is_some() {
+            app.assistant.picker.perm_open = None;
             return true;
         }
         if s.open.is_some() {
@@ -979,7 +994,7 @@ fn scene(a: &mut App, selection: Option<(&str, &str)>) {
     }
     a.navigate("/assistant");
     crate::assistant::prime(a);
-    open(a, "page", false);
+    open(a, "panel", false);
 }
 
 /// SYNTHETIC: what a Check models of Ollama could have left (no provider is contacted): chat
@@ -1057,10 +1072,10 @@ pub fn scene_effort(a: &mut App) {
     a.assistant.effort = "high".into();
     focus(a, Focus::Effort);
 }
-/// The footer's permission-mode menu open.
+/// The permission menu opened from the model picker's footer.
 pub fn scene_permission(a: &mut App) {
     scene(a, Some(("ollama", "qwen3.6:35b")));
-    a.assistant.picker.perm_open = true;
+    a.assistant.picker.perm_open = Some("panel");
 }
 /// A query ranking across every provider.
 pub fn scene_search(a: &mut App) {
@@ -1090,13 +1105,13 @@ pub fn scene_light(a: &mut App) {
 pub fn scene_models(a: &mut App) {
     scene_with_models(a);
 }
-/// SYNTHETIC: the models listing, a row highlighted by the keyboard (its star and ⌘-digit).
+/// SYNTHETIC: the models listing, a row highlighted by the keyboard.
 pub fn scene_highlight(a: &mut App) {
     scene_with_models(a);
     a.assistant.picker.highlight = Some(data::model_key("ollama", "gpt-oss:20b"));
     a.assistant.picker.keyboard_highlight = true;
 }
-/// An off-device provider's header: where its prompts go, in words.
+/// An off-device provider with its prompt destination.
 pub fn scene_remote(a: &mut App) {
     scene(a, None);
     let remote = providers(a)
@@ -1397,6 +1412,45 @@ mod carry_tests {
             "is_default": default, "default_model": model}]}))
         .pop()
         .unwrap()
+    }
+
+    #[test]
+    fn native_default_keeps_its_identity_across_catalog_changes() {
+        let url = "claude-cli://default";
+        let mut a = app(
+            vec![row("Claude", url, true, Some("default"))],
+            ("Claude", "default"),
+        );
+        let check = |a: &App| {
+            let group = &groups(a)[0];
+            let model = group.model("default");
+            assert_eq!(model.display_name, Some(provider_default(&group.provider)));
+            assert_eq!(sel(a), Some(("Claude", "default")));
+        };
+        check(&a);
+        let mut cached = ModelRow::bare("default");
+        cached.display_name = Some("Claude (CLI default)".into());
+        for model in [cached, ModelRow::bare("opus")] {
+            a.assistant.picker.listings.insert(
+                "Claude".into(),
+                Snapshot {
+                    models: vec![model],
+                    endpoint: Some(url.into()),
+                    ..Default::default()
+                },
+            );
+            check(&a);
+        }
+        let http = app(
+            vec![row(
+                "other",
+                "https://example.org/v1",
+                true,
+                Some("default"),
+            )],
+            ("other", "default"),
+        );
+        assert_eq!(groups(&http)[0].model("default").display_name, None);
     }
 
     fn poll_once(a: &mut App) -> bool {

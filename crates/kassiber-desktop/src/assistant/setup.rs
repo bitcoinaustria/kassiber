@@ -27,8 +27,8 @@ use crate::ui::{Cut, ic, oneline};
 /// Where the setup is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Host {
-    /// The assistant page, or the side panel maximized over it.
-    Page,
+    /// The expanded Assistant panel.
+    Maximized,
     /// The side panel docked beside a page.
     Docked,
     /// Settings › Assistant › Add / edit provider.
@@ -38,7 +38,7 @@ pub enum Host {
 impl Host {
     pub fn slot(self) -> Slot {
         match self {
-            Host::Page | Host::Docked => Slot::Assistant,
+            Host::Maximized | Host::Docked => Slot::Assistant,
             Host::Settings => Slot::Settings,
         }
     }
@@ -148,7 +148,7 @@ pub fn view(app: &App, tk: &Tk, host: Host, layer: &mut Vec<El>) -> El {
         .gap(tk.r(0.5))
         .role("group")
         .label(t("assistant:setup.title"));
-    if matches!(host, Host::Page | Host::Docked) {
+    if matches!(host, Host::Maximized | Host::Docked) {
         c = c.child(
             col()
                 .w_full()
@@ -171,7 +171,7 @@ pub fn view(app: &App, tk: &Tk, host: Host, layer: &mut Vec<El>) -> El {
     for (id, _) in ROUTES {
         c = c.child(way(app, tk, host, f, id));
     }
-    if matches!(host, Host::Page | Host::Docked)
+    if matches!(host, Host::Maximized | Host::Docked)
         && let Some(e) = &f.error
     {
         c = c.child(error_line(tk, e));

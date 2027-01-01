@@ -21,12 +21,56 @@ use crate::i18n::t;
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
 
+#[derive(Clone, PartialEq, Eq)]
 pub struct Pending {
     pub request: Value,
     pub origin: u64,
     pub revision: u64,
     pub outcome: Option<&'static str>,
     pub attachment: Option<String>,
+}
+
+impl Pending {
+    fn belongs_to_chat(&self, app: &App) -> bool {
+        let a = &app.assistant;
+        self.origin == a.generation
+            && current(app, &self.request)
+            && a.book.as_ref() == Some(&book_of(&self.request))
+            && a.book == chat::book_now(app)
+    }
+
+    pub(super) fn can_resume(&self, app: &App) -> bool {
+        let a = &app.assistant;
+        a.evidence.pending.as_ref() == Some(self)
+            && self.outcome.is_some()
+            && !a.evidence.continued.contains(&rid(&self.request))
+            && self.belongs_to_chat(app)
+            && app.prefs.ai_features
+            && chat::has_model(app)
+            && !a.streaming
+            && a.queued.is_empty()
+            && a.draft.text.trim().is_empty()
+            && self
+                .attachment
+                .as_ref()
+                .is_none_or(|token| chat::holds_file(app, token))
+    }
+
+    // Only a rejection before the first record leaves a continuation safe to offer again.
+    pub(super) fn restore_unsent(self, app: &mut App) {
+        if app.assistant.evidence.pending.is_some() || !self.belongs_to_chat(app) {
+            return;
+        }
+        let id = rid(&self.request);
+        let status = match self.outcome {
+            Some("unavailable") => "unavailable",
+            Some("partial") => "partial",
+            _ => "received",
+        };
+        app.assistant.evidence.continued.remove(&id);
+        app.assistant.evidence.pending = Some(self);
+        set(app, &id, status, None);
+    }
 }
 
 #[derive(Default)]
@@ -299,8 +343,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
 }
 
-/// `completeEvidence`: the file joins the chat (when there is room), then the review continues
-/// on its own if nothing else is going on.
+/// A saved file waits for a separate, explicit continuation.
 fn complete(
     app: &mut App,
     id: &str,
@@ -374,7 +417,12 @@ fn complete(
         .as_ref()
         .map(|p| (p.origin, p.revision))
         .unwrap_or((0, 0));
-    let can_auto = origin == app.assistant.generation
+    // Saving a document is not a request to send it to the provider.
+    let can_auto = app.assistant.files.is_empty()
+        && app.assistant.chat_files.is_empty()
+        && !chat::private(app)
+        && !chat::review_recipient(app)
+        && origin == app.assistant.generation
         && revision == app.assistant.prompt_revision
         && !app.assistant.streaming
         && chat::has_model(app)
@@ -389,11 +437,7 @@ fn complete(
 pub fn resume(app: &mut App, req: Value, unavailable: bool) {
     let id = rid(&req);
     let s = &app.assistant.evidence;
-    let resumable = !s.continued.contains(&id)
-        && s.pending
-            .as_ref()
-            .is_none_or(|p| rid(&p.request) == id && p.outcome.is_some());
-    if !resumable {
+    if s.continued.contains(&id) || (unavailable && s.pending.is_some()) {
         return;
     }
     if !current(app, &req) {
@@ -408,36 +452,62 @@ pub fn resume(app: &mut App, req: Value, unavailable: bool) {
             outcome: Some("unavailable"),
             attachment: None,
         });
+        set(app, &id, "unavailable", None);
     }
-    if !chat::has_model(app)
-        || app.assistant.streaming
-        || !app.assistant.queued.is_empty()
-        || !app.assistant.draft.text.trim().is_empty()
-    {
-        set(
-            app,
-            &id,
-            if unavailable {
-                "unavailable"
-            } else {
-                "received"
-            },
-            None,
-        );
+    let Some(mut pending) = app.assistant.evidence.pending.clone() else {
+        return;
+    };
+    if pending.request != req {
         return;
     }
-    let pending = app.assistant.evidence.pending.take();
-    let outcome = if unavailable {
-        "unavailable"
-    } else {
-        pending
-            .as_ref()
-            .and_then(|p| p.outcome)
-            .unwrap_or("received")
+    if pending
+        .attachment
+        .as_ref()
+        .is_some_and(|token| !chat::holds_file(app, token))
+    {
+        pending.attachment = None;
+        pending.outcome = Some("attachedNotInChat");
+        app.assistant.evidence.pending = Some(pending.clone());
+    }
+    let Some(outcome) = pending.outcome else {
+        return;
     };
-    let attachment = pending.and_then(|p| p.attachment);
-    app.assistant.evidence.continued.insert(id.clone());
-    set(app, &id, "continuing", None);
+    if !pending.can_resume(app) || chat::review_evidence(app, &pending) {
+        return;
+    }
+    let prompt = continuation_prompt(&req, outcome, chat::private(app));
+    let context = (req["domain"] == "source_funds").then(|| {
+        json!({"route": "/source-of-funds", "capabilities": ["source_funds"], "entity_type": "transaction", "entity_id": req["target_transaction"], "filters": {"source_funds_recipe": req["recipe"]}})
+    });
+    let base = app.assistant.messages.clone();
+    let session = app.assistant.session_id.clone();
+    if chat::run_turn(
+        app,
+        &prompt,
+        base,
+        session,
+        Some(EvidenceTurn {
+            book: book_of(&req),
+            context,
+            pending,
+        }),
+        None,
+        &[],
+    ) {
+        app.assistant.evidence.pending = None;
+        app.assistant.evidence.continued.insert(id.clone());
+        set(app, &id, "continuing", None);
+    }
+}
+
+fn continuation_prompt(req: &Value, outcome: &str, private: bool) -> String {
+    let outcome = t(&format!("assistant:evidence.outcome.{outcome}"));
+    if private {
+        return crate::i18n::tr(
+            "assistant:composer.resumeEvidence",
+            &[("outcome", &outcome)],
+        );
+    }
     let cases: Vec<&str> = req["cases"]
         .as_array()
         .into_iter()
@@ -449,34 +519,7 @@ pub fn resume(app: &mut App, req: Value, unavailable: bool) {
     } else {
         "assistant:evidence.continuePrompt"
     };
-    let prompt = crate::i18n::tr(
-        key,
-        &[
-            (
-                "outcome",
-                &t(&format!("assistant:evidence.outcome.{outcome}")),
-            ),
-            ("cases", &cases.join(", ")),
-        ],
-    );
-    let context = (req["domain"] == "source_funds").then(|| {
-        json!({"route": "/source-of-funds", "capabilities": ["source_funds"], "entity_type": "transaction", "entity_id": req["target_transaction"], "filters": {"source_funds_recipe": req["recipe"]}})
-    });
-    let base = app.assistant.messages.clone();
-    let session = app.assistant.session_id.clone();
-    chat::run_turn(
-        app,
-        &prompt,
-        base,
-        session,
-        Some(EvidenceTurn {
-            book: book_of(&req),
-            context,
-            attachment,
-        }),
-        None,
-        &[],
-    );
+    crate::i18n::tr(key, &[("outcome", &outcome), ("cases", &cases.join(", "))])
 }
 
 /// Every frame: stamp new requests, open a requested picker, and follow the dialogs.
@@ -713,4 +756,186 @@ pub fn wallet_card_state(app: &App, call_id: &str) -> &'static str {
         .get(call_id)
         .copied()
         .unwrap_or("idle")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::{Lang, lang, set_lang};
+
+    fn waiting_evidence(unavailable: bool) -> (App, Value) {
+        use crate::assistant::model::{Msg, MsgStatus, Role};
+        use crate::assistant::stream::apply_record;
+
+        let mut app = chat::tests::ready_app();
+        let request = json!({
+            "schema_version":1, "request_id":"a".repeat(64), "workspace_id":"w",
+            "profile_id":"p", "input_version":1, "action":"attach_evidence",
+            "cases":[{"case_id":"quarantine:tx","transaction_id":"tx","reason":"missing"}]
+        });
+        let mut reply = Msg::new("answer", Role::Assistant, "Evidence needed");
+        apply_record(
+            &mut reply,
+            &json!({"kind":"ai.chat.tool_call","data":{"name":"ui.review.request_input","call_id":"ask"}}),
+            false,
+        );
+        apply_record(
+            &mut reply,
+            &json!({"kind":"ai.chat.tool_result","data":{"call_id":"ask","ok":true,"envelope":{"kind":"ui.review.request_input","data":request}}}),
+            false,
+        );
+        reply.status = MsgStatus::Done;
+        app.assistant.messages.push(reply);
+        app.assistant.book = chat::book_now(&app);
+        let id = rid(&request);
+        app.assistant
+            .evidence
+            .origins
+            .insert(id.clone(), app.assistant.generation);
+        chat::accept_recipient(&mut app);
+        app.assistant.selection.as_mut().unwrap().1 = "new-model".into();
+        if !unavailable {
+            open(&mut app, request.clone());
+            complete(
+                &mut app,
+                &id,
+                "attached",
+                Some(("staged".into(), Default::default())),
+            );
+        }
+        assert!(app.assistant.pending_send.is_none());
+        resume(&mut app, request.clone(), unavailable);
+        (app, request)
+    }
+
+    fn chats(app: &App) -> Vec<&Value> {
+        app.sent
+            .iter()
+            .filter(|(k, _)| k == "ai.chat")
+            .map(|(_, args)| args)
+            .collect()
+    }
+
+    #[test]
+    fn evidence_recipient_confirmation_survives_cancel_and_sends_once() {
+        for unavailable in [true, false] {
+            let (mut app, req) = waiting_evidence(unavailable);
+            let cancelled = app.assistant.pending_send.take().unwrap();
+            assert_eq!(cancelled.includes_files(&app), !unavailable);
+            cancelled.confirm(&mut app);
+            assert!(chats(&app).is_empty());
+            resume(&mut app, req.clone(), false);
+            let review = app.assistant.pending_send.clone().unwrap();
+            review.confirm(&mut app);
+            review.confirm(&mut app);
+            let sent = chats(&app);
+            assert_eq!(sent.len(), 1);
+            let args = sent[0];
+            assert_eq!(args["model"], "new-model");
+            let outcome = if unavailable {
+                "unavailable"
+            } else {
+                "attached"
+            };
+            assert_eq!(
+                args["messages"][1]["content"],
+                continuation_prompt(&req, outcome, chat::private(&app))
+            );
+            if unavailable {
+                assert!(args.get("attachments").is_none());
+            } else {
+                assert_eq!(args["attachments"], json!([{"token":"staged","new":true}]));
+            }
+            assert!(app.assistant.evidence.pending.is_none());
+            assert!(app.assistant.evidence.continued.contains(&rid(&req)));
+        }
+    }
+
+    #[test]
+    fn changed_destination_and_removed_evidence_invalidate_confirmation() {
+        let (mut app, req) = waiting_evidence(false);
+        let old = app.assistant.pending_send.clone().unwrap();
+        app.assistant.selection.as_mut().unwrap().1 = "third-model".into();
+        old.confirm(&mut app);
+        assert!(chat::review_recipient(&app));
+        resume(&mut app, req.clone(), false);
+        let old = app.assistant.pending_send.clone().unwrap();
+        app.assistant.files.clear();
+        old.confirm(&mut app);
+        assert!(chat::review_recipient(&app) && chats(&app).is_empty());
+        resume(&mut app, req.clone(), false);
+        let review = app.assistant.pending_send.clone().unwrap();
+        assert!(!review.includes_files(&app));
+        review.confirm(&mut app);
+        let sent = chats(&app);
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].get("attachments").is_none());
+        assert_eq!(
+            sent[0]["messages"][1]["content"],
+            continuation_prompt(&req, "attachedNotInChat", chat::private(&app))
+        );
+    }
+
+    #[test]
+    fn evidence_rejected_before_start_can_be_sent_again_explicitly() {
+        for unavailable in [true, false] {
+            for error in [
+                json!({"code":"stale_context","message":"Book changed"}),
+                json!({"code":"unavailable","message":"Not sent","dispatch_failed":true}),
+            ] {
+                let (mut app, req) = waiting_evidence(unavailable);
+                app.assistant
+                    .pending_send
+                    .clone()
+                    .unwrap()
+                    .confirm(&mut app);
+                let id = app.assistant.turn.as_ref().unwrap().request_id.clone();
+                crate::app::tests::drop_answers(&mut app);
+                crate::app::tests::answer_error(&mut app, &id, error);
+                app.pump();
+                assert_eq!(chats(&app).len(), 1);
+                assert_eq!(
+                    status(&app, &rid(&req)).0,
+                    if unavailable {
+                        "unavailable"
+                    } else {
+                        "received"
+                    }
+                );
+                assert!(!app.assistant.evidence.continued.contains(&rid(&req)));
+                resume(&mut app, req.clone(), false);
+                let sent = chats(&app);
+                assert_eq!(sent.len(), 2);
+                assert_eq!(sent[0]["messages"], sent[1]["messages"]);
+                assert_eq!(sent[0]["attachments"], sent[1]["attachments"]);
+            }
+        }
+    }
+
+    #[test]
+    fn private_continuations_keep_the_outcome_without_case_ids() {
+        let original = lang();
+        for language in [Lang::En, Lang::De] {
+            set_lang(language);
+            for domain in ["quarantine", "source_funds"] {
+                let id = format!("{domain}:private-tx");
+                let req = json!({"domain": domain, "cases": [{"case_id": id}]});
+                for outcome in [
+                    "unavailable",
+                    "received",
+                    "partial",
+                    "attached",
+                    "attachedNotInChat",
+                ] {
+                    let status = t(&format!("assistant:evidence.outcome.{outcome}"));
+                    let private = continuation_prompt(&req, outcome, true);
+                    assert!(private.contains(&status));
+                    assert!(!private.contains("private-tx"));
+                    let detailed = continuation_prompt(&req, outcome, false);
+                    assert!(detailed.contains(&status) && detailed.contains(&id));
+                }
+            }
+        }
+        set_lang(original);
+    }
 }

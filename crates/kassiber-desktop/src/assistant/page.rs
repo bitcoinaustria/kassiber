@@ -1,229 +1,35 @@
-//! The full Assistant page (routes/Assistant.tsx): the toolbar (Incognito marker, message
-//! count, Export, More actions with Incognito, History and Clear chat), then either the shared
-//! empty state (`empty.rs`: greeting, model chooser, composer, recent chats) or the conversation
-//! with the composer docked under it. Also RecentChats.tsx and ChatHistoryPanel.tsx.
+//! Assistant menu, local chat history, recent chats and Markdown export.
 
-use rune::{Align, Cx, El, Side, Tx, col, row, text};
+use rune::{Align, El, Side, Tx, col, row, text};
 
 use super::Menu;
-use super::composer::{self, Opts};
 use super::model::{MsgStatus, Role};
 use crate::app::{App, Load};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::button::{Size, Variant, button};
-use crate::ui::popup::TriggerExt;
+use crate::ui::button::Variant;
 use crate::ui::{Cut, ic, oneline};
 
-/// `max-w-3xl`.
-const COLUMN: f32 = 48.0;
-
-pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
-    let a = &app.assistant;
-    let has_messages = !a.messages.is_empty();
-    let viewport = cx
-        .layout_size("app-main")
-        .map(|[_, h]| h)
-        .unwrap_or(app.shell.window_h - 47.0)
-        .max(0.0);
-    let mut page = col()
-        .key("asst-page")
-        .w_full()
-        .fill(tk.background)
-        .role("main");
-    if has_messages {
-        page = page.h(viewport);
-    } else {
-        page = page.min_h(viewport).pb(tk.r(1.0));
-    }
-    page = page.child(toolbar(app, tk, layer));
-    super::checks::dialog(app, tk, layer);
-    let mut section = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .role("region")
-        .label(t("assistant:page.conversationLabel"));
-    if has_messages {
-        section = section.child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .child(super::thread::view(app, cx, tk, true, layer)),
-        );
-    } else {
-        // The shared empty state (the maximized side panel draws the same; it shows the error).
-        section = section.child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(480.0)
-                .px(tk.r(1.5))
-                .py(tk.r(1.5))
-                .center()
-                .child(super::empty::view(
-                    app,
-                    cx,
-                    tk,
-                    super::empty::Host::Page,
-                    layer,
-                )),
-        );
-    }
-    if let (true, Some(e)) = (has_messages, &a.error) {
-        section = section.child(centered(
-            col()
-                .w_full()
-                .max_w(tk.r(COLUMN))
-                .mt(tk.r(0.75))
-                .px(tk.r(1.25))
-                .child(
-                    row()
-                        .w_full()
-                        .radius(tk.r(0.375))
-                        .border(1.0, tk.destructive.alpha(0.3))
-                        .border_layout()
-                        .fill(tk.destructive.alpha(0.1))
-                        .px(tk.r(0.75))
-                        .py(tk.r(0.5))
-                        .role("alert")
-                        .child(
-                            text(e.clone())
-                                .font(tk.tsm(400.0))
-                                .color(tk.destructive)
-                                .wrap_anywhere()
-                                .shrink(),
-                        ),
-                ),
-        ));
-    }
-    if has_messages {
-        // The composer docked under the thread (`sticky bottom-0`, a fade from the background).
-        let mut dock = col()
-            .w_full()
-            .max_w(tk.r(COLUMN))
-            .mt(tk.r(0.75))
-            .px(tk.r(1.25))
-            .pt(tk.r(1.5))
-            .pb(tk.r(0.75));
-        dock = dock.child(composer::view(
-            app,
-            cx,
-            tk,
-            Opts {
-                host: "page",
-                hero: false,
-                suggestions: false,
-                compact: false,
-            },
-            layer,
-        ));
-        section = section.child(centered(dock));
-    }
-    page.child(section)
-}
-
-/// `mx-auto`: a capped column centered in the full width.
-pub fn centered(inner: El) -> El {
-    row().w_full().justify_center().child(inner)
-}
-
-/// The full-width toolbar: status on the left, Export and More actions on the right.
-fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
-    let a = &app.assistant;
-    let has_messages = !a.messages.is_empty();
-    let mut left = row().grow(1.0).min_w(0.0).gap(tk.r(0.5)).center_y();
-    if a.incognito {
-        // A standing marker while nothing is stored; pressing it turns Incognito off.
-        let title = [
-            t("assistant:page.incognitoActiveTitle"),
-            incognito_scope(app).unwrap_or_default(),
-            t("assistant:page.incognitoTurnOff"),
-        ]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-        left = left.child(
-            button(
-                tk,
-                "asst-incognito-marker",
-                Variant::Outline,
-                Size::Xs,
-                Some(&I::EYE_OFF),
-                &t("assistant:page.incognito"),
-                true,
-            )
-            .help(title)
-            .on_press(|s: &mut App| s.assistant.incognito = false),
-        );
-    }
-    if has_messages {
-        if a.streaming {
-            let label = if a.queued.is_empty() {
-                t("assistant:page.generating")
-            } else {
-                tc("assistant:page.generatingQueued", a.queued.len(), &[])
-            };
-            left = left.child(
-                row()
-                    .shrink()
-                    .child(text(label).font(tk.txs(500.0)).color(tk.primary).truncate()),
-            );
-        } else {
-            left = left.child(
-                text(tc("assistant:page.messageCount", a.messages.len(), &[]))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .truncate(),
-            );
-        }
-    }
-    let mut bar = row()
-        .w_full()
-        .px(tk.r(1.5))
-        .pt(tk.r(1.0))
-        .pb(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
-        .justify_end()
-        .child(left);
-    if has_messages {
-        bar = bar.child(
-            button(
-                tk,
-                "asst-export",
-                Variant::Ghost,
-                Size::Sm,
-                Some(&I::DOWNLOAD),
-                &t("assistant:page.exportChat"),
-                true,
-            )
-            .on_press(|s: &mut App, tx: &mut Tx| export_chat(s, tx)),
-        );
-    }
-    let more_open = matches!(a.menu, Some(Menu::More | Menu::History));
-    bar = bar.child(
-        crate::ui::icon_button(
-            tk,
-            "asst-more",
-            &I::ELLIPSIS,
-            &t("assistant:page.moreActions"),
-        )
-        .menu_trigger(more_open, |s: &mut App| {
-            s.assistant.menu = if matches!(s.assistant.menu, Some(Menu::More | Menu::History)) {
-                None
-            } else {
-                Some(Menu::More)
-            }
-        }),
-    );
-    if more_open {
-        more_menu(app, tk, layer);
-    }
-    bar
+/// A visible marker in either size, even with the actions menu closed.
+pub(super) fn incognito_marker(app: &App, tk: &Tk) -> El {
+    let title = [
+        t("assistant:page.incognitoActiveTitle"),
+        incognito_scope(app).unwrap_or_default(),
+        t("assistant:page.incognitoTurnOff"),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ");
+    crate::ui::icon_button(
+        tk,
+        "asst-incognito-marker",
+        &I::EYE_OFF,
+        &t("assistant:page.incognito"),
+    )
+    .help(title)
+    .on_press(|s: &mut App| s.assistant.incognito = false)
 }
 
 /// `useIncognitoScope`: what the selected provider itself keeps, said next to Incognito.
@@ -246,12 +52,12 @@ fn incognito_scope(app: &App) -> Option<String> {
 }
 
 /// The More actions menu (`align="end" min-w-52`).
-fn more_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
+pub(super) fn more_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let a = &app.assistant;
     let mut pp = crate::ui::popup::Popup::menu("asst-more", |s: &mut App| s.assistant.menu = None)
         .list_key("asst-more-menu");
     let mut list = col()
-        .min_w(tk.r(13.0))
+        .w(tk.r(13.0))
         .padding(tk.r(0.25))
         .label(t("assistant:page.moreActions"));
     if a.session_id.is_none() {
@@ -303,6 +109,13 @@ fn more_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         });
     list = list.child(pp.prepare(hist, "asst-menu-history", hist_l, true, false));
     if !a.messages.is_empty() {
+        let export = t("assistant:page.exportChat");
+        let item = crate::shell::menu_row(tk, "asst-export", Some(&I::DOWNLOAD), &export, None)
+            .on_press(|s: &mut App, tx: &mut Tx| {
+                s.assistant.menu = None;
+                export_chat(s, tx);
+            });
+        list = list.child(pp.prepare(item, "asst-export", export, true, false));
         let l = t("assistant:page.clearChat");
         list = list.child(crate::shell::menu_sep(tk)).child(pp.prepare(
             destructive_item(tk, "asst-menu-clear", &l).on_press(super::reset),

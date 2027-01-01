@@ -1,5 +1,5 @@
 //! What the picker draws: the trigger (ProviderModelPicker + ComposerControl), the popover with
-//! the provider rail (ModelPickerSidebar), search, provider header and model rows
+//! the provider rail (ModelPickerSidebar), search and model rows
 //! (ModelPickerContent, ModelListRow), the reasoning column and the footer with speed and the
 //! permission-mode menu (ComposerModelTraits), and the provider marks (ProviderGlyph).
 
@@ -47,7 +47,7 @@ fn amber(shade: u16) -> Color {
 }
 
 /// `ProviderGlyph`: the provider's brand mark, else its initials. No status dot: where prompts
-/// go is said in words in the header, and only a failed check marks the rail.
+/// go is shown below the list, and only a failed check marks the rail.
 pub fn provider_glyph(tk: &Tk, p: &Provider, size: f32) -> El {
     let inner = brand_mark(tk, data::icon_key(p), size).unwrap_or_else(|| {
         let s = (size * 0.5).max(tk.r(0.5));
@@ -73,7 +73,9 @@ pub fn brand_mark(tk: &Tk, key: Option<&str>, size: f32) -> Option<El> {
             size,
         )),
         Some("copilot") => Some(icon(&B::GITHUB, size).color(ink)),
-        Some("ollama") => Some(icon(&B::OLLAMA, size).color(ink)),
+        Some("ollama") => {
+            Some(icon(&B::OLLAMA, size).color(if size <= tk.r(1.) { tk.muted_fg } else { tk.fg }))
+        }
         Some("omlx") => Some(icon(&B::OMLX, size).color(ink)),
         Some("maple") => Some(icon(&B::MAPLE, size).color(ink)),
         _ => None,
@@ -99,13 +101,9 @@ fn shortcut(keys: &[&str]) -> String {
 fn permission_icon(m: PermissionMode) -> &'static Icon {
     match m {
         PermissionMode::Approval => &I::LOCK,
-        PermissionMode::Auto => &I::SPARKLES,
-        PermissionMode::FullAccess => &I::LOCK_OPEN,
+        PermissionMode::Auto => &I::SHIELD,
+        PermissionMode::FullAccess => &I::SHIELD_OFF,
     }
-}
-
-fn permission_key(m: PermissionMode) -> &'static str {
-    m.id()
 }
 
 /// The selected model's provider and listed row (its display name, else its id).
@@ -113,16 +111,23 @@ fn selection_row(app: &App) -> Option<(Provider, ModelRow)> {
     let (sp, sm) = app.assistant.selection.as_ref()?;
     let g = groups(app);
     let grp = g.into_iter().find(|g| g.provider.name == *sp)?;
-    let row = grp
-        .models
-        .iter()
-        .find(|m| m.id == *sm)
-        .cloned()
-        .unwrap_or_else(|| ModelRow::bare(sm));
+    let row = grp.model(sm);
     Some((grp.provider, row))
 }
 
 // ---- Trigger -----------------------------------------------------------------------------------
+
+/// In the composer the provider mark already identifies Claude. The full
+/// catalog label stays in the list, hover disclosure and accessible name.
+fn compact_name<'a>(provider: &Provider, id: &str, name: &'a str) -> &'a str {
+    if data::native_runtime(&provider.base_url) == Some("claude") && id != "default" {
+        name.strip_prefix("Claude ")
+            .filter(|s| !s.is_empty())
+            .unwrap_or(name)
+    } else {
+        name
+    }
+}
 
 /// The quiet trigger (`ComposerControl`: `h-7 rounded-lg px-2 gap-1.5 text-sm font-medium`).
 pub fn trigger(app: &App, tk: &Tk, host: &'static str) -> El {
@@ -134,7 +139,7 @@ pub fn trigger(app: &App, tk: &Tk, host: &'static str) -> El {
         .as_ref()
         .and_then(|(p, _)| provs.iter().find(|r| r.name == *p).cloned());
     let row_sel = selection_row(app);
-    let label = match &a.selection {
+    let (label, model) = match &a.selection {
         Some((p, m)) => {
             let pl = current
                 .as_ref()
@@ -144,12 +149,19 @@ pub fn trigger(app: &App, tk: &Tk, host: &'static str) -> El {
                 .as_ref()
                 .and_then(|(_, r)| r.display_name.clone())
                 .unwrap_or_else(|| m.clone());
-            format!("{pl} · {ml}")
+            let short = current
+                .as_ref()
+                .map_or(ml.as_str(), |p| compact_name(p, m, &ml));
+            (format!("{pl} · {ml}"), short.to_owned())
         }
         None if a.providers.ready().is_some_and(|_| provs.is_empty()) => {
-            t("assistant:modelPicker.noProviderConfigured")
+            let label = t("assistant:modelPicker.noProviderConfigured");
+            (label.clone(), label)
         }
-        None => t("assistant:modelPicker.selectAModel"),
+        None => {
+            let label = t("assistant:modelPicker.selectAModel");
+            (label.clone(), label)
+        }
     };
     // Where prompts go, in words (the model's own route when it differs from its provider's).
     let posture_hint = current.as_ref().map(|c| {
@@ -165,19 +177,11 @@ pub fn trigger(app: &App, tk: &Tk, host: &'static str) -> El {
         .then(|| t(&format!("assistant:composer.effort.{}", a.effort)));
     let (sp, sm, _) = selected(app);
     let fast_on = data::fast_mode(sp.as_ref(), sm.as_ref()).0 && a.fast_mode;
-    let full = a.permission == PermissionMode::FullAccess;
     let detail: Vec<String> = [
         effort_label
             .as_ref()
             .map(|e| format!("{}: {e}", t("assistant:composer.reasoningEffort"))),
         fast_on.then(|| t("assistant:composer.fastMode.fast")),
-        full.then(|| {
-            format!(
-                "{}: {}",
-                t("assistant:composer.permission.label"),
-                t("assistant:composer.permission.full_access.label")
-            )
-        }),
     ]
     .into_iter()
     .flatten()
@@ -206,8 +210,8 @@ pub fn trigger(app: &App, tk: &Tk, host: &'static str) -> El {
         ));
     }
     let ink = if open { tk.fg } else { tk.muted_fg };
-    // A ghost `Xs` menu trigger on the shared surface: its lead is the provider's mark and its
-    // label cuts in the middle, which the shared button's icon and label slots cannot do.
+    // The provider mark identifies the route. Keep its full name and disclosure
+    // in the tooltip and accessible label, even when the model name is cut.
     let h = tk.r(1.75);
     let mut r = button::sized_surface(
         tk,
@@ -235,64 +239,36 @@ pub fn trigger(app: &App, tk: &Tk, host: &'static str) -> El {
     if let Some(c) = &current {
         r = r.child(provider_glyph(tk, c, tk.r(1.0)));
     }
-    // "Provider · model id": a cut in the middle keeps the provider and the model id's tail
-    // (its size and quantization); the trigger's tooltip has the whole label.
-    let cut = if a.selection.is_some() {
-        Cut::Middle
-    } else {
-        Cut::End
-    };
-    r = r.child(oneline::line(label, cut).font(tk.txs(500.0)).color(ink));
-    if effort_label.is_some() || fast_on {
-        let mut traits = row().gap(tk.r(0.25)).center_y();
-        if let Some(e) = effort_label {
-            traits = traits.child(
-                text(e)
-                    .font(tk.txs(500.0))
-                    .color(tk.muted_fg)
-                    .truncate()
-                    .max_w(tk.r(6.0)),
-            );
-        }
-        if fast_on {
-            traits = traits.child(ic(&ZAP_FILLED, tk.r(0.875), amber(500)));
-        }
-        r = r.child(traits);
-    }
-    if full {
-        let warn = if tk.dark { amber(400) } else { amber(600) };
+    r = r.child(
+        oneline::line(model, Cut::End)
+            .max_w(tk.r(14.0))
+            .font(tk.tsm(500.0))
+            .color(ink),
+    );
+    if let Some(e) = effort_label {
         r = r.child(
-            row()
-                .gap(tk.r(0.25))
-                .center_y()
-                .a11y_hidden()
-                .child(ic(&I::LOCK_OPEN, tk.r(0.875), warn))
-                .child(
-                    text(t("assistant:composer.permission.full_access.label"))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
-                ),
+            oneline::line(e, Cut::End)
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+                .max_w(tk.r(6.0)),
         );
     }
-    r.child(ic(&I::CHEVRON_DOWN, tk.r(0.875), ink.alpha(ink.a * 0.6)).a11y_hidden())
+    if fast_on {
+        r = r.child(ic(&ZAP_FILLED, tk.r(0.875), amber(500)));
+    }
+    r
 }
 
 // ---- Popover -----------------------------------------------------------------------------------
-//
-// The owner's overhaul of the Tauri picker (ModelPickerContent / ModelPickerSidebar): the
-// shared glass popover in the app's menu colours, a plain rail of provider marks with the app's
-// selected-row fill (no status dots), a provider header that says in one quiet line where
-// prompts go (no LOCAL / REMOTE pills) with an icon-only Check models in its corner, and rows
-// that carry only what the listing knows. The capabilities stay the web's.
 
 /// The rail's width and its buttons.
 fn rail_w(tk: &Tk) -> f32 {
-    tk.r(3.0)
+    tk.r(2.75)
 }
 
 /// What the window leaves for the picker's body above (or, flipped, below) its trigger.
 fn body_height(cx: &Cx<App>, tk: &Tk, host: &str) -> f32 {
-    let want = tk.r(24.0);
+    let want = tk.r(21.625);
     let floor = tk.r(12.0);
     let win_h = cx.layout_size("sh-root").map(|[_, h]| h).unwrap_or(0.0);
     let Some((top, h)) = cx.window_layout_with(&format!("asst-picker-{host}"), |r| {
@@ -304,7 +280,7 @@ fn body_height(cx: &Cx<App>, tk: &Tk, host: &str) -> f32 {
         return want;
     }
     // The footer, the search row, the anchor gap and a margin from the window's edge.
-    let chrome = tk.r(2.75) + 8.0 + tk.r(0.75);
+    let chrome = tk.r(2.75) + 4.0 + tk.r(0.75);
     let above = top - crate::shell::window_top_inset() - chrome;
     let below = win_h - (top + h) - chrome;
     above.max(below).clamp(floor, want)
@@ -316,7 +292,7 @@ pub fn popover(app: &App, cx: &mut Cx<App>, tk: &Tk, host: &'static str, layer: 
         .map(|[w, _]| w)
         .unwrap_or(app.shell.window_w);
     let effort = effort_shown(app);
-    let want = if effort { tk.r(40.0) } else { tk.r(30.0) };
+    let want = tk.r(34.5);
     let w = if window > 0.0 {
         want.min(window - tk.r(2.0))
     } else {
@@ -324,13 +300,13 @@ pub fn popover(app: &App, cx: &mut Cx<App>, tk: &Tk, host: &'static str, layer: 
     };
     let g = groups(app);
     let list_items = items(app, &g);
-    let mut body = row()
-        .w_full()
-        .h(body_height(cx, tk, host))
-        .child(rail(app, tk, &g))
-        .child(content(app, tk, &g, &list_items));
-    if effort {
-        body = body.child(effort_column(app, tk));
+    let mut body = row().w_full().h(body_height(cx, tk, host));
+    if !searching(app) {
+        body = body.child(rail(app, tk, &g));
+    }
+    body = body.child(content(app, tk, &g, &list_items));
+    if effort || (app.assistant.selection.is_some() && w >= tk.r(32.0)) {
+        body = body.child(effort_column(app, tk, effort));
     }
     let panel = col()
         .key(format!("asst-pick-pop-{host}"))
@@ -338,26 +314,33 @@ pub fn popover(app: &App, cx: &mut Cx<App>, tk: &Tk, host: &'static str, layer: 
         .role("dialog")
         .label(t("assistant:modelPicker.models"))
         .child(body)
-        .child(footer(app, tk));
+        .child(footer(app, tk, host));
     let surface = crate::shell::glass(tk, panel)
-        .radius(tk.r(0.75))
-        .clip_rounded(tk.r(0.75))
+        .radius(tk.r(0.5))
+        .clip_rounded(tk.r(0.5))
         .modal(true, super::close)
         .focus_return(format!("asst-picker-{host}"));
     layer.push(rune_kit::scrim(
         format!("asst-pick-scrim-{host}"),
         super::close,
     ));
-    layer.push(crate::shell::anchored(
-        tk,
-        surface,
-        &format!("asst-picker-{host}"),
-        rune_kit::Placement::TopStart,
-        8.0,
-    ));
-    if app.assistant.picker.perm_open {
-        permission_menu(app, tk, layer);
-    }
+    // The composer picker opens from the trigger edge without sliding.
+    // Rune's spring duration is a period. With its smoothstep fade, this
+    // tracks the 150 ms CSS transition sampled at 60 Hz.
+    let motion = rune::Spring::new(0.19, 0.);
+    let mut transition = rune::Transition::scale_anchor(0.98, rune::Vec2::new(1., 1.))
+        .springs(rune::SpringPair::new(motion, motion));
+    transition.insertion.opacity_window = (0.04, 1.);
+    layer.push(
+        rune_kit::popover::anchored(
+            &tk.kit(),
+            surface,
+            &format!("asst-picker-{host}"),
+            rune_kit::Placement::TopEnd,
+            4.,
+        )
+        .transition(transition),
+    );
 }
 
 fn hairline(tk: &Tk) -> Color {
@@ -368,11 +351,10 @@ fn warn_ink(tk: &Tk) -> Color {
     if tk.dark { amber(400) } else { amber(600) }
 }
 
-/// The rail: Favorites, a rule, then one mark per provider. The view in force wears the app's
-/// selected-row fill; a provider whose last check failed carries a small warning glyph. Up and
+/// The rail: Favorites, a rule, then one mark per provider. A bar marks the active view and
+/// a provider whose last check failed carries a small warning glyph. Up and
 /// Down switch the view, Right goes to the search field.
 fn rail(app: &App, tk: &Tk, groups: &[super::Group]) -> El {
-    let searching = searching(app);
     let active = active_view(app, groups).key();
     let s = &app.assistant.picker;
     let btn = tk.r(2.25);
@@ -396,19 +378,11 @@ fn rail(app: &App, tk: &Tk, groups: &[super::Group]) -> El {
             provider_glyph(tk, p, tk.r(1.25)),
         ));
     }
-    let mut list = col()
-        .w_full()
-        .items_center()
-        .py(tk.r(0.375))
-        .gap(tk.r(0.25));
+    let mut list = col().w_full().items_center().py(tk.r(0.25)).gap(tk.r(0.25));
     for (i, (v, name, disclosure, warning, mark)) in views.into_iter().enumerate() {
-        let selected = !searching && v.key() == active;
+        let selected = v.key() == active;
         let content = if i == 0 {
-            ic(
-                if selected { &STAR_FILLED } else { &I::STAR },
-                tk.r(1.0),
-                if selected { tk.fg } else { tk.muted_fg },
-            )
+            ic(&STAR_FILLED, tk.r(1.125), tk.fg)
         } else {
             mark
         };
@@ -432,16 +406,7 @@ fn rail(app: &App, tk: &Tk, groups: &[super::Group]) -> El {
             .size(btn, btn)
             .center()
             .radius(tk.r(0.5))
-            .fill(if selected {
-                tk.row_active
-            } else {
-                Color::TRANSPARENT
-            })
-            .hover(if selected {
-                tk.row_active
-            } else {
-                tk.row_hover
-            })
+            .hover(tk.row_hover)
             .focus_highlight(tk.row_hover)
             .role("tab")
             .label(name)
@@ -449,7 +414,7 @@ fn rail(app: &App, tk: &Tk, groups: &[super::Group]) -> El {
             .help_side(Side::Left)
             .checked(selected)
             .focusable(true)
-            .focus_selected(selected || (searching && i == 0))
+            .focus_selected(selected)
             .on_press(move |a: &mut App| super::select_view(a, v.clone()))
             .on_key(|a: &mut App, ev: &KeyEvent, _: &mut Tx| {
                 if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
@@ -481,43 +446,39 @@ fn rail(app: &App, tk: &Tk, groups: &[super::Group]) -> El {
                     .child(ic(&I::TRIANGLE_ALERT, tk.r(0.625), warn_ink(tk))),
             );
         }
+        if selected {
+            b = b.child(
+                el().absolute(btn - 3., tk.r(0.5))
+                    .size(3., tk.r(1.25))
+                    .radius(2.)
+                    .fill(tk.ring)
+                    .inert()
+                    .a11y_hidden(),
+            );
+        }
         if selected && s.focus == Focus::Rail {
             b = b.autofocus();
         }
         list = list.child(b);
         if i == 0 {
-            list = list.child(
-                el().h(1.0)
-                    .w(tk.r(1.5))
-                    .my(tk.r(0.125))
-                    .fill(hairline(tk))
-                    .a11y_hidden(),
-            );
+            list = list.child(el().h(1.0).w(tk.r(1.5)).fill(hairline(tk)).a11y_hidden());
         }
     }
     let add = t("assistant:modelPicker.addProvider");
-    list = list.child(
-        el().h(1.0)
-            .w(tk.r(1.5))
-            .my(tk.r(0.125))
-            .fill(hairline(tk))
-            .a11y_hidden(),
-    );
-    list = list.child(
-        button::icon_button(
-            tk,
-            "asst-pick-rail-add",
-            Variant::Ghost,
-            btn,
-            &I::PLUS,
-            tk.r(1.0),
-            add,
-        )
-        .help_side(Side::Left)
-        .on_press(super::add_provider),
-    );
+    let add_button = button::icon_button(
+        tk,
+        "asst-pick-rail-add",
+        Variant::Ghost,
+        btn,
+        &I::PLUS,
+        tk.r(1.0),
+        add,
+    )
+    .help_side(Side::Left)
+    .on_press(super::add_provider);
     col()
         .key("asst-pick-rail")
+        .items_center()
         .w(rail_w(tk))
         .h_full()
         .border_sides([0.0, 1.0, 0.0, 0.0], hairline(tk))
@@ -528,12 +489,25 @@ fn rail(app: &App, tk: &Tk, groups: &[super::Group]) -> El {
         .child(
             col()
                 .w_full()
-                .h_full()
+                .grow(1.)
+                .min_h(0.)
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
                 .child(list),
         )
+        .child(add_button.mb(tk.r(0.25)))
+}
+
+fn check_hint(p: &Provider) -> String {
+    if data::native_runtime(&p.base_url) == Some("claude") {
+        t("assistant:modelPicker.claudeCheckHint")
+    } else {
+        tr(
+            "assistant:modelPicker.checkModelsHint",
+            &[("provider", &p.label())],
+        )
+    }
 }
 
 /// The icon-only **Check models**: the one action that lists a provider's models now
@@ -563,17 +537,11 @@ fn check_button(app: &App, tk: &Tk, p: &Provider) -> El {
     )
     .role("button")
     .label(label)
-    .description(tr(
-        "assistant:modelPicker.checkModelsHint",
-        &[("provider", &p.label())],
-    ))
+    .description(check_hint(p))
     .help(format!(
         "{} · {}",
         t("assistant:modelPicker.checkModels"),
-        tr(
-            "assistant:modelPicker.checkModelsHint",
-            &[("provider", &p.label())]
-        )
+        check_hint(p)
     ))
     .child(glyph);
     if enabled {
@@ -605,10 +573,7 @@ fn check_button_text(app: &App, tk: &Tk, p: &Provider) -> El {
         &label,
         enabled || checking,
     )
-    .help(tr(
-        "assistant:modelPicker.checkModelsHint",
-        &[("provider", &p.label())],
-    ));
+    .help(check_hint(p));
     if enabled {
         b.on_press(move |s: &mut App| crate::assistant::checks::check_models(s, &name))
     } else {
@@ -616,90 +581,63 @@ fn check_button_text(app: &App, tk: &Tk, p: &Provider) -> El {
     }
 }
 
-/// The header over the list: the provider (its mark, name, where prompts go, Check models in
-/// the corner, then what its last check left), or Favorites with the starring shortcut.
-fn header(app: &App, tk: &Tk, view: &View, group: Option<&super::Group>) -> Option<El> {
-    let name_font = tk.tsm(500.0).lh(tk.r(1.25));
-    let line_font = tk.txs(400.0).lh(tk.r(1.0));
-    let head = |mark: El, title: String, line: El, action: Option<El>| {
-        let mut r = row()
-            .w_full()
-            .gap(tk.r(0.625))
-            .center_y()
-            .child(
-                row()
-                    .size(tk.r(2.0), tk.r(2.0))
-                    .center()
-                    .radius(tk.r(0.5))
-                    .fill(tk.muted.alpha(if tk.dark { 0.6 } else { 0.8 }))
-                    .a11y_hidden()
-                    .child(mark),
-            )
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .child(
-                        text(title)
-                            .font(name_font)
-                            .color(tk.fg)
-                            .truncate()
-                            .role("heading"),
-                    )
-                    .child(line),
-            );
-        if let Some(a) = action {
-            r = r.child(a);
-        }
-        r
-    };
+/// Keep the destination and explicit refresh beside the catalog it describes.
+/// They stay in view when scrolling, without displacing the first model.
+fn provider_info(
+    app: &App,
+    tk: &Tk,
+    view: &View,
+    group: Option<&super::Group>,
+    model: Option<&ModelRow>,
+) -> Option<El> {
     match (view, group) {
-        (View::Favorites, _) => {
-            let hint = tr(
+        (View::Favorites, _) => Some(
+            text(tr(
                 "assistant:modelPicker.favoriteShortcutHint",
                 &[("shortcut", &shortcut(&["mod", "d"]))],
-            );
-            Some(
-                col()
-                    .key("asst-pick-head")
-                    .w_full()
-                    .px(tk.r(0.75))
-                    .pt(tk.r(0.625))
-                    .pb(tk.r(0.375))
-                    .child(head(
-                        ic(&STAR_FILLED, tk.r(1.0), amber(500)),
-                        t("assistant:modelPicker.favorites"),
-                        text(hint).font(line_font).color(tk.muted_fg).truncate(),
-                        None,
-                    )),
-            )
-        }
+            ))
+            .font(tk.txs(400.))
+            .color(tk.muted_fg)
+            .wrap()
+            .padding(tk.r(0.75)),
+        ),
         (View::Provider(_), Some(g)) => {
             let p = &g.provider;
-            let disclosure = strings::disclosure(&data::where_prompts_go(p));
-            // The endpoint (or what a coding agent brokers) stays one hover away.
+            let destination = model
+                .and_then(|m| data::model_where(p, m))
+                .unwrap_or_else(|| data::where_prompts_go(p));
+            let disclosure = strings::disclosure(&destination);
+            let source = if data::native_runtime(&p.base_url) == Some("claude") {
+                tr("assistant:modelPicker.aliases", &[("provider", &p.label())])
+            } else {
+                p.label()
+            };
             let detail = if data::is_cli(p) {
                 t("assistant:modelPicker.cliChatOnly")
             } else {
                 p.base_url.clone()
             };
-            let line = text(disclosure)
-                .font(line_font)
-                .color(tk.muted_fg)
-                .truncate()
-                .help(detail);
             let mut c = col()
-                .key("asst-pick-head")
+                .key("asst-pick-info")
                 .w_full()
                 .px(tk.r(0.75))
-                .pt(tk.r(0.625))
-                .pb(tk.r(0.375))
-                .child(head(
-                    provider_glyph(tk, p, tk.r(1.25)),
-                    p.label(),
-                    line,
-                    Some(check_button(app, tk, p)),
-                ));
+                .py(tk.r(0.375))
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(tk.r(0.375))
+                        .child(
+                            text(format!("{source} · {disclosure}"))
+                                .font(tk.txs(400.))
+                                .color(tk.muted_fg)
+                                .wrap_anywhere()
+                                .grow(1.)
+                                .min_w(0.)
+                                .help(detail),
+                        )
+                        .child(check_button(app, tk, p)),
+                );
             let snap = super::snapshot(app, p);
             let note = |msg: String, ink: Color| {
                 row()
@@ -739,7 +677,7 @@ fn header(app: &App, tk: &Tk, view: &View, group: Option<&super::Group>) -> Opti
     }
 }
 
-/// The list column: search, the header, the rows, the usability filter.
+/// The list column: search, rows, destination, the usability filter.
 fn content(app: &App, tk: &Tk, groups: &[super::Group], list_items: &[super::Item]) -> El {
     let s = &app.assistant.picker;
     let is_search = searching(app);
@@ -750,7 +688,7 @@ fn content(app: &App, tk: &Tk, groups: &[super::Group], list_items: &[super::Ite
     };
     let hi = highlighted(app, list_items);
     let mut c = col().grow(1.0).min_w(0.0).h_full();
-    // Search across every provider: a full-width row with a hairline under it.
+    // The search and effort columns share a baseline and an inset rule.
     let mut input = text_input(&s.query, tk.tsm(400.0).lh(tk.r(1.5)))
         .key(format!(
             "asst-pick-search-{}",
@@ -788,19 +726,22 @@ fn content(app: &App, tk: &Tk, groups: &[super::Group], list_items: &[super::Ite
     }
     c = c.child(
         row()
-            .w_full()
-            .h(tk.r(2.75))
-            .px(tk.r(0.75))
-            .gap(tk.r(0.5))
+            .h(tk.r(2.625))
+            .mx(tk.r(0.75))
+            .gap(tk.r(0.25))
             .center_y()
-            .border_sides([0.0, 0.0, 1.0, 0.0], hairline(tk))
+            .border_sides(
+                [0.0, 0.0, 1.0, 0.0],
+                if s.focus == Focus::Search {
+                    tk.ring
+                } else {
+                    hairline(tk)
+                },
+            )
             .border_layout()
             .child(ic(&I::SEARCH, tk.r(1.0), tk.muted_fg).a11y_hidden())
             .child(input),
     );
-    if !is_search && let Some(h) = header(app, tk, &view, group) {
-        c = c.child(h);
-    }
     // The rows.
     let mut list = col()
         .key("asst-pick-list")
@@ -814,16 +755,21 @@ fn content(app: &App, tk: &Tk, groups: &[super::Group], list_items: &[super::Ite
     } else {
         let mut rows = col()
             .w_full()
-            .gap(1.0)
-            .px(tk.r(0.375))
+            .gap(2.)
+            .px(tk.r(0.75))
             .pb(tk.r(0.375))
-            .pt(if is_search { tk.r(0.375) } else { tk.r(0.125) });
+            .pt(tk.r(0.625));
         let sel = app
             .assistant
             .selection
             .as_ref()
             .map(|(p, m)| data::model_key(p, m));
         let fav_short = shortcut(&["mod", "d"]);
+        // Disambiguate identical names across endpoints even before hover.
+        let mut counts = std::collections::HashMap::new();
+        for it in list_items {
+            *counts.entry(row_name(&it.model)).or_insert(0usize) += 1;
+        }
         for (i, it) in list_items.iter().enumerate() {
             rows = rows.child(model_row(
                 tk,
@@ -831,7 +777,7 @@ fn content(app: &App, tk: &Tk, groups: &[super::Group], list_items: &[super::Ite
                 it,
                 sel.as_deref() == Some(it.key.as_str()),
                 hi == Some(i),
-                is_search || view == View::Favorites,
+                counts[row_name(&it.model)] > 1,
                 &fav_short,
             ));
         }
@@ -847,6 +793,29 @@ fn content(app: &App, tk: &Tk, groups: &[super::Group], list_items: &[super::Ite
         );
     }
     c = c.child(list);
+    let current = hi.and_then(|i| list_items.get(i));
+    if (is_search || view == View::Favorites)
+        && let Some(it) = current
+    {
+        let p = &it.provider;
+        let destination =
+            data::model_where(p, &it.model).unwrap_or_else(|| data::where_prompts_go(p));
+        c = c.child(
+            text(format!(
+                "{} · {}",
+                p.label(),
+                strings::disclosure(&destination)
+            ))
+            .font(tk.txs(400.))
+            .color(tk.muted_fg)
+            .wrap_anywhere()
+            .padding(tk.r(0.75)),
+        );
+    } else if !is_search
+        && let Some(info) = provider_info(app, tk, &view, group, current.map(|it| &it.model))
+    {
+        c = c.child(info);
+    }
     // What the usability filter took out, with the way to show it.
     let filtered: usize = if is_search {
         groups.iter().map(|g| g.hidden).sum()
@@ -995,10 +964,15 @@ fn empty_message(
     (t("assistant:modelPicker.noModels"), None)
 }
 
-/// A model row: the name with what the listing knows (a proxy prefix, a route off the device
-/// when it differs from the provider's, Fast), the provider or id line, then the current
-/// model's check, the highlighted row's ⌘-digit and the star (shown on hover, on the
-/// highlighted row, and always once starred).
+fn row_name(m: &ModelRow) -> &str {
+    m.display_name
+        .as_ref()
+        .or_else(|| m.prefix.as_ref().and(m.base_model.as_ref()))
+        .unwrap_or(&m.id)
+}
+
+/// Keep the mark, name and selection check on the same baseline. The star
+/// appears on hover or keyboard highlight and stays visible for favorites.
 fn model_row(
     tk: &Tk,
     i: usize,
@@ -1009,15 +983,15 @@ fn model_row(
     fav_short: &str,
 ) -> El {
     let m = &it.model;
-    let name = m
-        .display_name
-        .clone()
-        .or_else(|| m.prefix.as_ref().and(m.base_model.clone()))
-        .unwrap_or_else(|| m.id.clone());
-    let show_id = name != m.id;
+    let name = row_name(m).to_owned();
+    let mut label = format!("{name} · {}", it.provider.label());
+    if name != m.id && !(data::is_cli(&it.provider) && m.id == "default") {
+        label.push_str(&format!(" · {}", m.id));
+    }
     // A model id keeps its tail (size, quantization) when cut; a display name cuts at the end.
     let mut title = row().gap(tk.r(0.375)).center_y().min_w(0.0).child(
-        oneline::revealed(name.clone(), Cut::of(&name))
+        oneline::line(name.clone(), Cut::of(&name))
+            .help(label.clone())
             .font(tk.tsm(400.0).lh(tk.r(1.25)))
             .color(tk.fg),
     );
@@ -1070,47 +1044,16 @@ fn model_row(
             amber(500).alpha(0.85),
         )));
     }
-    let mut left = col().grow(1.0).min_w(0.0).child(title);
-    let sub = tk.txs(400.0).lh(tk.r(1.0));
-    if show_provider {
-        let mut line = row()
-            .gap(tk.r(0.375))
-            .center_y()
-            .min_w(0.0)
-            .child(provider_glyph(tk, &it.provider, tk.r(0.75)))
-            .child(
-                text(it.provider.label())
-                    .font(sub)
-                    .color(tk.muted_fg)
-                    .truncate(),
-            );
-        if show_id {
-            line = line.child(
-                oneline::revealed(format!("· {}", m.id), Cut::Middle)
-                    .font(sub.mono())
-                    .color(tk.muted_fg.alpha(0.8)),
-            );
-        }
-        left = left.child(line);
-    } else if show_id {
-        left = left.child(
-            oneline::revealed(m.id.clone(), Cut::Middle)
-                .font(sub.mono())
-                .color(tk.muted_fg.alpha(0.8)),
-        );
-    }
-    let mut right = row().gap(tk.r(0.25)).center_y();
-    if highlighted && i < 9 {
-        right = right.child(
-            text(shortcut(&["mod", &(i + 1).to_string()]))
-                .font(tk.t2xs(500.0))
-                .color(tk.muted_fg.alpha(0.8))
-                .a11y_hidden()
-                .mr(tk.r(0.125)),
-        );
-    }
     if selected {
-        right = right.child(ic(&I::CHECK, tk.r(1.0), tk.fg));
+        title = title.child(ic(&I::CHECK, tk.r(0.875), tk.muted_fg).a11y_hidden());
+    }
+    if show_provider {
+        title = title.child(
+            text(it.provider.label())
+                .font(tk.txs(400.))
+                .color(tk.muted_fg)
+                .truncate(),
+        );
     }
     let fav_label = if it.favorite {
         t("assistant:modelPicker.removeFavorite")
@@ -1119,7 +1062,7 @@ fn model_row(
     };
     let (fp, fm) = (it.provider.name.clone(), m.id.clone());
     // The shared ghost icon surface: a favourite's star keeps its amber fill on the glyph.
-    let side = tk.r(1.75);
+    let side = tk.r(1.5);
     let mut star = button::sized_surface(
         tk,
         row()
@@ -1143,32 +1086,27 @@ fn model_row(
     if !it.favorite && !highlighted {
         star = star.group_opacity(0.0, 1.0);
     }
-    right = right.child(star);
     let key = it.key.clone();
     let (pp, pm) = (it.provider.name.clone(), m.id.clone());
-    let label = if show_provider {
-        format!("{name} · {}", it.provider.label())
-    } else {
-        name.clone()
-    };
     let mut r = row()
         .key(format!("asst-pick-row-{i}"))
         .w_full()
-        .min_h(tk.r(2.25))
+        .min_h(tk.r(2.))
         .px(tk.r(0.5))
-        .py(tk.r(0.375))
+        .py(tk.r(0.25))
         .gap(tk.r(0.5))
         .center_y()
         .radius(tk.r(0.375))
         .fill(if highlighted {
-            tk.accent
+            tk.fg.alpha(0.09)
         } else {
             Color::TRANSPARENT
         })
         .hover_group()
         .role("option")
+        .help(label.clone())
         .label(label)
-        .checked(highlighted)
+        .checked(selected)
         .on_hover_change(move |a: &mut App, on: bool, _: &mut Tx| {
             if on && a.assistant.picker.highlight.as_deref() != Some(key.as_str()) {
                 a.assistant.picker.highlight = Some(key.clone());
@@ -1176,8 +1114,9 @@ fn model_row(
             }
         })
         .on_press(move |a: &mut App| super::pick(a, &pp, &pm))
-        .child(left)
-        .child(right);
+        .child(provider_glyph(tk, &it.provider, tk.r(1.)))
+        .child(title.grow(1.))
+        .child(star);
     if let Some(d) = elsewhere {
         r = r.description(d);
     }
@@ -1187,8 +1126,7 @@ fn model_row(
     r
 }
 
-/// `ModelPickerEffortColumn`: the selected model's name over its levels, Auto first.
-fn effort_column(app: &App, tk: &Tk) -> El {
+fn effort_choices(app: &App, tk: &Tk) -> El {
     let a = &app.assistant;
     let s = &a.picker;
     let (levels, known) = effort_options(app);
@@ -1197,9 +1135,6 @@ fn effort_column(app: &App, tk: &Tk) -> El {
     if !shown.contains(&a.effort) {
         shown.push(a.effort.clone());
     }
-    let model_label = selection_row(app)
-        .map(|(_, r)| r.display_name.unwrap_or(r.id))
-        .unwrap_or_default();
     let mut group = col()
         .key("asst-pick-effort")
         .w_full()
@@ -1306,30 +1241,48 @@ fn effort_column(app: &App, tk: &Tk) -> El {
                 .pt(tk.r(0.25)),
         );
     }
+    group
+}
+
+/// The selected model's name over its levels, Auto first.
+fn effort_column(app: &App, tk: &Tk, supported: bool) -> El {
+    let model_label = selection_row(app)
+        .map(|(p, r)| {
+            compact_name(&p, &r.id, r.display_name.as_deref().unwrap_or(&r.id)).to_owned()
+        })
+        .unwrap_or_default();
+    let group = if supported {
+        effort_choices(app, tk)
+    } else {
+        text(t("assistant:modelPicker.noEffort"))
+            .font(tk.tsm(400.))
+            .color(tk.muted_fg)
+            .padding(tk.r(1.))
+            .wrap()
+    };
     col()
-        .w(tk.r(10.0))
+        .w(tk.r(12.0))
         .h_full()
         .border_sides([0.0, 0.0, 0.0, 1.0], hairline(tk))
         .border_layout()
         .child(
             col().w_full().child(
                 row()
-                    .w_full()
-                    .h(tk.r(2.75))
-                    .px(tk.r(0.75))
+                    .h(tk.r(2.625))
+                    .mx(tk.r(0.75))
                     .gap(tk.r(0.5))
                     .center_y()
                     .border_sides([0.0, 0.0, 1.0, 0.0], hairline(tk))
                     .border_layout()
                     .child(
-                        text(t("assistant:composer.reasoning"))
+                        text(t("assistant:modelPicker.effortHeading"))
                             .font(tk.tsm(400.0))
                             .color(tk.muted_fg),
                     )
                     .child(
                         row().grow(1.0).min_w(0.0).justify_end().child(
                             text(model_label.clone())
-                                .font(tk.txs(400.0))
+                                .font(tk.tsm(400.0))
                                 .color(tk.muted_fg)
                                 .truncate()
                                 .help(model_label),
@@ -1349,8 +1302,8 @@ fn effort_column(app: &App, tk: &Tk) -> El {
         )
 }
 
-/// `ModelPickerFooter`: Standard | Fast where the model offers it, then the permission mode.
-fn footer(app: &App, tk: &Tk) -> El {
+/// Permissions are always reachable here, including on models with no speed controls.
+fn footer(app: &App, tk: &Tk, host: &'static str) -> El {
     let a = &app.assistant;
     let mut f = row()
         .key("asst-pick-footer")
@@ -1413,14 +1366,31 @@ fn footer(app: &App, tk: &Tk) -> El {
             );
         }
     }
+    f.child(el().grow(1.0))
+        .child(permission_trigger(app, tk, host, true, false))
+}
+
+fn permission_anchor(host: &str, footer: bool) -> String {
+    if footer {
+        format!("asst-pick-perm-footer-{host}")
+    } else {
+        format!("asst-pick-perm-{host}")
+    }
+}
+
+pub(crate) fn permission_trigger(
+    app: &App,
+    tk: &Tk,
+    host: &'static str,
+    footer: bool,
+    compact: bool,
+) -> El {
+    let a = &app.assistant;
+    let open = a.picker.perm_open == Some(host) && (a.picker.open == Some(host)) == footer;
     let mode = a.permission;
     let warn = mode == PermissionMode::FullAccess;
     // Full access is amber on its icon only; the label keeps the control's ink.
-    let ink = if a.picker.perm_open {
-        tk.fg
-    } else {
-        tk.muted_fg
-    };
+    let ink = if open { tk.fg } else { tk.muted_fg };
     let glyph_ink = if warn {
         if tk.dark { amber(400) } else { amber(700) }
     } else {
@@ -1430,13 +1400,13 @@ fn footer(app: &App, tk: &Tk) -> El {
     let title = t("assistant:composer.permission.label");
     let label = t(&format!(
         "assistant:composer.permission.{}.label",
-        permission_key(mode)
+        mode.id()
     ));
     // A ghost `Xs` menu trigger on the shared surface (its glyph carries the mode's tone).
     let mut trigger = button::sized_surface(
         tk,
         row()
-            .key("asst-pick-perm")
+            .key(permission_anchor(host, footer))
             .h(h)
             .px(tk.r(0.5))
             .gap(tk.r(0.375))
@@ -1444,105 +1414,216 @@ fn footer(app: &App, tk: &Tk) -> El {
         Variant::Ghost,
         h,
     );
-    if a.picker.perm_open {
+    if open {
         trigger = trigger.fill(button::soft_fill(tk));
     }
-    f.child(row().grow(1.0)).child(
-        trigger
-            .role("button")
-            .label(format!("{title}: {label}"))
-            .help(t(&format!(
-                "assistant:composer.permission.{}.description",
-                permission_key(mode)
-            )))
-            .focusable(true)
-            .menu_trigger(a.picker.perm_open, |s: &mut App| {
-                s.assistant.picker.perm_open = !s.assistant.picker.perm_open
-            })
-            .child(ic(permission_icon(mode), tk.r(0.875), glyph_ink))
-            .child(text(label).font(tk.txs(500.0)).color(ink))
-            .child(ic(&I::CHEVRON_UP, tk.r(0.75), ink.alpha(ink.a * 0.7))),
-    )
+    let desc = permission_description(app, mode);
+    trigger = trigger
+        .role("button")
+        .label(format!("{title}: {label}"))
+        .help(format!("{title}: {label}. {desc}"))
+        .focusable(true)
+        .menu_trigger(open, move |s: &mut App| {
+            s.assistant.picker.perm_preview = None;
+            s.assistant.picker.perm_open =
+                (s.assistant.picker.perm_open != Some(host)).then_some(host)
+        })
+        .child(ic(permission_icon(mode), tk.r(0.875), glyph_ink));
+    if !compact {
+        trigger = trigger.child(text(label).font(tk.txs(500.0)).color(ink));
+    }
+    if footer {
+        trigger = trigger.child(ic(&I::CHEVRON_UP, tk.r(0.75), ink.alpha(ink.a * 0.7)));
+    }
+    trigger
 }
 
-/// `PermissionModeMenu`'s menu (`side="top" align="end" w-72`): each mode with its description,
-/// Full access in a warning tone.
-fn permission_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
+/// One explanation follows the hovered or focused icon. Nothing runs until a press.
+pub(crate) fn permission_menu(app: &App, tk: &Tk, host: &str, layer: &mut Vec<El>) {
     let cur = app.assistant.permission;
-    let mut p = crate::ui::popup::Popup::menu("asst-pick-perm", |s: &mut App| {
-        s.assistant.picker.perm_open = false
-    })
-    .list_key("asst-pick-perm-menu");
-    p.add(
-        row().w_full().px(tk.r(0.5)).py(tk.r(0.375)).child(
-            text(t("assistant:composer.permission.label"))
-                .font(tk.txs(500.0))
-                .color(tk.muted_fg),
-        ),
-    );
-    for m in PermissionMode::ALL {
-        let k = permission_key(m);
+    let preview = app.assistant.picker.perm_preview.unwrap_or(cur);
+    let anchor = permission_anchor(host, app.assistant.picker.open == Some(host));
+    let mut p =
+        crate::ui::popup::Popup::menu(anchor, |s: &mut App| s.assistant.picker.perm_open = None)
+            .list_key("asst-pick-perm-menu");
+    let title = t("assistant:composer.permission.label");
+    p.add(text(title.clone()).font(tk.txs(500.0)).color(tk.muted_fg));
+    let mut choices = Vec::new();
+    let key = |m: PermissionMode| format!("asst-pick-perm-{}", m.id());
+    let modes = PermissionMode::ALL;
+    for (i, m) in modes.into_iter().enumerate() {
         let checked = m == cur;
-        let label = t(&format!("assistant:composer.permission.{k}.label"));
-        let desc = t(&format!("assistant:composer.permission.{k}.description"));
-        let glyph_ink = if m == PermissionMode::FullAccess {
-            if tk.dark { amber(400) } else { amber(600) }
+        let label = t(&format!("assistant:composer.permission.{}.label", m.id()));
+        let ink = if m == PermissionMode::FullAccess {
+            warn_ink(tk)
+        } else if checked || m == preview {
+            tk.fg
         } else {
             tk.muted_fg
         };
-        let mut indicator = row().w(tk.r(0.875)).h(tk.r(1.25)).center().a11y_hidden();
-        if checked {
-            indicator = indicator.child(crate::ui::dot(tk.r(0.5), tk.fg));
-        }
-        let item = row()
-            .w_full()
-            .py(tk.r(0.5))
-            .pl(tk.r(0.5))
-            .pr(tk.r(0.5))
-            .gap(tk.r(0.625))
-            .radius(tk.r(0.25))
+        let highlight = move |s: &mut App, on: bool, _: &mut Tx| {
+            let state = &mut s.assistant.picker;
+            if on || state.perm_preview == Some(m) {
+                state.perm_preview = on.then_some(m);
+            }
+        };
+        let mut item = row()
+            .grow(1.)
+            .h(tk.r(1.75) - 4.)
+            .radius(tk.r(0.375))
+            .center()
             .hover(tk.accent)
-            .focus_highlight(tk.accent)
             .role("menuitemradio")
             .checked(checked)
-            .focus_selected(checked)
-            .label(format!("{label} {desc}"))
-            .focusable(true)
+            .label(format!("{label}. {}", permission_description(app, m)))
+            .on_hover_change(highlight)
+            .on_focus_change(highlight)
+            .on_key(move |_: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+                let next = match ev.key {
+                    Key::Left => i.saturating_sub(1),
+                    Key::Right => (i + 1).min(modes.len() - 1),
+                    _ => return false,
+                };
+                tx.focus(key(modes[next]), true);
+                true
+            })
             .on_press(move |s: &mut App| {
                 crate::assistant::chat::set_permission_mode(s, m);
-                s.assistant.picker.perm_open = false;
+                s.assistant.picker.perm_open = None;
             })
-            .child(indicator)
+            .child(ic(permission_icon(m), tk.r(0.875), ink).a11y_hidden());
+        if checked {
+            item = item.fill(if tk.dark { tk.muted } else { tk.card });
+        }
+        choices.push(p.prepare(item, key(m), label, true, checked));
+    }
+    p.add(crate::ui::segmented(tk, choices).w_full().radius(tk.r(0.5)));
+    // Keep the controls stationary as the description wraps in either language.
+    p.add(
+        col()
+            .gap(tk.r(0.125))
+            .min_h(tk.r(6.25))
             .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .gap(tk.r(0.125))
-                    .child(
-                        row()
-                            .gap(tk.r(0.375))
-                            .center_y()
-                            .child(ic(permission_icon(m), tk.r(0.875), glyph_ink))
-                            .child(text(label.clone()).font(tk.tsm(500.0)).color(tk.fg)),
-                    )
-                    .child(
-                        text(desc)
-                            .font(tk.txs(400.0).lh(tk.r(1.0)))
-                            .color(tk.muted_fg)
-                            .wrap(),
-                    ),
-            );
-        p.item(item, format!("asst-pick-perm-{k}"), label, true, checked);
+                text(t(&format!(
+                    "assistant:composer.permission.{}.label",
+                    preview.id()
+                )))
+                .font(tk.tsm(500.))
+                .color(tk.fg),
+            )
+            .child(
+                text(permission_description(app, preview))
+                    .font(tk.txs(400.).lh(tk.r(1.)))
+                    .color(tk.muted_fg)
+                    .wrap(),
+            ),
+    );
+    if app.assistant.streaming {
+        p.add(
+            text(t("assistant:composer.modeStops"))
+                .font(tk.txs(500.))
+                .color(tk.fg)
+                .wrap(),
+        );
     }
     p.mount(
         tk,
         layer,
         col()
-            .w(tk.r(18.0))
-            .padding(tk.r(0.25))
-            .label(t("assistant:composer.permission.label")),
+            .w(tk.r(18.))
+            .padding(tk.r(0.75))
+            .gap(tk.r(0.375))
+            .label(title),
         |l| crate::shell::glass(tk, l),
         rune_kit::Placement::TopEnd,
         4.0,
     );
+}
+
+fn permission_description(app: &App, mode: PermissionMode) -> String {
+    if mode == PermissionMode::Auto && !crate::assistant::chat::private_in_mode(app, mode) {
+        return t("assistant:composer.autoTrusted");
+    }
+    if mode == PermissionMode::FullAccess && crate::assistant::chat::restricted(app) {
+        return t("assistant:composer.restrictedFullHint");
+    }
+    t(&format!(
+        "assistant:composer.permission.{}.description",
+        mode.id()
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assistant::picker;
+    use serde_json::json;
+
+    #[test]
+    fn compact_claude_label_keeps_the_default_distinct() {
+        let p = Provider::parse_list(
+            &json!({"providers":[{"name":"Claude","base_url":"claude-cli://default"}]}),
+        )
+        .remove(0);
+        assert_eq!(
+            compact_name(&p, "default", "Claude default"),
+            "Claude default"
+        );
+        assert_eq!(compact_name(&p, "opus", "Claude Opus"), "Opus");
+    }
+
+    #[test]
+    fn search_keeps_row_spacing_and_follows_the_highlighted_model_route() {
+        let size = (800., 700.);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "picker",
+            size,
+            crate::app::tests::quiet_app,
+            |app: &App, cx: &mut Cx<App>| {
+                let tk = app.tk();
+                let mut layer = vec![];
+                popover(app, cx, &tk, "page", &mut layer);
+                rune_kit::root(col().child(trigger(app, &tk, "page")), layer)
+            },
+        ))
+        .headless_runtime(size, rune::Env::new(true, 1.));
+        let a = &mut rt.state;
+        a.assistant.providers = picker::Load::Ready(Provider::parse_list(&json!({"providers":[
+            {"name":"ollama","base_url":"http://localhost:11434/v1","kind":"local"}
+        ]})));
+        a.assistant.selection = Some(("ollama".into(), "qwen3.6:35b".into()));
+        picker::synthetic_listing(a);
+        picker::open(a, "page", false);
+        let settle = |rt: &mut rune::Runtime<App>| {
+            rt.frame(1. / 60.);
+            rt.frame(0.3);
+            rt.frame(0.);
+        };
+        let spacing = |rt: &rune::Runtime<App>| {
+            rt.find("asst-pick-row-1").unwrap().1 - rt.find("asst-pick-row-0").unwrap().1
+        };
+        settle(&mut rt);
+        assert!(rt.find("asst-pick-rail").is_some());
+        let step = spacing(&rt);
+        rt.paste("gpt");
+        settle(&mut rt);
+        assert_eq!(rt.state.assistant.picker.query.text, "gpt");
+        rt.key(KeyEvent {
+            key: Key::Down,
+            mods: rune::Mods::default(),
+        });
+        settle(&mut rt);
+        assert!(rt.find("asst-pick-rail").is_none());
+        assert!((spacing(&rt) - step).abs() < 0.1);
+        let remote = strings::disclosure(&data::Where::Remote);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref().is_some_and(|s| s.contains(&remote)))
+        );
+        assert_eq!(
+            rt.state.assistant.selection.as_ref().unwrap().1,
+            "qwen3.6:35b"
+        );
+    }
 }

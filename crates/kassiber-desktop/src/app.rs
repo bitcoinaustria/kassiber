@@ -2155,6 +2155,20 @@ impl App {
         if let Some(target) = crate::shell::redirect(self, to) {
             return self.navigate(&target);
         }
+        // Assistant is a view of the current page. Keep its route, filters and history.
+        if crate::assistant::owns(to.split(['?', '#']).next().unwrap_or(to)) {
+            crate::assistant::expand(self);
+            self.shell.close_popups();
+            return;
+        }
+        if crate::assistant::expanded(self)
+            && !crate::settings::showing(self)
+            && (self.route.path() == to || self.route.0 == to)
+        {
+            self.detail.maximized = false;
+            self.shell.close_popups();
+            return;
+        }
         if self.route.0 == to {
             return;
         }
@@ -2185,6 +2199,11 @@ impl App {
     pub fn go_back(&mut self) {
         if crate::settings::showing(self) {
             crate::settings::back(self);
+            return;
+        }
+        if crate::assistant::expanded(self) {
+            self.detail.maximized = false;
+            self.shell.close_popups();
             return;
         }
         if !self.back.is_empty() {
@@ -2948,6 +2967,7 @@ pub(crate) mod tests {
     #[test]
     fn a_book_switch_starts_a_new_session() {
         let mut app = quiet_app();
+        app.assistant.permission = crate::assistant::PermissionMode::Approval;
         in_app(&mut app);
         app.shell.journals_failed = Some((
             "journal run failed".into(),
@@ -2970,6 +2990,10 @@ pub(crate) mod tests {
         );
         app.pump();
         assert!(app.session > session);
+        assert_eq!(
+            app.assistant.permission,
+            crate::assistant::PermissionMode::Approval
+        );
         assert!(
             app.detail.open.is_none(),
             "the docked detail (and its actions) closes"
@@ -3174,7 +3198,9 @@ pub(crate) mod tests {
         app.navigate("/logs");
         assert_eq!(app.route.path(), "/logs");
         app.navigate("/assistant");
+        assert!(crate::assistant::expanded(&app));
         app.go_back();
+        assert!(!crate::assistant::expanded(&app));
         assert_eq!(app.route.path(), "/logs");
     }
 

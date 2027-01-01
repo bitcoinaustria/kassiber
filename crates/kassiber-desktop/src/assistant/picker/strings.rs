@@ -18,7 +18,7 @@ pub fn disclosure(w: &Where) -> String {
     }
 }
 
-/// The rail's and the header's warning after a check of this provider failed.
+/// The provider warning after a check of this provider failed.
 pub fn check_failed() -> String {
     t("assistant:modelPicker.where.checkFailed")
 }

@@ -92,6 +92,7 @@ pub enum Action {
     },
     Edit {
         transaction: String,
+        selected: Option<Value>,
         fields: Vec<(&'static str, Value)>,
         reason: Option<String>,
     },
@@ -159,7 +160,7 @@ pub(super) fn opt_str(v: &Value) -> Option<Option<String>> {
 }
 
 /// A positive decimal BTC string (`out_amount`), kept exactly as written.
-fn btc_decimal(s: &str) -> bool {
+pub(super) fn btc_decimal(s: &str) -> bool {
     let mut parts = s.split('.');
     let whole = parts.next().unwrap_or("");
     let frac = parts.next();
@@ -255,7 +256,7 @@ pub fn parse(name: &str, args: &Value) -> Option<Action> {
         }
         "ui.transactions.metadata.update" => {
             let mut keys: Vec<&str> = EDIT_FIELDS.iter().map(|(f, _)| *f).collect();
-            keys.extend(["transaction", "reason"]);
+            keys.extend(["transaction", "reason", "selected"]);
             if !only(&keys) {
                 return None;
             }
@@ -279,8 +280,43 @@ pub fn parse(name: &str, args: &Value) -> Option<Action> {
             if fields.is_empty() {
                 return None;
             }
+            let selected = match o.get("selected") {
+                Some(row)
+                    if row["id"] == args["transaction"]
+                        && row["tied"] == false
+                        && row["inputVersion"].is_i64()
+                        && row["account"].is_string()
+                        && matches!(row["query"]["order"].as_str(), Some("asc" | "desc"))
+                        && row["query"].as_object()?.iter().all(|(k, v)| {
+                            matches!(
+                                k.as_str(),
+                                "order"
+                                    | "asset"
+                                    | "wallet"
+                                    | "direction"
+                                    | "kind"
+                                    | "since"
+                                    | "until"
+                                    | "query"
+                                    | "flow"
+                            ) && v.is_string()
+                                || (k == "query_field"
+                                    && matches!(
+                                        v.as_str(),
+                                        Some("description" | "note" | "counterparty")
+                                    )
+                                    && row["query"]["query"].is_string())
+                        })
+                        && valid_observation(row) =>
+                {
+                    Some(row.clone())
+                }
+                Some(_) => return None,
+                None => None,
+            };
             Some(Action::Edit {
                 transaction: id_of(&args["transaction"])?,
+                selected,
                 fields,
                 reason: opt_str(&args["reason"])?.filter(|r| !r.trim().is_empty()),
             })
@@ -693,13 +729,13 @@ pub fn poll(app: &mut App) -> bool {
 // ---- Views -----------------------------------------------------------------------------------
 
 /// A label/value row (the proposal's `<dl>` row).
-pub(super) fn fact(tk: &Tk, label: String, value: El) -> El {
+pub(super) fn fact(tk: &Tk, label: impl Into<String>, value: El) -> El {
     row()
         .w_full()
         .flex_wrap()
         .gap(tk.r(0.75))
         .child(
-            text(label)
+            text(label.into())
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
                 .wrap()
@@ -714,6 +750,160 @@ pub(super) fn value_text(tk: &Tk, s: impl Into<String>) -> El {
         .font(tk.tsm(500.0).features("'tnum' 1"))
         .color(tk.fg)
         .wrap_anywhere()
+}
+
+pub(super) fn valid_observation(row: &Value) -> bool {
+    ["id", "occurredAt", "asset"]
+        .iter()
+        .all(|key| row[key].as_str().is_some_and(|s| !s.is_empty()))
+        && row["principal"]
+            .as_str()
+            .is_some_and(|s| s == "0" || btc_decimal(s))
+        && matches!(row["direction"].as_str(), Some("outbound" | "inbound"))
+}
+
+/// Show the exact principal and time the daemon used. A signed desktop
+/// amount may include fees or a grouped leg and cannot identify the rank.
+pub(super) fn observation(tk: &Tk, row: &Value) -> El {
+    observation_group(tk, std::slice::from_ref(row))
+}
+
+/// Show shared facts once, keeping the date and ID next to each other.
+/// A numerical tie can span different assets or directions.
+pub(super) fn observation_group(tk: &Tk, rows: &[Value]) -> El {
+    let mut body = col().w_full().min_w(0.0).gap(tk.r(0.375));
+    if rows.first().is_some_and(|row| row["tied"] == true) {
+        body = body.child(
+            text(t("assistant:action.edit.tie"))
+                .font(tk.txs(500.0))
+                .color(tk.fg)
+                .wrap(),
+        );
+    }
+    let mut previous: Option<&Value> = None;
+    for row in rows {
+        let changed = previous.is_none_or(|last| {
+            [
+                "rank",
+                "principal",
+                "asset",
+                "direction",
+                "kind",
+                "query",
+                "account",
+            ]
+            .iter()
+            .any(|k| last[*k] != row[*k])
+        });
+        if changed {
+            body = body.child(observation_amount(tk, row));
+        }
+        body = body.child(observation_identity(tk, row));
+        previous = Some(row);
+    }
+    body
+}
+
+fn observation_amount(tk: &Tk, row: &Value) -> El {
+    let largest = row["rank"] == "largest" || row["query"]["order"] == "desc";
+    let title = t(
+        match (
+            row["chosenByDate"] == true
+                || (row.get("rank").is_none() && row.get("query").is_none()),
+            largest,
+            row["direction"] == "outbound",
+        ) {
+            (true, _, true) => "assistant:action.edit.selectedOut",
+            (true, _, false) => "assistant:action.edit.selectedIn",
+            (_, true, true) => "assistant:action.edit.largestOut",
+            (_, true, false) => "assistant:action.edit.largestIn",
+            (_, false, true) => "assistant:action.edit.smallestOut",
+            (_, false, false) => "assistant:action.edit.smallestIn",
+        },
+    );
+    let mut body =
+        col()
+            .w_full()
+            .min_w(0.0)
+            .gap(tk.r(0.25))
+            .child(fact(tk, title, principal(tk, row)));
+    if let Some(wallet) = row["account"].as_str() {
+        body = body.child(fact(
+            tk,
+            t("assistant:consent.workbook.wallet"),
+            value_text(tk, wallet),
+        ));
+    }
+    if let Some(kind) = row["kind"].as_str().filter(|s| !s.is_empty()) {
+        body = body.child(fact(
+            tk,
+            t("assistant:action.edit.field.kind"),
+            value_text(tk, crate::txdetail::draft::kind_label(kind)),
+        ));
+    }
+    // A selected wallet, date window or search can change what "largest"
+    // means. Show restrictions next to the amount before an edit.
+    for (field, label) in [
+        ("wallet", "withinWallet"),
+        ("since", "fromDate"),
+        ("until", "toDate"),
+        (
+            "query",
+            match row["query"]["query_field"].as_str() {
+                Some("description") => "matchingDescription",
+                Some("counterparty") => "matchingCounterparty",
+                Some("note") => "matchingNote",
+                _ => "matching",
+            },
+        ),
+        ("flow", "flow"),
+    ] {
+        if let Some(filter) = row["query"][field].as_str().filter(|v| !v.is_empty()) {
+            body = body.child(fact(
+                tk,
+                t(&format!("assistant:action.edit.{label}")),
+                value_text(tk, filter),
+            ));
+        }
+    }
+    body
+}
+
+pub(super) fn principal(tk: &Tk, row: &Value) -> El {
+    let n = crate::format::decimal_input(row["principal"].as_str().unwrap_or("—"));
+    let asset = row["asset"].as_str().unwrap_or_default();
+    value_text(tk, format!("{n} {asset}"))
+}
+
+pub(super) fn observation_date(row: &Value) -> String {
+    let at = row["occurredAt"].as_str().unwrap_or_default();
+    if row["timeUnknown"] == true || crate::format::is_unknown_time(at) {
+        t("journals:review.unknownDate")
+    } else {
+        let mut display = at.replace('T', " ").replace('Z', " UTC");
+        if let Some(day) = crate::format::Day::parse(at) {
+            display.replace_range(..10, &day.numeric_ui());
+        }
+        display
+    }
+}
+
+fn observation_identity(tk: &Tk, row: &Value) -> El {
+    let mut body = col().w_full().min_w(0.0).gap(tk.r(0.125)).child(
+        text(observation_date(row))
+            .font(tk.txs(500.0).features("'tnum' 1"))
+            .color(tk.fg)
+            .wrap_anywhere(),
+    );
+    if let Some(id) = row["id"].as_str() {
+        body = body.child(
+            text(tr("assistant:action.edit.internalId", &[("id", id)]))
+                .font(tk.t2xs(400.0).mono())
+                .color(tk.muted_fg)
+                .wrap_anywhere(),
+        );
+    }
+    body
 }
 
 /// Whether a resolved row is the other leg than the change uses (`side`).
@@ -1012,16 +1202,24 @@ pub fn body(app: &App, tk: &Tk, a: &Action, pending: bool) -> El {
         }
         Action::Edit {
             transaction,
+            selected,
             fields,
             reason,
         } => {
-            c = c.child(leg_view(
-                app,
-                tk,
-                t("assistant:action.edit.transaction"),
-                transaction,
-                None,
-            ));
+            if selected.is_some() && hide {
+                return c.child(value_text(tk, t("assistant:consent.workbook.hidden")));
+            }
+            c = c.child(if let Some(row) = selected {
+                observation(tk, row)
+            } else {
+                leg_view(
+                    app,
+                    tk,
+                    t("assistant:action.edit.transaction"),
+                    transaction,
+                    None,
+                )
+            });
             let tx = app
                 .assistant
                 .thread
@@ -1775,6 +1973,8 @@ mod tests {
             previous_page: None,
             new_files: vec![],
             carried: vec![],
+            sent_keys: vec![],
+            evidence: None,
         });
         rt.frame(1.0 / 60.0);
         press(&mut rt, "asst-approval-x1-approve");

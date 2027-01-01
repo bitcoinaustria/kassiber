@@ -48,15 +48,15 @@ const COLLAPSE_LINES: usize = 8;
 
 /// `UserMessage`: files, the bubble (`max-w-[80%] rounded-2xl bg-message p-3 text-sm`), and
 /// Show full message / Edit under it.
-pub fn user(app: &App, tk: &Tk, m: &Msg, page: bool) -> El {
+pub fn user(app: &App, tk: &Tk, m: &Msg) -> El {
     let th = &app.assistant.thread;
     let key = format!("asst-msg-{}", m.id);
-    let max_w = |w: f32| w * if page { 0.8 } else { 0.82 };
-    let width = super::width(app, page);
+    let max_w = |w: f32| w * 0.82;
+    let width = super::width(app);
     if let Some((id, edit)) = &th.editing
         && id == &m.id
     {
-        let can_confirm = !edit.text.trim().is_empty();
+        let can_confirm = !edit.text.trim().is_empty() && !app.assistant.streaming;
         let field = text_input(edit, tk.tsm(400.0))
             .key(format!("{key}-edit"))
             .w_full()
@@ -77,7 +77,7 @@ pub fn user(app: &App, tk: &Tk, m: &Msg, page: bool) -> El {
         return col().key(key).w_full().items_end().gap(tk.r(0.25)).child(
             col()
                 .w_full()
-                .max_w(width * if page { 0.72 } else { 0.82 })
+                .max_w(max_w(width))
                 .child(
                     row()
                         .w_full()
@@ -169,7 +169,7 @@ pub fn user(app: &App, tk: &Tk, m: &Msg, page: bool) -> El {
         bubble = bubble.child(body);
     }
     c = c.child(bubble);
-    let can_edit = page && !m.content.is_empty();
+    let can_edit = !m.content.is_empty();
     if can_collapse || can_edit {
         let mut actions = row().gap(tk.r(0.375)).center_y();
         if can_collapse {
@@ -351,7 +351,7 @@ pub(super) fn work_log(m: &Msg) -> Log<'_> {
             }
         }
     }
-    if !recorded && !m.content.is_empty() {
+    if !recorded && !m.content.trim().is_empty() {
         items.push(Item::Text(0, &m.content));
     }
     let trailing = matches!(items.last(), Some(Item::Text(..)));
@@ -712,17 +712,10 @@ fn local_result(tk: &Tk, result: &Value) -> El {
             if let Some(n) = item["count"].as_u64() {
                 labels.push(tc("assistant:facts.rows", n as usize, &[]));
             }
-            let amount = format!(
-                "{} {}",
-                crate::format::decimal_input(item["principal"].as_str().unwrap_or("—")),
-                item["asset"].as_str().unwrap_or("")
-            );
-            let mut figures = col().min_w(0.0).items_end().child(
-                text(amount)
-                    .font(tk.tsm(500.0).features("'tnum' 1"))
-                    .color(tk.fg)
-                    .wrap_anywhere(),
-            );
+            let mut figures = col()
+                .min_w(0.0)
+                .items_end()
+                .child(super::action::principal(tk, item));
             if let Some(sats) = item["sats"].as_str() {
                 figures = figures.child(label(format!(
                     "{} sats",
@@ -903,18 +896,153 @@ fn read_aloud(app: &App, tk: &Tk, key: &str, content: &str) -> El {
 
 /// `confirmEditing`: the edited prompt regenerates the conversation from there.
 fn confirm_edit(s: &mut App) {
-    let Some((id, e)) = s.assistant.thread.editing.take() else {
+    let Some((id, e)) = &s.assistant.thread.editing else {
         return;
     };
-    let trimmed = e.text.trim().to_owned();
-    if trimmed.is_empty() {
-        s.assistant.thread.editing = Some((id, e));
-        return;
-    }
-    crate::assistant::chat::edit(s, &id, &trimmed);
+    // Only a successful rewind closes the editor, including on Enter.
+    let (id, text) = (id.clone(), e.text.clone());
+    crate::assistant::chat::edit(s, &id, &text);
 }
 
-pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) -> El {
+fn failure(app: &App, tk: &Tk, m: &Msg, key: &str) -> El {
+    use crate::assistant::{chat, picker};
+    let close = format!("{key}-dismiss");
+    let details = format!("{key}-details");
+    let expanded = super::is_open(app, &details, false);
+    if super::is_open(app, &close, false) {
+        return button::button(
+            tk,
+            close.clone(),
+            Variant::Ghost,
+            Size::Xs,
+            Some(&I::INFO),
+            &t("assistant:message.chatFailed"),
+            true,
+        )
+        .on_press(move |a: &mut App| super::toggle(a, &close, false));
+    }
+    let code = m.error_code.as_deref().unwrap_or_default();
+    let claude = m.provider.as_deref() == Some("claude")
+        || m.error_message
+            .as_deref()
+            .is_some_and(|s| s.starts_with("Claude "));
+    let summary = match code {
+        "secret_ref_unavailable" if cfg!(target_os = "macos") => {
+            t("assistant:message.keychainUnavailable")
+        }
+        "secret_ref_unavailable" => t("assistant:message.keyUnavailable"),
+        "ai_auth_failed" if claude => t("assistant:message.claudeAuth"),
+        "ai_access_denied" => t("assistant:message.accessDenied"),
+        "ai_rate_limited" => t("assistant:message.rateLimit"),
+        "ai_model_unavailable" => t("assistant:message.modelUnavailable"),
+        "ai_context_limit" => t("assistant:message.contextLimit"),
+        "ai_unavailable" if claude => t("assistant:message.unavailable"),
+        "provider_unreachable" => t("assistant:message.unreachable"),
+        _ => m
+            .error_message
+            .clone()
+            .unwrap_or_else(|| t("assistant:message.chatFailed")),
+    };
+    let mut card = col()
+        .key(format!("{key}-failure"))
+        .w_full()
+        .gap(tk.r(0.25))
+        .radius(tk.r(0.75))
+        .fill(tk.muted.alpha(0.5))
+        .padding(tk.r(0.625))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.5))
+                .child(
+                    text(summary)
+                        .font(tk.tsm(400.))
+                        .color(tk.fg)
+                        .wrap_anywhere()
+                        .grow(1.)
+                        .shrink()
+                        .role("alert"),
+                )
+                .child(
+                    round_action(tk, close.clone(), &I::X, t("common:actions.close"), true)
+                        .on_press(move |a: &mut App| super::toggle(a, &close, false)),
+                ),
+        );
+    let mut actions = row().w_full().center_y().flex_wrap().gap(tk.r(0.25));
+    if chat::can_retry(app, &m.id) {
+        let id = m.id.clone();
+        actions = actions.child(
+            button::button(
+                tk,
+                format!("{key}-retry"),
+                Variant::Outline,
+                Size::Xs,
+                Some(&I::REFRESH_CW),
+                &t("assistant:message.retry"),
+                true,
+            )
+            .on_press(move |a: &mut App| chat::retry(a, &id)),
+        );
+    }
+    if app
+        .assistant
+        .messages
+        .last()
+        .is_some_and(|last| last.id == m.id)
+        && !app.assistant.streaming
+    {
+        actions = actions.child(
+            button::button(
+                tk,
+                format!("{key}-switch"),
+                Variant::Ghost,
+                Size::Xs,
+                None,
+                &t("assistant:message.switchModel"),
+                true,
+            )
+            .on_press(|a: &mut App| picker::open(a, "panel", false)),
+        );
+    }
+    if !code.is_empty()
+        && code.len() <= 64
+        && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        actions = actions.child(
+            button::button(
+                tk,
+                details.clone(),
+                Variant::Ghost,
+                Size::Xs,
+                None,
+                &t("assistant:message.details"),
+                true,
+            )
+            .expanded(expanded)
+            .on_press(move |a: &mut App| super::toggle(a, &details, false)),
+        );
+        if expanded {
+            if code == "ai_auth_failed" && claude {
+                card = card.child(
+                    text(t("assistant:message.claudeLogin"))
+                        .font(tk.txs(400.))
+                        .color(tk.muted_fg)
+                        .wrap_anywhere(),
+                );
+            }
+            card = card.child(
+                text(code.to_ascii_uppercase())
+                    .font(tk.txs(400.).mono())
+                    .color(tk.muted_fg)
+                    .wrap_anywhere(),
+            );
+        }
+    }
+    card.child(actions)
+}
+
+pub fn assistant(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>) -> El {
     let key = format!("asst-msg-{}", m.id);
     let streaming = matches!(m.status, MsgStatus::Streaming | MsgStatus::Pending);
     // The reply in the order it arrived: its work (steps and cards), then the answer it ends
@@ -1172,15 +1300,6 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
         }
         c = c.child(ul);
     }
-    if let Some(p) = provenance(m) {
-        c = c.child(
-            text(p)
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-                .wrap()
-                .mt(tk.r(0.5)),
-        );
-    }
     if loading {
         let label = review_progress
             .or_else(|| m.activity_label.clone())
@@ -1202,33 +1321,29 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                 .child(text(label).font(tk.txs(400.0)).color(tk.muted_fg)),
         );
     }
-    if m.status == MsgStatus::Error {
-        let mut line = row().flex_wrap().gap(tk.r(0.5)).center_y().child(
-            text(
-                m.error_message
-                    .clone()
-                    .unwrap_or_else(|| t("assistant:message.chatFailed")),
-            )
-            .font(tk.tsm(400.0))
-            .color(tk.destructive)
-            .wrap_anywhere()
-            .shrink(),
+    // Keep an empty turn visible, including in restored chats. Never add
+    // this local explanation to the conversation sent on the next turn.
+    if m.status == MsgStatus::Done
+        && m.content.trim().is_empty()
+        && !has_work
+        && m.tool_calls.is_empty()
+        && m.notices.is_empty()
+        && m.finish_reason.as_deref() != Some("tool_loop_max_iterations")
+        && !m.provenance.as_ref().is_some_and(|p| {
+            p["restore_point"].is_string()
+                || p["local_results"].as_array().is_some_and(|v| !v.is_empty())
+        })
+    {
+        c = c.child(
+            text(t("assistant:message.noAnswer"))
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+                .wrap()
+                .role("status"),
         );
-        if let Some(code) = &m.error_code {
-            line = line.child(
-                row()
-                    .radius(tk.r(0.375))
-                    .fill(tk.destructive.alpha(0.1))
-                    .px(tk.r(0.375))
-                    .py(2.0)
-                    .child(
-                        text(code.to_uppercase())
-                            .font(tk.t2xs(400.0).mono())
-                            .color(tk.destructive),
-                    ),
-            );
-        }
-        c = c.child(line);
+    }
+    if m.status == MsgStatus::Error {
+        c = c.child(failure(app, tk, m, &key));
     }
     if let Some(point) = m
         .provenance
@@ -1325,29 +1440,30 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
     if !visuals.is_empty() && !streaming {
         c = c.child(visual::reply_footer(tk, &key, &visuals));
     }
-    if let Some(answer) = answer.filter(|_| !streaming) {
+    if streaming {
+        return c;
+    }
+    let receipt = provenance(m);
+    if answer.is_none() && receipt.is_none() {
+        return c;
+    }
+    let mut actions = row().mt(tk.r(0.375)).gap(tk.r(0.375)).center_y();
+    if let Some(answer) = answer {
         let copy_key = format!("{key}-copy");
         let copied = button::copied(&app.assistant.thread.copied, &copy_key, app.clock);
         let mark_key = copy_key.clone();
-        let mut actions = row()
-            .mt(tk.r(0.375))
-            .gap(tk.r(0.375))
-            .center_y()
-            .group_opacity(0.0, 1.0)
-            .child(button::copy_button(
-                tk,
-                copy_key,
-                Variant::Ghost,
-                tk.r(1.75),
-                t("assistant:message.copy"),
-                copied,
-                // What the reply shows as its answer; the notes it wrote while working stay
-                // in its work.
-                answer.to_owned(),
-                move |a: &mut App, until| {
-                    a.assistant.thread.copied = Some((mark_key.clone(), until))
-                },
-            ));
+        actions = actions.group_opacity(0.0, 1.0).child(button::copy_button(
+            tk,
+            copy_key,
+            Variant::Ghost,
+            tk.r(1.75),
+            t("assistant:message.copy"),
+            copied,
+            // What the reply shows as its answer; the notes it wrote while working stay
+            // in its work.
+            answer.to_owned(),
+            move |a: &mut App, until| a.assistant.thread.copied = Some((mark_key.clone(), until)),
+        ));
         actions = actions.child(read_aloud(app, tk, &key, answer));
         let id = m.id.clone();
         actions = actions.child(
@@ -1360,7 +1476,30 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
             )
             .on_press(move |a: &mut App| crate::assistant::chat::branch(a, &id)),
         );
-        c = c.child(actions);
+    }
+    let info = format!("{key}-info");
+    let open = super::is_open(app, &info, false);
+    if receipt.is_some() {
+        actions = actions.child(
+            round_action(
+                tk,
+                info.clone(),
+                &I::INFO,
+                t("assistant:provenance.details"),
+                true,
+            )
+            .expanded(open)
+            .on_press(move |a: &mut App| super::toggle(a, &info, false)),
+        );
+    }
+    c = c.child(actions);
+    if open && let Some(details) = receipt {
+        c = c.child(
+            text(details)
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap_anywhere(),
+        );
     }
     c
 }
@@ -1444,6 +1583,68 @@ fn change_history(app: &App, tk: &Tk, key: &str, writes: &[Value]) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edit_waits_for_recipient_review_before_rewinding() {
+        use crate::assistant::{chat, model::Role};
+        for id in ["first", "later"] {
+            let mut app = chat::tests::ready_app();
+            app.assistant.book = chat::book_now(&app);
+            app.assistant.messages = vec![
+                Msg::new("first", Role::User, "First"),
+                Msg::new("answer", Role::Assistant, "Reply"),
+                Msg::new("later", Role::User, "Later"),
+            ];
+            chat::accept_recipient(&mut app);
+            app.assistant.selection.as_mut().unwrap().1 = "another-model".to_owned();
+            app.assistant.thread.editing = Some((id.into(), TextEdit::new("Revised")));
+            confirm_edit(&mut app);
+            assert_eq!(app.assistant.messages.len(), 3);
+            assert_eq!(
+                app.assistant.thread.editing.as_ref().unwrap().1.text,
+                "Revised"
+            );
+            assert!(app.assistant.turn.is_none());
+            chat::accept_recipient(&mut app);
+            confirm_edit(&mut app);
+            assert_eq!(app.assistant.turn.as_ref().unwrap().prompt, "Revised");
+            assert!(app.assistant.thread.editing.is_none());
+        }
+    }
+
+    #[test]
+    fn a_paused_turn_without_text_can_open_its_privacy_receipt() {
+        fn view(app: &App, _: &mut rune::Cx<App>) -> El {
+            let mut msg = Msg::new("paused", crate::assistant::model::Role::Assistant, "");
+            msg.finish_reason = Some("tool_loop_max_iterations".into());
+            msg.provenance = Some(serde_json::json!({"privacy_receipt":{
+                "remote_provider":true,"tools_denied":2,"cross_book_data_disclosed":true
+            }}));
+            assistant(app, &app.tk(), &msg, &mut vec![])
+        }
+        let size = (580.0, 260.0);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "receipt",
+            size,
+            crate::app::tests::quiet_app,
+            view,
+        ))
+        .headless_runtime(size, rune::Env::new(true, 1.0));
+        rt.frame(0.);
+        assert!(rt.find("asst-msg-paused-copy").is_none());
+        assert!(rt.find("asst-msg-paused-speak").is_none());
+        assert!(rt.find("asst-msg-paused-info").is_some());
+        rt.click("asst-msg-paused-info");
+        rt.frame(0.);
+        let disclosure = t("assistant:provenance.crossBookRead");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref().is_some_and(|s| s.contains(&disclosure)))
+        );
+        let blank = Msg::new("restored", crate::assistant::model::Role::Assistant, " \n");
+        assert!(work_log(&blank).answer.is_none());
+    }
 
     #[test]
     fn checkpoints_split_only_when_valid() {

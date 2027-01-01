@@ -447,6 +447,9 @@ pub fn page_title(path: &str) -> &'static str {
 
 /// Matches and its tools share a sidebar entry but have distinct headings.
 fn current_page_title(app: &App) -> String {
+    if crate::assistant::expanded(app) {
+        return page_title("/assistant").to_owned();
+    }
     if app.route.0 == crate::custody::route::PAYMENTS {
         t("review:payments.title")
     } else if crate::custody::owns(app.route.path()) && app.route.0 != crate::custody::route::HOME {
@@ -1118,8 +1121,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
             };
             // A two-finger horizontal swipe over the page goes back or forward (`crate::nav`).
             let y = app.nav.main.clone();
-            let main =
-                crate::nav::swipe_area(main.chain_scroll_offset(move |p| y.set(p.offset[1])));
+            let main = if crate::assistant::expanded(app) {
+                main.inert().a11y_hidden()
+            } else {
+                crate::nav::swipe_area(main.chain_scroll_offset(move |p| y.set(p.offset[1])))
+            };
             // The assistant's approval notice and closed bar sit under the page's scroll.
             let below = if app.locked || crate::txdetail::view::page_hidden(app) {
                 vec![]
@@ -1129,7 +1135,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
             // Keep the scroll view in the same slot when the closed chat bar
             // gives way to the dock (and back).
             let main = col()
-                .grow(1.0)
+                .grow(if crate::assistant::expanded(app) {
+                    0.0
+                } else {
+                    1.0
+                })
                 .w(0.)
                 .min_w(0.0)
                 .h_full()
@@ -1183,13 +1193,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
         column.pr(tk.r(0.375)).pb(tk.r(0.375))
     };
     body = body.child(column.child(panel));
-    if app.prefs.right_panel_open
-        && app.prefs.ai_features
-        && !app.locked
-        && app.route.path() != "/assistant"
-    {
-        body = body.child(crate::assistant::right_panel(app, cx, tk));
-    }
     let bar = titlebar::view(
         app,
         tk,
@@ -1411,6 +1414,30 @@ mod tests {
         key(&mut rt, Key::Text("lock".into()));
         key(&mut rt, Key::Enter);
         assert!(rt.state.locked && rt.state.native.commands.is_none());
+    }
+
+    #[test]
+    fn assistant_back_collapses_and_named_history_still_reaches_its_target() {
+        let mut rt = overview((1440., 900.));
+        rt.update(|a, _| {
+            a.back.clear();
+            crate::assistant::expand(a);
+        });
+        rt.frame(1. / 60.);
+        assert!(crate::assistant::expanded(&rt.state));
+        rt.click("sh-back");
+        rt.frame(1. / 60.);
+        assert!(!crate::assistant::expanded(&rt.state));
+        rt.update(|a, _| {
+            a.navigate("/transactions");
+            crate::assistant::expand(a);
+            a.shell.toggle(Popup::History(false));
+        });
+        rt.frame(1. / 60.);
+        rt.click("history-0");
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.route.path(), "/overview");
+        assert!(!crate::assistant::expanded(&rt.state));
     }
 
     #[test]

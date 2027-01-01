@@ -72,12 +72,12 @@ impl State {
     }
 }
 
-/// The conversation is on screen: the assistant page, or the panel with the assistant in front.
+/// The conversation is on screen: the panel has the Assistant tab in front.
 fn thread_shown(app: &App) -> bool {
     if app.locked || !app.prefs.ai_features {
         return false;
     }
-    super::owns(app.route.path()) || super::assistant_in_view(app)
+    super::assistant_in_view(app)
 }
 
 /// Reduce Motion as the view last saw it (the wordmark's poll reads the same flag).

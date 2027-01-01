@@ -1174,8 +1174,28 @@ fn measure_table(
     (min, max)
 }
 
-/// `ChatCodeBlock`: a header with the language (or "Code") and Copy, over the code.
+/// Shell examples stay selectable without an action suggesting a terminal in the app.
 fn code_block(app: &App, tk: &Tk, copy_key: &str, lang: Option<&str>, code: &str) -> El {
+    if matches!(
+        lang.unwrap_or_default().to_ascii_lowercase().as_str(),
+        "sh" | "shell"
+            | "bash"
+            | "zsh"
+            | "fish"
+            | "console"
+            | "terminal"
+            | "powershell"
+            | "pwsh"
+            | "cmd"
+    ) {
+        return text(code.to_owned())
+            .key(copy_key.to_owned())
+            .font(tk.txs(400.0).mono())
+            .color(tk.fg)
+            .wrap_anywhere()
+            .selectable(true)
+            .copy_breaks(2, 2);
+    }
     let is_copied = app
         .assistant
         .thread
@@ -1318,6 +1338,34 @@ mod tests {
             rt.selected_text().as_deref(),
             Some("First paragraph.\n\nSecond one.\n\n- alpha\n- beta\n\n1. one\n2. two\n\nLast.")
         );
+    }
+
+    #[test]
+    fn terminal_examples_remain_readable_without_a_copy_button() {
+        fn answer(app: &App, _: &mut rune::Cx<App>) -> El {
+            view(
+                app,
+                &app.tk(),
+                "cmd",
+                "```sh\nkassiber journals process\n```",
+                Look::Answer,
+            )
+        }
+        let size = (360.0, 180.0);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "answer",
+            size,
+            crate::app::tests::quiet_app,
+            answer,
+        ))
+        .headless_runtime(size, rune::Env::new(true, 1.0));
+        rt.frame(0.);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("kassiber journals process"))
+        );
+        assert!(rt.find("cmd-code-0-btn").is_none());
     }
 
     #[test]
