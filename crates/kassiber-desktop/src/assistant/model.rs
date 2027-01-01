@@ -251,7 +251,7 @@ impl Consent {
         let args = &self.arguments_preview;
         if self.name != "ui.reports.export"
             || args["report"] != "full"
-            || args["format"] != "xlsx"
+            || !matches!(args["format"].as_str(), Some("xlsx" | "all"))
             || args["verify"] != true
             || !args
                 .as_object()?
@@ -266,7 +266,13 @@ impl Consent {
         {
             return None;
         }
-        let title = t(if args["draft"] == true {
+        let title = t(if args["format"] == "all" {
+            if args["draft"] == true {
+                "assistant:composer.saveAllDraft"
+            } else {
+                "assistant:composer.saveAll"
+            }
+        } else if args["draft"] == true {
             "assistant:composer.saveVerifiedDraft"
         } else {
             "assistant:composer.saveVerifiedWorkbook"
@@ -311,7 +317,7 @@ impl Consent {
                 )],
             ),
             "ui.reports.export"
-                if self.arguments_preview["report"] == "austrian_e1kv"
+                if self.arguments_preview["report"] == "annual"
                     && self.arguments_preview["format"] == "all"
                     && let Some(year) = self.arguments_preview["year"].as_i64() =>
             {
