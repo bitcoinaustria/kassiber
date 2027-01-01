@@ -1153,7 +1153,9 @@
       "signet": "Signet",
       "regtest": "Local regtest"
     },
-    "unset": "{{environment}} (not set)",
+    "default": "{{environment}} (default)",
+    "detected": "{{environment}} (detected)",
+    "review": "Review networks",
     "confirmTitle": "Set this book to {{environment}} for good?",
     "help": "Bind this book to one environment. Bitcoin, Lightning and Liquid remain separate networks within it.",
     "immutable": "To use another environment, switch or create a book. Existing history keeps its identity.",

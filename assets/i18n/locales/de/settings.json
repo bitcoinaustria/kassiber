@@ -1153,7 +1153,9 @@
       "signet": "Signet",
       "regtest": "Lokales Regtest"
     },
-    "unset": "{{environment}} (nicht festgelegt)",
+    "default": "{{environment}} (Standard)",
+    "detected": "{{environment}} (erkannt)",
+    "review": "Netzwerke prüfen",
     "confirmTitle": "Buch dauerhaft auf {{environment}} festlegen?",
     "help": "Ordne dieses Buch einer Umgebung zu. Eine Bindung verhindert, dass sich Mainnet- und Testnet-Daten vermischen.",
     "immutable": "Einmal festgelegt, bleibt die Umgebung für dieses Buch unveränderlich. Wechsle für eine andere Umgebung das Buch oder lege ein neues an.",
