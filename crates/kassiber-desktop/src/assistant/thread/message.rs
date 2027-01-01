@@ -1479,6 +1479,7 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>) -> El {
         && m.finish_reason.as_deref() != Some("tool_loop_max_iterations")
         && !m.provenance.as_ref().is_some_and(|p| {
             p["restore_point"].is_string()
+                || p["write_actions"].is_array()
                 || p["local_results"].as_array().is_some_and(|v| !v.is_empty())
         })
     {
@@ -1493,19 +1494,19 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>) -> El {
     if m.status == MsgStatus::Error {
         c = c.child(failure(app, tk, m, &key));
     }
+    if let Some(writes) = m
+        .provenance
+        .as_ref()
+        .and_then(|p| p["write_actions"].as_array())
+        .filter(|v| !v.is_empty())
+    {
+        c = c.child(change_history(app, tk, &key, writes));
+    }
     if let Some(point) = m
         .provenance
         .as_ref()
         .and_then(|p| p["restore_point"].as_str())
     {
-        if let Some(writes) = m
-            .provenance
-            .as_ref()
-            .and_then(|p| p["write_actions"].as_array())
-            .filter(|v| !v.is_empty())
-        {
-            c = c.child(change_history(app, tk, &key, writes));
-        }
         let shortcut = |id: &str, label: &str, suffix: &str| {
             let id = id.to_owned();
             button::button(

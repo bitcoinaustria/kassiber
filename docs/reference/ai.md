@@ -2072,10 +2072,11 @@ copies. Guide the owner through [recovery](privacy-and-security.md#upgrade-resto
 If the live database is unavailable, the owner can still inspect the
 local recovery metadata offline.
 
-On encrypted projects, **Review restore point** opens the pre-write snapshot
-for this turn. A saved answer keeps the local point ID and an ordered list
-of successful mutating tool calls, including repeats. These count calls,
-not changed rows. Transaction edit references open that event in History
+A saved answer keeps an ordered list of successful mutating tool calls,
+including repeats, even if a later step fails. This also applies to
+unencrypted projects with history enabled. On encrypted projects the answer
+also keeps the local snapshot ID. **Review restore point** opens the
+pre-write snapshot for this turn. The list counts calls, not changed rows. Transaction edit references open that event in History
 for a field or event revert, even when it predates the latest 25 edits.
 If the edit is unavailable, History says so. Review links never replay stored arguments. Other
 changes use the live card or their normal review plan. If a conversation

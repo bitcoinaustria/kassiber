@@ -2053,6 +2053,47 @@ fn switching_modes_cancels_a_waiting_call() {
 }
 
 #[test]
+fn failed_turn_keeps_committed_actions_without_a_restore_point() {
+    let provider = ScriptedProvider::new().unwrap();
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(&[function_call("write", "ui_journals_process")], None),
+            Reply::json(401, r#"{"error":{"message":"provider failed"}}"#),
+        ],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    history::set_history_mode(&host.conn, "on").unwrap();
+    host.on_record = Some(answer_consent(&registry, "write", "allow_once"));
+    let request = turn(
+        &provider,
+        &registry,
+        r#"{"model":"m","tools_enabled":true,"tool_profile":"full","persist":"auto","messages":[{"role":"user","content":"process"}]}"#,
+    );
+    Worker::new(request).run(&mut host);
+    let last = host.records.last().unwrap();
+    assert_eq!(get(last, "kind"), Some(&s("error")));
+    let data = get(last, "data").unwrap();
+    let Some(Value::Str(id)) = get(data, "session_id") else {
+        panic!()
+    };
+    let saved = history::get_session(&host.conn, "p1", id, true).unwrap();
+    let Some(Value::List(messages)) = get(&saved, "messages") else {
+        panic!()
+    };
+    for source in [data, messages.last().unwrap()] {
+        let p = get(source, "provenance").unwrap();
+        assert_eq!(
+            get(p, "write_actions"),
+            Some(&load(r#"[{"tool":"ui.journals.process"}]"#))
+        );
+        assert!(get(p, "restore_point").is_none());
+    }
+}
+
+#[test]
 fn recovered_session_keeps_its_diagnostics_and_grant_but_only_the_branch_prefix() {
     use kassiber_ai::failures::{visible, Viewer};
     let provider = ScriptedProvider::new().unwrap();

@@ -150,9 +150,9 @@ pub fn record_tool_usage(state: &mut Value, tool: &PyStr, result: &Value) {
     // Keep successful write calls in order, including repeated calls. Only
     // transaction-history references are retained for navigation. Never save
     // executable undo arguments or copies of the user's evidence here.
-    if matches!(get(state, "restore_point"), Some(Value::Str(_)))
-        && crate::catalog::get_tool_py(tool)
-            .is_some_and(|entry| entry.kind_class == crate::catalog::KindClass::Mutating)
+    // Plaintext books have no snapshot, but their changes still happened.
+    if crate::catalog::get_tool_py(tool)
+        .is_some_and(|entry| entry.kind_class == crate::catalog::KindClass::Mutating)
     {
         let mut action = dict([("tool", Value::Str(tool.clone()))]);
         let undo = get(result, "envelope")
