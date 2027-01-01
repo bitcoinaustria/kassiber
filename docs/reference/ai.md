@@ -1878,8 +1878,13 @@ With full provider agent access and the scoped or full tool profile,
 - A `book_reads` entry for `ui_chat_files_inspect` takes the attachment
   reference and sheet, for example `{"file":"file-1","sheet":1}`.
   `reads[0].rows` for the first input holds nonempty rows including headings,
-  with cells as strings. Dates can use ISO text. Formulas must have cached
-  values and never run. Tables can have up to 64 columns.
+  with cells as strings. The read can specify `ranges` alongside `arguments`,
+  for example `["B4:D80","F4:F80"]`. Ranges must cover the same rows.
+  The program receives only the selected columns in the requested order.
+  This lets it work with a table below a summary or omit an unrelated
+  formula column without a saved value. Dates can use ISO text. Selected
+  formulas must have cached values and never run. Tables can have up to
+  64 columns.
   Kassiber rejects unreadable sheets, wallet material, protected links
   and cells that would be clipped or changed by privacy filters. It imports
   no transactions.

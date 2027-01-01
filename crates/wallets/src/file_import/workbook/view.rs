@@ -817,8 +817,45 @@ pub fn inspect(path: &str, args: &Json, access: Access) -> Result<Json, AppError
     inspect_of(&workbook, &Artifacts::extract(&workbook), args, access)
 }
 
-/// A complete, compact sheet for local programs. Never feed a calculation a
-/// silently clipped prefix, formula source, link target or masked key.
+/// The same rows across one or more column ranges, in requested order.
+struct Selection {
+    first: usize,
+    last: usize,
+    slots: BTreeMap<usize, usize>,
+}
+
+impl Selection {
+    fn parse(ranges: &Json, sheet: &Sheet) -> Option<Self> {
+        let ranges = ranges.as_array()?;
+        let used = sheet.used_range()?;
+        let first = super::Range::parse(ranges.first()?.as_str()?)?;
+        if ranges.len() > 64 || first.last_row > used.last_row {
+            return None;
+        }
+        let mut slots = BTreeMap::new();
+        for range in ranges {
+            let r = super::Range::parse(range.as_str()?)?;
+            if (r.first_row, r.last_row) != (first.first_row, first.last_row)
+                || r.last_column > used.last_column
+            {
+                return None;
+            }
+            for column in r.first_column..=r.last_column {
+                if slots.len() == 64 || slots.insert(column, slots.len()).is_some() {
+                    return None;
+                }
+            }
+        }
+        Some(Self {
+            first: first.first_row,
+            last: first.last_row,
+            slots,
+        })
+    }
+}
+
+/// A complete sheet or explicit selection for local programs. Never feed a
+/// calculation a silently clipped prefix, formula source, link target or masked key.
 pub(super) fn calculation(path: &str, args: &Json, access: Access) -> Result<Json, AppError> {
     let refused = || {
         invalid(
@@ -845,14 +882,32 @@ pub(super) fn calculation(path: &str, args: &Json, access: Access) -> Result<Jso
     }
     let mut rows = vec![];
     let mut budget = kassiber_envelope::analysis_table::Budget::new(false);
+    let selection = args
+        .get("ranges")
+        .map(|ranges| Selection::parse(ranges, sheet).ok_or_else(refused))
+        .transpose()?;
     for (&index, cells) in &sheet.rows {
+        if selection
+            .as_ref()
+            .is_some_and(|s| !(s.first..=s.last).contains(&index))
+        {
+            continue;
+        }
         let mut row = vec![];
         for (&column, value) in cells {
+            let slot = if let Some(selected) = &selection {
+                let Some(&slot) = selected.slots.get(&column) else {
+                    continue;
+                };
+                slot
+            } else {
+                column.saturating_sub(1)
+            };
             if value.is_blank() && !value.has_formula() {
                 continue;
             }
             if column == 0
-                || column > 64
+                || slot >= 64
                 || sheet.private_link_cells.contains(&(index, column))
                 || found.masked_cell(sheet.index, index, column)
                 || value.kind == super::CellKind::Error
@@ -865,8 +920,11 @@ pub(super) fn calculation(path: &str, args: &Json, access: Access) -> Result<Jso
             if cut || text != raw {
                 return Err(refused());
             }
-            row.resize(column, String::new());
-            row[column - 1] = text;
+            row.resize(
+                selection.as_ref().map_or(column, |s| s.slots.len()),
+                String::new(),
+            );
+            row[slot] = text;
         }
         if !row.is_empty() {
             if !budget.accept(&row) {

@@ -59,7 +59,7 @@ pub(super) fn mark_read(tool: &mut Value) {
         let description = text(field(tool, "description")).unwrap_or_default();
         let fields = match entry.name.as_str() {
             "ui.transactions.list" | "ui.transactions.search" => " For view=count use total. For view=summary use total and groups[{asset,direction,count,excluded,principal,fee,walletDelta}]. count and excluded are row counts. Totals include excluded rows. Amounts are decimal text in asset units. Inside book_reads use principalMsat, feeMsat and walletDeltaMsat for arithmetic.",
-            "ui.chat_files.inspect" => " In book_reads use only file and sheet, returning rows (arrays of cell strings, including headers).",
+            "ui.chat_files.inspect" => " In book_reads use file and sheet in arguments. Optionally add ranges beside arguments to select just the table columns needed. Returns rows (arrays of cell strings, including headers).",
             "ui.loans.list" => " Use summary.{marks,open_locks,truncated}, marks and open_locks.",
             "ui.wallets.utxos" => " Use utxos.",
             "ui.reports.capital_gains" => " Use rows, rows_shown and rows_truncated.",
@@ -97,7 +97,8 @@ fn plan(
                 .and_then(local_entry)
                 .ok_or_else(error)?;
             let mut args = field(item, "arguments").clone();
-            if !matches!(item, Value::Dict(pairs) if pairs.len()==2)
+            let ranges = get(item, "ranges");
+            if !matches!(item, Value::Dict(pairs) if pairs.len()==2 + usize::from(ranges.is_some()))
                 || !matches!(args, Value::Dict(_))
                 || !is_advertised(entry, state)
                 || refused.contains(&entry.name)
@@ -115,6 +116,17 @@ fn plan(
                 || crate::validate::validate_arguments(entry, &args).is_err()
             {
                 return Err(error());
+            }
+            // Selection is local to the terminal calculation. Ordinary
+            // provider-facing inspect calls retain their own schema.
+            if let Some(ranges) = ranges {
+                if entry.name != "ui.chat_files.inspect"
+                    || !matches!(ranges, Value::List(items) if (1..=64).contains(&items.len())
+                        && items.iter().all(|v| text(v).is_some_and(|s| s.len() <= 32)))
+                {
+                    return Err(error());
+                }
+                set(&mut args, "ranges", ranges.clone());
             }
             Ok(ParsedCall::new(
                 format!("local-read-{index}"),
@@ -277,7 +289,8 @@ pub(super) fn definition(extended: bool, tools: &[Value]) -> Value {
         ),
     ]);
     let input = dict([("type", s("string")), ("enum", Value::List(scopes))]);
-    let read = dict([
+    let can_select_ranges = names.contains(&s("ui_chat_files_inspect"));
+    let mut read = dict([
         ("type", s("object")),
         ("additionalProperties", Value::Bool(false)),
         ("required", Value::List(vec![s("name"), s("arguments")])),
@@ -292,6 +305,15 @@ pub(super) fn definition(extended: bool, tools: &[Value]) -> Value {
             ]),
         ),
     ]);
+    if can_select_ranges {
+        let mut fields = crate::pyval::pop(&mut read, "properties");
+        set(&mut fields, "ranges", dict([
+            ("type", s("array")), ("minItems", Value::from(1)), ("maxItems", Value::from(64)),
+            ("items",dict([("type", s("string")), ("maxLength", Value::from(32))])),
+            ("description", s("Only for ui_chat_files_inspect. Inspect the sheet first. Select A1 ranges with identical row bounds, e.g. [\"B4:D80\",\"F4:F80\"]. Include headers. Nonempty rows contain just those columns in listed order. Skip unrelated summaries and formulas without cached values. Omit for the entire sheet.")),
+        ]));
+        set(&mut read, "properties", fields);
+    }
     let reads = dict([
         ("type", s("array")),
         ("items", read),

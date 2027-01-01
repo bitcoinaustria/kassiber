@@ -2997,7 +2997,7 @@ fn inline_chart_from_a_staged_csv_and_cached_quotes_stays_local() {
     let file = sandbox.path("series.csv");
     std::fs::write(
         &file,
-        "time,btc\n2025-01-03T12:15:00+01:00,0.00000000001\n2005-01-01T10:00:00Z,1\n",
+        "Summary,,\ntime,notes,btc\n2025-01-03T12:15:00+01:00,unused,0.00000000001\n2005-01-01T10:00:00Z,unused,1\n",
     )
     .unwrap();
     let provider = ScriptedProvider::new().unwrap();
@@ -3006,7 +3006,7 @@ fn inline_chart_from_a_staged_csv_and_cached_quotes_stays_local() {
     let staged = live.send(&mut t, &sandbox, json!({"kind":"internal.document_import.stage","args":{"source_file":file,"purpose":"chat_attachment"}}));
     let token = staged["data"]["document_token"].as_str().unwrap();
     let job = json!({
-        "input":"book_reads","reads":[{"name":"ui_chat_files_inspect","arguments":{"file":"file-1","sheet":1}}],
+        "input":"book_reads","reads":[{"name":"ui_chat_files_inspect","arguments":{"file":"file-1","sheet":1},"ranges":["A2:A4","C2:C4"]}],
         "prices":{"pair":"BTC-EUR","timestamps":"return reads[0].rows.slice(1).map(r=>r[0]);"},
         "chart":{"kind":"line","title":"Converted values","unit":"EUR"},
         "body":"return [['Date','Value'],...reads[0].rows.slice(1).map((r,i)=>[r[0],quotes[i].rate===null?null:decimal.mul(r[1],quotes[i].rate)])]"
