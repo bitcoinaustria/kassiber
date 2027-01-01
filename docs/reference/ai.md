@@ -2221,6 +2221,9 @@ value. An unavailable value is `null`. For grouped entries, `amountRole`
 identifies what the displayed amount measures. A transfer may display
 only the fee, even when it moved a large principal. Read `pair.outAmountSat`
 and `pair.inAmountSat` with their respective assets for the two legs.
+Looking up a paired transaction by its exact internal ID returns that leg's
+signed principal (`amountRole: principal`) and its own fee separately.
+An external transaction ID keeps the grouped amount.
 Overview results distinguish a missing quote, incomplete basis and
 booked-only basis. The quote time belongs to `marketRate`.
 

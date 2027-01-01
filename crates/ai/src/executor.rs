@@ -853,7 +853,7 @@ fn read(
         );
         payload = projections::partial_basis_for_ai(kind, payload);
         if get(state, crate::failures::STATE_CHAT_TURN).is_some() {
-            crate::chat::private::prepare_figures(kind, &mut payload);
+            crate::chat::private::prepare_figures(kind, &call.arguments, &mut payload);
         }
         crate::chat::rank::observe(state, kind, &call.arguments, &payload);
         if planned_auto_read && kind == "ui.report.blockers" {

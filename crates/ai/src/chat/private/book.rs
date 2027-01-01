@@ -4,6 +4,7 @@
 use crate::pyval::{field, int, pop, text};
 use kassiber_envelope::{dict, get, s, set};
 use kassiber_pyjson::{Key, Value};
+use kassiber_pytext::{lower, strip};
 
 fn currency(value: &str) -> bool {
     value.len() == 3 && value.bytes().all(|b| b.is_ascii_uppercase())
@@ -102,13 +103,18 @@ fn money(row: &mut Value, old: &str, new: &str, known: bool) {
     set(row, new, amount);
 }
 
-fn prepare_transaction(row: &mut Value) {
+fn prepare_transaction(row: &mut Value, reference: Option<&str>) {
     let priced = text(field(row, "fiatCurrency")).is_some_and(|s| currency(&s));
     money(row, "eur", "fiatValue", priced);
     money(row, "rate", "rate", priced);
     let pair = field(row, "pair");
     if matches!(pair, Value::Dict(_)) {
-        let role = if get(pair, "crossAsset") == Some(&Value::Bool(true)) {
+        // desktop/resolve restores the signed principal only for an exact
+        // internal ID. An external or qualified txid keeps the grouped amount.
+        let focused = reference.is_some_and(|query| {
+            text(field(row, "id")).is_some_and(|id| lower(&id) == lower(strip(query)))
+        });
+        let role = if focused || get(pair, "crossAsset") == Some(&Value::Bool(true)) {
             "principal"
         } else if get(pair, "type") == Some(&s("transfer")) {
             "fee"
@@ -122,7 +128,12 @@ fn prepare_transaction(row: &mut Value) {
 /// The desktop uses historic EUR names for amounts in any book currency.
 /// Normalize the chat copy before either a detailed reply or a minimized
 /// disclosure. Do not change the native rows used for accounting and charts.
-pub(crate) fn prepare_figures(name: &str, data: &mut Value) {
+pub(crate) fn prepare_figures(name: &str, args: &Value, data: &mut Value) {
+    let reference = match name {
+        "ui.transactions.resolve" => text(field(args, "query")),
+        "ui.transactions.review_context" => text(field(args, "transaction")),
+        _ => None,
+    };
     let sections: &[&str] = match name {
         "ui.transactions.list" | "ui.transactions.search" => &["txs"],
         "ui.transactions.extremes" => &["largest", "smallest"],
@@ -174,7 +185,7 @@ pub(crate) fn prepare_figures(name: &str, data: &mut Value) {
                         }
                     }
                 }
-                _ => prepare_transaction(row),
+                _ => prepare_transaction(row, reference.as_deref()),
             }
         }
     }
@@ -247,7 +258,7 @@ pub(in crate::chat) fn observation(row: &Value) -> Value {
 // Retain the same typed facts for all choices in that snapshot.
 pub(in crate::chat) fn tied_observation(row: &Value) -> Value {
     let mut row = row.clone();
-    prepare_transaction(&mut row);
+    prepare_transaction(&mut row, None);
     priced_observation(&row)
 }
 
@@ -562,16 +573,20 @@ mod tests {
     use kassiber_pytext::loads;
 
     fn projected(name: &str, json: &str) -> Value {
+        projected_with_args(name, &Value::Null, json)
+    }
+
+    fn projected_with_args(name: &str, args: &Value, json: &str) -> Value {
         let mut data = partial_basis_for_ai(
             name,
             stale_journal_figures_for_ai(name, loads(json).unwrap()),
         );
-        prepare_figures(name, &mut data);
+        prepare_figures(name, args, &mut data);
         let result = dict([
             ("ok", Value::Bool(true)),
             ("envelope", dict([("data", data)])),
         ]);
-        let out = project(name, &Value::Null, &result).unwrap();
+        let out = project(name, args, &result).unwrap();
         let wire = model_copy(&out);
         assert!(!wire.contains("canary"), "{wire}");
         field(field(&out, "envelope"), "data").clone()
@@ -582,6 +597,47 @@ mod tests {
             panic!("missing {key}")
         };
         &items[index]
+    }
+
+    #[test]
+    fn exact_pair_lookups_show_the_selected_principal_and_keep_the_actual_fee() {
+        for (name, key) in [
+            ("ui.transactions.resolve", "query"),
+            ("ui.transactions.review_context", "transaction"),
+        ] {
+            let args = dict([(key, s("  LEG-a  "))]);
+            let transfer = projected_with_args(
+                name,
+                &args,
+                r#"{"transaction":{"id":"leg-a","amountSat":-12000,"feeSat":45,
+                "pair":{"type":"transfer","outAmountSat":12000,"inAmountSat":12000}}}"#,
+            );
+            let tx = field(&transfer, "transaction");
+            assert_eq!(field(tx, "amountRole"), &s("principal"));
+            assert_eq!(int(field(tx, "amountSat")), Some(-12000));
+            assert_eq!(int(field(tx, "feeSat")), Some(45));
+
+            let swap = projected_with_args(
+                name,
+                &args,
+                r#"{"transaction":{"id":"leg-a","amountSat":9500,"feeSat":0,
+                "pair":{"type":"swap","outAmountSat":10000,"inAmountSat":9500}}}"#,
+            );
+            let tx = field(&swap, "transaction");
+            assert_eq!(field(tx, "amountRole"), &s("principal"));
+            assert_eq!(int(field(tx, "amountSat")), Some(9500));
+
+            let grouped = projected_with_args(
+                name,
+                &dict([(key, s("external-txid"))]),
+                r#"{"transaction":{"id":"leg-a","amountSat":-45,"feeSat":45,
+                "pair":{"type":"transfer","outAmountSat":12000,"inAmountSat":12000}}}"#,
+            );
+            assert_eq!(
+                field(field(&grouped, "transaction"), "amountRole"),
+                &s("fee")
+            );
+        }
     }
 
     #[test]
