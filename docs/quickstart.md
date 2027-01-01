@@ -235,13 +235,13 @@ kassiber reports export-csv --file report.csv
 kassiber reports export-xlsx --file report.xlsx
 ```
 
-For bookkeeping kept outside Kassiber (an Einnahmen-Ausgaben-Rechnung or a
-Jahresabschluss), `reports export-year-handoff --year 2025 --file
+For year-end bookkeeping in any country, `reports export-year-handoff --year 2025 --file
 handoff-2025.xlsx` writes one year's classified and paired transactions, the
 journal rows linked to them, opening and closing balances, a per-asset
 roll-forward, a reconciliation against observed wallet movements, the book's
-wallets, and the excluded transactions. The Transactions screen's **Export**
-dialog offers the same workbook.
+wallets, and the excluded transactions. The **Reports** screen offers the same
+workbook. In the assistant, ask for a year-end handoff in all formats to save
+PDF, Excel and a CSV ZIP together on the book’s tax calendar.
 
 If you also keep CoinTracking or Blockpit, `reports cross-check --tool
 blockpit --file blockpit.csv --year 2025` shows where that tool and Kassiber

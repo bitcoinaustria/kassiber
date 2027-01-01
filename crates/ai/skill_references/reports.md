@@ -24,7 +24,7 @@ Preferred defaults:
 - `--machine reports tax-summary` for exact yearly gain/loss buckets and totals from the tax engine
 - `--machine reports austrian-e1kv --year <YYYY>` for the Austrian E 1kv handoff envelope (crypto Kennzahlen cover 2022 onward, assuming the § 124b Z 384 lit. c option for January-February 2022, which the `AT-2022-OPTION` assumption states: an earlier year is refused and has no indicative tax)
 - `reports export-pdf`, `reports export-csv`, or `reports export-xlsx` when the user explicitly asks for a complete report file
-- `reports export-year-handoff --year <YYYY>` when the user does bookkeeping (EA, Jahresabschluss) outside Kassiber and needs one year's Bitcoin rows
+- `reports export-year-handoff --year <YYYY>` when the user does bookkeeping outside Kassiber and needs one tax year's rows
 - `--machine reports cross-check --tool cointracking|blockpit --file <csv> [--year <YYYY>]` when the user asks whether CoinTracking or Blockpit agrees with Kassiber
 
 `--machine`, `--format`, and `--output` are global flags and belong before the subcommand tree. Examples:
@@ -611,15 +611,16 @@ value-only workbook. The daemon kind `ui.reports.export_xlsx` accepts
 
 ## Year handoff for bookkeeping
 
-For an Einnahmen-Ausgaben-Rechnung or Jahresabschluss kept in a spreadsheet or
-by an accountant, export one year's Bitcoin side after `journals process`:
+For any book, export one tax year for an accountant or spreadsheet after
+`journals process`.
 
 ```bash
 kassiber reports export-year-handoff --year 2025 --file handoff-2025.xlsx
 ```
 
-Austrian books use the Europe/Vienna calendar year; other books use UTC. The
-workbook has eight sheets:
+The book’s tax-year start and time zone determine the reporting period.
+For example, UK tax year 2024 runs from 6 April 2024 through 5 April 2025.
+The workbook has eight sheets.
 
 - **Overview**: scope, assets with their ids, run metadata, reconciliation
   status, warnings, counts, and a count per classification.
@@ -645,7 +646,8 @@ workbook has eight sheets:
   `reports capital-gains`.
 - **Balances**: opening and closing quantity and cost basis per wallet and
   asset, valued at the market rate at year end with its source and timestamp.
-  Per-wallet basis is the pooled per-asset basis allocated by quantity.
+  Wallet pools use exact basis when available at the cutoff. Global pools and
+  historical balances without reliable wallet basis use allocation by quantity.
 - **Roll-forward**: per asset, opening + acquired − disposed − fees + own-wallet
   transfers = closing, in units and book currency, with live check formulas
   that must be 0.
