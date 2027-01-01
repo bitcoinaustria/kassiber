@@ -81,6 +81,8 @@ pub struct Turn {
     /// The files this turn's message brought into the chat: given back to the composer when
     /// the daemon refuses the turn before it starts.
     pub carried: Vec<ChatFile>,
+    /// All attachments in the request, including files from earlier turns.
+    pub sent_keys: Vec<String>,
     pub evidence: Option<super::evidence::Pending>,
 }
 
@@ -1184,10 +1186,10 @@ pub fn run_turn(
         args["attachments"] = json!(list);
     }
     // `send`: the user's message and the pending answer, then the stream.
-    // A bare statement check never sends the original to the chat model.
+    // Both table analysis and document inspection keep the original file private.
     // Review widening the chat before a later turn can include that file.
     let mut sent_to = recipient(app);
-    sent_to.private |= file_check && has_document(files);
+    sent_to.private |= file_check;
     app.assistant.recipient = Some(sent_to);
     let user_id = stream::make_id("user");
     let assistant_id = stream::make_id("answer");
@@ -1233,6 +1235,7 @@ pub fn run_turn(
         previous_page,
         new_files: new_files.into_iter().map(|(k, _)| k).collect(),
         carried: adds,
+        sent_keys: sent.into_iter().map(|(key, _, _)| key).collect(),
         evidence: evidence.map(|e| e.pending),
     });
     app.assistant.thread.anchor_new_turn = true;
@@ -1283,9 +1286,9 @@ pub fn can_retry(app: &App, id: &str) -> bool {
             Some(&p.book) == a.book.as_ref() && Some(p.book.clone()) == book_now(app)
         })
         && turn
-            .carried
+            .sent_keys
             .iter()
-            .all(|f| a.chat_files.iter().any(|c| c.key == f.key))
+            .eq(a.chat_files.iter().map(|file| &file.key))
 }
 
 pub fn retry(app: &mut App, id: &str) {
@@ -2397,8 +2400,29 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn retry_requires_files_from_earlier_messages_too() {
+        let mut app = ready_app();
+        app.assistant.chat_files = vec![file(&mut app, "earlier", FileState::Ready)];
+        accept_recipient(&mut app);
+        assert!(send_prompt(&mut app, "Describe it", None));
+        let (rid, id) = running(&mut app);
+        crate::app::tests::answer_error(
+            &mut app,
+            &rid,
+            json!({"code":"ai_auth_failed", "message":"Sign in"}),
+        );
+        app.pump();
+        assert!(can_retry(&app, &id));
+        remove_chat_file(&mut app, "earlier");
+        assert!(!can_retry(&app, &id));
+        retry(&mut app, &id);
+        assert_eq!(chats(&app).len(), 1);
+    }
+
+    #[test]
     fn retry_reuses_the_original_turn_once_and_holds_follow_ups() {
         let mut app = ready_app();
+        set_permission_mode(&mut app, PermissionMode::Approval);
         let f = file(&mut app, "ledger", FileState::Ready);
         app.assistant.files.push(f);
         submit(&mut app);
@@ -2609,6 +2633,25 @@ pub(super) mod tests {
             assert_eq!(retry["inspect_files"], true);
             assert!(retry["screen_context"].is_null());
         }
+    }
+
+    #[test]
+    fn private_table_check_needs_confirmation_before_a_full_access_follow_up() {
+        let mut app = ready_app();
+        set_permission_mode(&mut app, PermissionMode::FullAccess);
+        app.assistant.files = vec![file(&mut app, "ledger", FileState::Ready)];
+        submit(&mut app);
+        let (id, _) = running(&mut app);
+        crate::app::tests::answer(&mut app, &id, "ai.chat", json!({"finish_reason":"stop"}));
+        app.pump();
+        assert!(review_recipient(&app) && widening_file_access(&app));
+        replace_draft(&mut app, "Explain that", false);
+        submit(&mut app);
+        assert_eq!(chats(&app).len(), 1);
+        let review = app.assistant.pending_send.clone().unwrap();
+        assert!(review.includes_files(&app));
+        review.confirm(&mut app);
+        assert_eq!(chats(&app).len(), 2);
     }
 
     #[test]

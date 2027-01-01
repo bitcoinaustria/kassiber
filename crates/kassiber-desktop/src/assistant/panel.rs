@@ -865,6 +865,9 @@ fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, sheet: bool, layer: &mut Vec<El>) 
     ));
     // The same layout path and scroll key survive a resize in either direction.
     let mut conversation = c.child(foot).h_full();
+    if super::expanded(app) {
+        crate::shell::find::mount(app, tk, &mut conversation, layer);
+    }
     if maximized {
         conversation = conversation.max_w(tk.r(48.0));
     }
@@ -1092,6 +1095,55 @@ fn the_sidebar_expands_and_restores_one_conversation() {
     assert_eq!(
         rt.state.sent.iter().filter(|(k, _)| k == "ai.chat").count(),
         1
+    );
+}
+
+#[test]
+fn restore_into_a_narrow_sheet_keeps_the_reading_position() {
+    use super::model::{Msg, Role};
+    let size = (880., 760.);
+    let spec = rune::AppSpec::new(
+        "Assistant",
+        size,
+        super::chat::tests::ready_app,
+        |app, cx| {
+            let mut layer = vec![];
+            let body = crate::shell::view(app, cx, &app.tk(), col(), &mut layer);
+            rune_kit::root(body, layer)
+        },
+    );
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.update(|a, tx| {
+        tx.instant();
+        a.onboarding.identity = Some(Default::default());
+        a.locked = false;
+        a.shell.window_w = size.0;
+        a.shell.window_h = size.1;
+        a.assistant.messages = (0..24)
+            .map(|i| Msg::new(format!("q{i}"), Role::User, "Hello?"))
+            .collect();
+        super::expand(a);
+    });
+    let settle = |rt: &mut rune::Runtime<App>| {
+        for _ in 0..20 {
+            rt.frame(1. / 60.);
+        }
+    };
+    settle(&mut rt);
+    rt.update(|_, tx| tx.scroll_to_instant("asst-thread-panel", 0., 280.));
+    settle(&mut rt);
+    let offset = |rt: &rune::Runtime<App>| {
+        rt.find("asst-msg-q6").unwrap().1 - rt.find("asst-thread-panel").unwrap().1
+    };
+    let before = offset(&rt);
+    assert!(rt.state.assistant.thread.off_bottom);
+    rt.click("asst-maximize");
+    settle(&mut rt);
+    assert!(rt.find("asst-sheet-scrim").is_some());
+    assert!(
+        (offset(&rt) - before).abs() < 2.,
+        "{before} -> {}",
+        offset(&rt)
     );
 }
 

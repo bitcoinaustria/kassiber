@@ -274,7 +274,9 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
         p if provenance::owns(p) => provenance::view(app, cx, &tk, &mut layer),
         _ => ui::not_found_page(app, &tk),
     };
-    shell::find::mount(app, &tk, &mut page, &mut layer);
+    if !assistant::expanded(app) {
+        shell::find::mount(app, &tk, &mut page, &mut layer);
+    }
     let body = shell::view(app, cx, &tk, page, &mut layer);
     reports::overlay(app, &tk, &mut layer);
     native::overlay(app, &tk, &mut layer);

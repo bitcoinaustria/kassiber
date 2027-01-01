@@ -876,6 +876,9 @@ fn history(app: &App, tk: &Tk, forward: bool, layer: &mut Vec<El>) -> El {
     let open = app.shell.popup == Some(Popup::History(forward));
     let b = bar_button(tk, id, icon, &back_label(forward), open).label(t(label));
     if stack.is_empty() {
+        if !forward && crate::assistant::expanded(app) {
+            return b.on_press(App::go_back);
+        }
         return b.disabled(true).focusable(false).opacity(0.35);
     }
     let go = move |a: &mut App| if forward { a.go_forward() } else { a.go_back() };
@@ -887,6 +890,10 @@ fn history(app: &App, tk: &Tk, forward: bool, layer: &mut Vec<El>) -> El {
             let entry =
                 menu_row(tk, key.clone(), None, &name, None).on_press(move |a: &mut App| {
                     a.shell.close_popups();
+                    // Collapsing the assistant does not consume a history entry.
+                    if !forward && crate::assistant::expanded(a) {
+                        a.go_back();
+                    }
                     for _ in 0..=i {
                         go(a);
                     }

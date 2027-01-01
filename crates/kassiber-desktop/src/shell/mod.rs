@@ -1417,6 +1417,30 @@ mod tests {
     }
 
     #[test]
+    fn assistant_back_collapses_and_named_history_still_reaches_its_target() {
+        let mut rt = overview((1440., 900.));
+        rt.update(|a, _| {
+            a.back.clear();
+            crate::assistant::expand(a);
+        });
+        rt.frame(1. / 60.);
+        assert!(crate::assistant::expanded(&rt.state));
+        rt.click("sh-back");
+        rt.frame(1. / 60.);
+        assert!(!crate::assistant::expanded(&rt.state));
+        rt.update(|a, _| {
+            a.navigate("/transactions");
+            crate::assistant::expand(a);
+            a.shell.toggle(Popup::History(false));
+        });
+        rt.frame(1. / 60.);
+        rt.click("history-0");
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.route.path(), "/overview");
+        assert!(!crate::assistant::expanded(&rt.state));
+    }
+
+    #[test]
     fn matches_and_transfer_tools_keep_distinct_titles_through_history_navigation() {
         use crate::i18n::Lang;
         for (lang, matches, tools) in [

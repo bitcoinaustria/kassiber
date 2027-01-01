@@ -2494,9 +2494,9 @@ pressing Send without a message checks the newly attached tables locally
 and asks the model to explain the result. All modes withhold filenames and
 sample cell values for this check. If a mapping is unclear, the model can
 request filtered column names. Approval and Auto ask before sharing them.
-Full access can share them directly. A typed follow-up can include more
-file details under the active sharing settings. The only tool available on that
-turn is the table analyzer. It can test a proposed column mapping on the
+Full access can share them directly. If a typed follow-up would share more
+file details, the desktop asks you to confirm the recipient first. The only
+tool available during the initial check is the table analyzer. It can test a proposed column mapping on the
 file. No rows are imported. Follow up to resolve ambiguous fees or request
 a reviewed import. The generic ledger
 check cannot confirm that a dedicated exchange importer supports the file.

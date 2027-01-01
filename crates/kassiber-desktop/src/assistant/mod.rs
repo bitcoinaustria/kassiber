@@ -2309,6 +2309,7 @@ pub const SCENES: &[crate::app::Scene] = &[
                 previous_page: None,
                 new_files: vec![],
                 carried: vec![],
+                sent_keys: vec![],
                 evidence: None,
             });
         }

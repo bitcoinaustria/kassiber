@@ -880,7 +880,11 @@ pub(super) fn observation_date(row: &Value) -> String {
     if row["timeUnknown"] == true || crate::format::is_unknown_time(at) {
         t("journals:review.unknownDate")
     } else {
-        at.replace('T', " ").replace('Z', " UTC")
+        let mut display = at.replace('T', " ").replace('Z', " UTC");
+        if let Some(day) = crate::format::Day::parse(at) {
+            display.replace_range(..10, &day.numeric_ui());
+        }
+        display
     }
 }
 
@@ -1969,6 +1973,7 @@ mod tests {
             previous_page: None,
             new_files: vec![],
             carried: vec![],
+            sent_keys: vec![],
             evidence: None,
         });
         rt.frame(1.0 / 60.0);

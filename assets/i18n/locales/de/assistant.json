@@ -66,7 +66,7 @@
   "composer": {
     "privateHint": "Dein Modell erhält den Chat und Zusammenfassungen. Kassiber fragt nach, bevor es Details aus Buch oder Dateien teilt.",
     "fullHint": "Dein Modell kann Buch- und Dateidetails lesen, Änderungen vornehmen und das Netzwerk nutzen, ohne nachzufragen.",
-    "restrictedFullHint": "Dieser Anbieter hat eingeschränkten Zugriff. Bei Vollzugriff laufen verfügbare Werkzeuge ohne Rückfrage. Gesperrte Details bleiben privat.",
+    "restrictedFullHint": "Dieser Anbieter hat eingeschränkten Zugriff. Bei Vollzugriff laufen verfügbare Tools ohne Rückfrage. Gesperrte Details bleiben privat.",
     "restrictedHint": "Dieser Anbieter ist eingeschränkt. Details aus Buch und Dateien erfordern weiterhin deine Freigabe.",
     "sendWithHistory": "Chat an {{provider}} · {{model}} senden",
     "sendWithFiles": "Chat und Anhänge an {{provider}} · {{model}} senden",

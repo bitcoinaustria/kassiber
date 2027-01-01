@@ -1702,7 +1702,12 @@ fn totals_body(tk: &Tk, groups: &[Value]) -> El {
             ));
             continue;
         }
-        let amount = |k: &str| format!("{} {asset}", group[k].as_str().unwrap_or_default());
+        let amount = |k: &str| {
+            format!(
+                "{} {asset}",
+                crate::format::decimal_input(group[k].as_str().unwrap_or_default())
+            )
+        };
         body = body.child(fact(tk, title, principal(tk, group)));
         let mut detail = tr(
             "assistant:consent.totals.feesAndChange",
