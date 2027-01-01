@@ -10419,12 +10419,32 @@
   {
     "id": "W-fee-convention-saved",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "        (None, Some(wallet)) => fee_convention::saved(conn, &wallet.id, request.format)?,",
-    "replace": "        (None, Some(_)) => None,",
+    "find": "        (None, Some(wallet)) if use_saved => {\n            fee_convention::saved(conn, &wallet.id, request.format)?\n        }",
+    "replace": "        (None, Some(_)) if use_saved => None,",
     "expect_failing": [
       "a_file_wallet_keeps_the_answer_for_its_own_format_only"
     ],
-    "rule": "A file wallet's saved fee reading applies to every import of its own source format."
+    "rule": "A file wallet inherits its saved fee reading for ordinary imports of its own format."
+  },
+  {
+    "id": "W-attachment-fee-default",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "    let use_saved = !matches!(input, Input::Attachment);",
+    "replace": "    let use_saved = true;",
+    "expect_failing": [
+      "an_attachment_without_send_fees_cannot_acquire_a_model_suggested_fee_reading"
+    ],
+    "rule": "A reviewed attachment with no send fee cannot inherit an unrelated saved fee choice."
+  },
+  {
+    "id": "W-attachment-skip-subtotal-unit",
+    "file": "crates/wallets/src/file_import/ledger.rs",
+    "find": "(!truthy(\"confident\") && !truthy(\"asset_column_unmapped\"))",
+    "replace": "!truthy(\"confident\")",
+    "expect_failing": [
+      "units_in_skipped_subtotals_do_not_block_the_reviewed_table"
+    ],
+    "rule": "Skip non-entry rows before deciding whether a column of asset units must be mapped."
   },
   {
     "id": "W-bark-sync-lightning-stamp",
