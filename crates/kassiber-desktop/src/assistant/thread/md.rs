@@ -34,37 +34,25 @@ pub(super) fn inside_fence(text: &str) -> bool {
     if !text.contains("```") && !text.contains("~~~") {
         return false;
     }
-    let mut quotes = 0usize;
-    events(text).any(|(event, range)| {
-        match &event {
-            Event::Start(Tag::BlockQuote(_)) => quotes += 1,
-            Event::End(rune_markdown::TagEnd::BlockQuote(_)) => quotes -= 1,
+    // A real closing fence belongs to the block range but never to the
+    // literal code. Let Rune handle indentation, quotes and list prefixes.
+    let mut trailing = false;
+    let end = text.trim_end().len();
+    for (event, range) in events(text) {
+        match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) if range.end == text.len() => {
+                let block = &text[range];
+                let marker = block.as_bytes()[0] as char;
+                if !block.trim_end().contains('\n') || !block.trim_end().ends_with(marker) {
+                    return true;
+                }
+                trailing = true;
+            }
+            Event::Text(_) if trailing && range.end >= end => return true,
             _ => {}
         }
-        if range.end != text.len()
-            || !matches!(
-                event,
-                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_)))
-            )
-        {
-            return false;
-        }
-        let block = &text[range];
-        let marker = block.as_bytes()[0] as char;
-        let width = block.chars().take_while(|&c| c == marker).count();
-        let mut lines = block.lines();
-        lines.next();
-        !lines.next_back().is_some_and(|last| {
-            let mut last = last.trim();
-            for _ in 0..quotes {
-                let Some(rest) = last.strip_prefix('>') else {
-                    return false;
-                };
-                last = rest.trim_start();
-            }
-            last.len() >= width && last.chars().all(|c| c == marker)
-        })
-    })
+    }
+    false
 }
 
 pub fn reasoning_line(tk: &Tk) -> f32 {
@@ -320,6 +308,11 @@ mod tests {
     use super::*;
     #[test]
     fn only_a_trailing_open_fence_joins_work_events() {
+        assert!(inside_fence("```\n    ```"));
+        assert!(inside_fence("```\n    ```\n"));
+        assert!(inside_fence("```\ncode\n\n"));
+        assert!(!inside_fence("```\n```\n"));
+        assert!(!inside_fence("```\n   ```"));
         assert!(inside_fence("```md\n> ```"));
         assert!(inside_fence("> ~~~\n> > ~~~"));
         assert!(!inside_fence("> > ~~~\n> > ~~~"));

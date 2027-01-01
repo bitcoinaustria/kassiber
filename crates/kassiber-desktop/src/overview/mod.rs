@@ -158,6 +158,23 @@ pub fn open_transaction_detail(app: &mut App, id: &str) {
 }
 
 #[test]
+fn narrow_overview_allows_hover_after_hiding_retained_detail() {
+    let mut a = crate::app::tests::quiet_app();
+    a.onboarding.identity = Some(Default::default());
+    a.route = crate::app::Route("/overview".into());
+    a.shell.window_w = 720.;
+    a.prefs.ai_features = true;
+    open_transaction_detail(&mut a, "test");
+    a.prefs.right_panel_open = true;
+    crate::assistant::set_front(&mut a, crate::assistant::Front::Detail);
+    assert!(crate::assistant::detail_in_view(&a));
+    assert!(chart_covered(&a));
+    crate::assistant::hide_panel(&mut a);
+    assert!(a.detail.open.is_some());
+    assert!(!chart_covered(&a));
+}
+
+#[test]
 fn maximized_assistant_drops_overview_hover_even_without_pointer_leave() {
     let size = (2000., 1255.);
     let spec = rune::AppSpec {
