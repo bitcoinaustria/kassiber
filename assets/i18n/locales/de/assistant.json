@@ -33,6 +33,8 @@
     "recentChats": "Letzte Chats"
   },
   "pdf": {
+    "left": "Tabs nach links scrollen",
+    "right": "Tabs nach rechts scrollen",
     "sheets": "Tabellenblätter"
   },
   "dock": {

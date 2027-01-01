@@ -104,9 +104,19 @@ fn tabs(tk: &Tk, grid: &Table, current: Current) -> El {
         .shrink_by(0.)
         .border_sides([1., 0., 0., 0.], tk.border);
     if count > 3 {
-        for (dir, glyph, dx) in [
-            ("left", &crate::icons::CHEVRON_LEFT, -1.),
-            ("right", &crate::icons::CHEVRON_RIGHT, 1.),
+        for (dir, glyph, dx, label) in [
+            (
+                "left",
+                &crate::icons::CHEVRON_LEFT,
+                -1.,
+                t("assistant:pdf.left"),
+            ),
+            (
+                "right",
+                &crate::icons::CHEVRON_RIGHT,
+                1.,
+                t("assistant:pdf.right"),
+            ),
         ] {
             let step = dx * tk.r(12.);
             bar = bar.child(
@@ -117,7 +127,7 @@ fn tabs(tk: &Tk, grid: &Table, current: Current) -> El {
                     tk.r(1.75),
                     glyph,
                     tk.r(0.875),
-                    t(&format!("assistant:pdf.{dir}")),
+                    label,
                 )
                 .on_press(move |_: &mut App, tx: &mut Tx| {
                     tx.scroll_by_f64("asst-sheets", Some(step.into()), None)
