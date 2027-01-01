@@ -1698,7 +1698,12 @@ fn report_exports_never_silently_drop_wallet_filters() {
         r#"{"report":"austrian_e1kv","year":2025,"format":"all","proof":true}"#,
         r#"{"report":"austrian_e1kv","year":2025,"format":"all","as_of":"2025-01-01"}"#,
         r#"{"report":"austrian_e1kv","format":"all"}"#,
-        r#"{"report":"full","format":"all"}"#,
+        r#"{"report":"full","format":"all","year":2024}"#,
+        r#"{"report":"full","format":"all","proof":true}"#,
+        r#"{"report":"full","format":"all","verify":true,"privacy_mode":true}"#,
+        r#"{"report":"annual","format":"all"}"#,
+        r#"{"report":"annual","format":"pdf","year":2024,"wallet":"a"}"#,
+        r#"{"report":"annual","format":"all","year":2024,"proof":true}"#,
         r#"{"report":"full","format":"xlsx","year":2025}"#,
         r#"{"report":"capital_gains","format":"csv","wallet":"a"}"#,
         r#"{"report":"capital_gains","format":"csv","draft":true}"#,
@@ -1718,20 +1723,22 @@ fn report_exports_never_silently_drop_wallet_filters() {
         );
     }
     assert!(fake.writes.is_empty());
-    for (flag, expected) in [(None, false), (Some(false), false), (Some(true), true)] {
-        let mut args = dict([
-            ("report", s("full")),
-            ("format", s("xlsx")),
-            ("wallet", s("cold")),
-        ]);
-        if let Some(flag) = flag {
-            kassiber_envelope::set(&mut args, "verify", Value::Bool(flag));
+    for format in ["all", "xlsx"] {
+        for (flag, expected) in [(None, false), (Some(false), false), (Some(true), true)] {
+            let mut args = dict([
+                ("report", s("full")),
+                ("format", s(format)),
+                ("wallet", s("cold")),
+            ]);
+            if let Some(flag) = flag {
+                kassiber_envelope::set(&mut args, "verify", Value::Bool(flag));
+            }
+            let result = write(&mut fake, &mut state, tool, args, None);
+            assert_eq!(get(&result, "ok"), Some(&Value::Bool(true)), "{result:?}");
+            let written = fake.written.pop().unwrap();
+            assert_eq!(get(&written, "wallet"), Some(&s("cold")));
+            assert_eq!(get(&written, "verify"), Some(&Value::Bool(expected)));
         }
-        let result = write(&mut fake, &mut state, tool, args, None);
-        assert_eq!(get(&result, "ok"), Some(&Value::Bool(true)), "{result:?}");
-        let written = fake.written.pop().unwrap();
-        assert_eq!(get(&written, "wallet"), Some(&s("cold")));
-        assert_eq!(get(&written, "verify"), Some(&Value::Bool(expected)));
     }
     for report in ["summary", "wealth"] {
         let wallets = Value::List(vec![s("cold"), s("savings")]);

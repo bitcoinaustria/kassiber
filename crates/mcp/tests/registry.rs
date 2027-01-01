@@ -404,7 +404,7 @@ fn frozen_residuals(definition: &mut Value) {
             .expect("opt-in economics read").into();
     }
     if name == "reports_export" {
-        // Check the newer Austrian bundle and the scope of workbook
+        // Check the newer annual bundle and the scope of workbook
         // verification before comparing the rest of the frozen schema.
         let description = at(definition, "description").unwrap();
         assert!(matches!(description, Value::Str(v) if v.as_str().unwrap().contains("format=all")));
@@ -413,8 +413,8 @@ fn frozen_residuals(definition: &mut Value) {
             .and_then(|v| at(v, "properties"))
             .unwrap();
         for (key, guidance) in [
-            ("format", "austrian_e1kv"),
-            ("year", "Required for austrian_e1kv"),
+            ("format", "annual"),
+            ("year", "Required for annual"),
             ("verify", "ALL wallets"),
         ] {
             let prop = at(props, key).unwrap();
@@ -429,6 +429,8 @@ fn frozen_residuals(definition: &mut Value) {
         let formats = at(props, "format").and_then(|v| at(v, "enum")).unwrap();
         assert!(matches!(formats, Value::List(items) if items.contains(&s("all"))));
         drop_choice(props, "format", "all");
+        assert!(list(field(field(props, "report"), "enum")).contains(&s("annual")));
+        drop_choice(props, "report", "annual");
     }
     let Some(properties) = at(definition, "inputSchema").and_then(|v| at(v, "properties")) else {
         return;

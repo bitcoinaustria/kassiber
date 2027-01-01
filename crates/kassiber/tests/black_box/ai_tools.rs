@@ -221,7 +221,7 @@ fn test_mutating_tools_match_python_on_every_fixture() {
         .unwrap_err()
         .hint
         .unwrap();
-    assert!(hint.contains("report=austrian_e1kv") && hint.contains("format=all"));
+    assert!(hint.contains("report=annual") && hint.contains("format=all"));
     t.mask(move |text| {
         let message = r#""message":"Unsupported full / package export combination""#;
         let nested = message.replace('"', "\\\"");

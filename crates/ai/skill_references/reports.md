@@ -4,6 +4,12 @@ Use this reference for balances, portfolio views, capital gains, journal exports
 
 ## Output strategy
 
+For a year-end handoff in any country, call `ui.reports.export` with
+`report=annual` and the requested `year`. The active book sets the tax calendar.
+Use `format=all` for PDF, Excel and CSV together. Full and wealth reports
+also support all three formats, and exit tax supports PDF and Excel together.
+Keep named forms separate. Never replace a requested year with all years.
+
 For country forms, read `countryFigures` from `ui.reports.capital_gains`
 for the requested tax year without an asset filter. Only quote figures
 with status `ok`. Check report readiness, keep missing amounts unknown

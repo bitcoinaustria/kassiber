@@ -202,7 +202,9 @@ fn catalog_validation_matches_python() {
                             allowed.retain(|v| {
                                 *v != s(added)
                                     && !(tool.name == "ui.reports.export"
-                                        && (*v == s("transaction_confirmation") || *v == s("all")))
+                                        && (*v == s("transaction_confirmation")
+                                            || *v == s("annual")
+                                            || *v == s("all")))
                             });
                         }
                     }

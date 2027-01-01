@@ -2911,13 +2911,19 @@ optionally `amounts` (`original`, `both` or `eur`). The service rechecks the
 turn's book and the confirmed payment before writing the file locally.
 The model receives artifact metadata only. The desktop preview stays private.
 
-For an Austrian annual tax report, use `report=austrian_e1kv` and a
-required `year`. With `format=all`, the PDF, Excel workbook and CSV folder
-use the same book revision. Approval and Auto ask before saving.
-The batch accepts only `draft` and `privacy_mode` in
-addition to the report, format and year. Each writer checks readiness.
-If a later save fails, `complete=false` identifies a partial set. Check
-the reports folder before retrying the unconfirmed format.
+For a year-end handoff in any country, use `report=annual` with a required
+`year`. The active book sets the calendar, including a non-January start.
+PDF, Excel and CSV (a ZIP of tables) share the same transactions, journal,
+balances and reconciliation. This handoff is bookkeeping evidence. Request
+a specific statutory form separately, such as `austrian_e1kv` for Austria.
+
+Use `format=all` to save every supported format on one book revision.
+Annual, full, wealth and E 1kv exports save PDF, Excel and CSV. Exit tax
+saves PDF and Excel. Each writer checks readiness. Approval and Auto ask
+once before saving. Annual and E 1kv batches accept only `draft` and
+`privacy_mode` beyond the report, format and year. Batches do not accept
+proofs. If a later save fails, `complete=false` identifies a partial set.
+Check the reports folder before retrying the unconfirmed format.
 
 For a full XLSX export through the assistant, verification defaults to
 off. Explicit `verify=true` adds a ledger appendix covering **all wallets**,

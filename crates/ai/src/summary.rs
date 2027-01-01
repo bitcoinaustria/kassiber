@@ -559,6 +559,29 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
             }
         }
         "ui.reports.export" => match (string(arguments, "report"), string(arguments, "format")) {
+            (Some(report), Some(format)) if report.is("annual") => {
+                let year = get(arguments, "year").map(py_str).unwrap_or_default();
+                let draft = if boolean(arguments, "draft") == Some(true) { " draft" } else { "" };
+                let formats = match format.as_str() {
+                    Some("all") => "PDF, Excel and CSV",
+                    Some("pdf") => "PDF",
+                    Some("xlsx") => "Excel",
+                    _ => "CSV",
+                };
+                text(&format!("Save the {year}{draft} annual handoff as {formats}"))
+            }
+            (Some(report), Some(format)) if format.is("all") && matches!(report.as_str(), Some("full" | "exit_tax" | "wealth")) => {
+                let draft = if boolean(arguments, "draft") == Some(true) { "draft " } else { "" };
+                let scope = match report.as_str() {
+                    Some("full") => "full report (all years) as PDF, Excel and CSV",
+                    Some("exit_tax") => "exit tax report as PDF and Excel",
+                    _ => "wealth statement as PDF, Excel and CSV",
+                };
+                let appendix = if report.is("full") && boolean(arguments, "verify") == Some(true) {
+                    ". Verification sheets include transactions from all wallets in this book"
+                } else { "" };
+                text(&format!("Save the {draft}{scope}{appendix}"))
+            }
             (Some(report), Some(format)) if report.is("austrian_e1kv") && format.is("all") => {
                 let year = get(arguments, "year").map(py_str).unwrap_or_default();
                 let draft = if boolean(arguments, "draft") == Some(true) { " draft" } else { "" };

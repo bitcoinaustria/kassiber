@@ -473,7 +473,7 @@ fn frozen_chat_catalog(body: &[u8], minimized: Option<&[Value]>) -> String {
         assert!(text.as_str().unwrap().contains(guidance));
         set(tool, "description", s(original));
     }
-    // The full catalog now offers the Austrian bundle, states the scope
+    // The full catalog now offers the annual bundle, states the scope
     // of verification and explains when a year is accepted. Check those
     // changes before comparing the unchanged portion of the old request.
     let export = kassiber_ai::get_tool("ui.reports.export").unwrap();
@@ -485,8 +485,8 @@ fn frozen_chat_catalog(body: &[u8], minimized: Option<&[Value]>) -> String {
     set(tool, "description", s("Export a deterministic report or advisor handoff artifact after explicit consent. The AI receives only artifact metadata, never the managed local path."));
     let props = field(field(tool, "parameters"), "properties");
     for (name, scope) in [
-        ("format", "austrian_e1kv"),
-        ("year", "austrian_e1kv"),
+        ("format", "annual"),
+        ("year", "annual"),
         ("verify", "ALL wallets"),
     ] {
         let prop = field(props, name);
@@ -503,6 +503,11 @@ fn frozen_chat_catalog(body: &[u8], minimized: Option<&[Value]>) -> String {
     };
     assert!(formats.contains(&s("all")));
     formats.retain(|f| f != &s("all"));
+    let Py::List(reports) = field(field(props, "report"), "enum") else {
+        panic!("reports")
+    };
+    assert!(reports.contains(&s("annual")));
+    reports.retain(|r| r != &s("annual"));
     for (name, description) in [
         ("ui_transactions_list", "Read a bounded list of transactions or aggregate the filtered history by UTC period. Timeline buckets count observations and documented gaps, not balances or wallet coverage."),
         ("ui_transactions_search", "Search transactions by id, txid, wallet, note, description, counterparty, kind, or tag with safe bounded filters."),

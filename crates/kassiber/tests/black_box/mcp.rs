@@ -230,7 +230,7 @@ fn annual_export_requires_operator_and_returns_only_confirmed_files() {
     let cases: Vec<Value> = serde_json::from_str(include_str!("ai/mcp_every_grant.json")).unwrap();
     let seed = "INSERT INTO workspaces(id,label,created_at) VALUES('w','Main','fixed');
         INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,created_at)
-        VALUES('p','w','Book','EUR','at','fixed');
+        VALUES('p','w','Book','EUR','de','fixed');
         INSERT OR REPLACE INTO settings(key,value) VALUES('context_workspace','w'),('context_profile','p');";
     for grant in ["read", "operator"] {
         let mut case = cases.iter().find(|c| c["grant"] == grant).unwrap().clone();
@@ -248,7 +248,7 @@ fn annual_export_requires_operator_and_returns_only_confirmed_files() {
             );
         }
         messages.push(serde_json::json!({"jsonrpc":"2.0","id":"annual","method":"tools/call",
-            "params":{"name":"reports_export","arguments":{"report":"austrian_e1kv","year":2025,"format":"all"}}}));
+            "params":{"name":"reports_export","arguments":{"report":"annual","year":2025,"format":"all"}}}));
         let (sandbox, _, lines) = run_case_on(&case, seed);
         let reply = lines
             .iter()

@@ -199,7 +199,7 @@ impl Book for FakeBook<'_> {
     ) -> Result<Value, ToolError> {
         self.log
             .push(format!("mutate:{kind}:{source}"), arguments.clone());
-        if kind == kassiber_ai::mutate::E1KV_ALL {
+        if kind == kassiber_ai::mutate::ANNUAL_ALL {
             return Ok(load(
                 r#"{"complete":true,"artifacts":[
                 {"format":"pdf","filename":"kassiber-private.pdf"},
@@ -469,7 +469,7 @@ fn annual_report_rejects_bad_formats_before_one_local_save_decision() {
                             r#"{"report":"capital_gains","format":"pdf","year":2025}"#,
                         ),
                         export("wide", r#"{"report":"full","format":"pdf","year":2025}"#),
-                        export("missing", r#"{"report":"austrian_e1kv","format":"all"}"#),
+                        export("missing", r#"{"report":"annual","format":"all"}"#),
                     ],
                     None,
                 ),
@@ -484,7 +484,7 @@ fn annual_report_rejects_bad_formats_before_one_local_save_decision() {
                 responses(
                     &[export(
                         "annual",
-                        r#"{"report":"austrian_e1kv","format":"all","year":2025}"#,
+                        r#"{"report":"annual","format":"all","year":2025}"#,
                     )],
                     None,
                 ),
@@ -506,7 +506,7 @@ fn annual_report_rejects_bad_formats_before_one_local_save_decision() {
         assert_eq!(
             host.reads.log.entries(),
             [(
-                "mutate:ui.reports.export_austrian_e1kv_all:gui".into(),
+                "mutate:ui.reports.export_annual_all:gui".into(),
                 load(r#"{"year":2025}"#)
             )]
         );
@@ -524,7 +524,11 @@ fn annual_report_rejects_bad_formats_before_one_local_save_decision() {
             let body = load(std::str::from_utf8(&requests[index].body).unwrap());
             dumps(get(&body, "input").unwrap())
         };
-        assert!(output(1).contains("austrian_e1kv") && output(1).contains("next_step"));
+        assert!(
+            output(1).contains("report=annual")
+                && !output(1).contains("austrian_e1kv")
+                && output(1).contains("next_step")
+        );
         assert!(output(3).contains("saved_formats"));
         assert!(!output(3).contains("kassiber-private"));
         let local = dumps(get(host.terminal(), "provenance").unwrap());
