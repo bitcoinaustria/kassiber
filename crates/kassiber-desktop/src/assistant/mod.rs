@@ -1709,6 +1709,11 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         synthetic::load(a);
     }),
+    ("assistant-calculation", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_calculation(a);
+    }),
     ("assistant-code", |a| {
         scene_model(a);
         scene_page(a);

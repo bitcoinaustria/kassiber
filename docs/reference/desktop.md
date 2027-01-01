@@ -2180,6 +2180,21 @@ tables. Each keeps its scroll position. The full report and wealth statement
 store their CSV tables in a ZIP. Austrian E 1kv uses a folder. Both open
 directly without unpacking anything.
 
+For an XLSX pasted or attached to chat, click its card in the draft or
+sent message while the file is still attached. This opens a local snapshot
+beside chat. Zoom with minus and plus or click the percentage to reset.
+In dark mode the grid adapts workbook fills and text for contrast. Select
+a cell to see its value or formula above the grid. A **ƒx** marker means
+the file supplied a formula without a cached value. Kassiber does not
+calculate it.
+
+Drag across cells to select a range. Copy the selection with Cmd+C
+(Ctrl+C on other platforms), or choose **Ask about selection** to add
+the sheet number and range to the draft. You can add a question before
+sending. The range identifies the cells of interest. The whole workbook
+remains attached under the usual sharing settings. Removing it closes
+its preview. Reattach the file to preview it again in a restored chat.
+
 Use **Add to chat** in the document bar or a tab's context menu to attach
 the saved copy to your draft. For a CSV bundle this adds only the selected
 CSV. For Excel it adds the entire workbook. Type a question and send it

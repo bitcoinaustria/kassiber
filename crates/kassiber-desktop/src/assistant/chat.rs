@@ -1045,11 +1045,18 @@ pub fn run_turn(
         .iter()
         .map(|m| json!({"role": role_str(m.role), "content": m.content}))
         .collect();
-    let message = super::quote::message(
-        asked.as_ref().map_or(&[], |p| p.quotes.as_slice()),
-        prompt,
-        true,
-    );
+    let mut quotes = asked.as_ref().map_or_else(Vec::new, |p| p.quotes.clone());
+    if !super::quote::resolve_ranges(&mut quotes, app.assistant.chat_files.iter().chain(&adds)) {
+        return_to_draft(app, &[super::quote::message(&quotes, prompt, false)]);
+        app.toast(
+            ToastTone::Warning,
+            &t("assistant:pdf.expiredRange"),
+            None,
+            None,
+        );
+        return false;
+    }
+    let message = super::quote::message(&quotes, prompt, true);
     messages.push(json!({"role": "user", "content": message}));
     let seed = app
         .assistant
@@ -1232,6 +1239,18 @@ pub fn run_turn(
     let mut user = Msg::new(user_id.clone(), Role::User, message);
     if evidence.is_none() {
         user.attachments = new_files.iter().map(|(_, v)| v.clone()).collect();
+        user.previews = new_files
+            .iter()
+            .map(|(key, _)| {
+                app.assistant
+                    .chat_files
+                    .iter()
+                    .find(|f| f.key == *key)
+                    .and_then(|f| f.workbook.as_ref())
+                    .map(|w| std::sync::Arc::downgrade(&w.0))
+                    .unwrap_or_default()
+            })
+            .collect();
     }
     let mut answer = Msg::new(assistant_id.clone(), Role::Assistant, "");
     answer.status = MsgStatus::Pending;
@@ -2149,6 +2168,7 @@ pub(super) mod tests {
     fn file(app: &mut App, key: &str, state: FileState) -> ChatFile {
         app.assistant.book = Some(book());
         ChatFile {
+            workbook: None,
             key: key.into(),
             view: AttachmentView {
                 filename: format!("{key}.csv"),

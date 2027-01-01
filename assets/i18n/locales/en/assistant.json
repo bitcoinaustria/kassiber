@@ -33,6 +33,12 @@
     "recentChats": "Recent chats"
   },
   "pdf": {
+    "openSheet": "Open {{name}} beside chat",
+    "askRange": "Ask about selection",
+    "range": "Sheet {{sheet}} · {{range}}",
+    "expiredRange": "This selection’s workbook is no longer attached. Select the cells again.",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
     "add": "Add to chat",
     "addCsv": "Add {{name}} to chat",
     "addWorkbook": "Add workbook to chat",
@@ -45,7 +51,7 @@
     "restore": "Show chat alongside document",
     "show": "Show document",
     "external": "Open externally",
-    "tabs": "Saved documents",
+    "tabs": "Documents",
     "close": "Close {{name}}",
     "resize": "Resize chat and document",
     "failed": "Preview unavailable",
@@ -388,6 +394,7 @@
     "note": "Progress note"
   },
   "facts": {
+    "calculationOutput": "Calculation output",
     "localCalculation": "Local result · No book changes",
     "localSimulation": "Calculated on this device",
     "walletRules": "Wallet signing rules",

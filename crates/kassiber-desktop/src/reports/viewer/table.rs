@@ -20,6 +20,8 @@ pub(crate) struct Sheet {
     pub frozen_header: bool,
     pub rows: Vec<Vec<String>>,
     pub widths: Vec<usize>,
+    pub(super) appearance: Vec<Vec<Appearance>>,
+    pub formulas: std::collections::HashMap<(usize, usize), String>,
 }
 pub(crate) struct Table {
     pub sheets: Vec<Arc<Sheet>>,
@@ -27,6 +29,9 @@ pub(crate) struct Table {
     pub csv: bool,
     pub id: u64,
     pub scroll: Vec<[f32; 2]>,
+    pub interactive: bool,
+    pub selection: Option<super::grid::Selection>,
+    pub zoom: i32,
 }
 
 struct Budget {
@@ -42,12 +47,17 @@ impl Sheet {
         }
         budget.cells = budget.cells.checked_sub(row.len().max(1))?;
         self.widths.resize(self.widths.len().max(row.len()), 0);
-        for (width, cell) in self.widths.iter_mut().zip(&row) {
+        for (column, (width, cell)) in self.widths.iter_mut().zip(&row).enumerate() {
             if cell.len() > MAX_FIELD || cell.contains('\0') {
                 return None;
             }
             budget.text = budget.text.checked_sub(cell.len())?;
-            *width = (*width).max(cell.chars().take(40).count());
+            let length = if self.formulas.get(&(self.rows.len(), column)) == Some(cell) {
+                2 // The interactive grid shows ƒx and puts the expression in the formula bar.
+            } else {
+                cell.chars().take(40).count()
+            };
+            *width = (*width).max(length);
         }
         self.rows.push(row);
         Some(())
@@ -134,6 +144,7 @@ enum Format {
     Plain,
     Date(fn(i32, u32, u32) -> String),
     Percent,
+    Euro,
     Fixed(usize),
 }
 
@@ -168,11 +179,39 @@ fn fixed(value: &str, digits: usize) -> Option<String> {
     ))
 }
 
-fn styles(source: &str) -> Option<Vec<Format>> {
+#[derive(Clone, Copy, Default)]
+pub(super) struct Appearance {
+    pub bold: bool,
+    pub fill: Option<u32>,
+    pub ink: Option<u32>,
+}
+
+struct Style {
+    format: Format,
+    appearance: Appearance,
+}
+
+fn rgb(n: Node<'_, '_>) -> Option<u32> {
+    let v = n.attribute("rgb")?;
+    matches!(v.len(), 6 | 8).then(|| u32::from_str_radix(v, 16).ok().map(|n| n & 0xFFFFFF))?
+}
+
+fn styles(source: &str) -> Option<Vec<Style>> {
     let doc = xml(source)?;
     let mut formats = std::collections::HashMap::new();
     for node in doc.descendants().filter(|n| n.has_tag_name("numFmt")) {
         let kind = match node.attribute("formatCode")? {
+            "dd mmm yyyy" => Format::Date(|y, m, d| {
+                format!(
+                    "{d:02} {} {y:04}",
+                    [
+                        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
+                        "Nov", "Dec"
+                    ][m as usize - 1]
+                )
+            }),
+            "\"€\"#,##0.00" | "€#,##0.00" => Format::Euro,
+            "0.00000000;[Red]-0.00000000" => Format::Fixed(8),
             "yyyy-mm-dd" => Format::Date(|y, m, d| format!("{y:04}-{m:02}-{d:02}")),
             "yyyy-mm" => Format::Date(|y, m, _| format!("{y:04}-{m:02}")),
             "dd.mm.yyyy" => Format::Date(|y, m, d| format!("{d:02}.{m:02}.{y:04}")),
@@ -188,6 +227,36 @@ fn styles(source: &str) -> Option<Vec<Format>> {
         };
         formats.insert(node.attribute("numFmtId")?, kind);
     }
+    // Keep only inert solid colours and emphasis. Ignore external themes,
+    // conditional expressions and workbook-provided font names.
+    let mut fonts = Vec::new();
+    let mut fills = Vec::new();
+    for group in doc.root_element().children() {
+        if group.has_tag_name("fonts") {
+            for font in group.children().filter(|n| n.has_tag_name("font")) {
+                let bold = font.children().any(|n| {
+                    n.has_tag_name("b") && !matches!(n.attribute("val"), Some("0" | "false"))
+                });
+                let ink = font
+                    .children()
+                    .find(|n| n.has_tag_name("color"))
+                    .and_then(rgb);
+                fonts.push((bold, ink));
+            }
+        } else if group.has_tag_name("fills") {
+            for fill in group.children().filter(|n| n.has_tag_name("fill")) {
+                fills.push(
+                    fill.children()
+                        .find(|n| {
+                            n.has_tag_name("patternFill")
+                                && n.attribute("patternType") == Some("solid")
+                        })
+                        .and_then(|n| n.children().find(|c| c.has_tag_name("fgColor")))
+                        .and_then(rgb),
+                );
+            }
+        }
+    }
     let xfs = doc
         .root_element()
         .children()
@@ -196,16 +265,29 @@ fn styles(source: &str) -> Option<Vec<Format>> {
         xfs.children()
             .filter(|n| n.has_tag_name("xf"))
             .map(|xf| {
-                xf.attribute("numFmtId")
-                    .and_then(|id| formats.get(id))
+                let index = |name| xf.attribute(name).and_then(|s| s.parse::<usize>().ok());
+                let (bold, ink) = index("fontId")
+                    .and_then(|i| fonts.get(i))
                     .copied()
-                    .unwrap_or(Format::Plain)
+                    .unwrap_or_default();
+                let fill = index("fillId")
+                    .and_then(|i| fills.get(i))
+                    .copied()
+                    .flatten();
+                Style {
+                    format: xf
+                        .attribute("numFmtId")
+                        .and_then(|id| formats.get(id))
+                        .copied()
+                        .unwrap_or(Format::Plain),
+                    appearance: Appearance { bold, fill, ink },
+                }
             })
             .collect(),
     )
 }
 
-fn cell_value(cell: Node<'_, '_>, strings: &[String], formats: &[Format]) -> Option<String> {
+fn cell_value(cell: Node<'_, '_>, strings: &[String], formats: &[Style]) -> Option<String> {
     let value = cell
         .children()
         .find(|c| c.has_tag_name("v"))
@@ -229,8 +311,17 @@ fn cell_value(cell: Node<'_, '_>, strings: &[String], formats: &[Format]) -> Opt
         ),
         "n" if !v.is_empty() => {
             let style = cell.attribute("s").unwrap_or("0").parse::<usize>().ok()?;
-            match formats.get(style).copied().unwrap_or(Format::Plain) {
+            match formats
+                .get(style)
+                .map(|s| s.format)
+                .unwrap_or(Format::Plain)
+            {
                 Format::Plain => Some(v.into()),
+                Format::Euro => Some(
+                    fixed(v, 2)
+                        .map(|amount| format!("€{amount}"))
+                        .unwrap_or_else(|| v.into()),
+                ),
                 Format::Fixed(digits) => Some(fixed(v, digits).unwrap_or_else(|| v.into())),
                 Format::Percent => Some(format!("{}%", fixed(v, 1).unwrap_or_else(|| v.into()))),
                 Format::Date(render) => {
@@ -254,7 +345,7 @@ fn worksheet(
     name: &str,
     source: &str,
     strings: &[String],
-    formats: &[Format],
+    formats: &[Style],
     budget: &mut Budget,
 ) -> Option<Sheet> {
     let mut sheet = Sheet {
@@ -280,6 +371,7 @@ fn worksheet(
             sheet.push(vec![], budget)?;
         }
         let mut cells = vec![];
+        let mut appearance = vec![];
         for cell in row.children().filter(|n| n.has_tag_name("c")) {
             let at = cell.attribute("r")?;
             let (letters, number) = at.split_at(at.find(|c: char| c.is_ascii_digit())?);
@@ -300,9 +392,32 @@ fn worksheet(
                 return None;
             }
             cells.resize(column - 1, String::new());
+            if let Some(style) = cell
+                .attribute("s")
+                .and_then(|s| s.parse::<usize>().ok())
+                .and_then(|i| formats.get(i))
+            {
+                appearance.resize(column - 1, Appearance::default());
+                appearance.push(style.appearance);
+            }
+            if let Some(source) = cell
+                .children()
+                .find(|c| c.has_tag_name("f"))
+                .and_then(|n| n.text())
+            {
+                if source.len() > MAX_FIELD {
+                    return None;
+                }
+                budget.text = budget.text.checked_sub(source.len())?;
+                sheet
+                    .formulas
+                    .insert((index - 1, cells.len()), format!("={source}"));
+            }
             cells.push(cell_value(cell, strings, formats)?);
         }
         sheet.push(cells, budget)?;
+        sheet.appearance.resize_with(index - 1, Vec::new);
+        sheet.appearance.push(appearance);
     }
     Some(sheet)
 }
@@ -390,6 +505,9 @@ fn collection(sheets: Vec<Arc<Sheet>>, csv: bool) -> Option<Table> {
     Some(Table {
         id: super::next_jump(),
         scroll: vec![[0.; 2]; sheets.len()],
+        interactive: false,
+        selection: None,
+        zoom: 100,
         sheets,
         selected: 0,
         csv,
@@ -601,6 +719,21 @@ mod tests {
         assert_eq!(t.sheets[1].rows[5], ["Zwischensumme", "", "0.03"]);
         assert!(read(b"bad zip", false).is_none());
     }
+    #[test]
+    fn uncached_formula_has_a_compact_marker_and_retains_the_original_expression() {
+        let mut b = Budget {
+            xml: 0,
+            cells: 4,
+            text: 200,
+        };
+        let source = r#"<worksheet><sheetData><row r="1"><c r="A1"><f>SUM(B1:C1)</f><v/></c><c r="B1"><f>1+2</f><v>3</v></c></row></sheetData></worksheet>"#;
+        let s = worksheet("Sheet", source, &[], &[], &mut b).unwrap();
+        assert_eq!(s.formulas[&(0, 0)], "=SUM(B1:C1)");
+        assert_eq!(s.formulas[&(0, 1)], "=1+2");
+        assert_eq!(s.rows[0], ["=SUM(B1:C1)", "3"]);
+        assert_eq!(s.widths, [2, 1]);
+    }
+
     #[test]
     fn only_cached_formula_values_and_bounded_coordinates() {
         let mut b = Budget {

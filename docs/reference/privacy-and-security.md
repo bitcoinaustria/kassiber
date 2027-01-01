@@ -691,6 +691,15 @@ to [chat permissions](ai.md#sharing-in-desktop-chat). Locking, masking
 or changing books or conversations discards the tabs. Closing a tab
 does not remove an attachment.
 
+For an XLSX attached to chat, the desktop keeps the uploaded bytes in
+memory for local preview while the attachment is active. The viewer uses
+the bounded table reader below. It has no path to reveal or open externally.
+A restored filename alone grants no preview access. Selecting cells and
+adding a range to the draft send nothing. At send time the app resolves
+the same attachment to its current file alias and includes the sheet
+number and coordinates. The reference itself contains no cell contents.
+The whole attachment remains subject to the chat's sharing permissions.
+
 Saved CSV and XLSX reports use the same managed-file checks and tab
 lifetime. The desktop reads tables locally, with limits on file size,
 decompressed data, XML nodes, sheets, cells and text. It never evaluates

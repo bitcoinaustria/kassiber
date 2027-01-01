@@ -374,6 +374,7 @@ fn complete(
         if bound_ok && (room || held) {
             if !held {
                 app.assistant.files.push(ChatFile {
+                    workbook: None,
                     key: token.clone(),
                     view,
                     state: FileState::Ready,

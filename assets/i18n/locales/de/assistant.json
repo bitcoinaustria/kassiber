@@ -33,6 +33,12 @@
     "recentChats": "Letzte Chats"
   },
   "pdf": {
+    "openSheet": "{{name}} neben dem Chat öffnen",
+    "askRange": "Auswahl besprechen",
+    "range": "Blatt {{sheet}} · {{range}}",
+    "expiredRange": "Die Arbeitsmappe dieser Auswahl ist nicht mehr angehängt. Wähle die Zellen erneut aus.",
+    "zoomIn": "Vergrößern",
+    "zoomOut": "Verkleinern",
     "add": "Zum Chat hinzufügen",
     "addCsv": "{{name}} zum Chat hinzufügen",
     "addWorkbook": "Arbeitsmappe zum Chat hinzufügen",
@@ -45,7 +51,7 @@
     "restore": "Chat neben dem Dokument anzeigen",
     "show": "Dokument anzeigen",
     "external": "Extern öffnen",
-    "tabs": "Gespeicherte Dokumente",
+    "tabs": "Dokumente",
     "close": "{{name}} schließen",
     "resize": "Größe von Chat und Dokument ändern",
     "failed": "Vorschau nicht verfügbar",
@@ -388,6 +394,7 @@
     "note": "Zwischenstand"
   },
   "facts": {
+    "calculationOutput": "Rechenergebnis anzeigen",
     "localCalculation": "Lokales Ergebnis · Buch unverändert",
     "localSimulation": "Auf diesem Gerät berechnet",
     "walletRules": "Signaturregeln der Wallets",

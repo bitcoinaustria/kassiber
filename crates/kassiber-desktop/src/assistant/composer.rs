@@ -269,7 +269,10 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) 
         for f in &a.files {
             let uploading = f.state == FileState::Uploading;
             let remove = (!uploading).then(|| f.key.clone());
-            files = files.child(attachment_card(tk, &f.view, uploading, remove));
+            let preview = f.workbook.as_ref().map(|w| Arc::downgrade(&w.0));
+            files = files.child(attachment_card(
+                app, tk, &f.view, uploading, remove, preview,
+            ));
         }
         surface = surface.child(files);
     }
@@ -1025,7 +1028,14 @@ fn remove_badge(tk: &Tk, key: String, label: String, help: String) -> El {
 
 /// `ChatAttachmentCard`: a type tile, the name, the type and size, and a remove button on hover
 /// when `remove` names the file.
-pub fn attachment_card(tk: &Tk, f: &AttachmentView, uploading: bool, remove: Option<String>) -> El {
+pub fn attachment_card(
+    app: &App,
+    tk: &Tk,
+    f: &AttachmentView,
+    uploading: bool,
+    remove: Option<String>,
+    preview: Option<std::sync::Weak<Vec<u8>>>,
+) -> El {
     let glyph: &'static Icon = match kind_of(&f.filename, f.kind.as_deref()) {
         Some("spreadsheet" | "delimited") => &I::FILE_SPREADSHEET,
         Some("pdf") => &I::FILE_TEXT,
@@ -1079,6 +1089,16 @@ pub fn attachment_card(tk: &Tk, f: &AttachmentView, uploading: bool, remove: Opt
                 )
                 .child(card_caption(tk, details)),
         );
+    if let Some(snapshot) = preview.filter(|p| super::pdf::attached(app, p).is_some()) {
+        let label = tr("assistant:pdf.openSheet", &[("name", &f.filename)]);
+        card = card
+            .role("button")
+            .focusable(true)
+            .label(label.clone())
+            .help(label)
+            .hover(tk.accent)
+            .on_press(move |a: &mut App| super::pdf::open_workbook(a, &snapshot));
+    }
     if let Some(k) = remove {
         let named = tr(
             "assistant:composer.removeAttachmentNamed",
@@ -1251,6 +1271,7 @@ fn enqueue(app: &mut App, book: chat::Book, name: String, bytes: Arc<Vec<u8>>) -
         filename: name,
     };
     app.assistant.files.push(ChatFile {
+        workbook: None,
         key: key.clone(),
         view,
         state: FileState::Uploading,
@@ -1360,6 +1381,9 @@ pub fn on_upload_reply(app: &mut App, r: &crate::app::Reply) {
         }
         if let Some(f) = app.assistant.files.iter_mut().find(|f| f.key == u.key) {
             f.state = FileState::Ready;
+            if !token.is_empty() && ext(&f.view.filename) == "xlsx" {
+                f.workbook = Some(super::model::Workbook(u.bytes));
+            }
             if !token.is_empty() {
                 f.key = token;
             }
@@ -1425,6 +1449,7 @@ mod tests {
     fn queue(app: &mut App, key: &str, name: &str) {
         let book: chat::Book = ("w".into(), "p".into());
         app.assistant.files.push(ChatFile {
+            workbook: None,
             key: key.into(),
             view: AttachmentView {
                 filename: name.into(),
@@ -1511,6 +1536,7 @@ mod tests {
     fn the_file_limit_counts_sent_and_queued_files() {
         let book: chat::Book = ("w".into(), "p".into());
         let held = |key: &str| ChatFile {
+            workbook: None,
             key: key.into(),
             view: AttachmentView::default(),
             state: FileState::Ready,

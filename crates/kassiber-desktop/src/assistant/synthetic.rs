@@ -808,6 +808,23 @@ pub fn load_dense_chart(a: &mut App) {
     a.assistant.synthetic = true;
 }
 
+pub fn load_calculation(a: &mut App) {
+    let user = Msg::new(
+        "uc",
+        Role::User,
+        "Do the deposits add up to the amount in my sheet?",
+    );
+    let mut reply = assistant(
+        "ac",
+        "I’ll compare the incoming payments with the sheet total.",
+    );
+    reply.provenance = Some(json!({
+        "local_results":[{"calculation": r#"{"payment_count":3,"deposits_sat":"14500","expected_sat":"14500","totals_match":true}"#}]
+    }));
+    a.assistant.messages = vec![user, reply];
+    a.assistant.synthetic = true;
+}
+
 pub fn load_code(a: &mut App) {
     let user = Msg::new(
         "uc",
@@ -1239,6 +1256,7 @@ pub fn load_queue(a: &mut App, n: usize) {
     // The default scene book has no ids yet; the rows only need a book to belong to.
     let book = super::chat::book_now(a).unwrap_or_else(|| ("synthetic".into(), "book".into()));
     let ledger = ChatFile {
+        workbook: None,
         key: "file-q1".into(),
         view: AttachmentView {
             filename: "kraken-ledger-2025.csv".into(),
@@ -1332,6 +1350,7 @@ pub fn load_interleaved(a: &mut App, done: bool) {
 pub fn files() -> Vec<ChatFile> {
     vec![
         ChatFile {
+            workbook: None,
             key: "file-1".into(),
             view: AttachmentView {
                 filename: "kraken-ledger-2025.csv".into(),
@@ -1342,6 +1361,7 @@ pub fn files() -> Vec<ChatFile> {
             book: None,
         },
         ChatFile {
+            workbook: None,
             key: "file-2".into(),
             view: AttachmentView {
                 filename: "bank-statement-march.pdf".into(),
@@ -1352,6 +1372,7 @@ pub fn files() -> Vec<ChatFile> {
             book: None,
         },
         ChatFile {
+            workbook: None,
             key: "file-3".into(),
             view: AttachmentView {
                 filename: "receipt.png".into(),
@@ -1379,6 +1400,7 @@ pub const LONG_MODEL: &str = "hf.co/unsloth/Qwen3.6-35B-A3B-Instruct-2507-GGUF:U
 /// with no extension break, and one name without spaces or separators.
 pub fn long_files() -> Vec<ChatFile> {
     let file = |key: &str, name: &str, kind: &str, size: u64, state: FileState| ChatFile {
+        workbook: None,
         key: key.into(),
         view: AttachmentView {
             filename: name.into(),

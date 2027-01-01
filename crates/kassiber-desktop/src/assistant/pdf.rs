@@ -19,6 +19,7 @@ const INITIAL: f32 = 0.4;
 const MAX_TABS: usize = 4;
 
 struct Tab {
+    upload: Option<Weak<Vec<u8>>>,
     name: String,
     doc: Saved,
     attachments: std::collections::HashMap<String, String>,
@@ -36,7 +37,68 @@ pub(super) struct Tabs {
 
 pub(super) fn active(app: &App) -> bool {
     let tabs = &app.assistant.thread.pdf;
-    !tabs.items.is_empty() && tabs.items.iter().all(|tab| report::allowed(app, &tab.name))
+    !tabs.items.is_empty() && tabs.items.iter().all(|tab| available(app, tab))
+}
+
+fn available(app: &App, tab: &Tab) -> bool {
+    match &tab.upload {
+        Some(snapshot) => attached(app, snapshot).is_some(),
+        None => report::allowed(app, &tab.name),
+    }
+}
+
+pub(super) fn attached<'a>(
+    app: &'a App,
+    snapshot: &Weak<Vec<u8>>,
+) -> Option<&'a super::model::ChatFile> {
+    let a = &app.assistant;
+    if app.locked
+        || !app.prefs.ai_features
+        || app.prefs.hide_sensitive()
+        || a.book.is_none()
+        || a.book != super::chat::book_now(app)
+    {
+        return None;
+    }
+    a.files.iter().chain(&a.chat_files).find(|f| {
+        f.book == a.book
+            && f.workbook
+                .as_ref()
+                .is_some_and(|w| snapshot.ptr_eq(&Arc::downgrade(&w.0)))
+    })
+}
+
+pub(super) fn open_workbook(app: &mut App, snapshot: &Weak<Vec<u8>>) {
+    let Some(file) = attached(app, snapshot) else {
+        return;
+    };
+    let name = file.view.filename.clone();
+    let Some(bytes) = snapshot.upgrade() else {
+        return;
+    };
+    super::open_panel(app);
+    let tabs = &mut app.assistant.thread.pdf;
+    tabs.chat = false;
+    tabs.menu = None;
+    tabs.split.maximized = false;
+    if let Some(i) = tabs
+        .items
+        .iter()
+        .position(|tab| tab.upload.as_ref().is_some_and(|s| s.ptr_eq(snapshot)))
+    {
+        tabs.current = i;
+        return;
+    }
+    if tabs.items.len() == MAX_TABS {
+        tabs.items.remove(0);
+    }
+    tabs.current = tabs.items.len();
+    tabs.items.push(Tab {
+        name,
+        upload: Some(snapshot.clone()),
+        doc: Saved::workbook(bytes),
+        attachments: Default::default(),
+    });
 }
 
 pub(super) fn previewable(name: &str) -> bool {
@@ -61,7 +123,7 @@ pub(super) fn page(app: &App, name: &str) -> Option<String> {
         .pdf
         .items
         .iter()
-        .find(|t| t.name == name)?;
+        .find(|t| t.upload.is_none() && t.name == name)?;
     let v = tab.doc.viewer.as_ref()?;
     Some(format!("{} / {}", v.page(), v.pages()?))
 }
@@ -71,7 +133,11 @@ pub(super) fn show(app: &mut App, name: &str) {
         return;
     }
     let tabs = &mut app.assistant.thread.pdf;
-    if let Some(i) = tabs.items.iter().position(|t| t.name == name) {
+    if let Some(i) = tabs
+        .items
+        .iter()
+        .position(|t| t.upload.is_none() && t.name == name)
+    {
         tabs.current = i;
         tabs.chat = false;
     } else {
@@ -83,7 +149,11 @@ pub(super) fn open(app: &mut App, name: &str, path: PathBuf) {
     let tabs = &mut app.assistant.thread.pdf;
     tabs.chat = false;
     tabs.menu = None;
-    if let Some(i) = tabs.items.iter().position(|tab| tab.name == name) {
+    if let Some(i) = tabs
+        .items
+        .iter()
+        .position(|tab| tab.upload.is_none() && tab.name == name)
+    {
         tabs.current = i;
         return;
     }
@@ -93,6 +163,7 @@ pub(super) fn open(app: &mut App, name: &str, path: PathBuf) {
     }
     tabs.current = tabs.items.len();
     tabs.items.push(Tab {
+        upload: None,
         name: name.to_owned(),
         doc: Saved::open(path),
         attachments: Default::default(),
@@ -201,11 +272,14 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
     if app.assistant.thread.pdf.items.is_empty() {
         return false;
     }
-    if !active(app) {
-        app.assistant.thread.pdf = Tabs::default();
-        return true;
-    }
     let mut changed = false;
+    // Removing one workbook should leave the other open documents in place.
+    for i in (0..app.assistant.thread.pdf.items.len()).rev() {
+        if !available(app, &app.assistant.thread.pdf.items[i]) {
+            close(app, i);
+            changed = true;
+        }
+    }
     for tab in &mut app.assistant.thread.pdf.items {
         changed |= tab.doc.poll(tx);
     }
@@ -229,7 +303,12 @@ fn zoom(app: &mut App, value: Zoom) {
     }
 }
 
-fn key(app: &mut App, event: &KeyEvent, _: &mut Tx) -> bool {
+mod workbook;
+
+fn key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if workbook::key(app, event, tx) {
+        return true;
+    }
     let Some(action) = current(app).and_then(|d| d.viewer.as_ref()?.shortcut(event)) else {
         return false;
     };
@@ -317,14 +396,23 @@ impl Split {
         let bar = tabs::bar(app, tk, width, self.compact);
         let doc = &selected.doc;
         let paper = if let Some(table) = &doc.grid {
-            grid::view(
+            let h = if table.interactive { tk.r(2.25) } else { 0. };
+            let grid = grid::view(
                 |a| current(a)?.grid.as_mut(),
                 tk,
                 table,
                 &selected.name,
                 width,
-                height,
-            )
+                (height - h).max(1.),
+            );
+            if table.interactive {
+                col()
+                    .size(width, height)
+                    .child(workbook::bar(tk, table, h, width))
+                    .child(grid)
+            } else {
+                grid
+            }
         } else if let Some(v) = doc.viewer.as_ref().filter(|v| !v.failed()) {
             v.embedded(tk, controls(), width, height)
         } else if doc.loading() {
@@ -336,16 +424,15 @@ impl Split {
                 .child(crate::ui::loading(tk.r(1.25), tk.muted_fg))
         } else {
             let name = selected.name.clone();
-            col()
-                .size(width, height)
-                .center()
-                .gap(tk.r(0.75))
-                .child(
-                    text(t("assistant:pdf.failed"))
-                        .font(tk.tsm(500.))
-                        .color(tk.muted_fg),
-                )
-                .child(
+            let failed = col().size(width, height).center().gap(tk.r(0.75)).child(
+                text(t("assistant:pdf.failed"))
+                    .font(tk.tsm(500.))
+                    .color(tk.muted_fg),
+            );
+            if selected.upload.is_some() {
+                failed
+            } else {
+                failed.child(
                     button(
                         tk,
                         "asst-pdf-fallback",
@@ -357,6 +444,7 @@ impl Split {
                     )
                     .on_press(move |a: &mut App| report::action(a, &name, Act::Open)),
                 )
+            }
         };
         col()
             .key("asst-pdf")
@@ -394,11 +482,141 @@ mod tests {
             .unwrap()
             .to_owned();
         a.assistant.thread.pdf.items.push(Tab {
+            upload: None,
             name,
             doc: Saved::default(),
             attachments: Default::default(),
         });
         a
+    }
+
+    #[test]
+    fn workbook_card_drag_and_ask_only_add_a_range_until_send() {
+        use crate::assistant::{composer, quote};
+        use serde_json::json;
+        use std::time::{Duration, Instant};
+        let size = (960., 520.);
+        let spec = rune::AppSpec::new("Workbook", size, chat::tests::ready_app, |app, _| {
+            let tk = app.tk();
+            if active(app) {
+                Split {
+                    width: 960.,
+                    height: 520.,
+                    left: 0.,
+                    min: 0.,
+                    max: 0.,
+                    compact: true,
+                }
+                .view(app, &tk)
+            } else if let Some(file) = app.assistant.files.first() {
+                col()
+                    .size(960., 520.)
+                    .child(rune::row().child(composer::attachment_card(
+                        app,
+                        &tk,
+                        &file.view,
+                        false,
+                        Some(file.key.clone()),
+                        file.workbook.as_ref().map(|w| Arc::downgrade(&w.0)),
+                    )))
+            } else {
+                col()
+            }
+        });
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        let a = &mut rt.state;
+        open_panel(a);
+        let bytes = Arc::new(kassiber_test_support::xlsx::journal_workbook());
+        composer::attach_document(a, "sample.xlsx".into(), bytes.clone()).unwrap();
+        composer::on_upload_reply(
+            a,
+            &crate::app::Reply {
+                kind: "ui.chat.attachments.upload".into(),
+                data: json!({"complete":true,"document_token":"sheet-copy"}),
+                error: None,
+                error_detail: serde_json::Value::Null,
+                elapsed: Default::default(),
+            },
+        );
+        chat::replace_draft(a, "Check these ", false);
+        let sent = a.sent.len();
+        let tap = |rt: &mut rune::Runtime<App>, k: &str| {
+            for _ in 0..4 {
+                rt.frame(0.1);
+            }
+            let (x, y) = rt.find(k).expect(k);
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+        };
+        assert!(attached(&rt.state, &Arc::downgrade(&bytes)).is_some());
+        rt.try_click("asst-file-sheet-copy").unwrap();
+        assert!(active(&rt.state));
+        let mut tx = Tx::default();
+        let start = Instant::now();
+        while current(&mut rt.state).unwrap().loading() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            poll(&mut rt.state, &mut tx);
+            std::thread::yield_now();
+        }
+        tap(&mut rt, "asst-sheet-1");
+        for _ in 0..4 {
+            rt.frame(0.1);
+        }
+        assert!(rt.find("asst-pdf-external").is_none());
+        let tk = rt.state.tk();
+        let x = tk.r(4.);
+        let y = tk.r(2.5 + 2.25 + 1.55 * 1.5);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x, y + tk.r(1.55 * 2.));
+        rt.pointer_up(x, y + tk.r(1.55 * 2.));
+        rt.frame(0.1);
+        let grid = current(&mut rt.state).unwrap().grid.as_ref().unwrap();
+        assert_eq!(grid.selected, 1);
+        assert_eq!(grid.selection.unwrap().address(), "A1:A3");
+        rt.try_click("asst-ask-range").unwrap();
+        let a = &mut rt.state;
+        assert_eq!(sent, a.sent.len());
+        assert_eq!(chat::file_count(a), 1);
+        assert!(a.assistant.draft.text.starts_with("Check these "));
+        assert_eq!(quote::snapshot(a).len(), 1);
+        assert!(a.assistant.draft.text.contains("A1:A3"));
+        assert!(a.assistant.draft.focused);
+        assert!(a.assistant.thread.pdf.chat);
+        let mut marks = quote::snapshot(a);
+        let mut other = a.assistant.files[0].clone();
+        other.workbook = Some(crate::assistant::model::Workbook(Arc::new(
+            bytes.as_ref().clone(),
+        )));
+        assert!(!quote::resolve_ranges(&mut marks, [&other].into_iter()));
+        assert!(quote::resolve_ranges(
+            &mut marks,
+            [&other, &a.assistant.files[0]].into_iter()
+        ));
+        assert!(quote::message(&marks, a.assistant.draft.text.trim(), true).contains("file-2"));
+        chat::submit(a);
+        let (_, args) = a.sent.iter().find(|(k, _)| k == "ai.chat").unwrap();
+        let message = args["messages"][0]["content"].as_str().unwrap();
+        assert!(message.contains("file-1") && message.contains("A1:A3"));
+        assert!(
+            !message.contains("sample.xlsx")
+                && !message.contains("sheet-copy")
+                && !message.contains("Buchungen")
+        );
+        assert_eq!(
+            args["attachments"],
+            json!([{"token":"sheet-copy","new":true}])
+        );
+        let snapshot = a.assistant.messages[0].previews[0].clone();
+        close_current(a);
+        open_workbook(a, &snapshot);
+        assert!(active(a));
+        chat::remove_chat_file(a, "sheet-copy");
+        assert!(!active(a));
+        poll(a, &mut tx);
+        open_workbook(a, &snapshot);
+        assert!(a.assistant.thread.pdf.items.is_empty());
     }
 
     #[test]
@@ -680,6 +898,23 @@ mod tests {
     }
 
     #[test]
+    fn expired_workbook_leaves_the_report_open() {
+        let mut a = sample();
+        let tabs = &mut a.assistant.thread.pdf;
+        tabs.items.push(Tab {
+            upload: Some(Weak::new()),
+            name: "expired.xlsx".into(),
+            doc: Saved::default(),
+            attachments: Default::default(),
+        });
+        tabs.current = 1;
+        assert!(poll(&mut a, &mut Tx::default()));
+        assert!(active(&a));
+        assert_eq!(a.assistant.thread.pdf.items.len(), 1);
+        assert_eq!(a.assistant.thread.pdf.current, 0);
+    }
+
+    #[test]
     fn tab_lifetime_is_bounded_by_masking_book_and_chat() {
         for change in 0..4 {
             let mut app = sample();
@@ -719,6 +954,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!({"report_filename":other}));
         a.assistant.thread.pdf.items.push(Tab {
+            upload: None,
             name: other.into(),
             doc: Saved::fixture(b"%PDF-second"),
             attachments: Default::default(),

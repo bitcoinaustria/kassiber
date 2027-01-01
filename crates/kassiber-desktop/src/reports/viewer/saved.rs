@@ -224,6 +224,19 @@ impl Saved {
         doc
     }
 
+    pub(crate) fn workbook(bytes: Bytes) -> Self {
+        let mut doc = Self::default();
+        doc.load(1, move |_, cancelled| {
+            if cancelled() {
+                return None;
+            }
+            let mut grid = table::read(&bytes, false)?;
+            grid.interactive = true;
+            Some(Loaded::Grid(None, grid))
+        });
+        doc
+    }
+
     pub fn open(path: PathBuf) -> Self {
         let mut doc = Self::default();
         let ext = path

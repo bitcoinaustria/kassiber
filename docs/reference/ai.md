@@ -1802,6 +1802,10 @@ reading book or worksheet data, preparing dates, running JavaScript or
 displaying the result. The calculator cannot apply edits. Ask for a
 reviewed change using the book tools when you want to update records.
 A displayed calculation is unavailable to the model on the next turn.
+In desktop chat the model's introduction comes first. The desktop can
+display a flat set of named numbers and flags as a table. Other structured
+output can be expanded locally. The model chose the calculation and its
+labels. Check them against the source before relying on a result.
 
 The provider receives the normal conversation and any other context and
 tool results permitted by the sharing settings. **A local calculation does
@@ -2778,6 +2782,11 @@ Editing a queued check or retrying a failed send restores the files
 with an empty message. Sending again without typing keeps the check read-only.
 A later turn that widens sharing requires recipient review before the
 original can travel with the conversation.
+
+Click a live XLSX attachment to [preview it beside chat](desktop.md).
+**Ask about selection** adds a reference to the current file, sheet number
+and cell range. It leaves the draft unsent. The range does not restrict
+which cells the attachment tools can read. The usual file permissions apply.
 
 With only CSV, TSV, XLSX or XLSM files attached,
 pressing Send without a message checks the newly attached tables locally
