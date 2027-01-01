@@ -18,6 +18,7 @@
     "messageCount_other": "{{count}} messages",
     "incognito": "Incognito",
     "incognitoTitle": "Incognito: do not store this conversation.",
+    "exportTrace": "Export trace (JSONL)",
     "exportChat": "Export",
     "clearChat": "Clear chat",
     "moreActions": "More actions",

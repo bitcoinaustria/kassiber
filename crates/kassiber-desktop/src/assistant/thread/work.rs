@@ -51,6 +51,7 @@ pub const CARD_OUT: f64 = 0.18;
 /// A consent the user answered here: what it asked, the answer and when.
 #[derive(Clone, Debug)]
 pub struct Decided {
+    pub decision: String,
     pub consent: Consent,
     pub allowed: bool,
     pub at: f64,

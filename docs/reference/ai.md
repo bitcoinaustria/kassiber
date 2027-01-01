@@ -1789,6 +1789,17 @@ a calculation returned to the model. Privacy mode hides these details.
 Kassiber omits the underlying read payloads and keeps local-only programs
 out of the work log.
 
+In the desktop Assistant, **More actions → Export trace (JSONL)** writes
+one record per message. Export before closing the conversation for the most
+detail. Restored chats can lack live tool events and approval choices.
+The export includes the available tool arguments and results without the
+Markdown export's 4,000-character limit. It preserves the limits and
+redactions applied before the desktop received them. A user choice records
+the button pressed. Check the call status and result to see what ran.
+Timeline text offsets count UTF-8 bytes within the message. No reasoning
+segments or attachment files are included. Treat the file as sensitive
+and review the examples before using them for training.
+
 **Who receives the result depends on the chat's permissions.**
 
 - Arithmetic on values the model supplied or the previous read it already

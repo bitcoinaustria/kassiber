@@ -1719,6 +1719,7 @@ pub fn send_consent(app: &mut App, call_id: &str, decision: &str) {
         return;
     };
     let d = super::thread::work::Decided {
+        decision: decision.to_owned(),
         consent: pending.remove(index),
         allowed: decision != "deny",
         at: app.clock,
