@@ -36,17 +36,21 @@ pub(crate) fn open(a: &mut App, path: PathBuf, external: Option<crate::toastopen
     else {
         return false;
     };
-    if !visible(a) || !kassiber_paths::core_storage::local_path(&path) {
+    if !visible(a) {
         return true;
     }
+    let name = name.to_owned();
+    let Some(doc) = Saved::open(path) else {
+        return true;
+    };
     if crate::assistant::expanded(a) {
         crate::assistant::hide_panel(a)
     }
     a.reports.document = Some(Document {
-        name: name.to_owned(),
+        name,
         route: a.route.path().to_owned(),
         generation: a.book_generation,
-        doc: Saved::open(path),
+        doc,
         external,
     });
     true
@@ -252,7 +256,8 @@ fn opened_csv_keeps_rows_and_snapshot_until_privacy_changes() {
     let mut a = crate::app::tests::quiet_app();
     a.prefs.ai_features = false;
     a.route = crate::app::Route("/imports".into());
-    let path = std::env::temp_dir().join(format!("viewer-{}.csv", std::process::id()));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("viewer.csv");
     let data = b"date,amount\n2026-04-04,1250\n";
     fs::write(&path, data).unwrap();
     assert!(open(&mut a, path.clone(), None));

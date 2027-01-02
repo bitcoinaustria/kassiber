@@ -241,7 +241,21 @@ impl Saved {
         doc
     }
 
-    pub fn open(path: PathBuf) -> Self {
+    pub fn open(path: PathBuf) -> Option<Self> {
+        // std::fs::canonicalize returns a verbatim drive path on Windows.
+        // Match ImportEntry's DOS spelling without resolving any links here.
+        #[cfg(windows)]
+        let path = match path.components().next() {
+            Some(std::path::Component::Prefix(p))
+                if matches!(p.kind(), std::path::Prefix::VerbatimDisk(_)) =>
+            {
+                kassiber_paths::windows::python_resolved_path(&path)
+            }
+            _ => path,
+        };
+        if !kassiber_paths::core_storage::local_path(&path) {
+            return None;
+        }
         let mut doc = Self::default();
         let ext = path
             .extension()
@@ -278,7 +292,7 @@ impl Saved {
                 _ => None,
             }
         });
-        doc
+        Some(doc)
     }
 
     /// Only offer a snapshot that the viewer successfully displayed.
@@ -447,7 +461,7 @@ mod tests {
             include_bytes!("../../../../kassiber/tests/data/statement-10-pages.pdf"),
         )
         .unwrap();
-        let mut doc = Saved::open(path.clone());
+        let mut doc = Saved::open(path.clone()).unwrap();
         let v = wait(&mut doc);
         assert_eq!(v.pages(), Some(10));
         assert_eq!(v.page(), 1);
@@ -470,5 +484,18 @@ mod tests {
         );
         doc.request(11);
         assert!(!doc.loading());
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn saved_documents_reject_network_and_device_paths_before_loading() {
+    for path in [
+        r"\\server\share\report.csv",
+        r"\\?\UNC\server\share\report.csv",
+        r"\\.\C:\report.csv",
+        r"\\?\C:\folder\..\report.csv",
+    ] {
+        assert!(Saved::open(path.into()).is_none());
     }
 }

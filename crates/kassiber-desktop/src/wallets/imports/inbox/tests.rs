@@ -2073,7 +2073,10 @@ fn opening_an_import_and_asking_stages_the_viewed_file_without_sending() {
             elapsed: Default::default(),
         },
     );
-    let path = std::env::temp_dir().join(format!("chat-import-{}.csv", std::process::id()));
+    let dir = tempfile::tempdir().unwrap();
+    let path = kassiber_paths::canonicalize(dir.path())
+        .unwrap()
+        .join("chat-import.csv");
     let data = b"date,amount\n2026-04-04,1250\n2026-04-05,1350\n";
     fs::write(&path, data).unwrap();
     inspect(a, std::slice::from_ref(&path));

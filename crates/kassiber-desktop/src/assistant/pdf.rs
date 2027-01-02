@@ -164,6 +164,9 @@ pub(super) fn open(app: &mut App, name: &str, path: PathBuf) {
         tabs.current = i;
         return;
     }
+    let Some(doc) = Saved::open(path) else {
+        return;
+    };
     // Bound the snapshot and decoded page memory even for very long chats.
     if tabs.items.len() == MAX_TABS {
         tabs.items.remove(0);
@@ -173,7 +176,7 @@ pub(super) fn open(app: &mut App, name: &str, path: PathBuf) {
         stored: None,
         upload: None,
         name: name.to_owned(),
-        doc: Saved::open(path),
+        doc,
         attachments: Default::default(),
     });
 }
@@ -718,7 +721,7 @@ mod tests {
         let sent = a.sent.len();
         let tab = &mut a.assistant.thread.pdf.items[0];
         tab.name = name.into();
-        tab.doc = Saved::open(dir.clone());
+        tab.doc = Saved::open(dir.clone()).unwrap();
         let mut tx = Tx::default();
         let start = Instant::now();
         while tab.doc.loading() {
