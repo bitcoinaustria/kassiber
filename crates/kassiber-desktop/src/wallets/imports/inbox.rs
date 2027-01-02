@@ -82,6 +82,8 @@ pub(super) struct State {
     answering: Vec<batch::Answering>,
     /// The imports of this list that can be taken back, oldest first.
     runs: Vec<batch::Run>,
+    /// Expired quick Undo receipts still identify files and questions for history Undo.
+    history_only: Vec<batch::Run>,
     /// An import or its undo on its way: the answer still counts after leaving.
     applying: Option<Ticket>,
     /// Book that dispatched the import. Its receipt cannot authorize another book.
@@ -344,8 +346,9 @@ impl State {
 
     fn keep_questions(&mut self, key: &str, entry: batch::Entry) {
         let undo = self
-            .runs
+            .history_only
             .iter()
+            .chain(&self.runs)
             .rev()
             .find(|run| run.files.iter().any(|file| file == key))
             .map(|run| run.undo.clone());
@@ -425,6 +428,7 @@ impl State {
             matching: old.matching.filter(|_| old.applying.is_some()),
             tables: old.tables,
             runs: old.runs,
+            history_only: old.history_only,
             statement: old.statement.filter(|_| old.applying.is_some()),
             applying: old.applying,
             applying_book: old.applying_book,

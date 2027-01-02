@@ -1356,6 +1356,28 @@ fn expire_undo(a: &mut App) {
 }
 
 #[test]
+fn history_still_identifies_receipts_after_quick_undo_expires() {
+    for replace in [false, true] {
+        let mut a = holding();
+        batch::undo(&mut a);
+        expire_undo(&mut a);
+        st(&mut a).leave();
+        batch::undo(&mut a);
+        assert_eq!(sent(&a, UNDO).len(), 1);
+        if replace {
+            st(&mut a).clear_files();
+        }
+        super::super::reversed(&mut a, "other");
+        assert_eq!(held(&mut a), ["t1", "t2", "t3"]);
+        super::super::reversed(&mut a, "u1");
+        assert!(held(&mut a).is_empty());
+        if !replace {
+            assert_eq!(stopped(&mut a), ["hash-1", "hash-2"]);
+        }
+    }
+}
+
+#[test]
 fn a_refused_undo_changes_nothing_and_names_the_import_runs() {
     let mut a = imported();
     batch::undo(&mut a);

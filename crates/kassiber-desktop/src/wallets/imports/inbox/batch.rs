@@ -433,8 +433,13 @@ impl State {
         self.expire();
         self.earlier
             .retain(|entry| entry.undo.as_deref() != Some(id));
-        if let Some(at) = self.runs.iter().position(|run| run.undo == id) {
-            let run = self.runs.remove(at);
+        let run = [&mut self.runs, &mut self.history_only]
+            .into_iter()
+            .find_map(|runs| {
+                let at = runs.iter().position(|run| run.undo == id)?;
+                Some(runs.remove(at))
+            });
+        if let Some(run) = run {
             self.undone.extend(run.files.iter().cloned());
             self.forget_wallets(&run.created);
             self.stop(run.files);
@@ -464,8 +469,8 @@ impl State {
     }
 
     /// The wallets `files` went to, whose pages list the import runs.
-    fn wallets_of(&self, files: &[String]) -> BTreeSet<String> {
-        let entries = files.iter().filter_map(|k| self.results.get(k)?.as_ref());
+    fn wallets_of<'a>(&self, files: impl Iterator<Item = &'a String>) -> BTreeSet<String> {
+        let entries = files.filter_map(|k| self.results.get(k)?.as_ref());
         entries.filter_map(|e| e.wallet_id.clone()).collect()
     }
 
@@ -737,7 +742,7 @@ fn undone(app: &mut App, r: &Reply) {
         // removed. Earlier imports never received an undo request.
         st.undoing = false;
         st.notice = Some(Notice::Lost);
-        st.runs.clear();
+        st.history_only.append(&mut st.runs);
         // Keep destination IDs for the core to check. A previous explicit
         // "new" request must not bypass that check on retry.
         for key in &run.files {
@@ -765,15 +770,16 @@ fn undone(app: &mut App, r: &Reply) {
             } else if details["blocker"] == "newer_import" {
                 Notice::NewerImport
             } else {
-                Notice::Changed(st.wallets_of(&run.files))
+                Notice::Changed(st.wallets_of(run.files.iter()))
             });
             st.runs.push(run);
         } else if r.error_detail["code"] == "inbox_undo_unavailable"
             && r.error_detail["details"]["cause"] == "expired"
         {
-            let mut files = run.files;
-            files.extend(st.runs.drain(..).flat_map(|run| run.files));
-            st.notice = Some(Notice::Gone(st.wallets_of(&files)));
+            st.runs.push(run);
+            let files = st.runs.iter().flat_map(|run| &run.files);
+            st.notice = Some(Notice::Gone(st.wallets_of(files)));
+            st.history_only.append(&mut st.runs);
         } else {
             st.runs.push(run);
             st.notice = Some(Notice::UndoRetry);
@@ -989,7 +995,7 @@ fn renamed(app: &mut App, r: &Reply) {
             Some("inbox-rename"),
         );
     }
-    for run in &mut st.runs {
+    for run in st.runs.iter_mut().chain(&mut st.history_only) {
         if let Some(label) = run.created.get_mut(&done.wallet) {
             label.clone_from(&done.label);
         }
