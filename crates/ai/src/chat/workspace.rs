@@ -119,6 +119,85 @@ pub fn save_generated(
     })
 }
 
+/// Only fetch one level. A recorded batch is a historical reference, never
+/// authority to reopen the same filename on the user's computer.
+fn imports(conn: &Connection, profile: &str, args: &Value) -> Result<Value, AppError> {
+    let page = match get(args, "page") {
+        Some(Value::Int(n)) => i64::try_from(n.clone()).map_err(|_| invalid())?,
+        _ => return Err(invalid()),
+    };
+    if !(0..=i32::MAX as i64).contains(&page) {
+        return Err(invalid());
+    }
+    let wallet = field(args, "wallet")?;
+    let format = field(args, "format")?;
+    let search = field(args, "search")?;
+    let group = format.is_empty();
+    let sql = if group {
+        "SELECT coalesce(b.wallet_id,''),coalesce(w.label,''),b.source_format,count(*)
+         FROM import_batches b LEFT JOIN wallets w ON w.id=b.wallet_id AND w.profile_id=b.profile_id
+         WHERE b.profile_id=?1 AND b.source_filename IS NOT NULL AND b.source_filename!=''
+         AND (instr(lower(w.label),lower(?2)) OR instr(lower(b.source_format),lower(?2))
+              OR instr(lower(b.source_filename),lower(?2)) OR instr(b.imported_at,?2))
+         GROUP BY b.wallet_id,b.source_format ORDER BY w.label COLLATE NOCASE,b.wallet_id,b.source_format
+         LIMIT 51 OFFSET ?3"
+    } else {
+        "SELECT b.source_filename,b.imported_at,b.import_sequence,b.rows_inserted,b.rows_updated,b.rows_skipped,b.file_sha256
+         FROM import_batches b WHERE b.profile_id=?1 AND coalesce(b.wallet_id,'')=?4
+         AND b.source_format=?5 AND b.source_filename IS NOT NULL AND b.source_filename!=''
+         AND (instr(lower(b.source_filename),lower(?2)) OR instr(b.imported_at,?2))
+         ORDER BY b.import_sequence DESC,b.imported_at DESC,b.id DESC LIMIT 51 OFFSET ?3"
+    };
+    let mut statement = conn.prepare(sql).map_err(db)?;
+    let mut cursor = if group {
+        statement.query(params![profile, search, page * 50])
+    } else {
+        statement.query(params![profile, search, page * 50, wallet, format])
+    }
+    .map_err(db)?;
+    let mut items = vec![];
+    while let Some(row) = cursor.next().map_err(db)? {
+        let text = |i: usize| {
+            row.get::<_, Option<String>>(i)
+                .map(|v| v.unwrap_or_default())
+                .map_err(db)
+        };
+        let number = |i: usize| {
+            row.get::<_, Option<i64>>(i)
+                .map(|n| Value::from(n.unwrap_or(0)))
+                .map_err(db)
+        };
+        items.push(if group {
+            dict([
+                ("wallet", s(text(0)?)),
+                ("label", s(text(1)?)),
+                ("format", s(text(2)?)),
+                ("count", number(3)?),
+            ])
+        } else {
+            let filename = text(0)?;
+            dict([
+                (
+                    "name",
+                    s(filename.rsplit(['/', '\\']).next().unwrap_or_default()),
+                ),
+                ("date", s(text(1)?)),
+                ("version", number(2)?),
+                ("added", number(3)?),
+                ("updated", number(4)?),
+                ("skipped", number(5)?),
+                ("digest", s(text(6)?.chars().take(12).collect::<String>())),
+            ])
+        });
+    }
+    let more = items.len() > 50;
+    items.truncate(50);
+    Ok(dict([
+        ("imports", Value::List(items)),
+        ("more", Value::Bool(more)),
+    ]))
+}
+
 pub(super) fn run(
     conn: &Connection,
     args: &Value,
@@ -135,6 +214,9 @@ pub(super) fn run(
         Ok(p)
     };
     let p = check(scope)?;
+    if action == "imports" {
+        return imports(conn, &p, args);
+    }
     // Verify the live connection, independent of chat history preferences.
     let encrypted = encrypted(conn)?;
     if action == "list" {
@@ -294,6 +376,40 @@ mod tests {
             assert!(request("a", "delete", &id, "").is_err());
             c.execute("DELETE FROM profiles WHERE id='a'", []).unwrap();
             assert!(request("a", "read", &id, "").is_err());
+        }
+    }
+    #[test]
+    fn history_groups_and_pages_distinct_versions_without_returning_paths() {
+        let c = fixture(true);
+        c.execute_batch("CREATE TABLE wallets(id TEXT,profile_id TEXT,label TEXT);
+        INSERT INTO wallets VALUES('wallet','a','Savings');
+        CREATE TABLE import_batches(id INTEGER PRIMARY KEY,profile_id TEXT,wallet_id TEXT,source_format TEXT,source_filename TEXT,imported_at TEXT,import_sequence INTEGER,rows_inserted INTEGER,rows_updated INTEGER,rows_skipped INTEGER,file_sha256 TEXT);
+        WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<101)
+        INSERT INTO import_batches SELECT i,'a','wallet','ledger','/private/trades.csv','2025-01-01',i,1,2,3,NULL FROM n;").unwrap();
+        let list = |p: &str, f: &str, page: i64| {
+            let v = imports(
+                &c,
+                p,
+                &dict([
+                    ("wallet", s("wallet")),
+                    ("format", s(f)),
+                    ("search", s("trade")),
+                    ("page", Value::from(page)),
+                ]),
+            )
+            .unwrap();
+            let Some(Value::List(items)) = get(&v, "imports") else {
+                panic!()
+            };
+            items.clone()
+        };
+        assert_eq!(get(&list("a", "", 0)[0], "count"), Some(&Value::from(101)));
+        assert!(list("b", "", 0).is_empty());
+        for (page, version) in [(0, 101), (1, 51), (2, 1)] {
+            let items = list("a", "ledger", page);
+            assert_eq!(items.len(), if page == 2 { 1 } else { 50 });
+            assert_eq!(get(&items[0], "version"), Some(&Value::from(version)));
+            assert_eq!(get(&items[0], "name"), Some(&s("trades.csv")));
         }
     }
 }

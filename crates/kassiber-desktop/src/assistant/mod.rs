@@ -2835,6 +2835,10 @@ pub const SCENES: &[crate::app::Scene] = &[
         synthetic::load_report(a);
         workspace::scene(a);
     }),
+    ("assistant-files-history", |a| {
+        scene_page(a);
+        workspace::scene_history(a);
+    }),
     ("assistant-recent", |a| {
         scene_model(a);
         scene_page(a);

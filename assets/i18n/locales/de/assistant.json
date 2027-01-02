@@ -1,5 +1,14 @@
 {
   "workspace": {
+    "imports": "Importverlauf",
+    "added": "Hinzugefügt",
+    "updated": "Aktualisiert",
+    "skipped": "Übersprungen",
+    "actions": "Dateiaktionen",
+    "findImports": "Importe suchen und Eingabetaste drücken",
+    "noReports": "Keine exportierten Berichte in diesem Chat",
+    "recent": "Zuletzt gespeichert",
+
     "openAnalysis": "Analyse öffnen",
     "title": "Dateien",
     "current": "Diese Unterhaltung",
