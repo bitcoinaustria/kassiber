@@ -20,6 +20,8 @@ pub const TOOL_NAMES: [&str; 8] = [
 pub enum View {
     /// The manifest of every sheet, or a window of one sheet's rows.
     Inspect,
+    /// Terminal sandbox only. No catalog name can request this projection.
+    Calculation,
     /// The typed transaction ids, addresses, invoices, blocks and links.
     Artifacts,
     /// The watch-only keys the file names against the open book's wallets,
@@ -43,7 +45,7 @@ impl View {
 
     pub fn tool(self) -> &'static str {
         match self {
-            View::Inspect => TOOL_NAMES[0],
+            View::Inspect | View::Calculation => TOOL_NAMES[0],
             View::Artifacts => TOOL_NAMES[1],
             View::Keys => TOOL_NAMES[2],
             View::Match => TOOL_NAMES[3],

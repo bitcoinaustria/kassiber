@@ -32,6 +32,19 @@ pub(super) fn local_results(cards: &Value) -> String {
             .join(" · ")
     };
     for card in cards {
+        if let Some(chart) = get(card, "chart") {
+            let cell = |key| match get(chart, key) {
+                Some(Value::Str(v)) => v.as_str().unwrap_or_default(),
+                _ => "",
+            };
+            let (kind, title, unit, table) =
+                (cell("kind"), cell("title"), cell("unit"), cell("table"));
+            if kassiber_envelope::analysis_chart::valid(kind, title, unit, table) {
+                lines.push(format!("Local calculation · {title} ({unit})"));
+                lines.extend(table.lines().map(|line| line.replace('\t', " | ")));
+            }
+            continue;
+        }
         if let Some(Value::Str(filename)) = get(card, "report_filename") {
             lines.push(format!(
                 "Saved · {}",
@@ -762,6 +775,14 @@ pub fn render_envelope_table(envelope: &Value, width: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_chart_prints_exact_values_without_terminal_escapes() {
+        let cards = kassiber_pytext::loads(r#"[{"chart":{"kind":"bar","title":"Amount","unit":"BTC","table":"Date\tTotal\nJan\t-0.00000000001"}},{"chart":{"kind":"line","title":"\u001b[2J","unit":"EUR","table":"Date\tA\nJan\t1"}}]"#).unwrap();
+        let out = local_results(&cards);
+        assert!(out.contains("Amount (BTC)") && out.contains("Jan | -0.00000000001"));
+        assert!(!out.contains('\x1b'));
+    }
 
     #[test]
     fn local_totals_keep_exact_fees_and_signed_wallet_change() {

@@ -1,6 +1,7 @@
 //! Terminal local calculation selected by the model during an ordinary turn.
 //! End inference before reading the calculation's inputs, even with Full access.
 use super::*;
+mod analysis;
 use crate::chat::agent::Pipe;
 use crate::pyval::{field, int, text};
 use std::collections::BTreeSet;
@@ -16,8 +17,8 @@ enum ReadScope {
     SigningRule,
 }
 
-// Some read-only catalog entries start jobs, inspect files, or prepare a
-// write. Only opt in reviewed book projections with no such side effects.
+// Only reviewed detached inputs. A staged table uses a dedicated local view
+// with no access to external files, links or workbook actions.
 fn local_entry(wire: &str) -> Option<&'static crate::catalog::ToolEntry> {
     let entry = crate::catalog::get_tool(wire)?;
     (wire == entry.provider_name()
@@ -36,6 +37,7 @@ fn local_entry(wire: &str) -> Option<&'static crate::catalog::ToolEntry> {
                 | "ui.transfers.payouts.list"
                 | "ui.transfers.components.list"
                 | "ui.loans.list"
+                | "ui.chat_files.inspect"
                 | "ui.rates.summary"
                 | "ui.rates.coverage"
                 | "ui.journals.snapshot"
@@ -57,6 +59,7 @@ pub(super) fn mark_read(tool: &mut Value) {
         let description = text(field(tool, "description")).unwrap_or_default();
         let fields = match entry.name.as_str() {
             "ui.transactions.list" | "ui.transactions.search" => " For view=count use total. For view=summary use total and groups[{asset,direction,count,excluded,principal,fee,walletDelta}]. count and excluded are row counts. Totals include excluded rows. Amounts are decimal text in asset units. Inside book_reads use principalMsat, feeMsat and walletDeltaMsat for arithmetic.",
+            "ui.chat_files.inspect" => " In book_reads use only file and sheet, returning rows (arrays of cell strings, including headers).",
             "ui.loans.list" => " Use summary.{marks,open_locks,truncated}, marks and open_locks.",
             "ui.wallets.utxos" => " Use utxos.",
             "ui.reports.capital_gains" => " Use rows, rows_shown and rows_truncated.",
@@ -73,6 +76,7 @@ pub(super) fn mark_read(tool: &mut Value) {
 
 fn plan(
     requests: &Value,
+    extended: bool,
     state: &Value,
     refused: &BTreeSet<String>,
 ) -> Result<Vec<ParsedCall>, AppError> {
@@ -97,6 +101,12 @@ fn plan(
                 || !matches!(args, Value::Dict(_))
                 || !is_advertised(entry, state)
                 || refused.contains(&entry.name)
+                || (entry.name == "ui.chat_files.inspect"
+                    && (!extended
+                        || get(&args, "sheet").is_none()
+                        || ["start_row", "max_rows", "evidence_offset"]
+                            .iter()
+                            .any(|k| get(&args, k).is_some())))
                 || get(&args, "cursor").is_some()
                 || !matches!(
                     crate::chat::private::read_view(&entry.name, &mut args),
@@ -184,7 +194,7 @@ pub(super) fn available(args: &Validated) -> bool {
         && args.system_prompt_kind == Some(PromptKind::Kassiber)
         && !args.file_check()
 }
-pub(super) fn wallet_access(args: &Validated, state: &Value) -> bool {
+pub(super) fn extended_access(args: &Validated, state: &Value) -> bool {
     available(args) && args.tool_profile != "core" && crate::executor::full_access(state)
 }
 
@@ -198,19 +208,23 @@ pub(super) fn error() -> AppError {
     )
 }
 
-pub(super) fn definition(wallets: bool, tools: &[Value]) -> Value {
+pub(super) fn definition(extended: bool, tools: &[Value]) -> Value {
     // Scope discovery to this exact advertisement. A loaded area becomes
     // usable for computation on the same request as its ordinary schemas.
-    let names: Vec<_> = tools
+    let mut names: Vec<_> = tools
         .iter()
         .filter_map(|tool| text(field(tool, "name")))
         .filter(|name| local_entry(name).is_some())
         .map(s)
         .collect();
+    if !extended {
+        names.retain(|v| v != &s("ui_chat_files_inspect"));
+    }
+    let prices = extended && names.contains(&s("ui_rates_summary"));
     let mut description = String::from(concat!(
         "Run one synchronous JavaScript function body locally. Call alone as the final step. ",
         "Return a short plain-language string for the user or a small JSON value. For a comparison you can return a string with one label | value pair per line. ",
-        "Kassiber collects the declared inputs before execution. The only parameter is reads, a detached array. ",
+        "Kassiber collects the declared inputs before execution. Parameters are reads, quotes and decimal. decimal.add/sub/mul(x,y) and decimal.div(x,y,places) take plain signed decimal strings and return strings. Division rounds half-even. ",
         "There is no tool API inside JavaScript. You cannot see the result. ",
         "Use input=none only for known values. It provides an empty array. ",
         "With input=last_read, reads[0] is the exact shared text of the immediately preceding successful read (up to 24 KB). ",
@@ -243,7 +257,7 @@ pub(super) fn definition(wallets: bool, tools: &[Value]) -> Value {
             .push_str(" Use load_tools for schema discovery only when a needed name is absent.");
     }
     let mut scopes = vec![s("none"), s("last_read"), s("book_reads")];
-    if wallets {
+    if extended {
         scopes.push(s("wallet_signing_rules"));
         description.push_str(
             concat!(
@@ -259,7 +273,7 @@ pub(super) fn definition(wallets: bool, tools: &[Value]) -> Value {
         ("maxLength", Value::from(12000_i64)),
         (
             "description",
-            s("Body of function(reads). Use supplied data directly and return the final answer."),
+            s("Body of function(reads, quotes, decimal). Return the final answer, chart rows or document rows."),
         ),
     ]);
     let input = dict([("type", s("string")), ("enum", Value::List(scopes))]);
@@ -284,14 +298,13 @@ pub(super) fn definition(wallets: bool, tools: &[Value]) -> Value {
         ("minItems", Value::from(1)),
         ("maxItems", Value::from(MAX_READS)),
     ]);
+    let mut properties = dict([("input", input), ("reads", reads), ("body", body)]);
+    analysis::describe(&mut properties, extended, prices);
     let parameters = dict([
         ("type", s("object")),
         ("additionalProperties", Value::Bool(false)),
         ("required", Value::List(vec![s("body"), s("input")])),
-        (
-            "properties",
-            dict([("input", input), ("reads", reads), ("body", body)]),
-        ),
+        ("properties", properties),
     ]);
     dict([
         ("type", s("function")),
@@ -342,19 +355,24 @@ impl ToolSession {
     }
 }
 
-pub(super) enum Calculation {
-    Ready(String),
-    Previous(String, String, String),
-    Book(String, Vec<ParsedCall>),
-    Signing(String),
+pub(super) struct Calculation {
+    body: String,
+    input: Input,
+    options: analysis::Options,
 }
 
-fn render(body: String, reads: Vec<Value>, chat: &ActiveChat) -> Result<String, AppError> {
-    let job = dict([("body", s(body)), ("reads", Value::List(reads))]);
-    let result = Pipe::new(true)?.exchange(job, chat).map_err(|_| error())?;
+enum Input {
+    Ready(String),
+    None,
+    Previous(String, String),
+    Book(Vec<ParsedCall>),
+    Signing,
+}
+
+fn render(result: &Value) -> Result<String, AppError> {
     // An inert JSON string, never parse a guest-controlled nested document
     // or interpret its text as Markdown, ANSI or another tool request.
-    let rendered = text(&result)
+    let rendered = text(result)
         .filter(|s| {
             !s.trim().is_empty()
                 && s.lines().count() <= 100
@@ -388,33 +406,80 @@ impl Worker {
         {
             crate::pyval::pop(&mut call.arguments, "reads");
         }
+        for key in ["chart", "document", "row_wise", "prices"] {
+            if get(&call.arguments, key) == Some(&Value::Null) {
+                crate::pyval::pop(&mut call.arguments, key);
+            }
+        }
+        let extended = extended_access(&self.turn.validated, &self.turn.state);
+        let mut options = analysis::Options::parse(&call.arguments, extended, &self.turn.state, refused)
+            .map_err(|_| "Check chart, document, row_wise and prices against the advertised options. Omit unused options.")?;
         if call.argument_error.is_some()
-            || !matches!(&call.arguments,Value::Dict(pairs) if pairs.len()==2+usize::from(book_reads))
+            || !matches!(&call.arguments,Value::Dict(pairs) if pairs.len()==2+usize::from(book_reads)+options.count())
         {
             return Err(ARGS);
         }
         let body = text(field(&call.arguments, "body"))
             .filter(|v| !v.trim().is_empty() && v.len() <= 12000)
             .ok_or(ARGS)?;
-        match input.as_deref() {
-            Some("none") => render(body, vec![], &self.turn.chat)
-                .map(Calculation::Ready)
-                .map_err(|_| PROGRAM),
-            Some("last_read") => previous
-                .map(|(shared, revision)| Calculation::Previous(body, shared, revision))
-                .ok_or("Repeat the required read with narrower filters before using last_read."),
-            Some("book_reads") => plan(field(&call.arguments, "reads"), &self.turn.state, refused)
-                .map(|calls| Calculation::Book(body, calls))
-                .map_err(|_| ARGS),
-            Some("wallet_signing_rules")
-                if !refused.contains(SIGNERS)
-                    && !refused.contains(LIST)
-                    && wallet_access(&self.turn.validated, &self.turn.state) =>
-            {
-                Ok(Calculation::Signing(body))
+        let input = match input.as_deref() {
+            Some("none") if options.count() == 0 => {
+                let job = dict([("body", s(&body)), ("reads", Value::List(vec![]))]);
+                let result = Pipe::new(true)
+                    .and_then(|pipe| pipe.exchange(job, &self.turn.chat))
+                    .map_err(|_| PROGRAM)?;
+                Input::Ready(render(&result).map_err(|_| PROGRAM)?)
             }
-            _ => Err(ARGS),
+            Some("none") => {
+                options.prepare_chart(&body, &self.turn.chat)?;
+                Input::None
+            }
+            Some("last_read") => {
+                let (shared, revision) = previous.ok_or(
+                    "Repeat the required read with narrower filters before using last_read.",
+                )?;
+                Input::Previous(shared, revision)
+            }
+            Some("book_reads") => Input::Book(
+                plan(
+                    field(&call.arguments, "reads"),
+                    extended,
+                    &self.turn.state,
+                    refused,
+                )
+                .map_err(|_| ARGS)?,
+            ),
+            Some("wallet_signing_rules")
+                if !refused.contains(SIGNERS) && !refused.contains(LIST) && extended =>
+            {
+                Input::Signing
+            }
+            _ => return Err(ARGS),
+        };
+        // Check the provider's source while a correction is still possible.
+        // Never send this worker any local input, even for the timestamp pass.
+        if !matches!(input, Input::Ready(_) | Input::None) || options.needs_syntax_check() {
+            let check = |source: &str| {
+                let job = dict([("mode", s("syntax")), ("body", s(source))]);
+                Pipe::new(true)
+                    .and_then(|pipe| pipe.exchange(job, &self.turn.chat))
+                    .is_ok_and(|result| result == Value::Bool(true))
+            };
+            if !check(&body) {
+                return Err("Check JavaScript syntax in body. Supply a synchronous function body.");
+            }
+            if options
+                .timestamp_body()
+                .is_some_and(|source| !check(source))
+            {
+                return Err("Check JavaScript syntax in prices.timestamps. Supply a synchronous function body.");
+            }
         }
+        Ok(Calculation {
+            body,
+            input,
+            options,
+        })
     }
 
     pub(super) fn calculate(
@@ -436,16 +501,21 @@ impl Worker {
         let mut reads = Vec::new();
         let version;
         let mut labels = Vec::new();
-        let body = match job {
-            Calculation::Ready(rendered) => {
+        let Calculation {
+            body,
+            input,
+            options,
+        } = job;
+        match input {
+            Input::None => version = Some(self.book_revision(host)?),
+            Input::Ready(rendered) => {
                 return self.show_calculation(host, content, rendered, labels)
             }
-            Calculation::Previous(body, shared, revision) => {
+            Input::Previous(shared, revision) => {
                 reads.push(s(shared));
                 version = Some(revision);
-                body
             }
-            Calculation::Book(body, calls) => {
+            Input::Book(calls) => {
                 version = Some(self.book_revision(host)?);
                 for call in calls {
                     let summary = (call.name.is("ui.transactions.list")
@@ -458,15 +528,12 @@ impl Worker {
                     exact_integers(&mut data);
                     reads.push(data);
                 }
-
-                body
             }
-            Calculation::Signing(body) => {
+            Input::Signing => {
                 version = Some(self.book_revision(host)?);
                 let (rows, legend) = self.signing_rules(host)?;
                 reads.push(dict([("wallets", Value::List(rows))]));
                 labels = legend;
-                body
             }
         };
         self.check_version(host, version.as_deref())?;
@@ -476,7 +543,16 @@ impl Worker {
         if !host.emit(status("preparing", "Calculating locally")) {
             return Err(Stop::Closed);
         }
-        let rendered = render(body, reads, &chat)?;
+        let Some(result) = options.run(self, host, body, reads, version.as_deref())? else {
+            record_tool_usage(
+                &mut self.turn.state,
+                &PyStr::from(EXECUTE),
+                &dict([("ok", Value::Bool(true))]),
+            );
+            self.terminal(host, Some("stop".into()), content, None);
+            return Ok(());
+        };
+        let rendered = render(&result)?;
         self.check_version(host, version.as_deref())?;
         if chat.is_cancelled() {
             return Err(Stop::Cancelled);
@@ -618,7 +694,7 @@ impl Worker {
                 ReadScope::SigningRule => {
                     name != SIGNERS
                         || !entry.requires_consent()
-                        || !wallet_access(&self.turn.validated, &self.turn.state)
+                        || !extended_access(&self.turn.validated, &self.turn.state)
                         || crate::validate::validate_arguments(entry, &call.arguments).is_err()
                 }
             }
@@ -639,7 +715,35 @@ impl Worker {
         if chat.is_cancelled() {
             return Err(Stop::Cancelled);
         }
-        let result = if matches!(scope, ReadScope::SigningRule) {
+        let result = if name == "ui.chat_files.inspect" {
+            let state = &self.turn.state;
+            let data = host
+                .reads()
+                .on_request_loop(&mut |book| {
+                    crate::executor::assert_scope(book, &self.turn.data_root, state)?;
+                    crate::workbook::read_for_ai(
+                        crate::workbook::View::Calculation,
+                        &call.arguments,
+                        state,
+                        book,
+                    )
+                })
+                .ok()
+                .and_then(|data| {
+                    // Distinct labels can collapse to the same redacted path.
+                    // Never calculate with altered cells or bypass redaction.
+                    let Value::List(rows) = get(&data, "rows")? else {
+                        return None;
+                    };
+                    let safe = redact_ai_tool_result(&data);
+                    matches!(get(&safe, "rows"), Some(Value::List(after)) if after == rows)
+                        .then_some(safe)
+                });
+            match data {
+                Some(data) => dict([("ok", Value::Bool(true)), ("envelope", success(name, data))]),
+                None => tool_result_denied("tool_error", None),
+            }
+        } else if matches!(scope, ReadScope::SigningRule) {
             // Terminal local analysis has no provider recipient. Never grant
             // consent for an ordinary signer tool call or expose its payload.
             let state = &self.turn.state;

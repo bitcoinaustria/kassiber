@@ -205,6 +205,22 @@ impl Step {
 }
 
 impl AiBook for ProxyBook<'_> {
+    /// Detached inputs and publication for terminal local programs only.
+    fn calculation_quotes(&mut self, pair: &str, times: &[String]) -> Result<Value, ToolError> {
+        let (pair, times) = (pair.to_owned(), times.to_vec());
+        answer!(self, Value, |book: &mut HostBook<'_>| book
+            .calculation_quotes(&pair, &times))
+    }
+    fn save_calculation(
+        &mut self,
+        version: &str,
+        format: &str,
+        rows: &[Vec<String>],
+    ) -> Result<String, ToolError> {
+        let (version, format, rows) = (version.to_owned(), format.to_owned(), rows.to_vec());
+        answer!(self, Text, |book: &mut HostBook<'_>| book
+            .save_calculation(&version, &format, &rows))
+    }
     fn revision(&mut self) -> Result<String, ToolError> {
         answer!(self, Text, |book: &mut HostBook<'_>| book.revision())
     }

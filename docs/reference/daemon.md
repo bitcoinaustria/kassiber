@@ -347,6 +347,14 @@ The worker resolves the exact selection once in this answer. The
 executor checks it again under the write lock. Raw system prompts and
 direct tool calls keep their existing contracts.
 
+A terminal local calculation can also supply a `chart` in
+`provenance.local_results[]`. It carries `kind` (`line` or `bar`), a
+plain-text `title`, the shared `unit` and an inert `table` with tab-separated
+cells and newline-separated rows. The first row names the columns.
+Each data row has one category followed by one to four decimal strings.
+An empty numeric cell marks a gap. The desktop validates the snapshot
+again on replay. Chart output grants no additional reads or file access.
+
 `ai.chat` accepts `permission_mode` (`approval|auto|full_access`, `approval`
 when omitted). Full access authorizes each available tool directly. It
 emits `approval: "full_access"` on consented calls without emitting a
@@ -356,6 +364,16 @@ provider keeps details beyond automatic summaries local without a prompt. Otherw
 a totals-only request in Full access may return the minimized aggregate
 projection directly. A cross-book grant still expires with this answer
 and prevents reusing its native session.
+
+For a [local analysis document](ai.md#working-with-tables-and-cached-prices),
+Approval and Auto emit one `ai.chat.tool_consent_required` named
+`ai.save_analysis`, with `format` and the data row count `rows` in
+`arguments_preview`. Only `allow_once` permits that save. Full access skips
+the prompt. A matching `ai.chat.tool_result` completes the save call on
+success, refusal, timeout, cancellation, outdated book data or publication
+failure. The managed filename appears in
+`provenance.local_results[].report_filename` after publication. This is
+a local receipt and stays out of provider messages.
 
 In Auto, `ui.maintenance.run` with omitted `sync`, `if_enabled` or
 `never` can carry `approval: "auto"`. The ordinary maintenance executor

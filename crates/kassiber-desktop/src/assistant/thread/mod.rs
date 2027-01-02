@@ -17,6 +17,7 @@ pub mod approval;
 pub mod decision;
 pub mod md;
 pub mod message;
+pub(super) mod report;
 pub mod tool;
 pub mod visual;
 pub mod work;
@@ -343,7 +344,16 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, sheet: bool, layer: &mut Vec<
     }
     if let Some(open) = &app.assistant.thread.expanded_visual {
         for m in &app.assistant.messages {
-            for v in m.tool_calls.iter().filter_map(visual::parse) {
+            let local = m
+                .provenance
+                .as_ref()
+                .filter(|_| !app.prefs.hide_sensitive())
+                .and_then(|p| p["local_results"].as_array())
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter_map(|(i, r)| visual::local_chart(&m.id, i, r));
+            for v in m.tool_calls.iter().filter_map(visual::parse).chain(local) {
                 if &format!("asst-visual-{}", v.call_id) == open {
                     visual::expanded_dialog(app, tk, &v, layer);
                 }

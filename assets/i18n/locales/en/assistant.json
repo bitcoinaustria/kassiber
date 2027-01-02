@@ -1086,6 +1086,11 @@
     }
   },
   "visual": {
+    "chartType": "Chart type",
+    "missing_one": "{{count}} missing value",
+    "missing_other": "{{count}} missing values",
+    "line": "Line",
+    "bar": "Bars",
     "source": {
       "overview": "Your books at a glance",
       "balance_history": "Balance over time",

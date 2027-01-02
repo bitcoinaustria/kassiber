@@ -371,6 +371,18 @@ pub trait Book {
     fn revision(&mut self) -> Result<String, ToolError> {
         Err(ToolError::Unexpected)
     }
+    /// Detached inputs and publication for terminal local programs only.
+    fn calculation_quotes(&mut self, _pair: &str, _times: &[String]) -> Result<Value, ToolError> {
+        Err(ToolError::Unexpected)
+    }
+    fn save_calculation(
+        &mut self,
+        _version: &str,
+        _format: &str,
+        _rows: &[Vec<String>],
+    ) -> Result<String, ToolError> {
+        Err(ToolError::Unexpected)
+    }
     /// `_auto_maintain_for_read` for an AI read: the automatic wallet refresh
     /// payload when the book's report-read policy ran one (never twice in a
     /// turn), and the journal-processing payload when stale journals were

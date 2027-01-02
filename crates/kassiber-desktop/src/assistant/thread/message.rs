@@ -1324,9 +1324,32 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>) -> El {
                     .color(tk.muted_fg),
             );
         } else {
-            for result in results {
+            for (index, result) in results.iter().enumerate() {
                 if let Some(name) = result["report_filename"].as_str() {
-                    c = c.child(text(name.to_owned()).font(tk.tsm(400.0)).wrap_anywhere());
+                    if super::report::allowed(app, name) {
+                        let file = name.to_owned();
+                        c = c.child(
+                            text(name.to_owned())
+                                .font(tk.tsm(400.0))
+                                .wrap_anywhere()
+                                .link(
+                                    rune::Link::new(0..name.len(), "report").label(name.to_owned()),
+                                )
+                                .on_link(move |app: &mut App, _, _: &mut Tx| {
+                                    super::report::open(app, &file)
+                                }),
+                        );
+                    }
+                } else if result.get("chart").is_some() {
+                    if let Some(v) = visual::local_chart(&m.id, index, result) {
+                        c = c.child(visual::card(app, tk, &v, wide, layer));
+                    } else {
+                        c = c.child(
+                            text(t("assistant:message.chartFailed"))
+                                .font(tk.tsm(400.0))
+                                .wrap(),
+                        );
+                    }
                 } else {
                     c = c.child(local_result(tk, result));
                 }

@@ -1,4 +1,5 @@
 //! Reports over Python-produced journals. No acquisition or rebuilding.
+pub mod analysis;
 pub mod artifact_csv;
 pub mod artifact_publication;
 pub mod artifact_xlsx;

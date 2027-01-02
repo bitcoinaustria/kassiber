@@ -1046,6 +1046,7 @@ pub fn match_file(conn: &Connection, request: &Request<'_>) -> Result<Py> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     Inspect,
+    Calculation,
     Artifacts,
 }
 
@@ -1054,6 +1055,7 @@ pub enum View {
 pub fn view_file(view: View, source_file: &str, arguments: &Py, access: Access) -> Result<Py> {
     let args = kassiber_custody::codec::to_json(arguments);
     host_value(&match view {
+        View::Calculation => super::view::calculation(source_file, &args, access)?,
         View::Inspect => super::inspect(source_file, &args, access)?,
         View::Artifacts => super::artifacts(source_file, &args, access)?,
     })

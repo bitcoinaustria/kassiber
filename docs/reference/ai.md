@@ -1772,7 +1772,9 @@ There is no command or switch. The built-in prompt offers this tool during
 tool-enabled chat, except during an attachment-only check. A calculation
 must be the only call in its batch. A mixed batch runs nothing. The
 model gets up to two chances to correct an invalid request or an error
-in arithmetic using only values it supplied. Once a calculation uses
+in arithmetic using only values it supplied. Kassiber checks the syntax
+of both the calculation and any price timestamp code before reading the
+book or worksheet, so the model can correct either. Once a calculation uses
 local inputs, any error ends the turn. All calculations run locally.
 
 The provider receives the normal conversation and any other context and
@@ -1787,7 +1789,7 @@ and follow the normal history setting. Use Incognito to avoid saving them.
 Neither is automatically included in the next provider request.
 
 The model declares its inputs before the program runs. The JavaScript
-function receives a single `reads` array. The array is empty for arithmetic
+function receives `reads`, `quotes` and `decimal`. The `reads` array is empty for arithmetic
 on known values. When reusing the last read delivered to the model in this
 turn (up to 24 KB), `reads[0]` contains the exact text after redaction and
 sharing decisions. Programs have no tool callbacks.
@@ -1801,11 +1803,16 @@ request. Loading a new tool area updates that list on the next request.
 Kassiber checks the entire list before running the first read. The program
 receives the normal redacted book projections in order, with integers as
 decimal strings so it can calculate exact amounts using BigInt. It cannot
-request more data while it runs. Page limits still apply. The program and
-its input must fit in 256 KiB. No wallet sync or journal refresh runs for
+request more data while it runs. Page limits still apply. Each invocation's
+program and input must fit in 256 KiB. No wallet sync or journal refresh runs for
 these reads. For new and reused reads, Kassiber checks the active book and
 its database revision before calculation and again before showing the answer.
 Any intervening database write can cause it to discard the result.
+
+For exact arithmetic on plain decimal strings, `decimal.add(x,y)`,
+`decimal.sub(x,y)` and `decimal.mul(x,y)` return decimal strings.
+`decimal.div(x,y,places)` rounds ties to even at the requested precision
+(0–64 decimal places).
 
 For local transaction list and search summaries, each group also has
 `principalMsat`, `feeMsat` and `walletDeltaMsat` as exact integer strings.
@@ -1824,8 +1831,8 @@ Check the assumptions and use Kassiber's reports for accounting figures.
 
 With full provider agent access and the scoped or full tool profile the
 assistant can calculate with signing rules for up to 64 wallets. The
-provider connection closes first. **Local calculations need no approval
-in any mode.** They grant no permission to share signer details. In
+provider connection closes first. The calculation itself needs no approval
+in any mode. It grants no permission to share signer details. In
 Approval and Auto, a direct request to share those details still asks
 and names the provider.
 The program receives opaque wallet references, signing thresholds and
@@ -1841,6 +1848,64 @@ the local inventory in order and displays the wallet names. Incomplete
 matches, duplicate names, references to key slots and free-form answers
 keep the original text and wallet legend. The app never treats the result
 as a command or a link.
+
+#### Working with tables and cached prices
+
+For example, attach a CSV and ask “Convert each BTC amount to EUR at its
+timestamp using cached prices. Include the price source and time, flag
+gaps and save an Excel file.” The rows can be unrelated to your book.
+You can also ask for a different calculation, such as grouping expenses
+by supplier, or paste a few dates and ask for a comparison in chat.
+
+With full provider agent access and the scoped or full tool profile,
+`execute_javascript` can combine these options independently.
+
+- A `book_reads` entry for `ui_chat_files_inspect` takes the attachment
+  reference and sheet, for example `{"file":"file-1","sheet":1}`.
+  `reads[0].rows` for the first input holds nonempty rows including headings,
+  with cells as strings. Dates can use ISO text. Formulas must have cached
+  values and never run. Tables can have up to 64 columns.
+  Kassiber rejects unreadable sheets, wallet material, protected links
+  and cells that would be clipped or changed by privacy filters. It imports
+  no transactions.
+- `prices` declares a pair such as `BTC-EUR` and a separate `timestamps`
+  function body, for example `return reads[0].rows.slice(1).map(r => r[0])`.
+  The first sandbox returns ISO timestamps with explicit UTC
+  offsets. Kassiber reads the active book's [price cache](price-history.md)
+  without downloading data. The main program receives `quotes` in input
+  order, including duplicates. Each has a status, rate, observation time
+  (`timestamp`), source and granularity. Only `ok` has a usable decimal rate.
+  `missing`, `stale` and `precision_unavailable` have a null rate. The last
+  means a recent quote has only a legacy numeric value without an exact
+  decimal. Each program and its inputs, including quotes when supplied,
+  must fit in 256 KiB.
+- `document` requests one CSV, XLSX or PDF. The program returns a table
+  with headings and at least one data row, up to 32 columns (8 for PDF),
+  512 bytes per cell and 256 KiB per invocation. Excel cells use literal text
+  to preserve precision. CSV cells that could run as formulas are escaped.
+  Signing-rule calculations cannot request prices or a document.
+- For independent row conversions from one attached sheet to a document,
+  the model can set `row_wise: true`. Kassiber splits the input by size,
+  repeats the heading for each batch and joins the results in batch order.
+  If the input or generated table exceeds the per-call size limit, Kassiber
+  retries with fewer rows. Every batch must return the same heading and
+  one result per input row.
+  Price lookups need one timestamp per data row. A failed batch, changed
+  book or cancelled calculation stops the export before saving. Totals,
+  sorting and other whole-table operations run in one invocation.
+
+The input and output tables each have a 24 MiB working budget that counts
+text, rows and cells. PDF output also reserves space for layout. Batching
+stops starting new work after two minutes. These limits depend on the
+contents and format of the table.
+
+Kassiber instructs the model to request a document only when you ask for
+one. The host cannot verify that you asked. Approval and Auto ask once
+to save the resulting table. Full access saves
+it directly. Separate provider reads still follow the usual sharing rules.
+The file stays in the active book's reports folder as a plaintext export,
+even in Incognito. Click its filename in chat to open the preview.
+An assistant analysis never completes a tax report or changes readiness.
 
 ### Tool-enabled turns
 
@@ -3403,6 +3468,35 @@ fingerprint to compare first ([self-signed certificates](backends.md#self-signed
 The `wallets-backends` skill reference does not say this yet.
 
 ### Visuals in chat
+
+Ask for a chart directly in the conversation. For example, “Plot the two
+strategies in this CSV by month in EUR” or “Show the cached BTC-EUR price
+on each of these dates as a line. Leave missing prices blank.”
+
+For a custom grouping, pasted values, a spreadsheet or cached quotes, the
+assistant can use the [local calculation](#local-calculations) tool
+`execute_javascript` with `chart`. The program orders and groups the data
+and returns a table. The first column holds labels in display order. Each
+of the next one to four columns holds a series in the same unit. Labels
+are evenly spaced, including dates. The desktop draws lines or grouped
+bars, leaves gaps for null cells and counts missing values. Use the
+switch to change the chart type, expand to inspect it, or use **…** for
+the table and CSV. These controls reuse the snapshot in the answer.
+The CLI prints the labelled table. Check the calculation assumptions
+before relying on the result.
+
+Chart tables have a 32 KiB budget including headings and separators.
+There is no separate row limit. On a dense plot, lines keep local highs,
+lows and breaks. Bars show the positive and negative extremes of adjacent
+observations that share a column. Widening the chart reveals more detail.
+The table, CSV and saved snapshot keep every original observation.
+Chart output cannot request
+a file save, batched transformation or signing rules. The existing
+[input permissions](#working-with-tables-and-cached-prices) still apply.
+The chart stays in local results and reopens with saved conversations.
+No chart data is automatically sent back to the provider.
+
+#### Built-in book visuals
 
 The assistant can answer with an interactive visual through the read-only tool
 `ui_visuals_render` (`ui.visuals.render`). It is an ordinary catalog tool, so it

@@ -286,7 +286,7 @@ fn main() -> std::process::ExitCode {
         && if compute {
             // Same cumulative Rust heap limit under every OS sandbox.
             HEAP.limit(512 * 1024 * 1024);
-            compute::run().is_some_and(|value| !HEAP.denied() && send(Value::String(value)).is_ok())
+            compute::run().is_some_and(|value| !HEAP.denied() && send(value).is_ok())
         } else {
             futures::executor::block_on(agent()).is_ok()
         };

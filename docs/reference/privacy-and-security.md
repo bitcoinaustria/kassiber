@@ -587,7 +587,6 @@ reason codes. The model can request details under the active sharing
 policy. Transaction count requests return no rows. A summary can reveal
 individual amounts when only one transaction matches.
 
-
 Linux runs a sealed in-memory copy of the embedded OI Kit worker.
 It requests an executable memfd and stops if kernel policy forbids it.
 OI Kit includes transitive HTTP dependencies. The worker enters the OS
@@ -612,7 +611,9 @@ permitted by the sharing settings. Launch or sandbox failure stops the turn.
 For [local calculations](ai.md#local-calculations) the normal chat
 disclosure rules still apply. The model can choose other tools first.
 Before any local read, the host may return fixed guidance for a malformed
-request, a mixed batch or a failed calculation with no inputs. It never
+request, a syntax error in the model's own code, a mixed batch or a
+failed calculation with no inputs. The syntax check parses source in
+a separate sandbox without evaluating it or loading local data. It never
 returns interpreter messages. The host ends inference before reading
 local inputs. No success or failure signal from those inputs goes back.
 A fresh, pipe-only Boa process sees the generated program. It can receive
@@ -623,14 +624,36 @@ full tool profile. It runs without a prompt even in Approval and Auto.
 Kassiber reads the counts under the frozen book scope, after closing the
 provider, without granting consent to share signer details. The four-read
 option accepts only reviewed read tools in the
-current catalog. It excludes files, writes, network operations, refreshes,
-cross-book reads and tools requiring separate consent. The program has no
+current catalog. The only file input is a bounded table from a staged
+chat attachment, selected by reference and sheet with full provider agent
+access and a scoped or full tool profile. The host rejects wallet material
+and never runs workbook formulas. The same access allows a separate sandbox
+to return timestamps for a single declared price pair. The host supplies
+local cache observations to the final program. No read can write, refresh,
+access the network, cross books or require separate consent. The program has no
 live access to the book. Its inputs, return value and errors never go back
 to the provider through the calculation.
 
 On macOS, Linux and Windows, the interpreter exposes no file, socket or
-process API. The host gives it five seconds and accepts up to 8 KiB of
-result text. Each calculation has a 512 MiB cumulative Rust allocation
+process API. The host gives each invocation five seconds and accepts up to
+8 KiB of answer text. For an [inline chart](ai.md#visuals-in-chat),
+the host validates up to 32 KiB of plain tabular text, including the
+header and separators. The app draws the chart natively. Labels cannot run code,
+open links or fetch content. The chart follows the local calculation's
+history setting and never enters provider history automatically.
+Chart output cannot be combined with signing rules or saving a file.
+Kassiber instructs the model to select document output only when you ask
+for a file. The host cannot verify that you asked. It validates up to
+256 KiB of tabular output per invocation. Independent row
+transformations can run in batches with a fresh sandbox for each invocation.
+Input and output each have a 24 MiB budget accounting for text, rows, cells
+and PDF layout. The host checks scope and revision between batches and
+renders one CSV, XLSX or PDF only after the whole result passes validation.
+Only the host chooses the name and destination. Approval and Auto require
+a one-time save decision. Full access saves directly. These plaintext files
+remain in the book's reports folder even when chat history is off. Signing
+rules cannot be combined with document output or price lookups.
+Each invocation has a 512 MiB cumulative Rust allocation
 budget, including a charge for alignment and small objects. Freeing memory
 does not replenish it. A caught allocation failure still invalidates the
 answer. This budget does not measure total process memory.
@@ -642,6 +665,7 @@ Windows uses a fresh capability-free AppContainer and a single-process job
 with a 768 MiB process memory limit. The local wallet
 legend and calculation can appear in saved chat provenance. They never enter
 provider history automatically. No model or worker runs at startup.
+
 Chat Markdown never loads remote images. Image references stay inert until
 the user explicitly opens the link in the browser, including in restored chat
 history. Checking models for one provider, or checking one

@@ -409,6 +409,24 @@ pub trait Book: Send {
     ) -> Result<(), AppError> {
         Err(not_implemented("backup", "restore close"))
     }
+    /// Detached inputs and publication for terminal local programs only.
+    fn calculation_quotes(&self, _pair: &str, _times: &[String]) -> Result<Value, AppError> {
+        Err(AppError::new(
+            "unsupported",
+            "Local price lookup unavailable",
+        ))
+    }
+    fn save_calculation(
+        &self,
+        _version: &str,
+        _format: &str,
+        _rows: &[Vec<String>],
+    ) -> Result<String, AppError> {
+        Err(AppError::new(
+            "unsupported",
+            "Local document output unavailable",
+        ))
+    }
     /// The rates service family. Unported/test stores fail closed.
     fn rates(&mut self, command: &str, _args: &Value) -> Result<Value, AppError> {
         Err(not_implemented("rates", command))

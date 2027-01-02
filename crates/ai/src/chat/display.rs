@@ -105,7 +105,7 @@ impl Display {
         }
     }
 
-    fn report_link(&mut self, data: &Value) {
+    pub(super) fn report_link(&mut self, data: &Value) {
         if let Some(name) = text(field(data, "filename")).filter(|n| {
             n.starts_with("kassiber-")
                 && n.len() <= 255
@@ -114,6 +114,10 @@ impl Display {
         }) {
             self.results.push(dict([("report_filename", s(name))]));
         }
+    }
+
+    pub(super) fn chart(&mut self, chart: Value) {
+        self.results.push(dict([("chart", chart)]));
     }
 
     pub(super) fn computation(&mut self, output: String, wallets: Vec<Value>) {
