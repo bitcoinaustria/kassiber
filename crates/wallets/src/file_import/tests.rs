@@ -7629,3 +7629,29 @@ fn the_evidence_of_a_row_reads_the_same_a_second_time() {
         assert_eq!(first, again);
     }
 }
+
+#[test]
+fn uploaded_ledger_keeps_its_snapshot_through_analysis_without_a_disk_file() {
+    let bytes = b"date,type,amount,asset\n2026-01-01,Buy,0.2,BTC\n";
+    let upload = super::document::files::memory_snapshot("trades.csv", bytes.to_vec()).unwrap();
+    let file = upload.key();
+    let result = super::analysis::analyze_upload(bytes, ".csv", None, 5).unwrap();
+    assert_eq!(
+        kassiber_envelope::get(kassiber_envelope::get(&result, "source").unwrap(), "path"),
+        Some(&kassiber_pyjson::Value::Null)
+    );
+    super::ledger::preview_upload(bytes, ".csv", None, 5).unwrap();
+    assert_eq!(
+        super::file_snapshot(file).sha256,
+        Some(super::sha256_hex(bytes))
+    );
+    assert_eq!(super::file_snapshot(file).size, Some(bytes.len() as i64));
+    super::attachment::with_checked_table(file, |snapshot| {
+        assert_eq!(snapshot, file);
+        assert!(!std::path::Path::new(snapshot).exists());
+        super::workbook::Workbook::read(snapshot)?;
+        super::analysis::analyze(snapshot, None, 5)?;
+        Ok(())
+    })
+    .unwrap();
+}

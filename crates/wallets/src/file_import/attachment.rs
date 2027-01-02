@@ -22,7 +22,6 @@
 //! `columns_row`, `last_row`, `non_entry_rows`). The plan carries the
 //! selection and what was read under `table`, so its digest binds them: a
 //! plan for one sheet cannot be applied to another.
-use super::document::files::Temp;
 use super::{analysis, ledger, Format, Identity, Request};
 use crate::completeness;
 use crate::lifecycle::{CreationIdentity, Operation};
@@ -644,16 +643,27 @@ pub fn batch_effects(
 }
 
 /// `_file_snapshot(source_file)`: one read of the staged file's bytes,
-/// hashed and copied under its own basename into a private directory.
+/// hashed and kept immutable in memory under its own basename.
 struct FileSnapshot {
     path: std::path::PathBuf,
     sha256: String,
     size: usize,
-    _temp: Temp,
+    _upload: Option<kassiber_paths::upload::Upload>,
 }
 
 fn snapshot(source_file: &str) -> Result<FileSnapshot, AppError> {
     let limit = analysis::MAX_ANALYZE_BYTES;
+    if let Some(bytes) = kassiber_paths::upload::bytes(source_file) {
+        if bytes.len() as u64 > limit {
+            return Err(validation("The attached file is too large to import"));
+        }
+        return Ok(FileSnapshot {
+            path: source_file.into(),
+            size: bytes.len(),
+            sha256: super::sha256_hex(&bytes),
+            _upload: None,
+        });
+    }
     let mut payload = Vec::new();
     std::fs::File::open(source_file)
         .and_then(|file| file.take(limit + 1).read_to_end(&mut payload))
@@ -668,21 +678,18 @@ fn snapshot(source_file: &str) -> Result<FileSnapshot, AppError> {
         return Err(validation("The attached file is too large to import")
             .with_details(dict([("max_bytes", Py::from(limit as i64))])));
     }
-    let sha256 = Sha256::digest(&payload)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let temp = Temp::new("import")?;
+    let size = payload.len();
+    let sha256 = super::sha256_hex(&payload);
     let name = basename(source_file);
-    let path = temp
-        .path()
-        .join(if name.is_empty() { "import.csv" } else { name });
-    std::fs::write(&path, &payload).map_err(super::document::files::io)?;
+    let held = super::document::files::memory_snapshot(
+        if name.is_empty() { "import.csv" } else { name },
+        payload,
+    )?;
     Ok(FileSnapshot {
-        path,
+        path: held.key().into(),
         sha256,
-        size: payload.len(),
-        _temp: temp,
+        size,
+        _upload: Some(held),
     })
 }
 

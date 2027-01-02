@@ -38,6 +38,7 @@ pub const KINDS: &[&str] = &[
     "ui.chat.sessions.delete",
     "ui.chat.sessions.clear",
     "ui.chat.history.configure",
+    "ui.chat.workspace",
 ];
 
 /// The kinds Python answers before its book gate.
@@ -853,6 +854,31 @@ fn sessions(daemon: &mut Daemon, kind: &str, args: &Value) -> Result<Value, AppE
     let (_, profile) = daemon.book_mut()?.resolve_scope(None, None)?;
     let encrypted = || -> Result<bool, AppError> { daemon_encrypted(daemon) };
     match kind {
+        "ui.chat.workspace" => {
+            let action = text_arg(args, "action").and_then(PyStr::as_str);
+            let upload = match action {
+                Some("keep") => {
+                    let token = text_arg(args, "token")
+                        .and_then(PyStr::as_str)
+                        .ok_or_else(|| validation("Missing upload"))?;
+                    Some(daemon.workspace_upload(token)?)
+                }
+                Some("rename") => {
+                    let name = crate::chat_uploads::chat_attachment_filename(get(args, "name"))?;
+                    if get(args, "name") != Some(&s(&*name))
+                        || kassiber_wallets::file_import::workbook::keys::masked(&name) != name
+                    {
+                        return Err(validation("Invalid filename"));
+                    }
+                    None
+                }
+                _ => None,
+            };
+            daemon.book_mut()?.ai_chat(Op::Workspace {
+                args,
+                upload: upload.as_ref().map(|(n, b)| (n.as_str(), b.as_slice())),
+            })
+        }
         "ui.chat.sessions.list" => {
             let default = Value::Int(BigInt::from(50));
             let raw = get(args, "limit").unwrap_or(&default);

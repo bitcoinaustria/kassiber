@@ -79,6 +79,9 @@ fn analyze_path(raw: &str) -> Result<(std::path::PathBuf, u64), AppError> {
     if raw.is_empty() {
         return Err(AppError::new("validation", "A file path is required"));
     }
+    if let Some(b) = kassiber_paths::upload::bytes(raw) {
+        return Ok((raw.into(), b.len() as u64));
+    }
     let candidate = ledger::map_path(raw)?;
     let candidate = std::path::absolute(&candidate)
         .map_err(|e| AppError::new("internal_error", e.to_string()))?;
@@ -114,7 +117,7 @@ fn analyze_path(raw: &str) -> Result<(std::path::PathBuf, u64), AppError> {
 fn delimiter_name(path: &std::path::Path) -> Option<String> {
     use std::io::Read;
     let mut bytes = vec![];
-    std::fs::File::open(path)
+    kassiber_paths::upload::open(path)
         .ok()?
         .take(8192 * 4 + 3)
         .read_to_end(&mut bytes)
@@ -326,7 +329,14 @@ fn analyze_with(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let source = dict([
-        ("path", s(shown.as_str())),
+        (
+            "path",
+            if kassiber_paths::upload::bytes(&path).is_some() {
+                Py::Null
+            } else {
+                s(shown.as_str())
+            },
+        ),
         ("filename", s(filename.as_str())),
         ("kind", s(kind)),
         ("size_bytes", Py::from(size as i64)),
@@ -488,16 +498,14 @@ fn analyze_with(
     Ok(analysis)
 }
 
-/// `_analyze_file_payload` for uploaded bytes: analyzed from a private
-/// temporary copy with the upload's extension, removed afterwards.
+/// Preview an uploaded snapshot in memory with its original extension.
 pub fn analyze_upload(
     bytes: &[u8],
     extension: &str,
     mapping: Option<&ColumnMap>,
     sample_rows: usize,
 ) -> Result<Py, AppError> {
-    let temp = super::document::files::Temp::new("analyze-file")?;
-    let path = temp.path().join(format!("upload{extension}"));
-    std::fs::write(&path, bytes).map_err(super::document::files::io)?;
-    analyze(&path.to_string_lossy(), mapping, sample_rows)
+    let upload =
+        super::document::files::memory_snapshot(&format!("upload{extension}"), bytes.to_vec())?;
+    analyze(upload.key(), mapping, sample_rows)
 }

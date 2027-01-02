@@ -84,6 +84,13 @@ pub(in crate::file_import) fn archive(file: &str) -> Result<BTreeMap<String, Vec
 }
 /// The file's bytes, refused past the archive bound before anything is read.
 pub(in crate::file_import) fn file_bytes(file: &str) -> Result<Vec<u8>, AppError> {
+    if let Some(b) = kassiber_paths::upload::bytes(file) {
+        return if b.len() <= MAX_TOTAL {
+            Ok((*b).clone())
+        } else {
+            Err(bounded())
+        };
+    }
     let input = std::fs::File::open(file).map_err(error)?;
     if input.metadata().map_err(error)?.len() > MAX_TOTAL as u64 {
         return Err(bounded());

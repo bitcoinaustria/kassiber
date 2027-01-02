@@ -148,6 +148,33 @@ fn import(
     )
 }
 #[test]
+fn document_import_preserves_upload_key_through_evidence_attachment() {
+    let (root, source) = source();
+    // Exercise separator normalization on all platforms with a dot component.
+    let upload = kassiber_paths::upload::Upload::new(
+        "ocr-evidence/.",
+        "receipt.png",
+        std::fs::read(&source).unwrap(),
+    );
+    std::fs::remove_file(source).unwrap();
+    let conn = fixture(false);
+    let outcome = import(
+        &conn,
+        root.path(),
+        std::path::Path::new(upload.key()),
+        &ready(),
+        true,
+    )
+    .unwrap();
+    drop(upload);
+    assert_eq!(field(&outcome, "imported"), &Py::from(1));
+    assert_eq!(
+        scalar(&conn, "SELECT count(*) FROM attachments WHERE original_filename='receipt.png' AND sha256='f85736148c94b4c6ae60695c6614f5c33945b8a80d1b50d255243b21ab57b7f5'"),
+        1
+    );
+}
+
+#[test]
 fn document_coordinator_dedupes_attaches_only_changes_and_preserves_authority() {
     let (root, source) = source();
     for encrypted in [false, true] {
@@ -413,13 +440,30 @@ fn document_source_refusals_and_explicit_empty_selection_never_write() {
 }
 
 #[test]
+fn document_upload_keys_are_opaque_and_still_require_a_supported_type() {
+    // A dot component makes normalization observable even on Unix.
+    let upload = kassiber_paths::upload::Upload::new("ocr-test/.", "scan.pdf", vec![1]);
+    let key = upload.key().to_owned();
+    let path = files::source_path(&key).unwrap();
+    assert_eq!(path.to_str(), Some(key.as_str()));
+    drop(upload);
+    assert!(files::source_path(&key).is_err());
+
+    let other = kassiber_paths::upload::Upload::new("ocr-test/.", "scan.txt", vec![1]);
+    assert_eq!(
+        files::source_path(other.key()).unwrap_err().code,
+        "validation"
+    );
+}
+
+#[test]
 fn document_snapshot_is_private_stable_and_removed_on_drop() {
     let (root, source) = source();
     let snapshot = files::Snapshot::new(&source).unwrap();
     let directory = snapshot.path.parent().unwrap().to_path_buf();
     assert_eq!(snapshot.path.file_name(), source.file_name());
     assert_eq!(
-        std::fs::read(&snapshot.path).unwrap(),
+        kassiber_paths::upload::read(&snapshot.path).unwrap(),
         b"Kassiber synthetic local OCR evidence\n"
     );
     std::fs::write(&source, b"changed after snapshot").unwrap();
@@ -428,15 +472,10 @@ fn document_snapshot_is_private_stable_and_removed_on_drop() {
         files::hash(&snapshot.path).unwrap()
     );
     assert!(!directory.starts_with(root.path()));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            std::fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
-            0o700
-        );
-    }
+    let key = snapshot.path.clone();
+    assert!(!key.exists());
     drop(snapshot);
+    assert!(kassiber_paths::upload::read(&key).is_err());
     assert!(!directory.exists());
 }
 

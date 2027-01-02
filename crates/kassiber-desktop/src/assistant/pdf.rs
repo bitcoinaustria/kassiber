@@ -21,6 +21,7 @@ const INITIAL: f32 = 0.4;
 const MAX_TABS: usize = 4;
 
 struct Tab {
+    stored: Option<(super::chat::Book, String)>,
     upload: Option<Weak<Vec<u8>>>,
     name: String,
     doc: Saved,
@@ -43,6 +44,9 @@ pub(super) fn active(app: &App) -> bool {
 }
 
 fn available(app: &App, tab: &Tab) -> bool {
+    if let Some((book, _)) = &tab.stored {
+        return super::workspace::permitted(app, book);
+    }
     match &tab.upload {
         Some(snapshot) => attached(app, snapshot).is_some(),
         None => report::allowed(app, &tab.name),
@@ -97,6 +101,7 @@ pub(super) fn open_workbook(app: &mut App, snapshot: &Weak<Vec<u8>>) {
     tabs.current = tabs.items.len();
     tabs.items.push(Tab {
         name: name.clone(),
+        stored: None,
         upload: Some(snapshot.clone()),
         doc: Saved::attached(bytes, &name),
         attachments: Default::default(),
@@ -125,7 +130,7 @@ pub(super) fn page(app: &App, name: &str) -> Option<String> {
         .pdf
         .items
         .iter()
-        .find(|t| t.upload.is_none() && t.name == name)?;
+        .find(|t| t.stored.is_none() && t.upload.is_none() && t.name == name)?;
     let v = tab.doc.viewer.as_ref()?;
     Some(format!("{} / {}", v.page(), v.pages()?))
 }
@@ -138,7 +143,7 @@ pub(super) fn show(app: &mut App, name: &str) {
     if let Some(i) = tabs
         .items
         .iter()
-        .position(|t| t.upload.is_none() && t.name == name)
+        .position(|t| t.stored.is_none() && t.upload.is_none() && t.name == name)
     {
         tabs.current = i;
         tabs.chat = false;
@@ -154,7 +159,7 @@ pub(super) fn open(app: &mut App, name: &str, path: PathBuf) {
     if let Some(i) = tabs
         .items
         .iter()
-        .position(|tab| tab.upload.is_none() && tab.name == name)
+        .position(|tab| tab.stored.is_none() && tab.upload.is_none() && tab.name == name)
     {
         tabs.current = i;
         return;
@@ -165,9 +170,58 @@ pub(super) fn open(app: &mut App, name: &str, path: PathBuf) {
     }
     tabs.current = tabs.items.len();
     tabs.items.push(Tab {
+        stored: None,
         upload: None,
         name: name.to_owned(),
         doc: Saved::open(path),
+        attachments: Default::default(),
+    });
+}
+
+pub(super) fn reconcile_stored(app: &mut App, kept: std::collections::HashMap<String, String>) {
+    for i in (0..app.assistant.thread.pdf.items.len()).rev() {
+        let tab = &app.assistant.thread.pdf.items[i];
+        if tab
+            .stored
+            .as_ref()
+            .is_some_and(|(_, id)| kept.get(id) != Some(&tab.name))
+        {
+            close(app, i)
+        }
+    }
+}
+pub(super) fn open_stored(
+    app: &mut App,
+    book: super::chat::Book,
+    id: String,
+    name: String,
+    bytes: Arc<Vec<u8>>,
+) {
+    if !super::workspace::permitted(app, &book) {
+        return;
+    }
+    super::open_panel(app);
+    let tabs = &mut app.assistant.thread.pdf;
+    tabs.chat = false;
+    tabs.menu = None;
+    tabs.split.maximized = false;
+    if let Some(i) = tabs.items.iter().position(|t| {
+        t.stored
+            .as_ref()
+            .is_some_and(|(b, k)| b == &book && k == &id)
+    }) {
+        tabs.current = i;
+        return;
+    }
+    if tabs.items.len() == MAX_TABS {
+        tabs.items.remove(0);
+    }
+    tabs.current = tabs.items.len();
+    tabs.items.push(Tab {
+        stored: Some((book, id)),
+        upload: None,
+        doc: Saved::attached(bytes, &name),
+        name,
         attachments: Default::default(),
     });
 }
@@ -181,7 +235,12 @@ struct Ask {
 
 impl Ask {
     fn new(tabs: &Tabs, index: usize) -> Option<Self> {
-        let bytes = tabs.items.get(index)?.doc.attachment()?;
+        let tab = tabs.items.get(index)?;
+        // A live upload is already attached to this conversation.
+        if tab.upload.is_some() {
+            return None;
+        }
+        let bytes = tab.doc.attachment()?;
         Some(Self {
             index,
             bytes: Arc::downgrade(bytes),
@@ -421,7 +480,7 @@ impl Split {
                     .font(tk.tsm(500.))
                     .color(tk.muted_fg),
             );
-            if selected.upload.is_some() {
+            if selected.upload.is_some() || selected.stored.is_some() {
                 failed
             } else {
                 failed.child(
@@ -474,6 +533,7 @@ mod tests {
             .unwrap()
             .to_owned();
         a.assistant.thread.pdf.items.push(Tab {
+            stored: None,
             upload: None,
             name,
             doc: Saved::default(),
@@ -889,6 +949,7 @@ mod tests {
         let mut a = sample();
         let tabs = &mut a.assistant.thread.pdf;
         tabs.items.push(Tab {
+            stored: None,
             upload: Some(Weak::new()),
             name: "expired.xlsx".into(),
             doc: Saved::default(),
@@ -941,6 +1002,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!({"report_filename":other}));
         a.assistant.thread.pdf.items.push(Tab {
+            stored: None,
             upload: None,
             name: other.into(),
             doc: Saved::fixture(b"%PDF-second"),

@@ -17,7 +17,7 @@ pub use provider::{local_reader, DocumentConsent, DocumentPreview, Providers};
 /// unavailable document.
 pub fn staged_source(raw: &str) -> Result<(std::path::PathBuf, u64, &'static str), AppError> {
     let path = kassiber_paths::canonicalize(&files::source_path(raw)?).map_err(files::io)?;
-    let size = std::fs::metadata(&path).map_err(files::io)?.len();
+    let size = kassiber_paths::upload::len(&path).map_err(files::io)?;
     Ok((path.clone(), size, files::mime(&path)))
 }
 

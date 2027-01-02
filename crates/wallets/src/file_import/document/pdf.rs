@@ -16,7 +16,6 @@ const MAX_TOTAL_BYTES: u64 = 96 * 1024 * 1024;
 pub(super) struct Prepared {
     pub(super) parts: Vec<Py>,
     pub(super) metadata: Py,
-    _temp: files::Temp,
 }
 fn missing(tool: &str) -> AppError {
     AppError::new(
@@ -77,6 +76,7 @@ struct Output {
     success: bool,
     stdout: String,
     stderr: String,
+    images: Vec<Vec<u8>>,
 }
 fn capture(stream: impl Read, limit: u64) -> std::io::Result<Vec<u8>> {
     let mut result = Vec::new();
@@ -95,18 +95,23 @@ fn run(
     inspection: bool,
 ) -> Result<Output, AppError> {
     // Map the reviewed page range to one bounded stdout stream per
-    // page. Only the parent knows the private temporary directory.
-    let command = |source: &OsString| -> Result<Command, AppError> {
+    // page. Both input and output stay in memory for uploads.
+    let command = |source: &OsString| -> Result<_, AppError> {
+        let data = kassiber_paths::upload::bytes(source);
         let mut cmd = kassiber_paths::document::reader(program).map_err(files::io)?;
-        cmd.stdin(Stdio::from(fs::File::open(source).map_err(files::io)?));
-        Ok(cmd)
+        if data.is_some() {
+            cmd.stdin(Stdio::piped());
+        } else {
+            cmd.stdin(Stdio::from(fs::File::open(source).map_err(files::io)?));
+        }
+        Ok((cmd, data))
     };
     if inspection {
-        let mut cmd = command(&args[0])?;
+        let (mut cmd, data) = command(&args[0])?;
         cmd.arg("-");
-        return capture_reader(cmd, timeout, true, None);
+        return capture_reader(cmd, timeout, true, data);
     }
-    let [flags @ .., first_flag, first, last_flag, last, source, prefix] = args else {
+    let [flags @ .., first_flag, first, last_flag, last, source] = args else {
         return Err(AppError::new(
             "internal_error",
             "Invalid PDF rendering request",
@@ -118,8 +123,10 @@ fn run(
             .ok_or_else(|| AppError::new("internal_error", "Invalid PDF page number"))
     };
     let start = Instant::now();
+    let mut images = Vec::new();
+    let mut total = 0;
     for page in number(first)?..=number(last)? {
-        let mut cmd = command(source)?;
+        let (mut cmd, data) = command(source)?;
         let n = page.to_string();
         cmd.args(flags)
             .arg(first_flag)
@@ -127,18 +134,24 @@ fn run(
             .arg(last_flag)
             .arg(&n)
             .args(["-singlefile", "-"]);
-        let dest = Path::new(prefix).with_file_name(format!("page-{n}.png"));
-        let output = capture_reader(
-            cmd,
-            timeout.saturating_sub(start.elapsed()),
-            false,
-            Some(&dest),
-        )?;
+
+        let output = capture_reader(cmd, timeout.saturating_sub(start.elapsed()), false, data)?;
         if !output.success {
             return Ok(output);
         }
+        for image in output.images {
+            total += image.len() as u64;
+            if total > MAX_TOTAL_BYTES {
+                return Err(AppError::new(
+                    "document_import_pdf_render_too_large",
+                    "Rendered PDF pages exceed the local OCR safety budget",
+                ));
+            }
+            images.push(image);
+        }
     }
     Ok(Output {
+        images,
         success: true,
         stdout: String::new(),
         stderr: String::new(),
@@ -149,13 +162,17 @@ fn capture_reader(
     mut command: Command,
     timeout: Duration,
     inspection: bool,
-    dest: Option<&Path>,
+    input: Option<std::sync::Arc<Vec<u8>>>,
 ) -> Result<Output, AppError> {
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(files::io)?;
+    let writer = input.map(|data| {
+        let mut stdin = child.stdin.take().unwrap();
+        std::thread::spawn(move || std::io::Write::write_all(&mut stdin, &data))
+    });
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let out = std::thread::spawn(move || {
@@ -209,16 +226,22 @@ fn capture_reader(
             .map(|s| s.replace("\r\n", "\n").replace('\r', "\n"))
             .map_err(|e| AppError::new("internal_error", e.to_string()))
     };
-    let stdout = if let Some(dest) = dest {
+    if let Some(writer) = writer {
+        let sent = writer
+            .join()
+            .map_err(|_| AppError::new("internal_error", "PDF input failed"))?;
         if status.success() {
-            fs::write(dest, stdout).map_err(files::io)?;
+            sent.map_err(files::io)?;
         }
-        String::new()
+    }
+    let (stdout, images) = if inspection {
+        (decode(stdout)?, vec![])
     } else {
-        decode(stdout)?
+        (String::new(), vec![stdout])
     };
     let stderr = decode(stderr)?;
     Ok(Output {
+        images,
         success: status.success(),
         stdout,
         stderr,
@@ -305,6 +328,7 @@ pub(super) fn selected(value: &Py, total: usize, max: usize) -> Result<(Vec<i64>
     }
     Ok(((start..=end).collect(), true))
 }
+#[cfg(test)]
 fn validate(paths: &[PathBuf]) -> Result<(), AppError> {
     let mut total = 0;
     for path in paths {
@@ -317,37 +341,41 @@ fn validate(paths: &[PathBuf]) -> Result<(), AppError> {
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => false,
             Err(e) => return Err(files::io(e)),
         };
-        if !complete || &header[..8] != b"\x89PNG\r\n\x1a\n" || &header[12..16] != b"IHDR" {
-            return Err(AppError::new(
-                "document_import_pdf_render_failed",
-                "PDF renderer produced an invalid image",
-            ));
-        }
-        let width = u64::from(u32::from_be_bytes(header[16..20].try_into().unwrap()));
-        let height = u64::from(u32::from_be_bytes(header[20..24].try_into().unwrap()));
-        if !(1..=MAX_PAGE_BYTES).contains(&size)
-            || width < 1
-            || height < 1
-            || width > MAX_DIMENSION
-            || height > MAX_DIMENSION
-            || width * height > MAX_DIMENSION * MAX_DIMENSION
-            || total > MAX_TOTAL_BYTES
-        {
-            return Err(AppError::new(
-                "document_import_pdf_render_too_large",
-                "Rendered PDF pages exceed the local OCR safety budget",
-            )
-            .with_hint("Export the transaction pages as smaller PNG/JPEG images and import those.")
-            .with_details(dict([
-                ("page_bytes", Py::from(size as i64)),
-                ("width", Py::from(width as i64)),
-                ("height", Py::from(height as i64)),
-                ("total_bytes", Py::from(total as i64)),
-                ("max_dimension", Py::from(MAX_DIMENSION as i64)),
-                ("max_page_bytes", Py::from(MAX_PAGE_BYTES as i64)),
-                ("max_total_bytes", Py::from(MAX_TOTAL_BYTES as i64)),
-            ])));
-        }
+        validate_page(if complete { &header } else { &[] }, size, total)?;
+    }
+    Ok(())
+}
+fn validate_page(header: &[u8], size: u64, total: u64) -> Result<(), AppError> {
+    if header.len() < 24 || &header[..8] != b"\x89PNG\r\n\x1a\n" || &header[12..16] != b"IHDR" {
+        return Err(AppError::new(
+            "document_import_pdf_render_failed",
+            "PDF renderer produced an invalid image",
+        ));
+    }
+    let width = u64::from(u32::from_be_bytes(header[16..20].try_into().unwrap()));
+    let height = u64::from(u32::from_be_bytes(header[20..24].try_into().unwrap()));
+    if !(1..=MAX_PAGE_BYTES).contains(&size)
+        || width < 1
+        || height < 1
+        || width > MAX_DIMENSION
+        || height > MAX_DIMENSION
+        || width * height > MAX_DIMENSION * MAX_DIMENSION
+        || total > MAX_TOTAL_BYTES
+    {
+        return Err(AppError::new(
+            "document_import_pdf_render_too_large",
+            "Rendered PDF pages exceed the local OCR safety budget",
+        )
+        .with_hint("Export the transaction pages as smaller PNG/JPEG images and import those.")
+        .with_details(dict([
+            ("page_bytes", Py::from(size as i64)),
+            ("width", Py::from(width as i64)),
+            ("height", Py::from(height as i64)),
+            ("total_bytes", Py::from(total as i64)),
+            ("max_dimension", Py::from(MAX_DIMENSION as i64)),
+            ("max_page_bytes", Py::from(MAX_PAGE_BYTES as i64)),
+            ("max_total_bytes", Py::from(MAX_TOTAL_BYTES as i64)),
+        ])));
     }
     Ok(())
 }
@@ -366,8 +394,6 @@ fn prepare_with(
 ) -> Result<Prepared, AppError> {
     let total = page_count(info, path, runner)?;
     let (pages, explicit) = selected(pages, total, max)?;
-    let temp = files::Temp::new("document-ocr")?;
-    let prefix = temp.path().join("page");
     let args = [
         OsString::from("-png"),
         OsString::from("-r"),
@@ -379,41 +405,29 @@ fn prepare_with(
         OsString::from("-l"),
         pages.last().unwrap().to_string().into(),
         path.as_os_str().to_owned(),
-        prefix.as_os_str().to_owned(),
     ];
     let output = runner(ppm, &args, TIMEOUT, false)?;
     if !output.success {
         return Err(AppError::new("document_import_pdf_render_failed","Could not render PDF pages for OCR").with_hint("Open the PDF locally and export the transaction pages as PNG/JPEG, then import the images.").with_details(dict([("stderr",s(kassiber_pytext::strip(&output.stderr).chars().rev().take(2048).collect::<Vec<_>>().into_iter().rev().collect::<String>()))])));
     }
-    let mut rendered = fs::read_dir(temp.path())
-        .map_err(files::io)?
-        .map(|p| p.map(|v| v.path()).map_err(files::io))
-        .collect::<Result<Vec<_>, _>>()?;
-    rendered.retain(|p| {
-        p.file_name().is_some_and(|v| {
-            let v = v.to_string_lossy();
-            v.starts_with("page-") && v.ends_with(".png")
-        })
-    });
-    let pattern = format!(r"-({}+)\.png$", kassiber_pytext::REGEX_DIGIT);
-    let pattern = regex::Regex::new(&pattern).unwrap();
-    rendered.sort_by_key(|p| {
-        pattern
-            .captures(&p.file_name().unwrap().to_string_lossy())
-            .and_then(|m| kassiber_pytext::parse_int(m.get(1).unwrap().as_str()).ok())
-            .unwrap_or_else(|| 0.into())
-    });
-    if rendered.len() != pages.len() {
-        return Err(AppError::new("document_import_pdf_render_failed","PDF rendering did not produce the reviewed page range").with_hint("Check whether an isolated PDF reader is available and the PDF is unlocked, or import the transaction pages as images.").with_details(dict([("expected_pages",Py::from(pages.len() as i64)),("rendered_pages",Py::from(rendered.len() as i64))])));
-    }
-    validate(&rendered)?;
     let mut parts = vec![];
-    for (page, path) in pages.iter().zip(rendered) {
-        parts.push(dict([
-            ("type", s("text")),
-            ("text", s(format!("PDF page {page}:"))),
-        ]));
-        parts.push(files::image_part(&path)?);
+    {
+        if output.images.len() != pages.len() {
+            return Err(AppError::new(
+                "document_import_pdf_render_failed",
+                "Unexpected page count",
+            ));
+        }
+        let mut total = 0;
+        for (page, image) in pages.iter().zip(output.images) {
+            total += image.len() as u64;
+            validate_page(&image, image.len() as u64, total)?;
+            parts.push(dict([
+                ("type", s("text")),
+                ("text", s(format!("PDF page {page}:"))),
+            ]));
+            parts.push(files::image_bytes(Path::new("page.png"), &image)?);
+        }
     }
     let selection = if pages.len() == 1 {
         pages[0].to_string()
@@ -430,11 +444,7 @@ fn prepare_with(
         ("selection_explicit", Py::Bool(explicit)),
         ("selection", s(selection)),
     ]);
-    Ok(Prepared {
-        parts,
-        metadata,
-        _temp: temp,
-    })
+    Ok(Prepared { parts, metadata })
 }
 
 #[cfg(test)]
@@ -448,17 +458,21 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../kassiber/tests/data/statement-10-pages.pdf"
         ));
-        let prepared = prepare(path, 2, &s("9-10")).unwrap();
+        let held = files::memory_snapshot("report.pdf", fs::read(path).unwrap()).unwrap();
+        let prepared = prepare(Path::new(held.key()), 2, &s("9-10")).unwrap();
         assert_eq!(prepared.parts.len(), 4);
     }
 
     use std::cell::RefCell;
 
-    fn png(path: &Path, width: u32, height: u32, size: u64) {
+    fn header(width: u32, height: u32) -> Vec<u8> {
         let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
         bytes.extend(width.to_be_bytes());
         bytes.extend(height.to_be_bytes());
-        fs::write(path, bytes).unwrap();
+        bytes
+    }
+    fn png(path: &Path, width: u32, height: u32, size: u64) {
+        fs::write(path, header(width, height)).unwrap();
         fs::OpenOptions::new()
             .write(true)
             .open(path)
@@ -468,6 +482,7 @@ mod tests {
     }
     fn output(success: bool, stdout: &str, stderr: &str) -> Output {
         Output {
+            images: vec![],
             success,
             stdout: stdout.into(),
             stderr: stderr.into(),
@@ -475,7 +490,6 @@ mod tests {
     }
     #[test]
     fn document_pdf_preparation_pins_arguments_order_page_labels_and_cleanup() {
-        let observed = RefCell::new(None);
         let calls = RefCell::new(0);
         let prepared = prepare_with(
             Path::new("statement with spaces.pdf"),
@@ -492,9 +506,9 @@ mod tests {
                     return Ok(output(true, "Pages: 12\n", ""));
                 }
                 assert_eq!(program, Path::new("pdftoppm"));
-                let prefix = Path::new(args.last().unwrap());
+
                 assert_eq!(
-                    args[..10],
+                    args,
                     [
                         "-png",
                         "-r",
@@ -509,30 +523,10 @@ mod tests {
                     ]
                     .map(OsString::from)
                 );
-                assert_eq!(prefix.file_name().unwrap(), "page");
-                assert!(prefix.starts_with(std::env::temp_dir()));
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    assert_eq!(
-                        fs::metadata(prefix.parent().unwrap())
-                            .unwrap()
-                            .permissions()
-                            .mode()
-                            & 0o777,
-                        0o700
-                    );
-                }
-                *observed.borrow_mut() = Some(prefix.parent().unwrap().to_path_buf());
-                for page in [12, 10, 9, 11] {
-                    png(
-                        &prefix.with_file_name(format!("page-{page}.png")),
-                        page,
-                        1,
-                        24,
-                    );
-                }
-                Ok(output(true, "", ""))
+                Ok(Output {
+                    images: (9..=12).map(|p| header(p, 1)).collect(),
+                    ..output(true, "", "")
+                })
             },
         )
         .unwrap();
@@ -554,23 +548,12 @@ mod tests {
                 &s(format!("PDF page {page}:"))
             );
             let part = &prepared.parts[index * 2 + 1];
-            let expected = files::image_part(
-                &observed
-                    .borrow()
-                    .as_ref()
-                    .unwrap()
-                    .join(format!("page-{page}.png")),
-            )
-            .unwrap();
+            let expected = files::image_bytes(Path::new("page.png"), &header(page, 1)).unwrap();
             assert_eq!(*part, expected);
         }
-        let directory = observed.into_inner().unwrap();
-        assert!(directory.exists());
-        drop(prepared);
-        assert!(!directory.exists());
     }
     #[test]
-    fn document_pdf_render_failures_remove_all_temporary_images() {
+    fn document_pdf_render_failures_discard_all_pages() {
         for failure in [
             "exit",
             "timeout",
@@ -579,30 +562,22 @@ mod tests {
             "signature",
             "geometry",
         ] {
-            let directory = RefCell::new(None);
             let result = prepare_with(
                 Path::new("statement.pdf"),
                 8,
                 &Py::Null,
                 Path::new("pdftoppm"),
                 Path::new("pdfinfo"),
-                &|_, args, _, inspection| {
+                &|_, _, _, inspection| {
                     if inspection {
                         return Ok(output(true, "Pages: 1\n", ""));
                     }
-                    let prefix = Path::new(args.last().unwrap());
-                    *directory.borrow_mut() = Some(prefix.parent().unwrap().to_path_buf());
-                    let path = prefix.with_file_name("page-1.png");
-                    if failure != "count" {
-                        png(&path, if failure == "geometry" { 2401 } else { 1 }, 1, 24);
-                    }
+                    let mut image = header(if failure == "geometry" { 2401 } else { 1 }, 1);
                     if failure == "invalid" {
-                        fs::write(&path, b"bad png").unwrap();
+                        image.truncate(3)
                     }
                     if failure == "signature" {
-                        let mut bytes = fs::read(&path).unwrap();
-                        bytes[0] = 0;
-                        fs::write(&path, bytes).unwrap();
+                        image[0] = 0
                     }
                     match failure {
                         "exit" => Ok(output(false, "", " \nprivate local renderer diagnostic\n ")),
@@ -610,7 +585,11 @@ mod tests {
                             "document_import_pdf_render_timeout",
                             "PDF rendering timed out",
                         )),
-                        _ => Ok(output(true, "", "")),
+                        "count" => Ok(output(true, "", "")),
+                        _ => Ok(Output {
+                            images: vec![image],
+                            ..output(true, "", "")
+                        }),
                     }
                 },
             );
@@ -629,7 +608,6 @@ mod tests {
                     &s("private local renderer diagnostic")
                 );
             }
-            assert!(!directory.into_inner().unwrap().exists());
         }
     }
     #[test]

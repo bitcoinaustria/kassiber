@@ -304,7 +304,7 @@ const DAEMON_ADMIN_KINDS: &str = "
     ai.providers.create ai.providers.update ai.providers.set_api_key
     ai.providers.move_api_key ai.providers.delete ai.providers.set_default
     ai.providers.clear_default ai.providers.acknowledge ai.test_connection
-    ui.chat.sessions.delete ui.chat.sessions.clear ui.chat.history.configure
+    ui.chat.sessions.delete ui.chat.sessions.clear ui.chat.history.configure ui.chat.workspace
     ui.agent_access.configure ui.agent_access.unlock ui.agent_access.lock
     ui.agent_access.pairing
     ui.transactions.signatures.verify ui.wallets.signers.rename

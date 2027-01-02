@@ -679,9 +679,22 @@ transformations can run in batches with a fresh sandbox for each invocation.
 Input and output each have a 24 MiB budget accounting for text, rows, cells
 and PDF layout. The host checks scope and revision between batches and
 renders one CSV, XLSX or PDF only after the whole result passes validation.
-Only the host chooses the name and destination. Approval and Auto require
-a one-time save decision. Full access saves directly. These plaintext files
-remain in the book's reports folder even when chat history is off. Signing
+Only the host chooses the name and destination. Full access and Auto with
+unrestricted book sharing save directly. Other modes ask before saving.
+Custom analyses persist even with chat history off. An encrypted book
+stores them in SQLCipher. A plain book writes them to the reports folder
+as plaintext. Official report exports still write ordinary files.
+
+Assistant Files previews an encrypted working copy in memory. Keeping a
+file leaves the original alone. Exporting writes an unencrypted copy at the
+chosen location. Uploads, reattachments, analysis snapshots and rendered OCR pages
+stay in process memory during use. The operating system may page memory
+to disk or include it in a crash dump. This change does not erase any
+temporary files left by older versions.
+A PDF or image can contain sensitive material that text filters cannot detect.
+Deleting a saved copy does not revoke a live upload or remove backup copies.
+
+Signing
 rules cannot be combined with document output or price lookups.
 Each invocation has a 512 MiB cumulative Rust allocation
 budget, including a charge for alignment and small objects. Freeing memory
@@ -1466,15 +1479,15 @@ review and send only the required report and specific supporting evidence.
   Names, sizes, capture times, encryption mode and limited recovery metadata
   are visible without unlocking. Protect the entire project folder.
 - The desktop stages chat attachments, including picked and dropped files
-  and PDFs added from a tab, as bytes. The daemon writes each upload
-  to an owner-only file in a private `kassiber-chat-uploads-*` directory under
-  the OS temporary directory. The daemon checks for 30 minutes of inactivity
-  when staging or accessing documents and removes expired files then. It also
-  drops files above the sixteen-file limit, on a project or profile switch,
-  restore, lock or daemon exit. Removing a card or starting a new chat stops
-  the chat using it immediately. The next upload removes unfinished uploads
-  idle for five minutes. Files can remain on disk past either idle interval.
-  Staging alone contacts no provider.
+  and PDFs added from a tab, in memory. Up to two incomplete uploads
+  and sixteen document grants are held at once. Each upload is limited to
+  25 MiB. The daemon checks for 30 minutes of inactivity when staging or
+  accessing documents. It releases grants on eviction, project or profile
+  switch, restore, lock or exit. A preview can share its original's bytes
+  until the last grant and in-flight reader release them. The next upload
+  discards unfinished uploads idle for five minutes. Staging alone contacts
+  no provider. Explicitly attaching evidence to a transaction still uses the
+  book's managed attachment storage.
 - Liquid descriptor wallets embed **private SLIP77 blinding keys** in
   `wallets.config_json`. Anyone who can read the DB can unblind your
   confidential outputs.

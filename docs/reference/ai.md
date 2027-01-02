@@ -1956,8 +1956,17 @@ Kassiber instructs the model to request a document only when you ask for
 one. The host cannot verify that you asked. Full access and Auto with
 unrestricted book sharing save the resulting table directly. Approval
 asks before saving. Separate provider reads still follow the usual sharing rules.
-The file stays in the active book's reports folder as a plaintext export,
-even in Incognito. Click its filename in chat to open the preview.
+An encrypted book keeps the resulting CSV, XLSX or PDF in **Assistant → Files**.
+An unencrypted book writes a plaintext export to its reports folder. Both
+destinations persist even in Incognito. Click the analysis link to preview it.
+
+**Keep in this book** saves a copy of a selected live chat upload in the
+encrypted book. These copies survive clearing chat history. Delete them
+separately in Files. A later conversation can use a copy when you attach it
+to the draft. Browsing alone grants the model no access. Files has no
+general filesystem or shell access and does not change import evidence.
+See [working copy storage](database-compatibility.md#assistant-working-copies)
+before opening the same project in an older version.
 An assistant analysis never completes a tax report or changes readiness.
 
 ### Tool-enabled turns
@@ -2850,7 +2859,8 @@ A chat holds up to eight files. Pick them with **+**, drop them on the
 assistant or use **Add to chat** on a saved document tab. The desktop reads each file and sends it to the
 daemon as bytes in chunks of at most 512 KiB through
 `ui.chat.attachments.upload`, up to 25 MiB per file, so no path leaves the app. Each
-returns an opaque token and is staged with the chat's file list: CSV, TSV, XLSX, XLSM, PDF, PNG,
+returns an opaque token. The daemon holds uploads in memory, including
+files reattached from Files. The supported formats are CSV, TSV, XLSX, XLSM, PDF, PNG,
 JPEG, WebP and GIF. The composer shows each file as a card with its type and
 size, and an image as a small thumbnail: for a pasted one the renderer draws
 it from the bytes it already holds, for a picked or dropped one the daemon

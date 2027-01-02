@@ -71,6 +71,10 @@ fn path(app: &mut App, name: &str) -> Option<std::path::PathBuf> {
 }
 
 pub(in crate::assistant) fn open(app: &mut App, name: &str) {
+    if name.starts_with("kassiber-workspace-") {
+        super::super::workspace::open_receipt(app, name);
+        return;
+    }
     if let Some(path) = path(app, name) {
         if crate::assistant::pdf::previewable(name) {
             crate::assistant::pdf::open(app, name, path);

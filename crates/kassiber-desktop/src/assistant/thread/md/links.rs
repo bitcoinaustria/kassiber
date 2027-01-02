@@ -267,14 +267,24 @@ pub(super) fn configure(mut md: Markdown, content: &str, reports: &[&str]) -> Ma
 pub(in crate::assistant::thread) fn report_link(tk: &Tk, name: &str) -> El {
     let target = Target::Report(name.to_owned());
     let open = target.clone();
-    rune::text(name.to_owned())
+    let shown = if name.starts_with("kassiber-workspace-") {
+        format!(
+            "{} · {}",
+            t("assistant:workspace.openAnalysis"),
+            name.rsplit('.').next().unwrap_or("").to_ascii_uppercase()
+        )
+    } else {
+        name.to_owned()
+    };
+    let len = shown.len();
+    rune::text(shown)
         .font(tk.tsm(400.))
         .color(tk.fg)
         .wrap_anywhere()
         .w_full()
         .selectable(true)
         .link(
-            rune::Link::new(0..name.len(), "report")
+            rune::Link::new(0..len, "report")
                 .help(target.help())
                 .label(target.help()),
         )
@@ -302,7 +312,8 @@ pub(in crate::assistant::thread) fn menu(app: &App, tk: &Tk, layer: &mut Vec<El>
         .list_key("asst-link-menu")
         .max_h(tk.r(5.));
     let open = target.clone();
-    let label = t(if matches!(target, Target::Report(_)) {
+    let internal = matches!(target,Target::Report(name) if name.starts_with("kassiber-workspace-"));
+    let label = t(if !internal && matches!(target, Target::Report(_)) {
         "assistant:pdf.external"
     } else {
         "common:actions.open"
@@ -312,7 +323,7 @@ pub(in crate::assistant::thread) fn menu(app: &App, tk: &Tk, layer: &mut Vec<El>
             .on_press(move |a: &mut App| {
                 close(a);
                 match &open {
-                    Target::Report(name) => report::action(a, name, Act::Open),
+                    Target::Report(name) if !internal => report::action(a, name, Act::Open),
                     _ => open.open(a),
                 }
             }),
@@ -322,6 +333,7 @@ pub(in crate::assistant::thread) fn menu(app: &App, tk: &Tk, layer: &mut Vec<El>
         false,
     );
     match target {
+        Target::Report(_) if internal => {}
         Target::Report(name) => {
             let name = name.clone();
             let label = crate::toastopen::reveal_label(crate::persist::file::Os::current());

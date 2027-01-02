@@ -366,9 +366,9 @@ projection directly. A cross-book grant still expires with this answer
 and prevents reusing its native session.
 
 For a [local analysis document](ai.md#working-with-tables-and-cached-prices),
-Approval and Auto emit one `ai.chat.tool_consent_required` named
+Approval and restricted Auto emit one `ai.chat.tool_consent_required` named
 `ai.save_analysis`, with `format` and the data row count `rows` in
-`arguments_preview`. Only `allow_once` permits that save. Full access skips
+`arguments_preview`. Only `allow_once` permits that save. Full access and unrestricted Auto skip
 the prompt. A matching `ai.chat.tool_result` completes the save call on
 success, refusal, timeout, cancellation, outdated book data or publication
 failure. The managed filename appears in
@@ -1560,6 +1560,20 @@ PDFs; without it only images and PDFs are staged. The daemon keeps at most
 sixteen staging grants, enough for a chat's eight files and a document
 import.
 
+The admin-only `ui.chat.workspace` requires the active workspace and
+profile in `book`. The desktop also supplies `expected_scope`. `list` returns
+encryption status and metadata. In an encrypted book, `keep` takes a live
+daemon-owned chat upload token. `read` takes a stored id and byte offset
+and returns up to 256 KiB as hex with the whole-file SHA-256. The desktop
+checks the identity, length, offset and digest before use. `rename` and
+`delete` require the previous filename and id. No action accepts a local
+path. The read-only `imports` action pages through the current profile's
+import batches. Empty `format` lists wallet and format groups. Supplying
+`wallet` and `format` lists individual batches. `search` filters before
+paging. `page` is zero-based with 50 entries per page and `more` indicates
+a following page. It returns metadata only. A saved analysis receipt uses `kassiber-workspace-<id>.<format>`
+to reopen the same copy across renames. No model tool exposes this API.
+
 `ui.chat.attachments.upload` stages a file without a path; the desktop sends
 every chat file the user picks or drops this way, so no path leaves the app.
 The first
@@ -1568,7 +1582,8 @@ send the returned `upload_id` and the next `offset`. Each `chunk_base64` holds
 at most 512 KiB, and the whole file at most 25 MB of a chat file type.
 Partial replies are `{complete: false, upload_id, received_bytes}`; the last
 one returns `{complete: true, document_token, source}` like the picker. The
-bytes go to an owner-only temporary file the daemon deletes with the grant.
+bytes stay in memory behind the scoped grant. A preview can share that
+buffer. Internal parser references cannot name filesystem objects.
 Out-of-order, oversized or abandoned uploads are refused and removed. It is an
 AI runtime kind, so the AI switch refuses it.
 

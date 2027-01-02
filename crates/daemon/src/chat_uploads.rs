@@ -1,16 +1,8 @@
-//! `daemon_chat_uploads.py` (#689): files the user pastes into the chat, or
-//! drops into the browser preview.
-//!
-//! The native picker and a desktop drop hand the daemon a path the user chose.
-//! A paste has no path: the renderer holds the bytes and sends them here in
-//! chunks, each below the daemon's request line limit. They are written to an
-//! owner-only file in a private temporary directory, staged like a picked file,
-//! and deleted when the staging grant is released or the daemon exits. Nothing
-//! is fetched and nothing reaches a provider here.
+//! Bounded, book-scoped chat uploads stay in memory until the last grant expires.
 use kassiber_envelope::{dict, get, s, AppError};
 use kassiber_pyjson::{Key, PyStr, Value};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 pub const KIND: &str = "ui.chat.attachments.upload";
@@ -129,21 +121,8 @@ fn expanduser(path: &str) -> PathBuf {
     }
 }
 
-/// `discard_upload(path)`: delete an uploaded file and the private directory
-/// that holds it.
-pub fn discard_upload(path: &str) {
-    match std::fs::remove_file(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return,
-    }
-    if let Some(directory) = Path::new(path).parent() {
-        let _ = std::fs::remove_dir(directory);
-    }
-}
-
 struct Pending {
-    path: String,
+    bytes: Vec<u8>,
     filename: String,
     total_bytes: i64,
     received_bytes: i64,
@@ -153,7 +132,7 @@ struct Pending {
 
 /// One finished upload.
 pub struct Completed {
-    pub path: String,
+    pub upload: kassiber_paths::upload::Upload,
     pub filename: String,
     pub size_bytes: i64,
 }
@@ -167,23 +146,10 @@ pub enum Received {
     Complete(Completed),
 }
 
-/// `ChatUploads`: chunked uploads in progress, in one private directory per
-/// daemon, removed when the daemon ends.
 #[derive(Default)]
 pub struct ChatUploads {
     pending: HashMap<String, Pending>,
-    root: Option<PathBuf>,
 }
-
-impl Drop for ChatUploads {
-    fn drop(&mut self) {
-        // `atexit.register(shutil.rmtree, root, True)`.
-        if let Some(root) = self.root.take() {
-            let _ = std::fs::remove_dir_all(root);
-        }
-    }
-}
-
 fn strict_int(value: Option<&Value>) -> Option<i64> {
     match value {
         Some(Value::Int(number)) => i64::try_from(number.clone()).ok(),
@@ -266,19 +232,8 @@ impl ChatUploads {
             self.abort(&upload_id);
             return Err(validation("The upload is larger than announced"));
         }
-        let written = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&upload.path)
-            .and_then(|mut file| std::io::Write::write_all(&mut file, &chunk));
-        if written.is_err() {
-            self.abort(&upload_id);
-            return Err(AppError::new(
-                "chat_attachment_storage_failed",
-                "Could not keep the attached file",
-            )
-            .retryable(true));
-        }
-        let upload = self.pending.get_mut(&upload_id).expect("pending upload");
+        let upload = self.pending.get_mut(&upload_id).unwrap();
+        upload.bytes.extend_from_slice(&chunk);
         upload.received_bytes += chunk.len() as i64;
         upload.last_activity = now;
         if upload.received_bytes < upload.total_bytes {
@@ -289,7 +244,11 @@ impl ChatUploads {
         }
         let upload = self.pending.remove(&upload_id).expect("pending upload");
         Ok(Received::Complete(Completed {
-            path: upload.path,
+            upload: kassiber_paths::upload::Upload::new(
+                &crate::documents_import::token_urlsafe(32)?,
+                &upload.filename,
+                upload.bytes,
+            ),
             filename: upload.filename,
             size_bytes: upload.total_bytes,
         }))
@@ -331,21 +290,11 @@ impl ChatUploads {
                 .expect("pending upload");
             self.abort(&oldest);
         }
-        let storage = |_| {
-            AppError::new(
-                "chat_attachment_storage_failed",
-                "Could not keep the attached file",
-            )
-            .retryable(true)
-        };
-        let directory = private_dir(&self.root()?).map_err(storage)?;
-        let path = directory.join(&filename);
-        create_owner_only(&path).map_err(storage)?;
         let upload_id = crate::documents_import::token_urlsafe(16)?;
         self.pending.insert(
             upload_id.clone(),
             Pending {
-                path: path.to_string_lossy().into_owned(),
+                bytes: Vec::new(),
                 filename,
                 total_bytes: total,
                 received_bytes: 0,
@@ -356,30 +305,9 @@ impl ChatUploads {
         Ok(upload_id)
     }
 
-    fn root(&mut self) -> Result<PathBuf, AppError> {
-        match &self.root {
-            Some(root) if root.is_dir() => Ok(root.clone()),
-            _ => {
-                let root = private_dir_named(&std::env::temp_dir(), "kassiber-chat-uploads-")
-                    .map_err(|_| {
-                        AppError::new(
-                            "chat_attachment_storage_failed",
-                            "Could not keep the attached file",
-                        )
-                        .retryable(true)
-                    })?;
-                self.root = Some(root.clone());
-                Ok(root)
-            }
-        }
-    }
-
     fn abort(&mut self, id: &str) {
-        if let Some(upload) = self.pending.remove(id) {
-            discard_upload(&upload.path);
-        }
+        self.pending.remove(id);
     }
-
     fn prune(&mut self, now: Instant) {
         let stale: Vec<String> = self
             .pending
@@ -391,39 +319,6 @@ impl ChatUploads {
             self.abort(&id);
         }
     }
-}
-
-/// `tempfile.mkdtemp(prefix=..., dir=parent)`: a new owner-only directory
-/// (Windows ignores the mode, as `mkdtemp` does there).
-fn private_dir_named(parent: &Path, prefix: &str) -> std::io::Result<PathBuf> {
-    for _ in 0..100 {
-        let name = crate::documents_import::token_urlsafe(6)
-            .map_err(|_| std::io::Error::other("random"))?;
-        let path = parent.join(format!("{prefix}{name}"));
-        let mut builder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        match builder.create(&path) {
-            Ok(()) => return Ok(path),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        }
-    }
-    Err(std::io::Error::other("no unique directory name"))
-}
-
-fn private_dir(parent: &Path) -> std::io::Result<PathBuf> {
-    private_dir_named(parent, "tmp")
-}
-
-/// `os.open(path, O_WRONLY | O_CREAT | O_EXCL, 0o600)` (on Windows the mode
-/// only decides the read-only flag, which 0o600 leaves off).
-fn create_owner_only(path: &Path) -> std::io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path).map(drop)
 }
 
 /// `base64.b64decode(raw, validate=True)`: the alphabet, then at most two
@@ -519,8 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn chunks_arrive_in_order_into_an_owner_only_file() {
-        use std::os::unix::fs::PermissionsExt;
+    fn chunks_arrive_in_order_without_a_disk_file() {
         let mut uploads = ChatUploads::default();
         let first = uploads
             .receive(
@@ -574,21 +468,12 @@ mod tests {
         let Received::Complete(done) = done else {
             panic!()
         };
-        assert_eq!(std::fs::read(&done.path).unwrap(), b"abcd");
-        let mode = std::fs::metadata(&done.path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
-        let directory = Path::new(&done.path).parent().unwrap().to_owned();
-        let root = directory.parent().unwrap().to_owned();
-        assert_eq!(
-            std::fs::metadata(&root).unwrap().permissions().mode() & 0o777,
-            0o700
-        );
-        discard_upload(&done.path);
-        assert!(!directory.exists());
-        drop(uploads);
-        assert!(!root.exists(), "the daemon's upload root ends with it");
+        let key = done.upload.key().to_owned();
+        assert!(!std::path::Path::new(&key).exists());
+        assert_eq!(kassiber_paths::upload::read(&key).unwrap(), b"abcd");
+        drop(done);
+        assert!(kassiber_paths::upload::read(&key).is_err());
     }
-
     #[test]
     fn out_of_order_or_oversized_chunks_end_the_upload() {
         let mut uploads = ChatUploads::default();

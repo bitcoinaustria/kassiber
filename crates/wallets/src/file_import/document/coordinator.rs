@@ -133,7 +133,7 @@ pub fn import_draft(
         .with_hint("Review the OCR draft or retry with a clearer image/local vision model.")
         .with_details(dict([("quarantined_skipped", Py::from(skipped as i64))])));
     }
-    let source_bytes = std::fs::metadata(&snapshot.path).map_err(files::io)?.len();
+    let source_bytes = kassiber_paths::upload::len(&snapshot.path).map_err(files::io)?;
     let projected = source_bytes.saturating_mul(records.len() as u64);
     if (request.attach_evidence || request.check_evidence_budget) && projected > 512 * 1024 * 1024 {
         return Err(AppError::new(

@@ -155,6 +155,7 @@ fn tables_match_python() {
     // capabilities, a read for the status and operator for the rest. So is
     // the Transfers screen's pair-options read.
     let rust_only_kinds = [
+        ("ui.chat.workspace", "ui.chat.history.configure"),
         ("ui.extensions.inspect", "ui.wallets.ledger_preview"),
         ("ui.extensions.run", "ui.wallets.ledger_preview"),
         ("ui.extensions.preview", "ui.wallets.ledger_preview"),

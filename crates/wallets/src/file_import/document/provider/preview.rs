@@ -194,7 +194,7 @@ impl Providers {
                     ("media_type", s(files::mime(path))),
                     (
                         "size_bytes",
-                        Py::from(std::fs::metadata(path).map_err(files::io)?.len() as i64),
+                        Py::from(kassiber_paths::upload::len(path).map_err(files::io)? as i64),
                     ),
                     ("sha256", s(hash)),
                     (

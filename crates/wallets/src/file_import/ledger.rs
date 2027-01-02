@@ -955,7 +955,7 @@ struct Sheet {
     name: Option<String>,
 }
 fn read(file: &str, sheet: Option<&SheetRef>) -> Result<Sheet, AppError> {
-    if !std::path::Path::new(file).exists() {
+    if kassiber_paths::upload::bytes(file).is_none() && !std::path::Path::new(file).exists() {
         return Err(
             AppError::new("not_found", format!("Import file not found: {file}"))
                 .with_hint("Check the file path."),
@@ -1189,19 +1189,16 @@ pub(super) fn load_table(
     }
     Ok(records)
 }
-/// `ui.wallets.ledger_preview`: the desktop uploads bytes, not a path. Like
-/// Python, they are previewed from a private temporary copy carrying the
-/// upload's extension, removed afterwards; nothing is persisted.
+/// Preview an uploaded snapshot in memory with its original extension.
 pub fn preview_upload(
     bytes: &[u8],
     extension: &str,
     mapping: Option<&ColumnMap>,
     limit: usize,
 ) -> Result<Py, AppError> {
-    let temp = super::document::files::Temp::new("ledger-preview")?;
-    let path = temp.path().join(format!("upload{extension}"));
-    std::fs::write(&path, bytes).map_err(super::document::files::io)?;
-    preview(&path.to_string_lossy(), mapping, limit)
+    let upload =
+        super::document::files::memory_snapshot(&format!("upload{extension}"), bytes.to_vec())?;
+    preview(upload.key(), mapping, limit)
 }
 
 pub fn preview(file: &str, mapping: Option<&ColumnMap>, limit: usize) -> Result<Py, AppError> {

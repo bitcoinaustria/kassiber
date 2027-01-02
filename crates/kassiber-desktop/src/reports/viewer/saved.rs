@@ -236,7 +236,7 @@ impl Saved {
                 return None;
             }
             let grid = table::read(&bytes, csv)?;
-            Some(Loaded::Grid(None, grid))
+            Some(Loaded::Grid(Some(bytes), grid))
         });
         doc
     }

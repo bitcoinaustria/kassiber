@@ -73,6 +73,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
     let split =
         (front == Some(Front::Assistant) && pdf::active(app)).then(|| pdf::Split::new(app, cx, tk));
     let front_label = match front {
+        Some(Front::Files) => t("assistant:workspace.title"),
         Some(Front::Assistant) => t("assistant:panel.title"),
         Some(Front::Surface(s)) => s.label(),
         _ => String::new(),
@@ -116,6 +117,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
         layer,
     ));
     panel = match front {
+        Some(Front::Files) => panel.child(super::workspace::view(app, tk)),
         Some(Front::Assistant) => panel.child(body(app, cx, tk, sheet, layer)),
         Some(Front::Surface(s)) => {
             panel.child(crate::reports::diag::surfaces::view(app, cx, tk, s, layer))
@@ -306,6 +308,7 @@ fn cycle(a: &mut App, step: isize, tx: &mut Tx) -> bool {
     let next = (cur as isize + step).rem_euclid(n as isize) as usize;
     let f = tabs.get(next).copied().unwrap_or(Front::Detail);
     let key = match f {
+        Front::Files => "asst-files-tab".to_owned(),
         Front::Assistant => "asst-tab-label".to_owned(),
         Front::Surface(s) => format!("asst-stab-{}-label", s.id()),
         Front::Detail => {
@@ -472,6 +475,33 @@ fn own_tabs(app: &App, tk: &Tk) -> Vec<El> {
         .into_iter()
         .filter_map(|f| match f {
             Front::Assistant => Some(assistant_tab(app, tk)),
+            Front::Files => {
+                let active = super::front(app) == Some(f);
+                let label = t("assistant:workspace.title");
+                Some(
+                    row()
+                        .key("asst-files-tab")
+                        .h(tk.r(1.5))
+                        .px(tk.r(0.5))
+                        .gap(tk.r(0.375))
+                        .center_y()
+                        .radius(tk.r(0.375))
+                        .fill(if active {
+                            tk.accent
+                        } else {
+                            Color::TRANSPARENT
+                        })
+                        .hover(tk.accent)
+                        .role("tab")
+                        .label(label.clone())
+                        .checked(active)
+                        .focusable(active)
+                        .on_key(step_tab)
+                        .on_press(|a: &mut App| super::set_front(a, Front::Files))
+                        .child(ic(&I::FOLDER, tk.r(0.875), tk.muted_fg))
+                        .child(text(label).font(tk.txs(500.)).color(tk.fg)),
+                )
+            }
             Front::Surface(s) => Some(surface_tab(app, tk, s)),
             Front::Detail => None,
         })

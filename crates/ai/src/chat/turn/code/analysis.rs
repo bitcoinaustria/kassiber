@@ -549,7 +549,7 @@ impl Worker {
             chat.consent.expect(&id);
             let count = rows.len() - 1;
             let summary = format!(
-                "Save the assistant analysis as {} ({count} rows) in this book’s reports folder?",
+                "Save the assistant analysis as {} ({count} rows) for this book?",
                 format.to_uppercase(),
             );
             let card = dict([
@@ -650,7 +650,7 @@ impl Worker {
             "consent_timeout" => "The save request timed out. The analysis was not saved.",
             "user_denied" => "The analysis was not saved.",
             "stale_context" => "The book changed before saving. Calculate the analysis again.",
-            _ => "Could not confirm the save. Check the book and its reports folder.",
+            _ => "Could not confirm the save. Check Files and the reports folder.",
         };
         Err(AppError::new(reason, message).into())
     }

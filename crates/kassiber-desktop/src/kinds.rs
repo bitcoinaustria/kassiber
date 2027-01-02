@@ -363,6 +363,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.chat.sessions.delete",
     "ui.chat.sessions.clear",
     "ui.chat.history.configure",
+    "ui.chat.workspace",
     "ui.source_funds.preview",
     "ui.source_funds.review_context",
     "ui.source_funds.request_input",
@@ -440,6 +441,7 @@ pub const STREAMING_DAEMON_KINDS: &[&str] = &[
 ];
 
 pub const AI_RUNTIME_KINDS: &[&str] = &[
+    "ui.chat.workspace",
     "ai.provider_runtime.status",
     "ai.list_models",
     "ai.test_connection",

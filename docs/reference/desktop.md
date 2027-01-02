@@ -2695,6 +2695,25 @@ kassiber status
 
 Use `--cli ...` for any other symlink or executable name.
 
+## Assistant files
+
+Open **Files** beside Assistant to search the current conversation and
+working copies saved in this book. Drop a file to add it to the draft.
+Use the save icon to keep an upload across chats in an encrypted book.
+The home view shows the five most recently saved files. Open a saved
+PDF, CSV or XLSX alongside chat. The **…** menu lets you attach it to the
+draft, rename it without changing its extension, export a new plaintext
+copy or delete the working copy.
+
+**Import history** groups recorded batches by wallet and source format.
+Select a source to see its imports newest first, 50 at a time. Search by
+filename or date and press Enter. Expand an entry to see row counts and,
+when available, the start of its SHA-256 digest. The number beside the date
+is the book's import sequence. Repeated filenames remain distinct.
+A history entry cannot open an original from disk. Use the back arrow or
+the breadcrumb to go up a level.
+Hiding sensitive data hides the browser. See [working copy storage](database-compatibility.md#assistant-working-copies).
+
 ## Bitcoin account groups
 
 In **Wallets → Bitcoin account groups → Group accounts**, name a wallet and

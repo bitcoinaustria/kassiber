@@ -29,6 +29,8 @@ use std::sync::OnceLock;
 
 const FIXTURE: &str = include_str!("../fixtures/optional-schema.json");
 
+/// Working copies kept explicitly by the owner, separate from import evidence.
+pub const ASSISTANT_FILES: &str = "assistant_files";
 /// Reviewed BTC repayments that include interest, keyed by mark revision.
 pub const LOAN_REPAYMENTS: &str = "loan_repayments";
 /// Imported bank statements (`bank_statements`).
@@ -51,6 +53,7 @@ pub const BITCOIN_SIGNERS: &str = "bitcoin_signers";
 const BITCOIN_SIGNER_LOOKUP: &str = "bitcoin_signer_lookup";
 /// Every group and the object whose presence marks it started.
 const GROUPS: &[(&str, &str)] = &[
+    (ASSISTANT_FILES, "assistant_files"),
     (LOAN_REPAYMENTS, "loan_repayments"),
     (BITCOIN_ACCOUNTS, "bitcoin_account_memberships"),
     (BITCOIN_SIGNERS, "bitcoin_signer_events"),
