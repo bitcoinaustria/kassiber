@@ -299,9 +299,13 @@ git config --global url."https://github.com/bitcoinaustria/akita".insteadOf \
 ```
 
 A build from these forks gave the same two programs (2026-12-25). After moving
-a pin, tag the new commit in the fork. The other sources have no copy yet:
-a16z's arkworks fork, ZeroOS with its musl archive, `reth`, which Jolt names,
-and the submodules.
+a pin, tag the new commit in the fork.
+
+[One archive](https://github.com/bitcoinaustria/jolt/releases/tag/kassiber-proof-sources-2026-12-25)
+holds every source and tool of the build, Rust and the musl toolchain included.
+Its README has the commands. On a fresh system without a network it gave the
+signed programs. Make a new one before a release with other pins or programs
+built by another Rust version.
 
 ### Changing a program
 
