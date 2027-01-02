@@ -8,6 +8,7 @@ block2
 chacha20poly1305 alloc
 core-foundation
 csv
+csv-core
 dirs
 fancy-regex
 flate2 rust_backend

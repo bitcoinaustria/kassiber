@@ -104,6 +104,11 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         );
     }
     let year = ui.year.unwrap_or(report.year);
+    if let Some(fmt) = ui.dialog
+        && let Some(view) = files::export_view(app, cx, tk, layer, &report, year, fmt)
+    {
+        return view;
+    }
     let width = page_width(app, cx, tk);
     let hidden = app.prefs.hide_sensitive();
     let (comp, pending) = completeness(app);
@@ -161,7 +166,7 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .child(customers),
         None => figures,
     };
-    let exports = files::panel(app, cx, tk, layer, &report, year);
+    let exports = files::panel(app, tk, layer, &report, year);
     // Keep the export choices near the figures even in a single column.
     // Leave room for saved-file actions in the two-column layout.
     let export_width = tk.r(28.);

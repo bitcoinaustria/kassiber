@@ -30,6 +30,11 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "e63ebe867d439027c
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "e63ebe867d439027cacc81372c9931802c8ef512" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Read the exact saved report snapshot without importing it into a book.
+# Match the CSV and OOXML libraries already used by the report crates.
+csv-core = "0.1.13"
+zip = { version = "=9.1.3", default-features = false, features = ["deflate"] }
+roxmltree = "0.21"
 # Vertex and uniform uploads for the graph on Rune's own compositor device (rune::wgpu).
 bytemuck = { version = "1.25", features = ["derive"] }
 # The OS credential store (src/secrets): the Tauri shell's crates and versions, so items it wrote
@@ -83,7 +88,7 @@ zbus-secret-service-keyring-store = { version = "1.0.0", features = ["rt-tokio-c
 ur = "=0.5.2"
 # Test harnesses render headless frames and inspect the accessibility tree even without tooling.
 rune = { git = "https://github.com/anomalyco/rune", rev = "e63ebe867d439027cacc81372c9931802c8ef512", default-features = false, features = ["devtools"] }
-kassiber-test-support = { path = "../test-support" }
+kassiber-test-support = { path = "../test-support", features = ["xlsx"] }
 
 [profile.dev]
 debug = "line-tables-only"

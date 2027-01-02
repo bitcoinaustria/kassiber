@@ -1,10 +1,14 @@
-//! Display only the sealed report layout returned to the current request.
+//! Shared paper, navigation and zoom for live layouts and saved exports.
+pub(crate) mod grid;
+pub(crate) mod pane;
+pub(crate) mod saved;
+pub(crate) mod table;
 use super::ledger::common::tnum;
 use crate::app::{App, Reply, Ticket};
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::button::{Variant, icon_button};
+use crate::ui::button::{Size, Variant, button, icon_button};
 use rune::{Color, Cx, El, Image, Shadow, col, el, row, text};
 use rune_kit::{ScrollBar, ScrollBarStyle};
 
@@ -17,6 +21,20 @@ pub(crate) enum Zoom {
     Percent(u16),
 }
 
+pub(crate) enum Shortcut {
+    Page(u64),
+    Zoom(Zoom),
+}
+
+impl Shortcut {
+    pub fn apply(self, app: &mut App, controls: Controls) {
+        match self {
+            Self::Page(n) => (controls.request)(app, n),
+            Self::Zoom(z) => (controls.zoom)(app, z),
+        }
+    }
+}
+
 pub(crate) struct Viewer {
     page: u64,
     ticket: Option<Ticket>,
@@ -25,19 +43,32 @@ pub(crate) struct Viewer {
     detail: Option<(u64, Image)>,
     layout: Option<Layout>,
     status_pending: bool,
+    // Scroll position in page strides survives zoom, resizing and tab changes.
+    top: f32,
+    ahead: u64,
     jump: u64,
+    fetching: Option<u64>,
+    unavailable: std::collections::BTreeSet<u64>,
+    // Keep only dimensions after evicting rasters, including landscape tables.
+    shapes: std::collections::BTreeMap<u64, f32>,
     awaiting_redraw: bool,
     pub zoom: Zoom,
     displayed_pct: std::cell::Cell<u16>,
 }
+fn next_jump() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 struct Sheet {
-    drawing: std::sync::Arc<[u8]>,
+    drawing: Option<std::sync::Arc<[u8]>>,
     image: Image,
     number: u64,
     aspect: f32,
     natural_width: f32,
 }
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Layout {
     aspect: f32,
     natural_width: f32,
@@ -55,7 +86,7 @@ pub(crate) struct Controls {
     pub close: fn(&mut App),
     pub request: fn(&mut App, u64),
     pub zoom: fn(&mut App, Zoom),
-    pub visible: fn(&mut App, u64),
+    pub viewer: fn(&mut App) -> Option<&mut Viewer>,
 }
 pub(crate) fn view_box(svg: &str) -> Option<(f32, f32)> {
     let i = svg.find("viewBox=\"")? + 9;
@@ -85,16 +116,68 @@ pub(crate) struct Chrome {
     pub notice: Option<El>,
 }
 
+/// Reports place these controls in the document header. Chat and standalone
+/// previews have their own header and use a separate strip for the same controls.
+pub(crate) struct Paper {
+    pub body: El,
+    pub toolbar: Option<El>,
+}
+
+impl Paper {
+    fn stacked(self, tk: &Tk) -> El {
+        col()
+            .w_full()
+            .min_h(0.)
+            .children(self.toolbar.map(|tools| {
+                pane::bar(tk)
+                    .fill(tk.background)
+                    .justify_center()
+                    .child(tools)
+            }))
+            .child(self.body)
+    }
+}
+
 struct Canvas {
     width: f32,
     height: f32,
     pad: f32,
     page_w: f32,
-    mode: Zoom,
 }
 
-fn divider(tk: &Tk) -> El {
-    el().w(1.).h(tk.r(1.125)).mx(tk.r(0.5)).fill(tk.input)
+// Most pages have the same size. Record the start of each different
+// stride so a scrollbar drag can jump across a long report in one frame.
+struct Flow {
+    // (zero-based page, vertical offset, distance to next page)
+    runs: Vec<(u64, f32, f32)>,
+}
+impl Flow {
+    fn new(v: &Viewer, width: f32, pad: f32) -> Self {
+        let stride = |aspect: f32| (width / aspect).round().max(1.) + pad;
+        let base = stride(v.layout.as_ref().unwrap().aspect);
+        let mut runs = vec![(0, 0., base)];
+        for (&n, &aspect) in &v.shapes {
+            let step = stride(aspect);
+            if step == base {
+                continue;
+            }
+            let &(prev, y, _) = runs.last().unwrap();
+            let start = y + (n - 1 - prev) as f32 * base;
+            runs.push((n - 1, start, step));
+            runs.push((n, start + step, base));
+        }
+        Self { runs }
+    }
+    fn y(&self, page: f32) -> f32 {
+        let i = self.runs.partition_point(|&(n, _, _)| n <= page as u64);
+        let (first, y, stride) = self.runs[i - 1];
+        y + (page - first as f32) * stride
+    }
+    fn at(&self, y: f32) -> f32 {
+        let i = self.runs.partition_point(|&(_, start, _)| start <= y);
+        let (first, start, stride) = self.runs[i - 1];
+        first as f32 + (y - start) / stride
+    }
 }
 
 fn page_label(number: u64, pages: u64) -> String {
@@ -171,7 +254,7 @@ fn rasterize(cache: &rune::ImageCache, number: u64, svg: &str) -> Option<Sheet> 
     let drawing = std::sync::Arc::<[u8]>::from(svg.as_bytes());
     let image = cache.load_scaled(drawing.clone(), 2048., 1.);
     Some(Sheet {
-        drawing,
+        drawing: Some(drawing),
         number,
         aspect: w / h,
         natural_width: w * 96. / 72.,
@@ -203,7 +286,12 @@ impl Viewer {
             }),
             sheets: Vec::new(),
             detail: None,
-            jump: 0,
+            jump: next_jump(),
+            top: page.saturating_sub(1) as f32,
+            ahead: 1,
+            fetching: None,
+            unavailable: Default::default(),
+            shapes: Default::default(),
             awaiting_redraw: false,
             displayed_pct: std::cell::Cell::new(100),
         }
@@ -229,7 +317,12 @@ impl Viewer {
             detail: None,
             layout: None,
             status_pending: self.status_pending,
-            jump: 0,
+            jump: next_jump(),
+            top: 0.,
+            ahead: 1,
+            fetching: None,
+            unavailable: Default::default(),
+            shapes: Default::default(),
             awaiting_redraw: false,
             displayed_pct: std::cell::Cell::new(100),
         };
@@ -244,7 +337,7 @@ impl Viewer {
         {
             // Avoid putting private pages in the app-wide icon cache.
             let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
-            let page = self.page.min(pages);
+            let page = self.fetching.unwrap_or(self.page).min(pages);
             let mut sheets = Vec::new();
             for item in items {
                 let Some(n) = item["page"].as_u64().filter(|n| (1..=pages).contains(n)) else {
@@ -263,6 +356,7 @@ impl Viewer {
                 return Some(next);
             };
             next.page = page;
+            next.top = (page - 1) as f32;
             next.layout = Some(Layout {
                 aspect: sheet.aspect,
                 natural_width: sheet.natural_width,
@@ -274,21 +368,123 @@ impl Viewer {
                 incomplete_coverage: data["incomplete_coverage"] == true,
                 missing_rates: data["missing_rates"] == true,
             });
+            for sheet in &sheets {
+                next.shapes.insert(sheet.number, sheet.aspect);
+            }
             next.sheets = sheets;
             next.awaiting_redraw = next.decoding();
-            next.refresh_detail();
+            if self.fetching.is_none() {
+                next.refresh_detail();
+            }
         }
         Some(next)
     }
+    // The service returns either a complete short report or one sheet.
+    // Keep only nearby rasters for long documents. A fast scroll can skip
+    // many pages without scheduling a reader for every intermediate sheet.
+    fn window(&self) -> std::ops::RangeInclusive<u64> {
+        let pages = self.pages().unwrap_or(0);
+        if pages <= 5 && self.sheets.len() as u64 == pages {
+            return 1..=pages;
+        }
+        self.page.saturating_sub(1).max(1)..=self.page.saturating_add(self.ahead).min(pages)
+    }
+
+    pub fn needed(&self) -> Option<u64> {
+        if self.ticket.is_some() || !self.ready() || self.decoding() {
+            return None;
+        }
+        self.window()
+            .filter(|n| {
+                !self.unavailable.contains(n) && !self.sheets.iter().any(|s| s.number == *n)
+            })
+            .min_by_key(|n| (self.page.abs_diff(*n), *n < self.page))
+    }
+
+    pub fn fetch(&mut self, number: u64, ticket: Ticket) {
+        self.fetching = Some(number);
+        self.ticket = Some(ticket);
+    }
+
+    pub fn receive(&mut self, mut other: Self, reply: &Reply) {
+        let Some(number) = self.fetching.take() else {
+            *self = other;
+            return;
+        };
+        // A retryable flag alone can also mean the book changed or locked.
+        // Preserve the current document only for known page-local failures.
+        if reply.error.is_some()
+            && matches!(
+                reply.error_detail["code"].as_str(),
+                Some("report_preview_failed" | "database_busy" | "daemon_timeout")
+            )
+        {
+            self.ticket = None;
+            self.unavailable.insert(number);
+            return;
+        }
+        if !self
+            .layout
+            .as_ref()
+            .zip(other.layout.as_ref())
+            .is_some_and(|(a, b)| {
+                a.pages == b.pages
+                    && a.language == b.language
+                    && a.draft == b.draft
+                    && a.provisional == b.provisional
+                    && a.period_open == b.period_open
+                    && a.incomplete_coverage == b.incomplete_coverage
+                    && a.missing_rates == b.missing_rates
+            })
+        {
+            *self = other;
+            return;
+        }
+        self.ticket = None;
+        for sheet in other.sheets.drain(..) {
+            self.insert(sheet);
+        }
+    }
+
+    fn insert(&mut self, sheet: Sheet) {
+        let range = self.window();
+        if !range.contains(&sheet.number) {
+            return;
+        }
+        if self.shapes.insert(sheet.number, sheet.aspect).is_none()
+            && let Some(l) = &self.layout
+            && (sheet.aspect - l.aspect).abs() > 0.001
+        {
+            // Re-anchor the top edge when an earlier page changed height.
+            self.jump = next_jump();
+        }
+        self.sheets
+            .retain(|s| range.contains(&s.number) && s.number != sheet.number);
+        self.sheets.push(sheet);
+        self.awaiting_redraw = true;
+        self.refresh_detail();
+    }
+
     pub fn step(&self, increase: bool) -> u16 {
         let pct = self.displayed_pct.get();
         if increase {
-            pct.saturating_add(10).min(300).max(pct)
+            pct.saturating_add(25).min(300).max(pct)
         } else {
-            pct.saturating_sub(10).max(25).min(pct)
+            pct.saturating_sub(25).max(25).min(pct)
         }
     }
-    pub fn key(&self, key: &rune::Key) -> Option<u64> {
+    pub fn shortcut(&self, ev: &rune::KeyEvent) -> Option<Shortcut> {
+        if !self.ready() {
+            return None;
+        }
+        let increase = ev.is_command('+') || ev.is_command('=');
+        if increase || ev.is_command('-') {
+            return Some(Shortcut::Zoom(Zoom::Percent(self.step(increase))));
+        }
+        if ev.is_command('0') {
+            return Some(Shortcut::Zoom(Zoom::Auto));
+        }
+        let key = &ev.key;
         let last = self.layout.as_ref()?.pages;
         match key {
             rune::Key::Left | rune::Key::PageUp if self.page > 1 => Some(self.page - 1),
@@ -298,22 +494,18 @@ impl Viewer {
             _ => None,
         }
         .filter(|n| *n != self.page)
+        .map(Shortcut::Page)
     }
-    pub fn select(&mut self, page: u64, jump: bool) -> bool {
-        let Some(sheet) = self.sheets.iter().find(|s| s.number == page) else {
-            return false;
-        };
-        let Some(layout) = &mut self.layout else {
-            return false;
-        };
+    pub fn select(&mut self, page: u64, jump: bool) {
+        if !(1..=self.pages().unwrap_or(0)).contains(&page) {
+            return;
+        }
         self.page = page;
-        layout.aspect = sheet.aspect;
-        layout.natural_width = sheet.natural_width;
         if jump {
-            self.jump = self.jump.wrapping_add(1);
+            self.top = (page - 1) as f32;
+            self.jump = next_jump();
         }
         self.refresh_detail();
-        true
     }
 
     pub fn set_zoom(&mut self, zoom: Zoom) {
@@ -331,11 +523,16 @@ impl Viewer {
         if self.detail.as_ref().is_some_and(|(n, _)| *n == self.page) {
             return;
         }
-        self.detail = self.sheets.iter().find(|s| s.number == self.page).map(|s| {
-            let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
-            let image = cache.load_scaled(s.drawing.clone(), 3400., 1.);
-            (s.number, image)
-        });
+        self.detail = self
+            .sheets
+            .iter()
+            .find(|s| s.number == self.page)
+            .and_then(|s| {
+                let drawing = s.drawing.clone()?;
+                let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
+                let image = cache.load_scaled(drawing, 3400., 1.);
+                Some((s.number, image))
+            });
         self.awaiting_redraw |= self.detail.is_some();
     }
 
@@ -343,7 +540,7 @@ impl Viewer {
         self.sheets.iter().any(|s| !s.image.is_ready())
     }
     /// Blocks until every page image, and the sharper one of the current page, is decoded.
-    #[cfg(all(test, feature = "tooling"))]
+    #[cfg(test)]
     pub fn wait_decoded(&self) {
         for image in self
             .sheets
@@ -358,11 +555,8 @@ impl Viewer {
         self.ticket.is_none() && !self.decoding() && !self.ready()
     }
     pub fn ready(&self) -> bool {
-        !self.sheets.is_empty()
-            && self
-                .sheets
-                .iter()
-                .all(|s| s.image.is_ready() && s.image.error().is_none())
+        self.sheets.iter().any(|s| s.image.is_ready())
+            && self.sheets.iter().all(|s| s.image.error().is_none())
     }
     pub fn opening(&self, ready: bool) -> bool {
         self.status_pending && !ready
@@ -407,10 +601,8 @@ impl Viewer {
             height,
             pad,
             page_w,
-            mode,
         } = canvas;
         let layout = self.layout.as_ref().unwrap();
-        let continuous = self.sheets.len() > 1 && mode != Zoom::Fit;
         // Clip enlarged paper inside the same margins as fit-to-width.
         // Leave the scroll tracks outside that clip, clear of the page.
         let scrollbar = ScrollBarStyle::neutral(tk.dark)
@@ -423,27 +615,26 @@ impl Viewer {
         let width = width - 2. * inset;
         let height = height - gutter;
         let tray_width = width.max(page_w);
-        let mut tray = col().w(tray_width).shrink_by(0.).gap(pad).pt(pad);
-        let mut offset = 0.;
-        let mut target = 0.;
-        let mut last_height = 0.;
-        let mut visible = 0;
-        for sheet in &self.sheets {
-            let number = sheet.number;
-            if !continuous && number != self.page {
-                continue;
-            }
-            if number == self.page {
-                target = offset;
-            }
-            let h = (page_w / sheet.aspect).round();
-            last_height = h;
-            visible += 1;
-            let image = self
-                .detail
-                .as_ref()
-                .filter(|(n, image)| *n == number && image.is_ready() && image.error().is_none())
-                .map_or(&sheet.image, |(_, image)| image);
+        // A small zoom step should use the paper margins first. At higher
+        // magnification start by the left column, with both axes draggable.
+        let left = ((tray_width - width) / 2.).min(page_w * 0.06);
+        let flow = Flow::new(self, page_w, pad);
+        let pages = layout.pages;
+        let range = self.window();
+        let before = flow.y((*range.start() - 1) as f32);
+        let total = flow.y(pages as f32);
+        let after = total - flow.y(*range.end() as f32);
+        let mut tray = col().w(tray_width).shrink_by(0.).pt(before + pad);
+        for number in range {
+            let stride = flow.y(number as f32) - flow.y((number - 1) as f32);
+            let h = stride - pad;
+            let sheet = self.sheets.iter().find(|s| s.number == number);
+            let mut slot = row()
+                .key(format!("print-sheet-{number}"))
+                .w_full()
+                .h(stride)
+                .shrink_by(0.)
+                .justify_center();
             let mut paper = el()
                 .size(page_w, h)
                 .shrink_by(0.)
@@ -455,35 +646,74 @@ impl Viewer {
                     ..Default::default()
                 })
                 .border(1., Color::BLACK.alpha(0.08))
-                .pixels(image.pixels())
                 .role("img")
-                .label(page_label(number, layout.pages));
-            if continuous {
-                // A page becomes current when it crosses the centre of the viewport.
-                let margin = 1. - height * 0.5;
-                let spec = rune::IntersectionSpec::new()
-                    .root("print-paper")
-                    .root_margin([margin, 0., margin, 0.]);
-                paper = paper.on_intersection(spec, move |a: &mut App, entry, _| {
-                    if entry.is_intersecting {
-                        (controls.visible)(a, number);
+                .label(page_label(number, pages));
+            if let Some(sheet) = sheet.filter(|s| s.image.is_ready()) {
+                let image = self
+                    .detail
+                    .as_ref()
+                    .filter(|(n, image)| {
+                        *n == number && image.is_ready() && image.error().is_none()
+                    })
+                    .map_or(&sheet.image, |(_, image)| image);
+                paper = paper.pixels(image.pixels());
+            } else if self.unavailable.contains(&number) {
+                let jump = self.jump;
+                let label = tr("reports:print.retryPage", &[("page", &number.to_string())]);
+                let key = format!("print-retry-{number}");
+                let visible = page_w.min(width);
+                let retry = if visible < tk.r(12.) {
+                    icon_button(
+                        tk,
+                        &key,
+                        Variant::Outline,
+                        tk.r(2.),
+                        &I::REFRESH_CW,
+                        tk.r(1.),
+                        label,
+                    )
+                } else {
+                    button(
+                        tk,
+                        key,
+                        Variant::Outline,
+                        Size::Sm,
+                        Some(&I::REFRESH_CW),
+                        &label,
+                        true,
+                    )
+                };
+                let retry = retry.on_press(move |a: &mut App| {
+                    if let Some(v) = (controls.viewer)(a).filter(|v| v.jump == jump) {
+                        // The normal scoped loader will request the page once.
+                        v.unavailable.remove(&number);
                     }
                 });
+                // Keep Retry in view when jumping to a magnified page.
+                paper = paper.role("group").fill(tk.background).child(
+                    row()
+                        .absolute(left, 0.)
+                        .size(visible, h.min((height - pad).max(1.)))
+                        .center()
+                        .child(retry),
+                );
+            } else {
+                paper = paper
+                    .center()
+                    .child(crate::ui::loading(tk.r(1.25), Color::BLACK.alpha(0.58)));
             }
-            tray = tray.child(row().w_full().justify_center().shrink_by(0.).child(paper));
-            offset += h + pad;
+            slot = slot.child(paper);
+            tray = tray.child(slot);
         }
-        let bottom = if mode == Zoom::Fit {
-            0.
-        } else if visible > 1 {
-            tk.r(4.5).max(height - last_height - pad)
-        } else {
-            tk.r(4.5)
-        };
-        let reset = format!("print-jump-{}-{}-{page_w}", self.jump, mode == Zoom::Fit);
-        // A small zoom step should use the paper margins first. At higher
-        // magnification start by the left column, with both axes draggable.
-        let left = ((tray_width - width) / 2.).min(page_w * 0.06);
+        let bottom = after
+            + if pages > 1 {
+                (height - (total - flow.y((pages - 1) as f32)) - pad).max(0.)
+            } else {
+                0.
+            };
+        let jump = self.jump;
+        let target = flow.y(self.top);
+        let reset = format!("print-jump-{jump}-{page_w}-{pad}-{height}");
         let scrollbar = if overflow {
             scrollbar.gutter()
         } else {
@@ -494,6 +724,23 @@ impl Viewer {
             .w_full()
             .h(height)
             .scroll_xy()
+            .on_scroll_offset_state(move |a: &mut App, pos, tx| {
+                let Some(v) = (controls.viewer)(a).filter(|v| v.jump == jump) else {
+                    return;
+                };
+                let y = pos.offset[1].clamp(0., pos.max[1].max(0.));
+                v.top = flow.at(y);
+                let center = flow.at((y + (height - pad) * 0.5).max(0.));
+                let number = (1 + center.min(v.top + 0.5).floor() as u64).min(pages);
+                let end = flow.at(y + height).ceil() as u64;
+                let ahead = end.saturating_sub(number).clamp(1, 8);
+                if number == v.page && ahead == v.ahead {
+                    tx.live_only();
+                } else {
+                    v.ahead = ahead;
+                    v.select(number, false);
+                }
+            })
             .child(tray.pb(bottom))
             .child(
                 el().key(reset)
@@ -507,10 +754,18 @@ impl Viewer {
     }
 
     fn toolbar(&self, tk: &Tk, controls: Controls, mode: Zoom, pct: u16, width: f32) -> El {
-        let compact = width < tk.r(38.0);
-        let side = if compact { tk.r(1.75) } else { tk.r(2.0) };
+        let compact = width < tk.r(22.);
+        let side = tk.r(if compact { 1.5 } else { 1.75 });
         let icon = |key: &str, glyph: &'static rune::Icon, caption: &str| {
-            icon_button(tk, key, Variant::Ghost, side, glyph, tk.r(1.0), t(caption))
+            icon_button(
+                tk,
+                key,
+                Variant::Ghost,
+                side,
+                glyph,
+                tk.r(0.875),
+                t(caption),
+            )
         };
         let disabled = |key: &str, glyph: &'static rune::Icon, caption: &str| {
             row()
@@ -533,60 +788,48 @@ impl Viewer {
                 icon(key, glyph, caption).on_press(move |a: &mut App| (controls.request)(a, n))
             }
         };
-        let mut bar = row()
-            .center_y()
-            .gap(tk.r(0.125))
-            .padding(tk.r(0.25))
-            .radius(tk.r(2.0))
-            .fill(tk.card)
-            .border(1.0, tk.input)
-            .border_layout()
-            .box_shadow(Shadow {
-                y: 4.,
-                blur: 14.,
-                color: Color::BLACK.alpha(if tk.dark { 0.32 } else { 0.09 }),
-                ..Default::default()
-            });
-        let ends = pages > 5 && width > tk.r(45.);
-        if ends {
-            bar = bar.child(nav("print-first", &I::ARROW_LEFT, "reports:print.first", 1));
-        }
-        bar = bar.child(nav(
-            "print-prev",
-            &I::CHEVRON_LEFT,
-            "reports:print.prev",
-            page - 1,
-        ));
-        let (label, current, total) = if ready {
-            (page_label(page, pages), page.to_string(), pages.to_string())
+        let label = if ready {
+            page_label(page, pages)
         } else {
-            (t("reports:print.loading"), "–".into(), "–".into())
+            t("reports:print.loading")
         };
-        bar = bar.child(
-            row()
-                .center()
-                .min_w(tk.r(3.0))
-                .px(tk.r(0.375))
-                .gap(tk.r(0.375))
-                .label(label)
-                .child(text(current).font(tnum(tk.tsm(600.))).color(tk.fg))
-                .child(text("/").font(tk.tsm(400.)).color(tk.muted_fg))
-                .child(text(total).font(tnum(tk.tsm(400.))).color(tk.muted_fg)),
-        );
-        bar = bar.child(nav(
-            "print-next",
-            &I::CHEVRON_RIGHT,
-            "reports:print.next",
-            page + 1,
-        ));
-        if ends {
-            bar = bar.child(nav(
-                "print-last",
-                &I::ARROW_RIGHT,
-                "reports:print.last",
-                pages,
-            ));
-        }
+        let count = if ready {
+            format!("{page} / {pages}")
+        } else {
+            "– / –".to_owned()
+        };
+        let bar = row()
+            .key("print-tools")
+            .center_y()
+            .shrink_by(0.)
+            .child(nav(
+                "print-prev",
+                &I::CHEVRON_UP,
+                "reports:print.prev",
+                page.saturating_sub(1),
+            ))
+            .child(
+                text(count)
+                    .key("print-page-number")
+                    .label(label)
+                    .font(tnum(tk.txs(500.)))
+                    .color(tk.fg)
+                    .single_line()
+                    .px(tk.r(0.25)),
+            )
+            .child(nav(
+                "print-next",
+                &I::CHEVRON_DOWN,
+                "reports:print.next",
+                page + 1,
+            ))
+            .child(
+                el().w(1.)
+                    .h(tk.r(1.))
+                    .mx(tk.r(0.5))
+                    .fill(tk.border)
+                    .a11y_hidden(),
+            );
         let zoom = |z| move |a: &mut App| (controls.zoom)(a, z);
         let change = |key: &str, glyph: &'static rune::Icon, caption: &str, n: u16| {
             if n == pct {
@@ -595,57 +838,56 @@ impl Viewer {
                 icon(key, glyph, caption).on_press(zoom(Zoom::Percent(n)))
             }
         };
-        let reset = t("reports:print.actual");
-        bar = bar
-            .child(divider(tk))
-            .child(change(
-                "print-minus",
-                &I::MINUS,
-                "reports:print.zoomOut",
-                self.step(false),
-            ))
-            .child(
-                crate::ui::button::surface(
-                    tk,
-                    row()
-                        .key("print-actual")
-                        .center()
-                        .w(tk.r(3.5))
-                        .h(side)
-                        .radius(side / 2.),
-                    Variant::Ghost,
-                )
-                .role("button")
-                .label(format!("{pct} % · {reset}"))
-                .help(reset)
-                .focusable(true)
-                .child(
-                    text(format!("{pct} %"))
-                        .font(tnum(tk.tsm(500.0)))
-                        .color(tk.fg),
-                )
-                .on_press(zoom(Zoom::Percent(100))),
+        let wide = mode == Zoom::Width;
+        let action = t(if wide {
+            "reports:print.actual"
+        } else {
+            "reports:print.wide"
+        });
+        let value = if wide {
+            t("reports:print.wide")
+        } else {
+            format!("{pct}%")
+        };
+        bar.child(change(
+            "print-minus",
+            &I::MINUS,
+            "reports:print.zoomOut",
+            self.step(false),
+        ))
+        .child(
+            crate::ui::button::surface(
+                tk,
+                row()
+                    .key("print-actual")
+                    .center()
+                    .w(tk.r(if wide { 4.5 } else { 3.25 }))
+                    .h(side)
+                    .radius(side / 2.),
+                Variant::Ghost,
             )
-            .child(change(
-                "print-plus",
-                &I::PLUS,
-                "reports:print.zoomIn",
-                self.step(true),
-            ))
-            .child(divider(tk));
-        for (key, glyph, label, z) in [
-            ("print-fit", &I::FILE, "reports:print.fit", Zoom::Fit),
-            (
-                "print-width",
-                &I::ARROW_LEFT_RIGHT,
-                "reports:print.wide",
-                Zoom::Width,
-            ),
-        ] {
-            let b = icon(key, glyph, label).checked(mode == z).on_press(zoom(z));
-            bar = bar.child(if mode == z { b.fill(tk.row_active) } else { b });
-        }
-        bar
+            .role("button")
+            .label(format!("{value} · {action}"))
+            .help(action)
+            .focusable(true)
+            .child(text(value).font(tnum(tk.txs(500.))).color(tk.fg))
+            .on_press(zoom(if wide {
+                Zoom::Percent(100)
+            } else {
+                Zoom::Width
+            })),
+        )
+        .child(change(
+            "print-plus",
+            &I::PLUS,
+            "reports:print.zoomIn",
+            self.step(true),
+        ))
+        .child(
+            icon("print-fit", &I::FILE, "reports:print.fit")
+                .checked(mode == Zoom::Fit)
+                .on_press(zoom(Zoom::Fit)),
+        )
     }
 
     pub fn view(&self, app: &App, cx: &Cx<App>, tk: &Tk, controls: Controls, chrome: Chrome) -> El {
@@ -752,13 +994,14 @@ impl Viewer {
             .min_w(0.)
             .fill(bg)
             .child(top);
-        self.paper(
-            tk,
-            controls,
-            body,
-            width,
-            (height - head_h).max(tk.r(14.)),
-            ready,
+        body.child(
+            self.paper(
+                tk,
+                controls,
+                [width, (height - head_h - tk.r(2.5)).max(tk.r(11.5))],
+                ready,
+            )
+            .stacked(tk),
         )
     }
 
@@ -767,66 +1010,71 @@ impl Viewer {
     }
 
     pub fn embedded(&self, tk: &Tk, controls: Controls, width: f32, height: f32) -> El {
+        self.paper(
+            tk,
+            controls,
+            [width, (height - tk.r(2.5)).max(1.)],
+            self.ready(),
+        )
+        .stacked(tk)
+    }
+
+    // Fit and percentage zoom follow the selected page. Keep the document
+    // layout stable for scrolling and as a fallback for unloaded sheets.
+    pub(super) fn page_geometry(&self) -> (f32, f32) {
+        if let Some(sheet) = self.sheets.iter().find(|s| s.number == self.page) {
+            return (sheet.aspect, sheet.natural_width);
+        }
+        self.layout
+            .as_ref()
+            .map_or((210. / 297., 210. * 96. / 25.4), |layout| {
+                (layout.aspect, layout.natural_width)
+            })
+    }
+
+    pub fn paper(
+        &self,
+        tk: &Tk,
+        controls: Controls,
+        [width, viewport_h]: [f32; 2],
+        ready: bool,
+    ) -> Paper {
         let body = col()
             .key("rep-embedded-paper")
             .instant_changes()
             .transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
-            .size(width, height)
+            .size(width, viewport_h)
             .fill(if tk.dark {
                 tk.chrome
             } else {
                 tk.fg.alpha(0.065)
             });
-        self.paper(tk, controls, body, width, height, self.ready())
-    }
-
-    fn paper(
-        &self,
-        tk: &Tk,
-        controls: Controls,
-        body: El,
-        width: f32,
-        space: f32,
-        ready: bool,
-    ) -> El {
         if self.failed() {
-            return body.padding(tk.page_pad()).gap(tk.section_gap()).child(
-                if let Some(id) = &self.collateral {
-                    use super::report::blockers::{Action, notice};
-                    notice(
-                        tk,
-                        "print-collateral",
-                        &t("reports:readiness.coreBlocked.title"),
-                        &t("reports:readiness.loanReturn"),
-                        Some(Action::Collateral(id.clone())),
-                        None,
-                    )
-                } else {
-                    crate::ui::error_box(tk, t("reports:print.failed"))
-                },
-            );
+            return Paper {
+                toolbar: None,
+                body: body.padding(tk.page_pad()).gap(tk.section_gap()).child(
+                    if let Some(id) = &self.collateral {
+                        use super::report::blockers::{Action, notice};
+                        notice(
+                            tk,
+                            "print-collateral",
+                            &t("reports:readiness.coreBlocked.title"),
+                            &t("reports:readiness.loanReturn"),
+                            Some(Action::Collateral(id.clone())),
+                            None,
+                        )
+                    } else {
+                        crate::ui::error_box(tk, t("reports:print.failed"))
+                    },
+                ),
+            };
         }
 
-        // The report template starts on portrait A4. Use only its paper
-        // geometry until the service returns the actual page dimensions.
-        let (aspect, natural_width) = self
-            .layout
-            .as_ref()
-            .map_or((210. / 297., 210. * 96. / 25.4), |layout| {
-                (layout.aspect, layout.natural_width)
-            });
+        let (aspect, natural_width) = self.page_geometry();
         let pad = if width < tk.r(54.) {
             tk.r(0.875)
         } else {
             tk.r(1.5)
-        };
-        // Float over the scrollable paper. Fit mode reserves the toolbar's
-        // footprint so the entire sheet can be read without scrolling.
-        let dock = tk.r(3.875);
-        let viewport_h = if self.zoom == Zoom::Fit {
-            space - dock
-        } else {
-            space
         };
         let available = (width - 2. * pad).max(1.);
         let fit = (viewport_h - pad - tk.r(0.25)).max(1.);
@@ -844,7 +1092,7 @@ impl Viewer {
         let pct = (page_w / natural_width * 100.).round() as u16;
         self.displayed_pct.set(pct);
         let bar = self.toolbar(tk, controls, mode, pct, width);
-        let canvas = if ready {
+        let canvas = if ready || (self.layout.is_some() && self.decoding()) {
             self.canvas(
                 tk,
                 controls,
@@ -853,17 +1101,14 @@ impl Viewer {
                     height: viewport_h,
                     pad,
                     page_w,
-                    mode,
                 },
             )
         } else {
             placeholder(tk, viewport_h, width, pad, aspect, page_w)
         };
-        let toolbar = row()
-            .absolute(0., space - dock)
-            .w_full()
-            .center()
-            .child(bar);
-        body.child(col().w_full().h(space).child(canvas).child(toolbar))
+        Paper {
+            toolbar: Some(bar),
+            body: body.child(canvas),
+        }
     }
 }

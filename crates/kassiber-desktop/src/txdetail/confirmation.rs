@@ -387,7 +387,7 @@ pub(super) fn mount(a: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
     let controls = Controls {
         close,
         request: |_, _| {},
-        visible: |_, _| {},
+        viewer: |a| Some(&mut preview_mut(a)?.viewer),
         zoom: |a, z| {
             if let Some(p) = preview_mut(a) {
                 p.viewer.set_zoom(z);
