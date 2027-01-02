@@ -219,12 +219,16 @@ fn current<'a>(app: &App, o: &'a Open) -> Option<&'a State> {
 fn drop_stale(app: &mut App) -> bool {
     for parked in app.detail.tabs.iter_mut().filter_map(|t| t.parked.as_mut()) {
         parked.raw = None;
+        parked.originals.close();
     }
     let Some(o) = app.detail.open.as_deref() else {
         return false;
     };
-    if o.raw.is_none() || current(app, o).is_some() {
-        return false;
+    let hide = o.tab != super::Tab::Details || !o.visible_in_book(app);
+    let stale = o.raw.is_some() && current(app, o).is_none();
+    let closed = hide && app.detail.open.as_mut().unwrap().originals.close();
+    if !stale {
+        return closed;
     }
     app.detail.open.as_mut().unwrap().raw = None;
     true
@@ -233,6 +237,9 @@ fn drop_stale(app: &mut App) -> bool {
 pub(crate) fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let wait = std::time::Duration::from_millis(30);
     let dropped = drop_stale(app);
+    if let Some(o) = app.detail.open.as_mut() {
+        o.originals.reveal_preview(tx);
+    }
     let clock = app.clock;
     let Some(state) = app.detail.open.as_mut().and_then(|o| o.raw.as_mut()) else {
         return dropped;

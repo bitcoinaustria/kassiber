@@ -235,7 +235,17 @@ pub fn import_draft(
                         )),
                         media_type: Some(files::mime(&snapshot.path).into()),
                     },
-                )?;
+                )
+                .map_err(|e| {
+                    if e.code == "attachment_changed" {
+                        AppError::new(
+                            "document_import_source_changed",
+                            "Managed OCR evidence did not match the reviewed source bytes",
+                        )
+                    } else {
+                        e
+                    }
+                })?;
                 // Record the path before verification so even a verification
                 // failure cleans up the just-created file.
                 let relative = rendered(field(&attachment, "stored_relpath"));

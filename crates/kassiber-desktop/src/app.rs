@@ -411,7 +411,7 @@ pub struct App {
     // stack before the first frame (#1009). `app_stays_small` holds the budget.
     pub settings: Box<crate::settings::Ui>,
     pub wallets: Box<crate::wallets::Ui>,
-    pub review: crate::review::Ui,
+    pub review: Box<crate::review::Ui>,
     pub reports: Box<crate::reports::Ui>,
     pub assistant: Box<crate::assistant::Ui>,
     pub custody: Box<crate::custody::Ui>,
@@ -1607,6 +1607,7 @@ impl App {
             )
             && !kind.starts_with("ui.wallets.inbox_")
             && kind != "ui.chat.workspace"
+            && kind != "ui.wallets.table_match"
             && kind != "ui.reports.preview_layout"
             && kind != "ui.wallets.read_public_export"
             && kind != "ui.reports.private_origins"
@@ -1621,6 +1622,7 @@ impl App {
             && !kind.starts_with("ui.wallets.signers")
             && kind != "ui.wallets.keys"
             && kind != "ui.transactions.raw"
+            && !matches!(kind.as_str(), "ui.attachments.preview_original"|"ui.attachments.import_sources"|"ui.attachments.export_evidence"|"ui.attachments.restore_original")
             // A key check, preview token or sync reply belongs to its own
             // form or wallet. Another request of the same kind can finish first.
             && !kind.starts_with("ui.connections.exchange.")
@@ -1920,7 +1922,7 @@ impl App {
             (None, None, None)
         };
         *self.wallets = Default::default();
-        self.review = Default::default();
+        *self.review = Default::default();
         *self.custody = Default::default();
         // Registries outside the app state go with it: plans still running and revealed wallet
         // material waiting for the clipboard.
@@ -2828,7 +2830,15 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn refuse(app: &mut App, id: &str, code: &str) {
-        let env = json!({"kind": "error", "schema_version": 1, "request_id": id, "error": {"code": code, "message": "The active book changed before the requested input was supplied", "retryable": true}});
+        refuse_as(
+            app,
+            id,
+            json!({"code": code, "message": "The active book changed before the requested input was supplied", "retryable": true}),
+        );
+    }
+
+    pub(crate) fn refuse_as(app: &mut App, id: &str, error: Value) {
+        let env = json!({"kind": "error", "schema_version": 1, "request_id": id, "error": error});
         app.local.push_back((
             0,
             Incoming::Record {

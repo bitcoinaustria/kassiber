@@ -50,7 +50,19 @@ pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     bytes(&path).map_or_else(|| std::fs::read(&path), |b| Ok((*b).clone()))
 }
 pub fn open(path: impl AsRef<Path>) -> io::Result<Box<dyn Read>> {
-    if let Some(b) = bytes(&path) {
+    open_with(path.as_ref(), |p| std::fs::File::open(p))
+}
+
+/// Evidence reads must reject symlinks and special files on disk.
+pub fn open_regular_nofollow(path: &Path) -> io::Result<Box<dyn Read>> {
+    open_with(path, crate::open_regular_nofollow)
+}
+
+fn open_with(
+    path: &Path,
+    disk: impl FnOnce(&Path) -> io::Result<std::fs::File>,
+) -> io::Result<Box<dyn Read>> {
+    if let Some(b) = bytes(path) {
         struct Shared(Arc<Vec<u8>>);
         impl AsRef<[u8]> for Shared {
             fn as_ref(&self) -> &[u8] {
@@ -59,5 +71,5 @@ pub fn open(path: impl AsRef<Path>) -> io::Result<Box<dyn Read>> {
         }
         return Ok(Box::new(io::Cursor::new(Shared(b))));
     }
-    Ok(Box::new(std::fs::File::open(path)?))
+    Ok(Box::new(disk(path)?))
 }

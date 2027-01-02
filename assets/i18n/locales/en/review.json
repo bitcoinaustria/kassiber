@@ -1,4 +1,6 @@
 {
+  "showPrices": "Show transactions or enter prices",
+  "hidePrices": "Hide transactions",
   "payments": {
     "title": "Trades from bank payments",
     "source": "Payments from",
@@ -1150,11 +1152,9 @@
   },
   "imports": {
     "connections": "Wallets & sources",
-    "sourcesHeading": "Connection sources",
-    "sourcesSubHeading": "Choose the source type. Only watch-only or read-only flows belong here.",
-    "actionConfigure": "Configure",
-    "actionSetup": "Setup",
-    "actionPlanned": "Planned"
+    "actionPlanned": "Planned",
+    "early": "Early stage",
+    "statementHint": "CSV or CAMT.053, as evidence for your purchases"
   },
   "inbox": {
     "updating": "Updating the books…",
@@ -1811,5 +1811,46 @@
       "refusedFitIntoReceipt": "These sends don't fit into this receipt: once the first ones fill it, nothing is left for the rest. Untick the sends that didn't go into it.",
       "refusedFitFromSend": "These receipts don't fit into this send: together they are more than was sent. Untick the receipts that didn't come from it."
     }
+  },
+  "checks": {
+    "imports_one": "One import question",
+    "imports_other": "{{count}} import questions",
+    "openImport": "Review in Smart Import",
+    "importOverflow": "The import held back additional rows",
+    "moreImports": "Review additional rows in Transactions",
+    "issues_one": "{{count}} issue to review",
+    "issues_other": "{{count}} issues to review",
+    "select_one": "Select {{count}} exact match",
+    "select_other": "Select {{count}} exact matches",
+    "clear": "Clear selection",
+    "ready_one": "{{count}} exact match",
+    "ready_other": "{{count}} exact matches",
+    "eligible": "No competing matches",
+    "limit": "Deselect rows until at most 250 exact matches remain selected for preview.",
+    "show_one": "Show {{count}} suggestion",
+    "show_other": "Show all {{count}} suggestions",
+    "ai": "Review with AI",
+    "mixed": "Only unambiguous exact matches can be linked together.",
+    "run": "Tools",
+    "address": "Check an address or transaction ID",
+    "exports": "Compare a tax export",
+    "transfer": "Is this a transfer between your wallets?",
+    "swap": "Do these transactions belong together?",
+    "later": "Later",
+    "editBatch": "Edit selection",
+    "preview": "Preview transfers",
+    "wallets_one": "{{count}} wallet",
+    "wallets_other": "{{count}} wallets",
+    "several": "Wallets",
+    "seeAmounts": "Individual amounts",
+    "swapIds": "Matched by provider swap ID",
+    "hashes": "Matched by payment hash",
+    "ids": "Matched by transaction ID",
+    "stale": "Journals need updating",
+    "selected_one": "{{count}} selected",
+    "selected_other": "{{count}} selected",
+    "previewSelection": "Preview",
+    "dependent_one": "{{count}} dependent transaction",
+    "dependent_other": "{{count}} dependent transactions"
   }
 }

@@ -1,5 +1,5 @@
 //! Relai's orders price payments the book has (docs/exchanges/relai.md);
-//! Trade Republic's Bitcoin rows are a ledger of their own
+//! Trade Republic's crypto rows are a ledger of their own
 //! (docs/exchanges/traderepublic.md). All rows are synthetic.
 use super::*;
 
@@ -76,7 +76,9 @@ fn relai_prices_the_payment_and_adds_none() {
     assert_eq!(count(&relevant(&conn, &content).unwrap(), "matched"), 1);
     assert_eq!(scalar(&conn, priced), 1);
     // Another amount is another payment.
-    let other = content.replace("0.002,", "0.0021,");
+    let other = content
+        .replace("0.002,", "0.0021,")
+        .replace("100.00,EUR", "105.00,EUR");
     assert_eq!(
         count(&relevant(&conn, &other).unwrap(), "skipped_unmatched"),
         1
@@ -99,6 +101,8 @@ fn relai_reads_a_sale_net_of_its_fee_and_refuses_what_it_does_not_know() {
         ("0.90,EUR", "0.00001,BTC", "fee in bitcoin"),
         ("0.90,EUR", "0.90,CHF", "fee in CHF, not in EUR"),
         ("0.002,", "0,", "no bitcoin amount"),
+        ("50000.00", "50.00", "disagrees with BTC Price"),
+        ("50000.00", "-50000.00", "no positive price"),
         ("order-1", "", "no Operation ID"),
     ] {
         let content = format!("{RELAI}{}", BUY.replacen(from, to, 1));
@@ -109,7 +113,7 @@ fn relai_reads_a_sale_net_of_its_fee_and_refuses_what_it_does_not_know() {
 }
 
 #[test]
-fn trade_republic_books_only_its_bitcoin_rows() {
+fn trade_republic_books_only_crypto_rows_in_scope() {
     let conn = euros();
     let content = [
         TR.to_owned(),
@@ -226,6 +230,59 @@ fn trade_republic_books_only_its_bitcoin_rows() {
     let again = import_kind(&conn, &content, Format::TradeRepublic).unwrap();
     assert_eq!(count(&again, "imported"), 0);
     assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 4);
+
+    assets::Scope::Crypto.store(&conn, "p", "wallet").unwrap();
+    let result = import_kind(&conn, &content, Format::TradeRepublic).unwrap();
+    assert_eq!(count(&result, "imported"), 1);
+    row(
+        "e",
+        "asset='ETH' AND amount=100000000000 AND pricing_pair='ETH-EUR'",
+    );
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 5);
+    assert_eq!(
+        count(
+            &import_kind(&conn, &content, Format::TradeRepublic).unwrap(),
+            "imported"
+        ),
+        0
+    );
+}
+
+#[test]
+fn trade_republic_checks_the_crypto_symbol_and_precise_quantity_before_preview() {
+    let parse = |text: &str| {
+        traderepublic::parse(
+            traderepublic::rows(&format!("{TR}{text}")).unwrap(),
+            Some(assets::Scope::Crypto),
+            &mut Default::default(),
+        )
+    };
+    let sale = tr([
+        "2025-01-03T10:00:00Z",
+        "TRADING",
+        "SELL",
+        "CRYPTO",
+        "sol",
+        "-10",
+        "15",
+        "150.00",
+        "-1",
+        "",
+        "s",
+    ]);
+    let rows = parse(&sale).unwrap();
+    assert_eq!(rows[0].data["asset"], "SOL");
+    assert_eq!(rows[0].data["pricing_pair"], "SOL-EUR");
+    assert_eq!(rows[0].data["fiat_value"], "149.00");
+    for invalid in [
+        sale.replace(",sol,", ",XAU,"),
+        sale.replace(",sol,", ",,"),
+        sale.replace(",EUR,", ",USDT,"),
+        sale.replace("-10,", "-10.000000000001,"),
+        sale.replace("150.00", "150.05"),
+    ] {
+        assert!(parse(&invalid).is_err(), "{invalid}");
+    }
 }
 
 #[test]

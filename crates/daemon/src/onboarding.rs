@@ -11,7 +11,7 @@ use kassiber_envelope::{build_error_envelope, dict, get, py_str, s, success, typ
 use kassiber_pyjson::{BigInt, Value};
 use kassiber_wallets::{
     catalog_detection,
-    file_import::{self, analysis, ledger, DesktopImport},
+    file_import::{self, analysis, ledger, table_match, DesktopImport},
     identify::onchain::Start,
 };
 use std::collections::HashMap;
@@ -27,6 +27,7 @@ pub const KINDS: &[&str] = &[
     "ui.wallets.import_file",
     "ui.wallets.import_samourai",
     "ui.wallets.import_preview",
+    TABLE_MATCH,
     "ui.wallets.ledger_preview",
     "ui.transactions.ledger_template",
     "ui.wallets.analyze_file",
@@ -34,6 +35,9 @@ pub const KINDS: &[&str] = &[
     "wallets.reveal_descriptor",
 ];
 
+/// How any table reads as ledger rows, before it is imported
+/// (docs/reference/imports.md#matching-the-columns-of-any-table).
+pub(crate) const TABLE_MATCH: &str = "ui.wallets.table_match";
 const ONCHAIN: &str = "ui.wallets.identify_onchain";
 const ONCHAIN_CANCEL: &str = "ui.wallets.identify_onchain.cancel";
 const ONCHAIN_PROGRESS: &str = "ui.wallets.identify_onchain.progress";
@@ -250,6 +254,7 @@ pub(super) fn handle(
             .service(kind, args.unwrap_or(&Value::Null))?,
         "ui.wallets.ledger_preview" => ledger_preview(&object(args)?)?,
         "ui.wallets.import_preview" => import_preview(daemon, &object(args)?)?,
+        TABLE_MATCH => match_table(daemon, &object(args)?)?,
         "ui.transactions.ledger_template" => ledger_template(daemon, &object(args)?)?,
         _ => {
             let args = detection_args(&object(args)?)?;
@@ -300,6 +305,64 @@ fn import_preview(daemon: &mut Daemon, args: &Value) -> Result<Value, AppError> 
     Ok(preview)
 }
 
+/// `ui.wallets.table_match`: reads the uploaded table, writes nothing.
+fn match_table(daemon: &mut Daemon, args: &Value) -> Result<Value, AppError> {
+    let plan = table_plan(args)?.unwrap_or_default();
+    let limit = match get(args, "limit") {
+        None | Some(Value::Null) => None,
+        limit => Some(preview_limit(limit)?),
+    };
+    // A file of a Smart Import preview, by its paths, index and digest.
+    if let Some(selection) = get(args, "inbox").filter(|v| !matches!(v, Value::Null)) {
+        let source = kassiber_wallets::smart_import::reviewed_source(selection)?;
+        let memory = table_memory(daemon)?;
+        let name = source
+            .path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
+        return daemon
+            .table_cache
+            .upload(&source.bytes, &name, &plan, limit, &memory);
+    }
+    // The picked file itself, as the import takes it: a request line holds
+    // no more than about 700 KB of a file's bytes.
+    if let Some(file) = crate::wallets::source_file(args)? {
+        let memory = table_memory(daemon)?;
+        return daemon.table_cache.answer(&file, &plan, limit, &memory);
+    }
+    let Some(encoded) = optional_string(args, "source_bytes_base64")? else {
+        return Err(AppError::new(
+            "validation",
+            "source_file or source_bytes_base64 is required",
+        )
+        .with_hint("Choose the file with the file picker first."));
+    };
+    let filename = optional_string(args, "filename")?.unwrap_or_else(|| "table.csv".into());
+    let bytes = strict_base64(&encoded).ok_or_else(|| {
+        AppError::new("validation", "Could not decode the selected file.")
+            .with_hint("Choose the file again and retry.")
+    })?;
+    let memory = table_memory(daemon)?;
+    daemon
+        .table_cache
+        .upload(&bytes, &filename, &plan, limit, &memory)
+}
+
+fn table_memory(daemon: &mut Daemon) -> Result<table_match::Memory, AppError> {
+    let book = daemon.book_mut()?;
+    let (_, profile_id) = book.resolve_scope(None, None)?;
+    book.table_memory(&profile_id)
+}
+
+/// The `plan` of a request, if it carries one.
+fn table_plan(args: &Value) -> Result<Option<table_match::Plan>, AppError> {
+    match get(args, "plan") {
+        None | Some(Value::Null) => Ok(None),
+        Some(plan) => table_match::Plan::from_python(plan).map(Some),
+    }
+}
+
 /// `_import_wallet_file_payload` up to the importer: argument checks in
 /// Python's order, the active book, then the per-format wallet and mode rules.
 fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppError> {
@@ -310,6 +373,14 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
         })
     };
     let source_format = required("source_format", "Source format")?;
+    // Without its plan the table would be read by its headings alone.
+    if get(args, "plan").is_some() {
+        return Err(
+            AppError::new("validation", "import_file takes no plan").with_hint(
+                "Send it as columns in the choices of ui.wallets.inbox_plan and inbox_apply.",
+            ),
+        );
+    }
     if let Some(read) = optional_string(args, "wasabi_read")? {
         if source_format != "wasabi_bundle" {
             return Err(AppError::new(
@@ -386,8 +457,8 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
             };
             (wallet, Some(mode()?.unwrap_or_else(|| usual.into())), None)
         }
-        "strike_csv" | "traderepublic_csv" | "bisq_csv" | "bitpanda_csv" | "bitvavo_csv"
-        | "bitstamp_csv" | "bitfinex_csv" | "bitcoinde_csv" => {
+        "strike_csv" | "traderepublic_csv" | "bisq_csv" | "bitpanda_csv" | "kraken_csv"
+        | "bitvavo_csv" | "bitstamp_csv" | "bitfinex_csv" | "bitcoinde_csv" => {
             (optional_string(args, "wallet")?, Some("full".into()), None)
         }
         _ => {

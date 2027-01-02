@@ -13,6 +13,7 @@ kassiber-envelope = { path = "../envelope" }
 kassiber-pyjson = { path = "../pyjson" }
 kassiber-pytext = { path = "../pytext" }
 kassiber-store = { path = "../store" }
+kassiber-transactions = { path = "../transactions" }
 kassiber-wallets = { path = "../wallets" }
 sha2 = "0.11"
 

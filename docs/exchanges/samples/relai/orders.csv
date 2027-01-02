@@ -1,0 +1,2 @@
+Date,Transaction Type,BTC Amount,BTC Price,Currency Pair,Fiat Amount (excl. fees),Fiat Currency,Fee,Fee Currency,Destination,Operation ID,Counterparty
+2025-01-02T09:00:00Z,Buy,0.002,50000.00,BTC/EUR,100.00,EUR,0.90,EUR,bc1qsynthetic,order-1,Relai Switzerland

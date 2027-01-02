@@ -9,6 +9,8 @@ use kassiber_store::WriteLock;
 use kassiber_wallets::{database_error, invalidate_journals};
 use sha2::{Digest, Sha256};
 
+pub mod undo;
+
 /// Python's `max(1,min(int(limit or 50),200))`, including string zero (1)
 /// versus numeric zero (50), Unicode decimal digits and arbitrary integers.
 pub fn list_limit(value: Option<&Value>) -> Result<i64, AppError> {
@@ -63,6 +65,13 @@ pub fn list_limit(value: Option<&Value>) -> Result<i64, AppError> {
 
 /// Operations expose only run identities and redacted projections to transports.
 pub enum Operation {
+    History {
+        /// Only for the local desktop, never set from a tool argument.
+        include_sources: bool,
+        before: Option<String>,
+        profile_id: String,
+        limit: Value,
+    },
     List {
         profile_id: String,
         wallet: Option<String>,
@@ -88,6 +97,28 @@ pub enum Operation {
 /// savepoint, so a failed cascade or invalidation cannot leave partial writes.
 pub fn execute(conn: &Connection, operation: Operation) -> Result<Value, AppError> {
     match operation {
+        Operation::History {
+            profile_id,
+            limit,
+            before,
+            include_sources,
+        } => undo::history::list(
+            conn,
+            &profile_id,
+            list_limit(Some(&limit))?,
+            before.as_deref(),
+            include_sources,
+        ),
+        Operation::Plan { profile_id, batch } if batch.starts_with("whole:") => {
+            undo::history::rollback(conn, &profile_id, &batch[6..], None)
+        }
+        Operation::Rollback {
+            profile_id,
+            batch,
+            plan_digest,
+        } if batch.starts_with("whole:") => {
+            undo::history::rollback(conn, &profile_id, &batch[6..], Some(&plan_digest))
+        }
         Operation::List {
             profile_id,
             wallet,
@@ -193,6 +224,9 @@ impl Batch {
                 Value::Bool(self.inserted > 0 && remaining == 0),
             ),
         ]);
+        if let Some(reference) = undo::history::reference(conn, profile, &self.id)? {
+            kassiber_envelope::set(&mut payload, "whole_import", s(reference));
+        }
         if remaining > 0 {
             if let Some(review) = kassiber_wallets::file_import::legacy::review(
                 conn,
@@ -431,12 +465,20 @@ const REIMPORT_RANGES: &str = "id <> ?1 AND (profile_id, wallet_id, file_sha256)
 const WASABI_COINS: &str = "backend_name='wasabi' AND backend_kind='wasabi_bundle' AND wallet_id=
     (SELECT wallet_id FROM import_batches WHERE id=?)";
 
+// Evaluate while the batch still exists. Shared copies and unrelated
+// orphans must survive. Use exactly the same set for preview and deletion.
+const LAST_ORIGINALS: &str = "(profile_id,sha256) IN
+    (SELECT profile_id,sha256 FROM import_sources WHERE batch_id=?1)
+    AND NOT EXISTS (SELECT 1 FROM import_sources s WHERE s.batch_id<>?1
+        AND s.profile_id=import_originals.profile_id AND s.sha256=import_originals.sha256)";
+
 struct RollbackScope {
     removed: Value,
     detached: i64,
     checkpoints: i64,
     ranges: i64,
     coins: i64,
+    originals: i64,
     digest: String,
 }
 
@@ -453,6 +495,7 @@ impl RollbackScope {
             ("checkpoint_attachments_detached", self.checkpoints),
             ("reimport_ranges_cleared", self.ranges),
             ("wasabi_coins_cleared", self.coins),
+            ("import_originals_removed", self.originals),
         ] {
             if count > 0 {
                 kassiber_envelope::set(&mut payload, key, Value::from(count));
@@ -485,6 +528,21 @@ fn rollback_scope(
     let mut checkpoints = 0;
     let mut ranges = 0;
     let mut coins = 0;
+    let mut originals = 0;
+    if kassiber_store::optional::present(conn, kassiber_store::optional::IMPORT_EVIDENCE)
+        .map_err(|e| AppError::new(e.code, e.message))?
+    {
+        for table in ["import_sources", "import_evidence_links"] {
+            bind_rows(conn, &mut scope, table, "batch_id=?", [batch])?;
+        }
+        originals = bind_rows(
+            conn,
+            &mut scope,
+            "import_originals",
+            LAST_ORIGINALS,
+            [batch],
+        )?;
+    }
     if staged != 0 {
         bind_rows(
             conn,
@@ -542,6 +600,7 @@ fn rollback_scope(
         checkpoints,
         ranges,
         coins,
+        originals,
         digest,
     })
 }
@@ -574,6 +633,8 @@ fn plan(conn: &Connection, profile: &str, reference: &str) -> Result<Value, AppE
     let row = batch(&lock, profile, reference)?;
     let version = input_version(&lock, profile)?;
     let result = with_staged(&lock, &row.id, |staged| {
+        use kassiber_transactions::metadata::{guard_replacements, Removal};
+        guard_replacements(&lock, profile, Removal::Batch(&row.id))?;
         let scope = rollback_scope(&lock, &row, staged, version)?;
         let payload = dict([
             ("batch", row.payload(&lock, profile, staged)?),
@@ -600,6 +661,8 @@ fn rollback(
         let conn = lock.conn();
         let row = batch(conn, profile, reference)?;
         let (staged, scope) = with_staged(conn, &row.id, |staged| {
+            use kassiber_transactions::metadata::{guard_replacements, Removal};
+            guard_replacements(&lock, profile, Removal::Batch(&row.id))?;
             let scope = rollback_scope(&lock, &row, staged, input_version(conn, profile)?)?;
             if scope.digest != expected {
                 return Err(AppError::new(
@@ -633,6 +696,26 @@ fn rollback(
             .map_err(database_error)?;
             Ok((staged, scope))
         })?;
+        if scope.originals > 0 {
+            let hashes = conn
+                .prepare(&format!(
+                    "SELECT sha256 FROM import_originals WHERE {LAST_ORIGINALS}"
+                ))
+                .map_err(database_error)?
+                .query_map([&row.id], |r| r.get::<_, String>(0))
+                .map_err(database_error)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(database_error)?;
+            conn.execute("DELETE FROM import_sources WHERE batch_id=?", [&row.id])
+                .map_err(database_error)?;
+            for hash in hashes {
+                conn.execute(
+                    "DELETE FROM import_originals WHERE profile_id=? AND sha256=?",
+                    [profile, &hash],
+                )
+                .map_err(database_error)?;
+            }
+        }
         conn.execute("DELETE FROM import_batches WHERE id=?", [&row.id])
             .map_err(database_error)?;
         if staged != 0 {

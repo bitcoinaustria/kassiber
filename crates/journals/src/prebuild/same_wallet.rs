@@ -64,6 +64,37 @@ pub(super) fn count_once(
         .then(|| json!({"left_out": left_out, "restored": restored, "carried": carried})))
 }
 
+/// Carry facts to or from a transaction this import wrote before sealing
+/// the receipt. A longer imported history can become the counted copy.
+/// Leave unrelated repairs to the separate journal refresh.
+pub fn carry_import_facts(
+    lock: &kassiber_store::WriteLock<'_>,
+    profile: &str,
+    trace: &kassiber_wallets::inbox::trace::Trace,
+    sources: &impl kassiber_transfers::Sources,
+) -> Result<(), Refusal> {
+    let written = trace.transaction_rows().map_err(super::app)?;
+    if written.is_empty() {
+        return Ok(());
+    }
+    let counted = kassiber_wallets::counted(lock, profile).map_err(super::app)?;
+    let mut row = lock.prepare_cached("SELECT rowid FROM transactions WHERE id=?")?;
+    let mut touched =
+        |id: &str| row.query_row([id], |r| Ok(written.contains(&r.get::<_, i64>(0)?)));
+    for fact in &counted.carry {
+        if touched(&fact.from)? || touched(&fact.to)? {
+            carry(
+                lock,
+                profile,
+                fact,
+                &mut || sources.now(lock).map_err(super::app),
+                &mut || sources.uuid(lock).map_err(super::app),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Puts what the owner or a file stated on a copy on the row that counts.
 fn carry(
     conn: &Connection,

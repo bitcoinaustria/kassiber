@@ -2516,10 +2516,11 @@ pub(crate) static PARSERS: [Parser; 463] = [
         Action { kind: ActionKind::Store, option_strings: &["--column-map"], dest: Some("column_map"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Explicit column plan as JSON when this file's headers are not recognized, e.g. '{\"date\":\"Ausfuehrung\",\"type\":\"Richtung\",\"amount\":\"Stueck\"}'. Run wallets analyze-file for the header list and the inferred plan. @path reads the JSON from a file."), metavar: Some("JSON"), choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--changed-rows"], dest: Some("changed_rows"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text(CHANGED_ROWS_HELP), metavar: None, choices: Some(&["skip", "import"]), subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--amount-includes-fee"], dest: Some("amount_includes_fee"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text(AMOUNT_INCLUDES_FEE_HELP), metavar: None, choices: Some(&["true", "false"]), subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--plan"], dest: Some("plan"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text(IMPORT_PLAN_HELP), metavar: Some("JSON"), choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--wallet", 3), ("--file", 4), ("--dry-run", 5), ("--limit", 6), ("--column-map", 7), ("--changed-rows", 8), ("--amount-includes-fee", 9)],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--wallet", 3), ("--file", 4), ("--dry-run", 5), ("--limit", 6), ("--column-map", 7), ("--changed-rows", 8), ("--amount-includes-fee", 9), ("--plan", 10)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }],
         defaults: &[],
     },
     Parser {
@@ -2530,10 +2531,11 @@ pub(crate) static PARSERS: [Parser; 463] = [
         Action { kind: ActionKind::Store, option_strings: &["--file"], dest: Some("file"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--column-map"], dest: Some("column_map"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Analyze with this explicit column plan instead of the inferred one; @path reads it from a file"), metavar: Some("JSON"), choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--sample-rows"], dest: Some("sample_rows"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Int(5), value_type: ValueType::Int, required: false, help: Help::Text("How many normalized rows to include in the preview (max 25)"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--plan"], dest: Some("plan"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text(ANALYZE_PLAN_HELP), metavar: Some("JSON"), choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--file", 1), ("--column-map", 2), ("--sample-rows", 3)],
+        options: &[("-h", 0), ("--help", 0), ("--file", 1), ("--column-map", 2), ("--sample-rows", 3), ("--plan", 4)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4] }],
         defaults: &[],
     },
     Parser {
@@ -4344,10 +4346,12 @@ pub(crate) static PARSERS: [Parser; 463] = [
         Action { kind: ActionKind::Store, option_strings: &["--profile"], dest: Some("profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--wallet"], dest: Some("wallet"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Only runs that landed in this wallet"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--limit"], dest: Some("limit"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Int(50), value_type: ValueType::Int, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::StoreTrue, option_strings: &["--history"], dest: Some("history"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Text("List whole file imports and reversals in this book"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--before"], dest: Some("before"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("With --history, list imports before this whole import ID"), metavar: None, choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--wallet", 3), ("--limit", 4)],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--wallet", 3), ("--limit", 4), ("--history", 5), ("--before", 6)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5, 6] }],
         defaults: &[],
     },
     Parser {
@@ -4357,7 +4361,7 @@ pub(crate) static PARSERS: [Parser; 463] = [
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--workspace"], dest: Some("workspace"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--profile"], dest: Some("profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::Store, option_strings: &["--batch"], dest: Some("batch"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Text("Import run id from `imports list`"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--batch"], dest: Some("batch"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Text("Run ID from `imports list` or whole import ID from `imports list --history`"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::StoreTrue, option_strings: &["--dry-run"], dest: Some("dry_run"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Text("Report what would be removed without deleting anything"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::StoreTrue, option_strings: &["--confirm"], dest: Some("confirm"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Text("Required to actually delete; without it the command reports the plan"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--plan-digest"], dest: Some("plan_digest"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Use the plan_digest from the reviewed rollback preview with --confirm"), metavar: None, choices: None, subparsers: None },
@@ -5962,7 +5966,7 @@ pub(crate) static PARSERS: [Parser; 463] = [
         Action { kind: ActionKind::Store, option_strings: &["--wallet"], dest: Some("wallet"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--file"], dest: Some("file"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Text("Portfolio > History CSV export (closed trades)"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--transactions"], dest: Some("transactions"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Text("Funds > Transactions CSV export: dates and txids of each trade's escrow deposit and payout"), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::Store, option_strings: &["--timezone"], dest: Some("timezone"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Text("IANA time zone of the computer that exported the files, e.g. Europe/Vienna (Bisq writes local time without an offset)"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--timezone"], dest: Some("timezone"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Override the Bisq export time zone, e.g. Europe/Vienna. Defaults to the zone of matching trades or the system zone."), metavar: None, choices: None, subparsers: None },
         ],
         options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--wallet", 3), ("--file", 4), ("--transactions", 5), ("--timezone", 6)],
         mutex_groups: &[],
@@ -6692,10 +6696,10 @@ pub(crate) static PARSERS: [Parser; 463] = [
     Parser {
         prog: "kassiber wallets inbox-plan",
         description: Some("Simulate validated local exports on a temporary copy of the active book. Check destinations and totals before confirming."),
-        actions: &[EXT_HELP, INBOX_PATH],
-        options: &[("-h",0),("--help",0),("--path",1)],
+        actions: &[EXT_HELP, INBOX_PATH, INBOX_WALLET, INBOX_LABEL, INBOX_TIMEZONE, INBOX_OVERLAP, INBOX_ROWS, INBOX_COLUMNS],
+        options: &[("-h",0),("--help",0),("--path",1),("--wallet",2),("--label",3),("--timezone",4),("--overlap",5),("--rows",6),("--columns",7)],
         mutex_groups: &[],
-        sections: &[Section { title:"options", description:None, actions:&[0,1] }],
+        sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4,5,6,7] }],
         defaults: &[],
     },
     Parser {
@@ -6704,10 +6708,11 @@ pub(crate) static PARSERS: [Parser; 463] = [
         actions: &[EXT_HELP, INBOX_PATH,
             ext_option(&["--token"],"token","Token from the reviewed inbox-plan result",true),
             Action { kind:ActionKind::Append, value_type:ValueType::Int, ..ext_option(&["--select"],"selected","One-based file number to include (repeatable)",true) },
-            Action { kind:ActionKind::StoreTrue, nargs:Nargs::Zero, constant:Lit::Bool(true), default:Lit::Bool(false), ..ext_option(&["--confirm"],"confirm","Confirm the selected imports and wallet creations",true) }],
-        options: &[("-h",0),("--help",0),("--path",1),("--token",2),("--select",3),("--confirm",4)],
+            Action { kind:ActionKind::StoreTrue, nargs:Nargs::Zero, constant:Lit::Bool(true), default:Lit::Bool(false), ..ext_option(&["--confirm"],"confirm","Confirm the selected imports and wallet creations",true) },
+            INBOX_WALLET, INBOX_LABEL, INBOX_TIMEZONE, INBOX_OVERLAP, INBOX_ROWS, INBOX_COLUMNS],
+        options: &[("-h",0),("--help",0),("--path",1),("--token",2),("--select",3),("--confirm",4),("--wallet",5),("--label",6),("--timezone",7),("--overlap",8),("--rows",9),("--columns",10)],
         mutex_groups: &[],
-        sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4] }],
+        sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4,5,6,7,8,9,10] }],
         defaults: &[],
     },
     Parser {
@@ -6893,6 +6898,12 @@ const fn node_flag(flags: &'static [&'static str], dest: &'static str, help: &'s
     Action { kind: ActionKind::StoreTrue, nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), ..ext_option(flags,dest,help,false) }
 }
 const INBOX_PATH: Action = Action { kind: ActionKind::Append, ..ext_option(&["--path"],"paths","Local file or folder to inspect (repeatable)",true) };
+const INBOX_WALLET: Action = Action { kind:ActionKind::Append, ..ext_option(&["--wallet"],"inbox_wallet","Answer for one file as INDEX=ID with an existing wallet, or INDEX=new (repeatable)",false) };
+const INBOX_LABEL: Action = Action { kind:ActionKind::Append, ..ext_option(&["--label"],"inbox_label","Name for the new wallet of one file, as INDEX=NAME (repeatable)",false) };
+const INBOX_TIMEZONE: Action = Action { kind:ActionKind::Append, ..ext_option(&["--timezone"],"inbox_timezone","Time zone of an export without one, as INDEX=Europe/Vienna (repeatable)",false) };
+const INBOX_OVERLAP: Action = Action { kind:ActionKind::Append, ..ext_option(&["--overlap"],"inbox_overlap","Take or leave a file that overlaps, as INDEX=import or INDEX=skip (repeatable)",false) };
+const INBOX_ROWS: Action = Action { kind:ActionKind::Append, ..ext_option(&["--rows"],"inbox_rows","Import a file without the rows Kassiber cannot read, as INDEX=skip (repeatable)",false) };
+const INBOX_COLUMNS: Action = Action { kind:ActionKind::Append, ..ext_option(&["--columns"],"inbox_columns","Read a file as a table with matched columns, as INDEX=PLAN.json from wallets analyze-file --plan (repeatable)",false) };
 const EXT_DEST: Action = ext_option(&["--destination"],"destination","Path for the new file",true);
 const EXT_APPROVAL: Action = ext_option(&["--approval"],"approval","Approval digest from the exact preview",false);
 const EXT_GRANT: Action = ext_option(&["--grant"],"grant","One-time selected: or all: record field projection",false);

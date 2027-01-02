@@ -10,6 +10,7 @@ mod tests;
 pub(crate) mod keys;
 mod merge;
 mod same;
+pub(crate) use merge::join_imported_wallets;
 pub use merge::{join_new_wallets, price_sql};
 pub use same::{
     counted, duplicate_wallets, edit_of, wallets_with_copies, Carry, Counted, CARRY_REASON,
@@ -578,6 +579,42 @@ fn refresh(conn: &Connection, w: &Wallet, new: &Value, key_change: bool) -> Resu
     }
     Ok(())
 }
+/// Removing a wallet or its keys also retires the saved configurations
+/// that could bring those keys back. Keep the receipt and its position in
+/// history, but mark it unavailable. The enclosing lifecycle write is atomic.
+fn forget_saved_config(conn: &kassiber_store::WriteLock<'_>, w: &Wallet) -> Result<(), AppError> {
+    use kassiber_store::optional;
+    if !optional::present(conn, optional::IMPORT_HISTORY)
+        .map_err(|e| AppError::new(e.code, e.message))?
+    {
+        return Ok(());
+    }
+    let receipts: Vec<String> = conn
+        .prepare(
+            // Older receipts carry only the original row number.
+            "DELETE FROM import_history_changes AS cfg
+             WHERE profile_id=?1 AND table_name='wallets' AND column_name='config_json'
+               AND coalesce(
+                   (SELECT identity.prior FROM import_history_changes AS identity
+                    WHERE identity.profile_id=cfg.profile_id AND identity.history_id=cfg.history_id
+                      AND identity.table_name='wallets' AND identity.column_name='id'
+                      AND identity.original_rowid=cfg.original_rowid),
+                   (SELECT id FROM wallets WHERE profile_id=?1 AND rowid=cfg.original_rowid)
+               )=?2
+             RETURNING history_id",
+        )
+        .and_then(|mut q| q.query_map([&w.profile_id, &w.id], |r| r.get(0))?.collect())
+        .map_err(database_error)?;
+    for id in receipts {
+        conn.execute(
+            "UPDATE import_history SET checksum=x'' WHERE profile_id=? AND id=?",
+            [&w.profile_id, &id],
+        )
+        .map_err(database_error)?;
+    }
+    Ok(())
+}
+
 pub struct CreationIdentity {
     pub id: String,
     pub created_at: String,
@@ -834,6 +871,11 @@ fn write(
             if count != 0 && !cascade {
                 return Err(AppError::new("conflict",format!("Wallet '{}' has {count} transaction(s); pass --cascade to delete them too",w.label)).with_hint("Use --cascade to remove the wallet and all associated transactions/journal entries.").with_details(dict([("transactions",Py::from(count))])));
             }
+            if count > 0 {
+                use kassiber_transactions::metadata::{guard_replacements, Removal};
+                guard_replacements(conn, &profile_id, Removal::Wallet(&w.id))?;
+            }
+            forget_saved_config(conn, &w)?;
             conn.execute("DELETE FROM wallets WHERE id=?", [&w.id])
                 .map_err(database_error)?;
             for source in ["onchain_wallet", "btcpay_wallet", "btcpay_provenance"] {

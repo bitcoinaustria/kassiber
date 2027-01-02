@@ -35,7 +35,7 @@ pub const SCOPES: &[(&str, &str)] = &[
     ("source_funds_source_attachments", "SELECT j.* FROM source_funds_source_attachments j JOIN source_funds_sources s ON s.id = j.source_id WHERE s.profile_id = ?"),
     ("source_funds_snapshots", "SELECT s.* FROM source_funds_snapshots s JOIN source_funds_cases c ON c.id = s.case_id WHERE c.profile_id = ?"),
     ("source_funds_recipients", "SELECT * FROM source_funds_recipients WHERE profile_id = ?"),
-    ("transaction_edit_events", "SELECT * FROM transaction_edit_events WHERE profile_id=?"),
+    ("transaction_edit_events", "SELECT * FROM transaction_edit_events WHERE profile_id=? ORDER BY rowid"),
     ("transaction_edit_fields", "SELECT f.* FROM transaction_edit_fields f JOIN transaction_edit_events e ON e.id=f.event_id WHERE e.profile_id=?"),
     ("custody_authored_evidence_snapshots", "SELECT * FROM custody_authored_evidence_snapshots WHERE profile_id=?"),
     ("btcpay_provenance_records", "SELECT * FROM btcpay_provenance_records WHERE profile_id=?"),

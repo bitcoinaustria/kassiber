@@ -150,6 +150,23 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
                 wallets,
                 mode: optional(args, "mode")?.unwrap_or_else(|| "stored".into()),
             }
+        } else if let Some(selection) = get(args, "inbox") {
+            if get(args, "file").is_some() || get(args, "token").is_some() {
+                return Err(AppError::new(
+                    "validation",
+                    "Name one file by path or from the preview",
+                ));
+            }
+            let source = kassiber_wallets::smart_import::reviewed_source(selection)?;
+            Bip329::Reviewed {
+                file: source.path.to_string_lossy().into_owned(),
+                bytes: source.bytes.to_vec(),
+                apply: if kind.ends_with(".preview") {
+                    None
+                } else {
+                    Some(flag(args, "apply_ambiguous", false)?)
+                },
+            }
         } else {
             let file = required(args, "file", "BIP329 label file")?;
             let path = if file == "~" || file.starts_with("~/") {
@@ -190,6 +207,7 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             "note",
             "tags",
             "excluded",
+            "keep_other",
             "source",
             "reason",
             "fiat_currency",
@@ -285,6 +303,7 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
                 note: get(args, "note").cloned(),
                 tags: get(args, "tags").cloned(),
                 excluded: get(args, "excluded").cloned(),
+                keep_other: flag(args, "keep_other", false)?,
                 pricing: pricing_fields
                     .iter()
                     .any(|key| get(args, key).is_some())

@@ -316,19 +316,25 @@ pub fn inspect(conn: &Connection, root: &Path, args: &Value, cli: bool) -> Resul
         .iter()
         .find(|r| text(r, "id") == id && source_funds_statement::file(r))
         .ok_or_else(|| invalid("Choose a managed file attached to this case"))?;
-    let path = rows(
-        conn,
-        "SELECT stored_relpath FROM attachments WHERE profile_id=? AND id=?",
-        [&profile_id, &id],
-    )?
-    .first()
-    .and_then(|r| source_funds_bundle::stored(root, &text(r, "stored_relpath")))
-    .filter(|p| p.is_file())
-    .ok_or_else(|| invalid("Managed evidence is unavailable"))?;
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|f| f.take(MAX as u64 + 1).read_to_end(&mut bytes))
-        .map_err(|_| invalid("Could not read managed evidence"))?;
+    let bytes =
+        if let Some(bytes) = kassiber_transactions::attachments::sealed(conn, &profile_id, &id)? {
+            bytes
+        } else {
+            let path = rows(
+                conn,
+                "SELECT stored_relpath FROM attachments WHERE profile_id=? AND id=?",
+                [&profile_id, &id],
+            )?
+            .first()
+            .and_then(|r| source_funds_bundle::stored(root, &text(r, "stored_relpath")))
+            .filter(|p| p.is_file())
+            .ok_or_else(|| invalid("Managed evidence is unavailable"))?;
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)
+                .and_then(|f| f.take(MAX as u64 + 1).read_to_end(&mut bytes))
+                .map_err(|_| invalid("Could not read managed evidence"))?;
+            bytes
+        };
     if bytes.len() > MAX {
         return Err(invalid("Local inspection is limited to 16 MiB per file"));
     }

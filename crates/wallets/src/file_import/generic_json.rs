@@ -37,10 +37,13 @@ pub(super) fn load(file: &str) -> Result<Vec<csv::Row>, AppError> {
     };
     records
         .into_iter()
-        .map(|record| {
+        .enumerate()
+        .map(|(i, record)| {
+            let data = projection(&record);
+            super::settlement::object(&data, i + 1)?;
             Ok(csv::Row {
                 headers: vec![],
-                data: projection(&record),
+                data,
                 rest: None,
                 original: Some(record),
             })
@@ -106,9 +109,9 @@ pub(super) fn raw(value: &Py) -> Result<(String, Json), AppError> {
         return Ok((raw, Json::Null));
     };
     let serialized = if let Py::Dict(items) = &mut parsed {
-        // Reserved markers only Kassiber's own sync code sets: never from
+        // Reserved markers only Kassiber's own readers set: never from
         // the input (`stamp_provenance`; Kraken's reversal, re-applied by
-        // its API sync alone; the Bark sync's Lightning stamp; the coinos v3
+        // its native readers; the Bark sync's Lightning stamp; the coinos v3
         // import's own rows, stamped by `coinosv3::stamp`; an exchange sync's
         // payment hash, stamped by `exchange_api::normalized_rows`).
         items.retain(|(key, _)| {
@@ -126,7 +129,7 @@ pub(super) fn raw(value: &Py) -> Result<(String, Json), AppError> {
 }
 
 /// The reserved raw marker of a provider movement the provider booked back,
-/// naming the row that reverses it. Only the Kraken API sync sets it
+/// naming the row that reverses it. Only the native Kraken readers set it
 /// (`exchange_api::reversed`); every input's own is stripped.
 pub(super) const REVERSED_BY: &str = "_kassiber_reversed_by";
 

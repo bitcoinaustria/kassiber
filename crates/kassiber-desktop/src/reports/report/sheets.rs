@@ -95,7 +95,7 @@ fn controls(a: &App) -> SheetControls {
         },
         ask: None,
     };
-    if crate::assistant::hosts_panel(a) && !a.prefs.hide_sensitive() {
+    if crate::assistant::chat_available(a) && !a.prefs.hide_sensitive() {
         c.ask = Some(|a, tx, id, index, s| {
             let Some(p) = active(a) else { return };
             let title = if p.draft {

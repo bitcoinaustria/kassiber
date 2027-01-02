@@ -1,0 +1,2 @@
+timestamp,chain,transaction hash,classification,source is me,destination is me,amount transfered,token symbol,token ID,tax treatment
+1704240000,ethereum,example,transfer,False,True,1,ETH,,transfer

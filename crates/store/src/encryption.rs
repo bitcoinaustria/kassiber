@@ -1089,11 +1089,20 @@ mod tests {
         let data = root.path().join("data");
         let book = crate::Book::create(&data, None).unwrap();
         let identity = book.instance_id().to_owned();
-        book.connection().execute_batch("PRAGMA user_version=37; INSERT INTO settings VALUES('synthetic','_TOKEN=keep in cipher only')").unwrap();
+        book.connection().execute_batch("PRAGMA user_version=37; INSERT INTO settings(rowid,key,value) VALUES(50000,'synthetic','_TOKEN=keep in cipher only')").unwrap();
         drop(book);
         let namespace = OwnerNamespace::isolated(root.path().join("owners"));
         let result = encrypt_plaintext(&namespace, &data, "synthetic key", None).unwrap();
         assert_eq!(result.plaintext_user_version, 37);
+        let rowid: i64 = open(&result.encrypted_path, Some("synthetic key"))
+            .unwrap()
+            .query_row(
+                "SELECT rowid FROM settings WHERE key='synthetic'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rowid, 50000);
         assert!(kassiber_paths::looks_like_plaintext(&result.backup_path).unwrap());
         assert!(!kassiber_paths::looks_like_plaintext(&result.encrypted_path).unwrap());
         assert_eq!(

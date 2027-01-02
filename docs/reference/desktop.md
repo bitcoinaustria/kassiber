@@ -88,16 +88,18 @@ The Assistant tab's **…** menu includes History and, before a saved session
 starts, Incognito. Once there are messages, it also offers Export and Clear chat.
 You can edit a question in either size.
 
-The docked panel leaves the page at least 480px wide. Its tabs include
-the assistant, the panel's own surfaces and open transactions' details.
-The surfaces are the review queue (the causes the journals hold
-transactions for, transfers still to match, and journals waiting to be
-processed, read with the same daemon calls as the Review screen and the
-sidebar's Review badge), Changes (recent edit history as a diff, with undo, from
-the Activity page's history read) and Logs (a live tail of the redacted
-in-memory log). Changes and Logs open only while developer tools are on,
-like their pages, and close when they are turned off. A surface reads
-nothing until it is opened. A transaction a page opens is that page's
+The button next to the lock in the upper right and Mod+I toggle the side
+panel. They work with **Use the assistant** turned off. The panel restores
+the last available tab, including any open transaction and unsaved edits.
+With no tab to restore, it opens the assistant if enabled. Otherwise
+**Quick access** offers Review (Q), Smart Import (I) and Transactions (T).
+Choosing a page closes Quick access. The chat tab and composer stay hidden
+and the panel makes no AI requests while the assistant is off.
+
+The panel docks beside the page and gives the page at least 480 pt.
+Review opens its full page. Changes (recent edit history with undo) and
+Logs (the redacted in-memory log) open as tabs only with developer tools
+on. Turning developer tools off closes those tabs. A transaction a page opens is that page's
 preview tab (in italics), replaced by the next one the page opens. Double-click
 the tab or right-click it and choose **Pin tab** to keep it open. Shift+F10
 opens the same menu on a focused tab. Choose **Close tab** to close either a
@@ -711,7 +713,7 @@ search reads. Locking closes the palette and clears its query and results.
 
 On macOS, the **Wallet** menu opens **Import Wallet** (⌘⇧A) for a public
 descriptor, **Add Connection** for the source chooser and **Import from
-File** (⌘⇧I) for file formats. In an open wallet, use **Transactions**
+File** (⌘⇧I) for the Smart Import file picker. In an open wallet, use **Transactions**
 (⌘⇧T), **Coins** (⌘⇧C) and **Details** (⌘⇧D) to switch tabs. Windows and
 Linux use Ctrl in place of ⌘ for these shortcuts.
 
@@ -1952,10 +1954,17 @@ one asks first. The
 pages with the remaining full tools (Journals, Reconcile and
 Source Funds) sit under Extras above the calculators; the fold opens and is
 marked whenever one of its pages is open, however you got there.
-**Moves between your wallets** comes first, because linking a move often
-clears a quarantine cause with it. **Can't be booked yet** holds the
+**Review** lets you answer the first three questions from the current Smart
+Import receipt directly. The remaining questions open in Smart Import.
+It then shows transfers, since linking a move can also resolve a quarantine. The **Tools** menu opens Smart Import, the transaction review
+queue, manual linking, address checks and tax export comparisons. The clock
+opens routine report blockers. Processing failures and transaction-specific
+fixes stay visible during rechecks. **Can't be booked yet** holds the
 quarantine causes, as [custody resolution](custody-resolution.md#why-a-transaction-is-quarantined)
-describes, with the journal freshness warning above them. Each cause card
+describes, with the journal freshness warning above them. Report blockers
+and causes affecting more transactions come first. Pending confirmations
+come last. Several missing spot prices share one expandable card with
+[automatic Kraken prices](price-history.md) and manual entry. Each cause card
 keeps the full instruction behind its info button where its buttons already
 say what to do. Each card lists its
 transactions folded to three, with one Show more that shows the rest of the
@@ -1970,28 +1979,25 @@ was read. Rate fields and their confirmation name each transaction's own
 asset, including when a cause holds several assets. Up to 50 typed prices go
 through one previewed step as
 `price_override` operations, each saved as exact and revertible from the
-transaction's history. **Moves between your wallets** lists the transfer
-and swap candidates from `ui.transfers.suggest` as table rows with the same
-edges in every row: the date, the route between the two wallets with their
-rails' logos (chain, Lightning, Liquid), one amount with the fee under it
-(instead of the fee, what arrived, for a swap into another asset or when no
-positive fee is left, as when more came in than left), and what linking records:
-a plain transfer quietly, a Bitcoin swap or a swap into another asset (Different asset) as a chip with its default
-treatment (tax-neutral carrying value or taxable), with how sure the match is.
-The rows size themselves by the list's width, not the window's, so a docked
-assistant gets the narrow layout: two lines, with the route and amount above
-the date, kind and buttons. A long wallet name is cut short with the full name
-on hover.
+transaction's history.
+
+Review shows one open transfer question with the two wallets, amounts,
+matching evidence and any fee. **Later** moves it to the end of this visit's
+queue without recording a decision. Several eligible transfers share a
+summary. With no exceptions, it shows the date range and totals each side
+only if the amounts are known and use the same asset. **Edit selection**
+opens the list in pages of 20. Tick or untick matches across pages. Closing
+the list clears the selection. **Preview** requires every selected match to
+still qualify. The menu can also set selected suggestions aside.
 The decision status masks wallet names while sensitive details are hidden.
 An exact match without competitors has Link, which links it with its default
 kind and policy, or a matching rule's; a likely match or one with competitors
 has Review…, which opens Link manually on its send with the alternatives as the
 choice. A menu holds Not my transfer, which sets it aside, and Choose another
-receipt. **Link N exact matches** previews up to 250 of them in one step: the
+receipt. **Preview** shows up to 250 matches in one step, including the
 routes with their amounts, the transactions on hold and the tax by year, before
 and after. The core names the matches (`batch_kind` of `ui.transfers.suggest`
-with `batch: true`); Review and Transfers share the button's step and its
-preview. A match the owner unlinked before is never among them, nor is a
+with `batch: true`). Review and Transfers use the same preview. A match the owner unlinked before is never among them, nor is a
 taxable or competing one or an ownership proof; those are linked one at a time.
 The confirmation applies [exactly the preview](custody-resolution.md#a-batch-of-exact-matches). A decision can be undone for 20 seconds
 (`ui.transfers.unpair`, or `ui.transfers.dismissals.delete` for a dismissal).
@@ -2007,8 +2013,8 @@ candidates than are open. One number counts what is left: `ui.review.badges`
 The sidebar's Review badge, the bell and search show it, in red while a
 quarantine holds rows back from the reports, and so does Overview's readiness
 pill while a quarantine is open and nothing more pressing is. Stale journals
-with nothing else open show a dot. The side panel's Review queue counts
-causes and transactions as the screen does and opens Review; a dismissal is
+with nothing else open show a dot. The side panel's Review shortcut opens
+the same Review page. A dismissal is
 stored with an English reason whatever the app's language, like accepted and
 entered prices. `/quarantine` and `kassiber://quarantine`
 open Review, and the native menu's Review item keeps Quarantine's shortcut.
@@ -2796,7 +2802,9 @@ is, how far its history reaches, and the one action that brings it current.
 - **File** sources are snapshots: an exchange CSV, a generic ledger, Wasabi or
   Phoenix exports, OCR drafts. A file covers the span of the rows it held
   (every row read, including rows already in the book), never the time it was
-  imported. The user downloads a newer export to move it forward.
+  imported. The user downloads a newer export to move it forward. When
+  only file snapshots are behind, the coverage tile says how many exports
+  end before today. An older end date does not mean the import failed.
 - **Hybrid** sources are exchanges with both: the API keeps recent activity
   current and a CSV covers older history the API cannot return. The exchange
   module may declare how far back its API reaches (`api_history_limit`;
@@ -2884,9 +2892,84 @@ behind the assistant's consent gate like every mutating tool.
 
 ### Wallets & sources list
 
-Choose **Smart Import** to [inspect local exports](smart-import.md), compare
-overlaps and review destinations before confirming a selection. The same
-page offers individual sources for manual setup.
+Choose **Smart Import** to bring in [local exports](smart-import.md). Choose
+files or a folder, or drop them anywhere on the page. The desktop imports
+recognized files immediately. **Wallets & sources → Add source** has the
+provider catalog and API connections.
+
+The result shows the number of new and updated transactions. Click the
+provider or file count to inspect completed files and their destinations.
+**Show transactions** moves into **…** while decisions, failures or retries
+need attention. **…** also offers **Add files**, **Add folder**, **Undo import**
+when available and **Clear list** while files are pending.
+
+- Each file shows only the actions that apply to it. You can choose a wallet,
+  resolve an ambiguous time zone, assign columns or review a possible overlap.
+  If a row is unreadable, correct it where possible or choose **Import readable
+  rows** when offered. Answering a question lets that file proceed. Other
+  files can finish independently.
+- Opening a row shows the file, the rows already in the book, those left out and why,
+  and those held for review. A new wallet is renamed there.
+- Bisq files use the clock of matching trades or the system zone. Their
+  details show the time zone. **Undo import** reopens the files for corrections
+  before **Import again**. In the separate Bisq setup, **Advanced** allows
+  an explicit override.
+- When online, a changed import or a decision to count a held row automatically
+  loads [missing Kraken prices](price-history.md) for the active book.
+  Offline mode skips the download. The notice appears before selection
+  and on the receipt when there are known price gaps or a pending or failed lookup.
+- Rows **for review** are stored but do not count yet. For a possible
+  duplicate, choose **Keep existing only** or **Count both**. Other held
+  rows offer **Leave out** or **Count it**. A date range in a tax export
+  alone never creates a question.
+- **Undo import** reverses the imports in the list, newest first. The files
+  and your answers stay in the list until you choose **Import again**.
+- The file row shows the first unreadable row and its cause directly.
+  Provider export errors stay on this page. Only specialized reviews such
+  as public wallet exports use the connection dialog. A bank statement has
+  a small dialog of its own. Empty exports appear with the skipped files.
+- **Assign columns** opens the table inside Smart Import. A previously matched
+  table continues automatically when its layout and earlier rows identify the
+  same wallet and every row is ready. A single unfamiliar table selected
+  directly opens the column preview after planning.
+- **Add files** and further drops join a list that still waits for you and replace a
+  finished one. **Clear list** dismisses pending files and leaves saved
+  transactions in the book.
+
+One go is one import, for the book it was given in. It ends with the page, a dialog over
+it, or privacy mode, so coming back never imports anything. A refused import or a lost
+answer waits for **Import again**; an import already sent still finishes. Privacy mode
+hides the receipt and asks for no plan.
+
+Dropping or selecting a single unfamiliar table opens its column preview
+(`/imports/columns`, `src/wallets/columns/`). **Add source → Files → Custom CSV / Excel**
+opens that preview even for a recognized export. Review's **Import history**
+opens Smart Import for file detection.
+For a file with Kassiber's fixed transaction fields, choose **Kassiber CSV / JSON**
+in the footer of the Files picker. **Use Kassiber template** opens the
+template reader in the same window.
+
+The column preview shows the table as
+it is, with a pill above every column for what Kassiber reads it as; the pill's menu holds the likely
+fields and units first and the others under **More**. The date column stays in place while the rest
+scrolls sideways. Below are the questions only you can settle and the rows as they will be booked.
+Every change sends the whole plan to `ui.wallets.table_match`, a local read: the page keeps the old
+rows until the answer is in, drops answers to earlier changes, and parses no cell itself. A suggested
+answer books nothing until it is pressed.
+
+**Import N rows** takes the ready rows and leaves open ones out, counted. They go into the wallet the
+dialog was opened for, else the one the same file or the same columns went into before, else a new one
+named after the file; the pill beside the button changes that. When a remembered matching leaves
+nothing open, the table folds into one line.
+
+From there the table is a file of the list like any other: the plan goes out as its `columns` choice
+on `ui.wallets.inbox_plan` and `ui.wallets.inbox_apply`, for this one file, and the wallet is made by
+that import. A table from **Custom CSV / Excel** becomes a drop of that one file, or joins a list
+that is still open. When the book has some of its rows with other values, the page asks before
+anything is stored; **Import the others** leaves the book's rows as they are. A refusal stays on the
+page. After the import the list is back with the table's row opened: what it brought, the rows left
+out, and **Back to the columns** to settle them. The rows already in come in once, and the list's
+**Undo** takes back every one of these imports.
 
 The balance card shows BTC and its fiat value when a market rate is available.
 Select the amount to switch the main currency. The second card shows transaction

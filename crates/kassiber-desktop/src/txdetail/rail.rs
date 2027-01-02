@@ -173,6 +173,14 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
             r
         } else {
             let open_id = id.clone();
+            let sealed = !super::actions::is_url(a)
+                && a["stored_relpath"].as_str() == Some("")
+                && a["exists"] == true;
+            let name = a["original_filename"]
+                .as_str()
+                .unwrap_or("attachment")
+                .to_owned();
+            let panel = o.serial;
             let detail = detail_of(a);
             let mut info = col()
                 .grow(1.0)
@@ -181,7 +189,19 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
                 .role("link")
                 .label(label.clone())
                 .focusable(true)
-                .on_press(move |a: &mut App| super::actions::open_attachment(a, &open_id))
+                .on_press(move |a: &mut App, tx: &mut rune::Tx| {
+                    if sealed {
+                        super::originals::pick(
+                            a,
+                            tx,
+                            panel,
+                            serde_json::json!({"attachment":open_id,"name":name}),
+                            false,
+                        );
+                    } else {
+                        super::actions::open_attachment(a, &open_id);
+                    }
+                })
                 .child({
                     let e = super::widgets::sens(tk, label.clone(), tk.txs(500.0), tk.fg, hide)
                         .truncate();
@@ -202,6 +222,15 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
             }
             if hide {
                 info = info.help(t("transactions:attachments.detailHidden"));
+            } else if sealed {
+                info = info.help(t("transactions:original.export"));
+            } else if app.encrypted && !is_url && opt_s(a, "stored_relpath").is_some() {
+                info = info.child(
+                    text(t("transactions:original.unprotected"))
+                        .font(tk.t2xs(500.))
+                        .color(tk.destructive)
+                        .wrap(),
+                );
             }
             let tile = row()
                 .size(tk.r(1.5), tk.r(1.5))

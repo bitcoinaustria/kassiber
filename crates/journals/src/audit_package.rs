@@ -91,7 +91,7 @@ pub fn export(
         let mut package_warnings = Vec::new();
         let mut evidence_files = Vec::new();
         if options.include_copied_attachments {
-            let (copied, warnings) = copy_evidence(&rows, attachments_root, &staging.path)?;
+            let (copied, warnings) = copy_evidence(conn, &rows, attachments_root, &staging.path)?;
             evidence_files = copied;
             package_warnings.extend(warnings);
         } else if rows
@@ -320,6 +320,7 @@ fn without_url_attachments(summary: &Value) -> Value {
 /// `_copy_evidence_files(rows, attachments_root, output_dir)`: every managed
 /// file whose stored hash still matches, under a collision-resistant name.
 fn copy_evidence(
+    conn: &Connection,
     rows: &[Value],
     attachments_root: &Path,
     output: &Path,
@@ -331,29 +332,40 @@ fn copy_evidence(
             continue;
         }
         let id = py_str(&val(row, "id"));
-        let (stored, valid) = kassiber_transactions::attachments::stored_path(
-            attachments_root,
-            &text(row, "stored_relpath"),
-        );
-        let Some(stored) = stored.filter(|_| valid) else {
-            warnings.push(warning(
-                "attachment_storage_path_invalid",
-                "blocker",
-                format!("Attachment {id} has an invalid managed storage path."),
+        let sealed =
+            kassiber_transactions::attachments::sealed(conn, &text(row, "profile_id"), &id)?;
+        let (size, digest, source) = if let Some(bytes) = sealed.as_deref() {
+            (
+                bytes.len() as u64,
+                kassiber_store::evidence::digest(bytes),
                 None,
-            ));
-            continue;
+            )
+        } else {
+            let (stored, valid) = kassiber_transactions::attachments::stored_path(
+                attachments_root,
+                &text(row, "stored_relpath"),
+            );
+            let Some(stored) = stored.filter(|_| valid) else {
+                warnings.push(warning(
+                    "attachment_storage_path_invalid",
+                    "blocker",
+                    format!("Attachment {id} has an invalid managed storage path."),
+                    None,
+                ));
+                continue;
+            };
+            if !stored.exists() {
+                warnings.push(warning(
+                    "attachment_file_missing",
+                    "blocker",
+                    format!("Attachment {id} points to a missing managed file."),
+                    None,
+                ));
+                continue;
+            }
+            let (size, digest) = hash_file(&stored).map_err(|e| write_failed(e, output))?;
+            (size, digest, Some(stored))
         };
-        if !stored.exists() {
-            warnings.push(warning(
-                "attachment_file_missing",
-                "blocker",
-                format!("Attachment {id} points to a missing managed file."),
-                None,
-            ));
-            continue;
-        }
-        let (size, digest) = hash_file(&stored).map_err(|e| write_failed(e, output))?;
         let expected = val(row, "sha256");
         if truthy(&expected) && digest != py_str(&expected) {
             warnings.push(warning(
@@ -377,8 +389,15 @@ fn copy_evidence(
             &sha256_hex(&id)[..12],
             name
         );
-        copy_verified(&stored, &output.join(&relative), &digest)
-            .map_err(|e| write_failed(e, output))?;
+        if included.is_empty() {
+            fs::create_dir(output.join("evidence")).map_err(|e| write_failed(e, output))?;
+        }
+        if let Some(stored) = source {
+            copy_verified(&stored, &output.join(&relative), &digest)
+                .map_err(|e| write_failed(e, output))?;
+        } else if let Some(bytes) = sealed {
+            write_synced(&output.join(&relative), &bytes).map_err(|e| write_failed(e, output))?;
+        }
         included.push(dict([
             ("attachment_id", val(row, "id")),
             ("label", s(label)),
@@ -425,12 +444,6 @@ fn hash_file(path: &Path) -> std::io::Result<(u64, String)> {
 /// match the digest the manifest records, so a file replaced between the
 /// check and the copy fails the export instead of shipping other bytes.
 fn copy_verified(source: &Path, destination: &Path, digest: &str) -> std::io::Result<()> {
-    if let Some(parent) = destination.parent() {
-        match fs::create_dir(parent) {
-            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(error),
-            _ => {}
-        }
-    }
     let mut input = fs::File::open(source)?;
     let mut output = fs::File::create(destination)?;
     let mut engine = sha256::Hash::engine();

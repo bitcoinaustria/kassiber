@@ -29,6 +29,7 @@ fn cli(root: &std::path::Path, line: &str) -> Value {
         .env_remove("KASSIBER_TEST_NO_EGRESS")
         .env_remove("KASSIBER_NO_EGRESS")
         .env_remove("KASSIBER_RUST_TEST_FAKE_STORE")
+        .env("TZ", "UTC")
         .env("XDG_DATA_HOME", root.join("xdg-data"))
         .env("XDG_CONFIG_HOME", root.join("xdg-config"))
         .env(
@@ -73,8 +74,7 @@ fn a_bisq_buy_and_sell_book_through_their_escrow_and_a_held_trade_stays_quaranti
     run("wallets create --label Watch --kind custom");
     // The watch-only wallet's fees were paid on top of the amounts sent.
     run("wallets import-csv --wallet Watch --file ONCHAIN --amount-includes-fee false");
-    let imported =
-        run("wallets import-bisq --file TRADES --transactions TRANSACTIONS --timezone UTC");
+    let imported = run("wallets import-bisq --file TRADES --transactions TRANSACTIONS");
     let data = &imported["data"];
     assert_eq!(data["imported"], 6);
     assert_eq!(data["bisq_pairs_created"].as_array().unwrap().len(), 4);

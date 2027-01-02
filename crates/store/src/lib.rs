@@ -6,6 +6,7 @@ mod creation;
 pub mod custody_hooks;
 mod durable;
 pub mod encryption;
+pub mod evidence;
 pub mod exchange_sync_errors;
 pub mod fee_reading;
 pub mod layout;
@@ -678,7 +679,12 @@ impl Book {
             options.expected_project.or(child_project.as_ref()),
         )?;
         configure_pragmas(&connection, encrypted)?;
+        // Verify the upgraded database before retiring any legacy attachment files.
         upgrade::finish(&connection, &effective, migrate, upgrade)?;
+        if migrate && encrypted {
+            let root = kassiber_paths::Context::from_env()?.state_root_for_data(&effective)?;
+            evidence::migrate(&connection, &root.join("attachments"))?;
+        }
         Ok(Self {
             connection,
             database,

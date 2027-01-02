@@ -276,7 +276,7 @@ fn units(v: &Value) -> Option<i128> {
     i64::try_from(n).ok().map(i128::from)
 }
 
-fn amount_text(units: Option<i128>, asset: &str) -> String {
+pub(in crate::wallets) fn amount_text(units: Option<i128>, asset: &str) -> String {
     let Some(n) = units.filter(|_| !asset.is_empty()) else {
         return "—".into();
     };
@@ -435,7 +435,7 @@ fn flow_chip(tk: &Tk, flow: &str) -> (Color, Color, Color) {
     }
 }
 
-fn amount_ink(tk: &Tk, flow: &str) -> Color {
+pub(in crate::wallets) fn amount_ink(tk: &Tk, flow: &str) -> Color {
     match (flow, tk.dark) {
         ("incoming", false) => h("#047857"),
         ("incoming", true) => h("#6ee7b7"),

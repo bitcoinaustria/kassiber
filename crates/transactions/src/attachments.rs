@@ -367,7 +367,17 @@ const SELECT: &str="SELECT a.*,t.external_id,t.occurred_at,t.asset,w.label AS wa
 // Wallet projection seam for joining the parallel wallet slice. This is the
 // service's only wallet lookup; it exposes a display label, never config.
 fn attachment_rows(conn: &Connection, suffix: &str, params: impl Params) -> Result<Vec<Value>> {
-    rows(conn, &format!("{SELECT} {suffix}"), params)
+    let query = if kassiber_store::optional::present(
+        conn,
+        kassiber_store::optional::MANAGED_EVIDENCE,
+    )
+    .map_err(storage_error)?
+    {
+        SELECT.replace("a.*,","a.*,EXISTS(SELECT 1 FROM attachment_contents c WHERE c.attachment_id=a.id AND c.profile_id=a.profile_id) AS sealed,")
+    } else {
+        SELECT.to_owned()
+    };
+    rows(conn, &format!("{query} {suffix}"), params)
 }
 fn selected(conn: &Connection, profile: &str, id: &str) -> Result<Value> {
     attachment_rows(conn, "WHERE a.profile_id=? AND a.id=?", [profile, id])?
@@ -375,16 +385,59 @@ fn selected(conn: &Connection, profile: &str, id: &str) -> Result<Value> {
         .next()
         .ok_or_else(|| AppError::new("not_found", format!("Attachment '{id}' not found")))
 }
+fn storage_error(e: kassiber_store::Error) -> AppError {
+    AppError::new(e.code, e.message)
+}
+
+pub fn sealed(conn: &Connection, profile: &str, id: &str) -> Result<Option<Vec<u8>>> {
+    kassiber_store::evidence::attachment(conn, profile, id).map_err(storage_error)
+}
+
+pub(crate) fn keep(conn: &Connection, profile: &str, id: &str, bytes: Option<&[u8]>) -> Result<()> {
+    if let Some(bytes) = bytes {
+        kassiber_store::evidence::put_attachment(conn, profile, id, bytes).map_err(|e| {
+            if e.code == "validation" {
+                AppError::new("attachment_changed", e.message)
+            } else {
+                storage_error(e)
+            }
+        })?;
+    }
+    Ok(())
+}
+
+pub(crate) fn capture(conn: &Connection, source: &Path) -> Result<Option<Vec<u8>>> {
+    if !kassiber_store::evidence::encrypted(conn).map_err(error)? {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    kassiber_paths::upload::open_regular_nofollow(source)
+        .map_err(io)?
+        .take(kassiber_store::evidence::MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
+    if bytes.len() > kassiber_store::evidence::MAX_BYTES {
+        return Err(AppError::new(
+            "validation",
+            "An encrypted attachment can be at most 256 MiB.",
+        ));
+    }
+    Ok(Some(bytes))
+}
+
 fn payload(row: &Value, root: &Path) -> Value {
     let relative = text(row, "stored_relpath");
     let (path, valid) = stored(root, relative);
-    let exists =
+    let exists = if relative.is_empty() && text(row, "attachment_type") == "file" {
+        Value::Bool(truthy(&value(row, "sealed")))
+    } else {
         path.map(|p| Value::Bool(p.exists()))
             .unwrap_or(if !relative.is_empty() && !valid {
                 Value::Bool(false)
             } else {
                 Value::Null
-            });
+            })
+    };
     let display = display_label(row);
     dict([
         ("id", value(row, "id")),
@@ -505,6 +558,7 @@ pub fn execute(
             let created_at = now(conn)?;
             fs::create_dir_all(root).map_err(io)?;
             let mut destination = None;
+            let mut content = None;
             let (kind, label, name, relative, source_url, media, size, digest) =
                 if let Some(file) = file {
                     // Upload keys must survive Windows path expansion byte for byte.
@@ -541,13 +595,23 @@ pub fn execute(
                             .or(Some(&name)),
                         true,
                     )?;
-                    let (path, relative) = storage(root, scope.profile_id, &id, &name)?;
-                    let result = hash(&source, Some(&path));
-                    if result.is_err() {
-                        let _ = fs::remove_file(&path);
-                    }
-                    let (size, digest) = result?;
-                    destination = Some(path);
+                    content = capture(conn, &source)?;
+                    let (relative, size, digest) = if let Some(bytes) = content.as_deref() {
+                        (
+                            None,
+                            bytes.len() as i64,
+                            kassiber_store::evidence::digest(bytes),
+                        )
+                    } else {
+                        let (path, relative) = storage(root, scope.profile_id, &id, &name)?;
+                        let result = hash(&source, Some(&path));
+                        if result.is_err() {
+                            let _ = fs::remove_file(&path);
+                        }
+                        let (size, digest) = result?;
+                        destination = Some(path);
+                        (Some(relative), size, digest)
+                    };
                     let media = media_type
                         .as_deref()
                         .filter(|t| !t.is_empty())
@@ -557,7 +621,7 @@ pub fn execute(
                         "file",
                         label,
                         Some(name),
-                        Some(relative),
+                        relative,
                         None,
                         media,
                         Some(size),
@@ -589,6 +653,7 @@ pub fn execute(
                 };
             let outcome = atomic(conn, || {
                 conn.execute("INSERT INTO attachments(id,workspace_id,profile_id,transaction_id,attachment_type,label,original_filename,stored_relpath,source_url,media_type,size_bytes,sha256,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",params![id,scope.workspace_id,scope.profile_id,tx,kind,label,name,relative,source_url,media,size,digest,created_at]).map_err(error)?;
+                keep(conn, scope.profile_id, &id, content.as_deref())?;
                 Ok(())
             });
             if outcome.is_err() {
@@ -630,7 +695,8 @@ pub fn execute(
             fs::create_dir_all(root).map_err(io)?;
             let mut result = payload(&row, root);
             let (path, _) = stored(root, text(&row, "stored_relpath"));
-            let mut deleted = false;
+            // Only a stored blob is deleted by the row's foreign-key cascade.
+            let mut deleted = truthy(&value(&row, "sealed"));
             atomic(conn, || {
                 conn.execute("DELETE FROM attachments WHERE id=?", [attachment])
                     .map_err(error)?;
@@ -663,7 +729,11 @@ pub fn execute(
                 let mut issues = Vec::new();
                 if text(row, "attachment_type") != "url" {
                     let (path, valid) = stored(root, text(row, "stored_relpath"));
-                    if !valid {
+                    if text(row, "stored_relpath").is_empty() {
+                        if !matches!(sealed(conn, scope.profile_id, text(row, "id")), Ok(Some(_))) {
+                            issues.push(s("missing_file"));
+                        }
+                    } else if !valid {
                         issues.push(s("invalid_storage_path"));
                     } else if let Some(path) = path.filter(|p| p.exists()) {
                         let (size, digest) = hash(&path, None)?;
@@ -678,6 +748,11 @@ pub fn execute(
                     } else {
                         issues.push(s("missing_file"));
                     }
+                }
+                if !text(row, "stored_relpath").is_empty()
+                    && kassiber_store::evidence::encrypted(conn).map_err(error)?
+                {
+                    issues.push(s("unencrypted_file"));
                 }
                 if !issues.is_empty() {
                     broken += 1;
@@ -726,6 +801,9 @@ pub fn execute(
             }
             let relative = text(&row, "stored_relpath");
             if relative.is_empty() {
+                if sealed(conn, scope.profile_id, attachment)?.is_some() {
+                    return Ok(dict([("attachment", row), ("target_type", s("encrypted"))]));
+                }
                 return Err(AppError::new(
                     "not_found",
                     "Attachment has no stored file path",
@@ -810,7 +888,8 @@ fn copy(
             let mut relative = None;
             let mut size = value(row, "size_bytes");
             let mut digest = value(row, "sha256");
-            if text(row, "attachment_type") == "file" {
+            let mut content = sealed(conn, scope.profile_id, text(row, "id"))?;
+            if text(row, "attachment_type") == "file" && content.is_none() {
                 let (source_path, valid) = stored(root, text(row, "stored_relpath"));
                 let fail = |code: &str, message: &str| {
                     AppError::new(code, message)
@@ -831,9 +910,15 @@ fn copy(
                 } else {
                     text(row, "original_filename")
                 };
-                let (path, rel) = storage(root, scope.profile_id, &id, name)?;
-                paths.push(path.clone());
-                let (n, sha) = hash(&source_path, Some(&path))?;
+                content = capture(conn, &source_path)?;
+                let (n, sha) = if let Some(bytes) = content.as_deref() {
+                    (bytes.len() as i64, kassiber_store::evidence::digest(bytes))
+                } else {
+                    let (path, rel) = storage(root, scope.profile_id, &id, name)?;
+                    paths.push(path.clone());
+                    relative = Some(rel);
+                    hash(&source_path, Some(&path))?
+                };
                 if !matches!(size, Value::Null) && size != Value::Int(n.into()) {
                     return Err(fail(
                         "validation",
@@ -848,13 +933,13 @@ fn copy(
                 }
                 size = Value::Int(n.into());
                 digest = s(sha);
-                relative = Some(rel);
             }
             let size = match size {
                 Value::Int(n) => i64::try_from(n).ok(),
                 _ => None,
             };
             conn.execute("INSERT INTO attachments(id,workspace_id,profile_id,transaction_id,attachment_type,label,original_filename,stored_relpath,source_url,media_type,size_bytes,sha256,copied_from_attachment_id,copied_from_transaction_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![id,scope.workspace_id,scope.profile_id,target,text(row,"attachment_type"),string(&value(row,"label")),string(&value(row,"original_filename")),relative,string(&value(row,"source_url")),string(&value(row,"media_type")),size,string(&digest),text(row,"id"),text(row,"transaction_id"),timestamp]).map_err(error)?;
+            keep(conn, scope.profile_id, &id, content.as_deref())?;
             new_ids.push(id);
         }
         Ok(())

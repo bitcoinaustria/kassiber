@@ -377,6 +377,15 @@ pub(crate) fn rollback_warnings(plan: &Value, tk: &Tk) -> Vec<El> {
             "wasabi_coins_cleared",
             "connections:detail.imports.coinsCleared",
         ),
+        ("restored", "connections:detail.imports.restored"),
+        (
+            "wallets_removed",
+            "connections:detail.imports.connectionsRemoved",
+        ),
+        (
+            "import_originals_removed",
+            "connections:detail.imports.originalsRemoved",
+        ),
     ]
     .into_iter()
     .filter_map(|(field, key)| {
@@ -392,15 +401,45 @@ pub(crate) fn rollback_warnings(plan: &Value, tk: &Tk) -> Vec<El> {
     .collect()
 }
 
-/// `ImportRunsPanel`: nothing when the connection has no file imports.
+/// Hide the panel only when there are no imports and no failed lookup.
 fn imports(app: &App, tk: &Tk) -> Option<El> {
     let batches = &app.wallets.detail.imports;
-    if batches.is_empty() {
+    let prices = super::originals::prices(app);
+    let n = batches.len() + prices.len();
+    let failed = super::originals::list_failed(app);
+    if n == 0 && !failed {
         return None;
     }
     let mut list = col().w_full().px(tk.r(1.0));
-    let n = batches.len();
-    for (i, b) in batches.iter().enumerate() {
+    if failed {
+        list = list.child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .center_y()
+                .gap(tk.r(0.75))
+                .child(
+                    text(t("transactions:original.listFailed"))
+                        .font(tk.txs(400.))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .shrink(),
+                )
+                .child(
+                    button(
+                        tk,
+                        "wd-originals-retry",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("common:actions.retry"),
+                        true,
+                    )
+                    .on_press(super::originals::retry),
+                ),
+        );
+    }
+    for (i, b) in batches.iter().chain(prices).enumerate() {
         let name = s(b, "source_filename")
             .or_else(|| s(b, "source_format"))
             .unwrap_or("")
@@ -411,48 +450,85 @@ fn imports(app: &App, tk: &Tk) -> Option<El> {
             .unwrap_or_default();
         // File names that differ only in their suffix stay told apart beside their rollback
         // buttons: the cut keeps both ends, and the whole name shows on hover.
-        let mut title = row().min_w(0.0).gap(tk.r(0.5)).center_y().child(
-            crate::ui::oneline::revealed(name, crate::ui::oneline::Cut::Middle)
-                .font(tk.tsm(500.0))
-                .color(tk.fg),
-        );
+        let mut title = row()
+            .min_w(0.0)
+            .gap(tk.r(0.5))
+            .center_y()
+            .child(super::originals::title(app, tk, b, i, name));
         if b.get("column_map").is_some_and(|m| m.is_object()) {
             title = title.child(ui::badge_outline(
                 tk,
                 &t("connections:detail.imports.mapped"),
             ));
         }
+        let whole = s(b, "whole_import").map(|id| {
+            let mut receipt = b.clone();
+            receipt["id"] = Value::String(id.to_owned());
+            button(
+                tk,
+                format!("wd-whole-import-{i}"),
+                Variant::Outline,
+                Size::Xs,
+                None,
+                &t("connections:detail.imports.previewWhole"),
+                true,
+            )
+            .on_press(move |a: &mut App| super::actions::open_rollback(a, receipt.clone()))
+        });
         let batch = b.clone();
         let mut rb = button(
             tk,
             format!("wd-rollback-{i}"),
             Variant::Outline,
-            Size::Sm,
+            Size::Xs,
             Some(&I::ROTATE_CCW),
-            &t("connections:detail.imports.rollback"),
+            &t(if whole.is_some() {
+                "connections:detail.imports.onlyFile"
+            } else {
+                "connections:detail.imports.rollback"
+            }),
             present > 0.0,
         );
         if present > 0.0 {
             rb = rb.on_press(move |a: &mut App| super::actions::open_rollback(a, batch.clone()));
         }
+        let price_evidence = b["price_evidence"] == true;
+        let summary = if price_evidence {
+            tr(
+                "connections:detail.imports.priceEvidence",
+                &[("date", &date)],
+            )
+        } else {
+            tc(
+                "connections:detail.imports.summary",
+                present as usize,
+                &[("date", &date)],
+            )
+        };
         let mut item = row()
             .w_full()
+            .flex_wrap()
             .py(tk.r(0.75))
             .gap(tk.r(0.5))
             .center_y()
             .justify_between()
             .child(
-                col().shrink().child(title).child(
-                    text(tc(
-                        "connections:detail.imports.summary",
-                        present as usize,
-                        &[("date", &date)],
-                    ))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg),
-                ),
+                col()
+                    .shrink()
+                    .child(title)
+                    .child(text(summary).font(tk.txs(400.0)).color(tk.muted_fg)),
             )
-            .child(rb);
+            .child(
+                row()
+                    .flex_wrap()
+                    .gap(tk.r(0.5))
+                    .center_y()
+                    .children((!price_evidence).then_some(rb))
+                    .children(whole),
+            );
+        if let Some(preview) = super::originals::view(app, tk, b, i) {
+            item = col().min_w(0.).w_full().child(item).child(preview);
+        }
         if let Some(warning) = import_warning(b, tk) {
             item = col().w_full().child(item).child(warning);
         }

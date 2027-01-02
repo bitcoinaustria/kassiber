@@ -4,24 +4,13 @@ use super::*;
 use assets::{Scope, Tally};
 use std::collections::BTreeSet;
 
-const COINTRACKING_REQUIRED: &[&str] = &[
-    "Type",
-    "Buy Amount",
-    "Buy Currency",
-    "Sell Amount",
-    "Sell Currency",
-    "Date",
-];
-const BLOCKPIT_REQUIRED: &[&str] = &[
-    "Date (UTC)",
-    "Integration Name",
-    "Label",
-    "Outgoing Asset",
-    "Outgoing Amount",
-    "Incoming Asset",
-    "Incoming Amount",
-];
+pub(super) mod blockpit;
+pub(super) mod cointracking;
+use blockpit::BLOCKPIT;
+use cointracking::COINTRACKING;
+
 struct Platform {
+    normalize_type: fn(String) -> String,
     name: &'static str,
     required: &'static [&'static str],
     incoming_asset: &'static [&'static str],
@@ -36,42 +25,14 @@ struct Platform {
     txid: &'static [&'static str],
     note: [&'static [&'static str]; 2],
 }
-const COINTRACKING: Platform = Platform {
-    name: "CoinTracking",
-    required: COINTRACKING_REQUIRED,
-    incoming_asset: &["Buy Currency"],
-    incoming_amount: &["Buy Amount"],
-    outgoing_asset: &["Sell Currency"],
-    outgoing_amount: &["Sell Amount"],
-    fee_asset: &["Fee Currency", "Fee Cur."],
-    fee_amount: &["Fee", "Fee Amount"],
-    date: &["Date"],
-    kind: &["Type"],
-    counterparty: &["Exchange"],
-    txid: &["Tx-ID (optional)", "Tx-ID", "Trade ID"],
-    note: [&["Trade-Group"], &["Comment"]],
-};
-const BLOCKPIT: Platform = Platform {
-    name: "Blockpit",
-    required: BLOCKPIT_REQUIRED,
-    incoming_asset: &["Incoming Asset"],
-    incoming_amount: &["Incoming Amount"],
-    outgoing_asset: &["Outgoing Asset"],
-    outgoing_amount: &["Outgoing Amount"],
-    fee_asset: &["Fee Asset", "Fee Asset (optional)"],
-    fee_amount: &["Fee Amount", "Fee Amount (optional)"],
-    date: &["Date (UTC)", "Date"],
-    kind: &["Label"],
-    counterparty: &["Integration Name"],
-    txid: &["Trx. ID", "Trx. ID (optional)", "Transaction ID"],
-    note: [
-        &["Comments", "Comment", "Comment (optional)"],
-        &["Source Name"],
-    ],
+const HISTORY: Platform = Platform {
+    name: "Transaction history",
+    ..COINTRACKING
 };
 fn platform(format: Format) -> &'static Platform {
     match format {
         Format::Blockpit => &BLOCKPIT,
+        Format::History(_) => &HISTORY,
         _ => &COINTRACKING,
     }
 }
@@ -300,46 +261,7 @@ fn type_key(raw: Option<String>, provider: &Platform) -> Result<(String, String)
             )
         })?;
     let key = river::column(text);
-    let key = if provider.name == "Blockpit" {
-        match key.as_str() {
-            "trade" | "transfer" => key.as_str(),
-            "unlabeled deposit"
-            | "unlabeled incoming"
-            | "unlabeled (in)"
-            | "unlabeled incoming (deposit)"
-            | "fehlendes label (ein)"
-            | "deposit" => "deposit",
-            "non-taxable (in)" | "steuerfrei (ein)" | "gift (incoming)" | "gift (in)"
-            | "geschenk (ein)" => "gift / tip",
-            "airdrop" => "airdrop",
-            "bounty"
-            | "cashback"
-            | "income"
-            | "other income"
-            | "sonstiger ertrag"
-            | "masternode"
-            | "security token income"
-            | "security-token-ertrag" => "income",
-            "staking" => "staking",
-            "interest" | "zinsen" => "interest income",
-            "hard fork" | "hardfork" => "fork",
-            "mining" => "mining",
-            "unlabeled withdrawal"
-            | "unlabeled outgoing"
-            | "unlabeled (out)"
-            | "unlabeled outgoing (withdrawal)"
-            | "fehlendes label (aus)"
-            | "withdrawal" => "withdrawal",
-            "non-taxable (out)" | "steuerfrei (aus)" | "gift (outgoing)" | "gift (out)"
-            | "geschenk (aus)" => "gift",
-            "payment" | "zahlung" | "fee" | "gebühr" => "spend",
-            "lost" | "verloren" => "lost",
-            _ => "unsupported",
-        }
-        .to_owned()
-    } else {
-        key
-    };
+    let key = (provider.normalize_type)(key);
     Ok((text.to_owned(), key))
 }
 fn mapped(
@@ -358,7 +280,7 @@ fn mapped(
         "withdrawal" => ("Withdrawal","outbound",Some("withdrawal")),
         "gift / tip" | "gift/tip(in)" | "income (non taxable)" | "other income (non taxable)" | "airdrop (non taxable)" => ("Gift received","inbound",None),
         "mining" | "mining (commercial)" => ("Mining","inbound",Some("mining")),
-        "fork" if provider.name == "Blockpit" => ("Fork","inbound",Some("hardfork")),
+        "fork" if provider.name != "CoinTracking" => ("Fork","inbound",Some("hardfork")),
         "staking" => ("Staking","inbound",Some("staking")),
         "airdrop" => ("Airdrop","inbound",Some("airdrop")),
         "lending income" => ("Lending Interest","inbound",Some("lending_interest")),
@@ -397,6 +319,21 @@ struct Parse<'a> {
 /// What ties an `Other Fee` row to the trade that names the same fee:
 /// the exchange, the moment, the asset and the exact quantity.
 type OtherFee = (String, String, String, i64);
+
+fn net_receipt(
+    format: Format,
+    asset: &str,
+    amount: &PriceNumber,
+    fee: &PriceNumber,
+    label: &str,
+) -> Result<Option<PriceNumber>, AppError> {
+    if let (Format::History(_), PriceNumber::Finite(gross), PriceNumber::Finite(charged)) =
+        (format, amount, fee)
+    {
+        return assets::net_receipt(asset, gross, charged, label);
+    }
+    assets::net_inbound(asset, amount, fee, label)
+}
 
 /// Whether the export's amounts already contain a fee in their own currency.
 ///
@@ -652,6 +589,7 @@ pub(super) fn parse_table(
     format: Format,
     target: Option<Target<'_>>,
 ) -> Result<(Vec<csv::Row>, Tally), AppError> {
+    super::settlement::check(&rows, &[])?;
     let provider = platform(format);
     let missing: Vec<_> = provider
         .required
@@ -682,9 +620,17 @@ pub(super) fn parse_table(
     let mut occurrences = BTreeMap::<String, usize>::new();
     let mut result = vec![];
     for (index, row) in rows.into_iter().enumerate() {
-        for mut row in record(row, index + 1, &mut parse)? {
+        let left_out = left_out(&row, provider);
+        let records = record(row, index + 1, &mut parse)?;
+        // A fee that its own `Other Fee` row books is not left out.
+        if records.is_empty() && !parse.other_fees.contains(&(index + 1)) {
+            parse.tally.leave(left_out, 1);
+        }
+        for mut row in records {
             // A swap leg carries its own identity (see `swap`).
-            if row.data.get("swap_ref").is_none() {
+            if let Format::History(source) = format {
+                history::identify(source, &mut row, &mut occurrences)?;
+            } else if row.data.get("swap_ref").is_none() {
                 let payload = dict([
                     ("amount", number_float(&row.data["amount"])),
                     ("asset", s(text(&row.data, "asset"))),
@@ -704,7 +650,20 @@ pub(super) fn parse_table(
     }
     Ok((result, parse.tally))
 }
-fn sha256(text: &str) -> String {
+/// Why a row that books nothing is left out.
+fn left_out(row: &csv::Row, provider: &Platform) -> &'static str {
+    let c = Columns::new(row);
+    let fiat = [provider.incoming_asset, provider.outgoing_asset]
+        .into_iter()
+        .filter_map(|names| c.opt(names))
+        .all(|code| assets::class(&asset(&code)) == assets::Class::Fiat);
+    if fiat {
+        "fiat_only"
+    } else {
+        "unsupported_asset"
+    }
+}
+pub(super) fn sha256(text: &str) -> String {
     Sha256::digest(text.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -1015,7 +974,7 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
         btc_fee
     };
     let (amount, btc_fee) = match (direction == "inbound")
-        .then(|| assets::net_inbound(&held, &amount, &btc_fee, &label))
+        .then(|| net_receipt(format, &held, &amount, &btc_fee, &label))
         .transpose()?
         .flatten()
     {
@@ -1344,13 +1303,21 @@ fn swap(
         fee_within(&label, out, &sent, &out_fee)?;
     }
     let shared = Shared::of(c, provider, index)?;
-    let identity = json!({
+    let mut identity = json!({
         "date": shared.occurred,
         "out": [out, repr(&sent), repr(&out_fee)],
         "in": [into, repr(&received), repr(&in_fee)],
         "fee": third.as_ref().map(|(code, amount)| json!([code, repr(amount)])),
         "txid": shared.txid,
     });
+    // A single history format can export several accounts. Scope the
+    // occurrence counter and all three leg IDs to the reported venue.
+    // Keep existing IDs for formats with no separate venue.
+    if let Format::History(source) = format {
+        if shared.counterparty != source.label() {
+            identity["venue"] = json!(shared.counterparty);
+        }
+    }
     let digest = sha256(&config::stored_json(&identity));
     let occurrence = p.swaps.entry(digest.clone()).or_default();
     *occurrence += 1;
@@ -1366,7 +1333,7 @@ fn swap(
         in_fee
     };
     // The inbound leg stores what the wallet gained (`assets::net_inbound`).
-    let (received, in_fee) = match assets::net_inbound(into, &received, &in_fee, &label)? {
+    let (received, in_fee) = match net_receipt(format, into, &received, &in_fee, &label)? {
         Some(net_amount) => (net_amount, zero()),
         None => (received, in_fee),
     };
@@ -1391,14 +1358,18 @@ fn swap(
     }
     if let Some((code, amount)) = third {
         let fee_only = assets::fee_only(amount);
-        rows.push(shared.unpriced(
+        let mut charge = shared.unpriced(
             format,
             &format!("{reference}:fee"),
             "outbound",
             &code,
             (&fee_only.0, &fee_only.1),
             "fee",
-        ));
+        );
+        // History readers give the fee a stable ID of its own. Keep the
+        // relationship separate so filtering a swap also filters its fee.
+        charge.data["fee_for_swap"] = json!(reference);
+        rows.push(charge);
     }
     Ok(rows)
 }
@@ -1503,7 +1474,7 @@ pub(super) fn reconcile(
         )
         .map_err(database_error)?;
     let authoritative = query(conn,"SELECT t.external_id,t.occurred_at,t.direction,t.asset,t.amount FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? AND w.kind IN ('descriptor','silent-payment','xpub')",&[Sql::Text(request.profile_id.clone())])?;
-    let rows = query(conn,"SELECT t.rowid AS position,t.id,t.external_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.excluded,t.kind,t.fiat_currency,t.fiat_value,t.fiat_value_exact FROM transactions t WHERE t.wallet_id=? ORDER BY t.occurred_at,t.created_at,t.id",&[Sql::Text(wallet.id.clone())])?;
+    let rows = query(conn,"SELECT t.rowid AS position,t.id,t.external_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.excluded,t.kind,t.fiat_currency,t.fiat_value,t.fiat_value_exact,t.counterparty FROM transactions t WHERE t.wallet_id=? ORDER BY t.occurred_at,t.created_at,t.id",&[Sql::Text(wallet.id.clone())])?;
     let edits = query(conn,"SELECT e.transaction_id,f.after_value FROM transaction_edit_events e JOIN transaction_edit_fields f ON f.event_id=e.id JOIN transactions t ON t.id=e.transaction_id WHERE t.wallet_id=? AND f.field='excluded' ORDER BY e.transaction_id,e.journal_input_version_after DESC,e.changed_at DESC,e.id DESC,f.id DESC",&[Sql::Text(wallet.id.clone())])?;
     let mut authored = BTreeMap::new();
     for edit in edits {
@@ -1588,6 +1559,7 @@ pub(super) fn reconcile(
     };
     let mut firsts = std::collections::BTreeSet::new();
     let mut several = std::collections::BTreeSet::new();
+    let mut held_repeats = BTreeMap::new();
     for group in equals.values().filter(|group| group.len() > 1) {
         several.extend(group.iter().map(|row| string(row, "id")));
         let counts = |row: &&Fields| !is_new(row) && integer_or_zero(row.get("excluded")) == 0;
@@ -1608,6 +1580,30 @@ pub(super) fn reconcile(
                 .min_by_key(|row| integer_or_zero(row.get("position")));
             firsts.extend(first.map(|row| string(row, "id")));
         }
+        // An economic tie can warrant review without authorizing replacement
+        // of a purchase at another exchange.
+        use kassiber_transactions::same::{apart, exchange};
+        let peers: Vec<_> = group
+            .iter()
+            .filter(|r| firsts.contains(&string(r, "id")))
+            .map(|r| (string(r, "id"), exchange(&string(r, "counterparty"))))
+            .collect();
+        if !peers.is_empty() {
+            for row in new {
+                let id = string(row, "id");
+                if !firsts.contains(&id) {
+                    let venue = exchange(&string(row, "counterparty"));
+                    let compatible: Vec<_> = peers
+                        .iter()
+                        .filter(|(_, other)| !apart(venue, *other))
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    if !compatible.is_empty() {
+                        held_repeats.insert(id, compatible);
+                    }
+                }
+            }
+        }
     }
     let (
         mut matched,
@@ -1619,6 +1615,7 @@ pub(super) fn reconcile(
         mut reactivated,
         mut total,
     ) = (0, 0, 0, 0, 0, 0, 0, 0);
+
     for row in &rows {
         let id = string(row, "id");
         if !affected.contains(&id) {
@@ -1653,6 +1650,35 @@ pub(super) fn reconcile(
             _ => unmatched += 1,
         };
         let choice = authored.get(&id).copied().flatten();
+        // A later export can resolve an earlier ambiguity in either direction.
+        // Retire only the unanswered import question, never a user's review.
+        if status != "ambiguous"
+            && current.iter().any(|tag| tag["code"] == tag_args[2])
+            && choice.is_none()
+        {
+            let removed = conn
+                .execute(
+                    "DELETE FROM transaction_tags WHERE transaction_id=?1
+                     AND tag_id IN (SELECT id FROM tags WHERE profile_id=?2 AND code=?3)
+                     AND EXISTS (SELECT 1 FROM transactions WHERE id=?1 AND review_status='review')",
+                    params![
+                        id,
+                        request.profile_id,
+                        kassiber_transactions::metadata::HELD_TAG
+                    ],
+                )
+                .map_err(database_error)?;
+            if removed > 0 {
+                conn.execute(
+                    "UPDATE transactions SET review_status=NULL WHERE id=?1
+                     AND NOT EXISTS (SELECT 1 FROM transaction_edit_events e
+                         JOIN transaction_edit_fields f ON f.event_id=e.id
+                         WHERE e.transaction_id=?1 AND f.field='review_status')",
+                    [&id],
+                )
+                .map_err(database_error)?;
+            }
+        }
         if status == "unmatched" {
             if !current.is_empty() {
                 for tag in tag_ids.values() {
@@ -1708,6 +1734,30 @@ pub(super) fn reconcile(
         .map_err(database_error)?;
         changed += 1;
     }
+    // Counting such a row later asks whether both are real, like every row an
+    // import holds.
+    for (_, records) in result
+        .iter_mut()
+        .filter(|(key, _)| *key == "inserted_records")
+    {
+        let Py::List(records) = records else { continue };
+        for row in records {
+            let Some(Py::Str(id)) = kassiber_envelope::get(row, "transaction_id") else {
+                continue;
+            };
+            let Some(peers) = id.as_str().and_then(|id| held_repeats.get(id)) else {
+                continue;
+            };
+            let peers = peers.iter().map(|id| s(id.as_str())).collect();
+            kassiber_envelope::set(row, "review", s(inbox::REPEATS));
+            kassiber_envelope::set(row, "may_repeat", Py::List(peers));
+        }
+    }
+    kassiber_transactions::metadata::remember_holds(
+        conn,
+        &request.profile_id,
+        held_repeats.into_iter().collect(),
+    )?;
     if changed > 0 && !invalidated {
         invalidate_journals(conn, &request.profile_id)?;
     }

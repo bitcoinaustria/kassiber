@@ -968,7 +968,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     super::store_link::mount_menu(app, tk, layer);
     super::store_link::mount_dialog(app, cx, tk, layer);
     super::store_methods::mount(app, tk, layer);
-    page.child(header(app, tk))
+    let page = page
+        .child(header(app, tk))
         .child(summary)
         .children(super::account_groups::panel(
             app,
@@ -983,7 +984,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .clip_rounded(tk.card_radius())
                 .child(filter_header)
                 .child(table(app, cx, tk, &prepared, layer)),
-        )
+        );
+    super::imports::dropping_on_list(app, tk, page)
 }
 
 /// The sync line on the header's left (an owner request; the web's header holds only `Add source`):
@@ -1187,10 +1189,22 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, conns: &[Conn], total: f64, width: 
         .iter()
         .filter(|c| coverage::needs_action(c.coverage.as_ref()))
         .count();
+    let older_files = conns
+        .iter()
+        .filter(|c| {
+            c.coverage.as_ref().is_some_and(|v| {
+                coverage::needs_action(Some(v))
+                    && coverage::mode(v) == "file"
+                    && coverage::state(v) == "behind"
+            })
+        })
+        .count();
     let up_detail = if syncing > 0 {
         tc("connections:coverage.metric.refreshingNow", syncing, &[])
     } else if needs_action == 0 {
         t("connections:coverage.metric.allCurrent")
+    } else if needs_action == older_files {
+        tc("connections:coverage.metric.olderFiles", older_files, &[])
     } else {
         tc("connections:coverage.metric.needsAction", needs_action, &[])
     };

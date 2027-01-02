@@ -16,6 +16,7 @@ pub use bip329::{
 pub(crate) mod cursor;
 mod grouped;
 mod history;
+mod holds;
 pub(crate) mod records;
 pub(crate) mod time;
 // The journal CLI reads page and bound their lists with the same helpers
@@ -23,6 +24,10 @@ pub(crate) mod time;
 pub use cursor::{bind as cursor_bind, decode as decode_cursor, encode as encode_cursor};
 pub use grouped::{priced_msat, GroupedUpdate, PricingUpdate};
 pub use history::HistoryOptions;
+pub use holds::{
+    guard_replacements, remember as remember_holds, settings_key as holds_key, withdraw_answers,
+    Removal, Withdrawn, HELD_TAG,
+};
 pub use records::RecordOptions;
 pub use time::{predicate as timestamp_predicate, timestamp as timestamp_bound};
 
@@ -449,6 +454,43 @@ fn record(conn: &Connection, tx: &Value) -> Result<Value> {
 }
 
 pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value> {
+    // The edits that can change whether a row counts.
+    let mut both = false;
+    let (transaction, source) = match command {
+        Command::Update(update) if update.keep_other || update.excluded.is_some() => {
+            both = update.keep_other;
+            if both && !matches!(update.excluded, Some(Value::Bool(false))) {
+                return Err(AppError::new(
+                    "validation",
+                    "keep_other counts a held row, so it needs excluded=false",
+                ));
+            }
+            (&update.transaction, update.source.as_str())
+        }
+        Command::Excluded { transaction, .. } => (transaction, "cli"),
+        Command::UndoExclusion {
+            transaction,
+            source,
+            ..
+        }
+        | Command::UndoEdit {
+            transaction,
+            source,
+            ..
+        }
+        | Command::Revert {
+            transaction,
+            source,
+            ..
+        } => (transaction, source.as_str()),
+        _ => return run(conn, scope, command),
+    };
+    holds::paired(conn, scope, transaction, source, both, |conn| {
+        run(conn, scope, command)
+    })
+}
+
+fn run(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value> {
     match command {
         Command::Update(update) => grouped::update(conn, scope, update),
         Command::RankedUpdate { update, selection } => {
@@ -569,6 +611,25 @@ fn edit(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value
         _ => unreachable!("edit command"),
     };
     let tx = transaction(conn, scope.profile_id, reference)?;
+    if let Command::Excluded { excluded, .. } = command {
+        if holds::waits(conn, &tx)? {
+            // The answer to a review is one edit of two fields.
+            let input = GroupedUpdate {
+                transaction: reference.clone(),
+                excluded: Some(Value::Bool(*excluded)),
+                source: "cli".into(),
+                reason: reason.as_deref().map(Into::into),
+                ..GroupedUpdate::default()
+            };
+            let saved = grouped::update(conn, scope, &input)?;
+            return Ok(dict([
+                ("transaction_id", value(&tx, "id")),
+                ("excluded", Value::Bool(*excluded)),
+                ("updated", value(&saved, "updated")),
+                ("history_event_id", value(&saved, "history_event_id")),
+            ]));
+        }
+    }
     let mut next_tags = None;
     let mut selected_tag = String::new();
     let (field, column, before, after) = match command {

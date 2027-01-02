@@ -487,7 +487,7 @@ fn tab_bar(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) -> El {
 }
 
 fn assistant_available(app: &App) -> bool {
-    crate::assistant::hosts_panel(app)
+    crate::assistant::chat_available(app)
 }
 
 /// `AddSurfaceMenu`: the panel's surfaces with their single-key shortcuts.
@@ -552,6 +552,9 @@ fn add_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         crate::ui::popup::Popup::menu("txd-add-surface", |a: &mut App| a.detail.add_open = false)
             .list_key("txd-add-menu");
     for (i, (glyph, label, key, ok, act)) in items.into_iter().enumerate() {
+        if i == 0 && !app.prefs.ai_features {
+            continue;
+        }
         let mut r = row()
             .w_full()
             .px(tk.r(0.5))
@@ -579,9 +582,7 @@ fn add_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             r = r.hover(tk.accent).focus_highlight(tk.accent).on_press(act);
         } else if i == 0 {
             // The assistant panel's own surface entry: unavailable while its page shows.
-            if app.prefs.ai_features {
-                r = r.help(t("assistant:panel.assistantUnavailable"));
-            }
+            r = r.help(t("assistant:panel.assistantUnavailable"));
         } else {
             r = r.help(t("assistant:panel.developerOnly"));
         }
@@ -1752,6 +1753,8 @@ mod tests {
         rt.state.shell.window_w = size.0;
         rt.state.prefs.scale = 1.1;
         rt.state.prefs.ai_features = false;
+        // The isolated detail view has no shell poll to bring the tab forward.
+        rt.state.prefs.right_panel_open = true;
         let mut open = Open::new("row", Tab::Details, vec![]);
         open.record = Some(serde_json::json!({"id":"row","chain":"bitcoin"}));
         rt.state.detail.open = Some(Box::new(open));

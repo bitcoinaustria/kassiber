@@ -245,7 +245,9 @@ pub fn context_for(pathname: &str, search: &str) -> Value {
             );
             m
         }
-        "/imports" | "/Imports" => ctx("/imports", &["wallets", "merchant", "transactions"]),
+        "/imports" | "/Imports" | "/imports/columns" => {
+            ctx("/imports", &["wallets", "merchant", "transactions"])
+        }
         p if p == "/books"
             || p == "/profiles"
             || (p.starts_with("/books/")

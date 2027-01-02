@@ -2,12 +2,12 @@
 //! in-memory handoff must agree on amounts, identities and raw evidence.
 use super::*;
 
-const BINANCE: &str = include_str!("../../../kassiber/tests/fixtures/smart_providers/binance.csv");
-const VAVO: &str = include_str!("../../../kassiber/tests/fixtures/smart_providers/bitvavo.csv");
+const BINANCE: &str = include_str!("../../../../docs/exchanges/samples/binance/history.csv");
+const VAVO: &str = include_str!("../../../../docs/exchanges/samples/bitvavo/transactions.csv");
 const BITCOINDE: &str =
-    include_str!("../../../kassiber/tests/fixtures/smart_providers/bitcoinde.csv");
-const FINEX: &str = include_str!("../../../kassiber/tests/fixtures/smart_providers/bitfinex.csv");
-const LEDGER: &str = include_str!("../../../kassiber/tests/fixtures/smart_providers/ledger.csv");
+    include_str!("../../../../docs/exchanges/samples/bitcoinde/transactions.csv");
+const FINEX: &str = include_str!("../../../../docs/exchanges/samples/bitfinex/deposit.csv");
+const LEDGER: &str = include_str!("../../../../docs/exchanges/samples/ledger-live/operations.csv");
 
 #[test]
 fn original_references_match_across_readers_without_trimming_provider_data() {
@@ -79,7 +79,7 @@ fn ledger_overlap_requires_exact_bitcoin_amounts_and_fees() {
             } else {
                 assert_eq!(rows[1]["status"], "needs_input", "{result}");
                 assert_eq!(rows[1]["reason"], "review_rows");
-                assert!(rows[1].get("digest").is_none());
+                assert_eq!(rows[1]["detail"]["reason"], "amount");
                 for row in rows.as_array().unwrap() {
                     assert!(row.get("suggested_source").is_none());
                     assert!(row.get("suggested_sources").is_none());
@@ -136,8 +136,10 @@ fn provider_snapshots_match_native_rows_and_never_reopen_the_path() {
         let (original, expected_tally) = format.load_for(path, target).unwrap();
         let captured = Scan::run(&paths, true).batch.unwrap().remove(&1).unwrap();
         fs::write(path, WORDS).unwrap();
-        let (checked, tally) = captured.load(target).unwrap();
+        let load = captured.load(target).unwrap();
+        let (checked, tally, voided) = (load.rows, load.tally, load.voided);
         assert_eq!(tally, expected_tally);
+        assert!(voided.is_empty());
         assert_eq!(checked.len(), count);
         assert_eq!(checked.len(), original.len());
         for (a, b) in checked.iter().zip(original) {
@@ -147,36 +149,141 @@ fn provider_snapshots_match_native_rows_and_never_reopen_the_path() {
     }
 }
 
-#[test]
-fn unsupported_partial_or_conflicting_providers_never_issue_tokens() {
+/// The status, the scope and what was left out of one export.
+fn outcome(input: &str) -> (Candidate, BTreeMap<&'static str, i64>) {
     let dir = Folder::new();
-    for invalid in [
-        BINANCE.replacen("100,", "200,", 1),
-        BINANCE.replace("100,2025", ",2025"),
-        BINANCE.replace("Transaction Buy", "Unknown"),
-        BINANCE.replace("Transaction Spend", "P2P Trading"),
-        BINANCE.replace(',', ";"),
-        VAVO.replacen("Completed", "Canceled", 1),
-        VAVO.replacen("Completed", "Pending", 1),
+    let path = dir.put("export", input);
+    let item = detect::classify(input.as_bytes());
+    let mut batch = Scan::run(&[path], true).batch.unwrap();
+    assert_eq!(batch.contains_key(&1), item.status == "ready", "{input}");
+    let left_out = batch.remove(&1).map(|file| {
+        let scope = if file.crypto {
+            assets::Scope::Crypto
+        } else {
+            assets::Scope::Bitcoin
+        };
+        let target = tax_platform::Target { scope, wallet: "" };
+        file.read(Some(target)).unwrap().left_out
+    });
+    (item, left_out.unwrap_or_default())
+}
+
+#[test]
+fn skipped_rows_are_counted_and_the_rest_imports() {
+    let phoenix = "date,id,type,amount_msat,amount_fiat,fee_credit_msat,mining_fee_sat,mining_fee_fiat,service_fee_msat,service_fee_fiat,payment_hash,tx_id,destination,description\n2024-05-01T10:00:00Z,sample-1,lightning_received,100000000,,0,0,,0,,,,,\n";
+    let river = "Date,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency,Tag\n2024-05-01 10:00:00,100,USD,0.002,BTC,1,USD,Buy\n2024-05-02 10:00:00,,,100,USD,,,Cash Deposit\n";
+    let bull = "ORDER_STATUS,PAYIN_AMOUNT,PAYIN_CURRENCY,PAYOUT_AMOUNT,PAYOUT_CURRENCY,COMPLETED_AT (UTC),TRANSACTION_ID\nCompleted,100,EUR,0.002,BTC,2024-05-01T10:00:00Z,sample-1\nCancelled,100,EUR,0.002,BTC,2024-05-02T10:00:00Z,sample-2\nIn progress,100,EUR,0.002,BTC,2024-05-03T10:00:00Z,sample-3\n";
+    let ledger = format!("{LEDGER}2024-01-05T02:00:00Z,BTC,OUT,0,0.0001,sample-fee\n");
+    let strike = "Reference,Date & Time (UTC),Transaction Type,Amount EUR,Fee EUR,Amount BTC,Fee BTC,BTC Price,Destination,Description,Transaction Hash,Note\n\
+        s-in,4/6/2026 11:09,Receive,,,0.01,,,,,,\n\
+        s-sold,8/21/2026 21:45,Sale,198,,,,99000,,Executed target order,,\n\
+        s-sold,8/21/2026 21:42,Sale,,,-0.00202,0.00002,100000,,Initiated target order,,\n\
+        s-gone,8/22/2026 21:45,Sale,,,0.00202,,100000,,Cancelled/expired target order,,\n\
+        s-gone,8/22/2026 21:42,Sale,,,-0.00202,0.00002,100000,,Initiated target order,,\n\
+        s-open,8/23/2026 21:42,Sale,,,-0.00202,0.00002,100000,,Initiated target order,,\n\
+        s-cash,8/24/2026 21:42,Deposit,50,,,,,,,,\n";
+    let pocket = "type,date,reference,price.currency,price.amount,cost.currency,cost.amount,fee.currency,fee.amount,value.currency,value.amount\n\
+        exchange,2025-01-02,order,EUR,,EUR,100,EUR,1.2,BTC,0.002\n\
+        withdrawal,2025-01-03,joined,EUR,,EUR,0,BTC,0.00001,BTC,0.00199\n\
+        withdrawal,2025-02-03,alone,EUR,,EUR,0,BTC,0.00001,BTC,0.00599\n\
+        deposit,2025-01-01,cash,EUR,,EUR,100,EUR,0,EUR,100\n";
+    let vavo = |status: &str| VAVO.replacen("Completed", status, 1);
+    for (input, rows, crypto, left_out) in [
+        (vavo("Canceled"), 1, false, vec![("cancelled", 1)]),
+        (vavo("Pending"), 1, false, vec![("other", 1)]),
+        (ledger, 2, true, vec![("other", 1)]),
+        (
+            format!("{BP}2023-04-05,Manual,Deposit,,,EUR,20,,,,\n"),
+            2,
+            false,
+            vec![("fiat_only", 1)],
+        ),
+        (
+            format!("{CT}Deposit,20,EUR,,,,,2023-04-05,,\n"),
+            1,
+            false,
+            vec![("fiat_only", 1)],
+        ),
+        (phoenix.into(), 1, false, vec![]),
+        (river.into(), 1, false, vec![("fiat_only", 1)]),
+        (
+            strike.into(),
+            2,
+            false,
+            vec![("cancelled", 2), ("fiat_only", 1), ("other", 1)],
+        ),
+        (
+            pocket.into(),
+            1,
+            false,
+            vec![("fiat_only", 1), ("other", 1)],
+        ),
+        (bull.into(), 1, false, vec![("cancelled", 1), ("other", 1)]),
+    ] {
+        let (item, counted) = outcome(&input);
+        assert_eq!(item.status, "ready", "{input} {:?}", item.issue);
+        assert_eq!((item.stored(), item.crypto), (rows, crypto), "{input}");
+        assert_eq!(counted, left_out.into_iter().collect(), "{input}");
+    }
+}
+
+#[test]
+fn fiat_only_exports_explain_why_they_have_no_import() {
+    let cash = format!(
+        "{}\nDeposit,20,EUR,,,,,2023-04-05,,\n",
+        CT.lines().next().unwrap()
+    );
+    let item = detect::classify(cash.as_bytes());
+    assert_eq!(
+        (item.status, item.reason, item.rows),
+        ("skipped", "no_movements", Some(1))
+    );
+    assert!(item.reading.is_none());
+}
+
+#[test]
+fn mixed_exports_require_a_decision_before_omitting_coins() {
+    for input in [
         VAVO.replace("0.04,", "0.040000000001,"),
-        FINEX.replace("COMPLETED", "PROCESSING"),
-        FINEX.replace("BTC", "ETH"),
-        BITCOINDE.replace(';', ","),
-        BITCOINDE.replace("0.00990000\n", "0.00890000\n"),
         LEDGER.replace("ETH,IN,0.071,0", "ETH,OUT,0.071,0.05"),
-        LEDGER.replace("2024-01-03T02:00:00Z", ""),
-        LEDGER.replace("sample-token", WORDS),
+    ] {
+        let item = detect::classify(input.as_bytes());
+        assert_eq!(item.status, "needs_input");
+        assert_eq!(item.stored(), 0);
+        assert!(item.issue.is_some());
+    }
+}
+
+#[test]
+fn unreadable_or_ambiguous_exports_are_named_and_never_planned() {
+    for (invalid, reason) in [
+        (BINANCE.replacen("100,", "200,", 1), "other_account"),
+        (BINANCE.replace("Transaction Buy", "Unknown"), "type"),
+        (BINANCE.replace("Transaction Spend", "P2P Trading"), "other"),
+        (
+            FINEX.replace("COMPLETED", "PROCESSING"),
+            "nothing_to_import",
+        ),
+        (FINEX.replace("BTC", "ETH"), "nothing_to_import"),
+        (BITCOINDE.replace("0.00990000\n", "0.00890000\n"), "asset"),
+        (LEDGER.replace("2024-01-03T02:00:00Z", ""), "date"),
+    ] {
+        let (item, _) = outcome(&invalid);
+        assert_eq!(item.status, "needs_input", "{invalid}");
+        let (_, found) = item.issue.expect("a named issue");
+        if reason != "other" {
+            assert_eq!(found, reason, "{invalid}");
+        }
+        assert!(item.reading.is_none());
+    }
+    for ambiguous in [
         CT.replace("Comment", "Fee Amount"),
         BP.replace("Comments", "Fee Asset (optional)"),
     ] {
-        let path = dir.put("invalid", &invalid);
-        let paths = [path];
-        let result = preview(&paths);
-        let first = &result["files"][0];
-        assert_ne!(first["status"], "ready", "{invalid}");
-        assert!(first.get("digest").is_none());
-        assert!(!result.to_string().contains("sample-"));
+        assert_eq!(outcome(&ambiguous).0.reason, "ambiguous");
     }
+    let secret = LEDGER.replace("sample-token", WORDS);
+    assert_eq!(outcome(&secret).0.reason, "private_material");
 }
 
 #[test]
@@ -202,7 +309,7 @@ fn tax_platform_variants_use_the_same_aliases_as_the_native_reader() {
 #[test]
 fn a_bitpanda_history_is_recognized_below_its_owner_lines() {
     const BITPANDA: &str =
-        include_str!("../../../kassiber/tests/fixtures/smart_providers/bitpanda.csv");
+        include_str!("../../../../docs/exchanges/samples/bitpanda/transactions.csv");
     let dir = Folder::new();
     let paths = [dir.put("bitpanda", BITPANDA)];
     let result = preview(&paths);
@@ -217,7 +324,7 @@ fn a_bitpanda_history_is_recognized_below_its_owner_lines() {
         wallet: "test",
     };
     let captured = Scan::run(&paths, true).batch.unwrap().remove(&1).unwrap();
-    let (rows, tally) = captured.load(target).unwrap();
+    let super::Reading { rows, tally, .. } = captured.read(Some(target)).unwrap();
     let native = Format::Bitpanda
         .load_for(paths[0].to_str().unwrap(), target)
         .unwrap();
@@ -225,5 +332,64 @@ fn a_bitpanda_history_is_recognized_below_its_owner_lines() {
     assert_eq!(rows.len(), 3);
     for (a, b) in rows.iter().zip(native.0) {
         assert_eq!(a.original, b.original);
+    }
+}
+
+#[test]
+fn binance_only_an_empty_final_remark_may_be_absent() {
+    let short = BINANCE.replace(",\n", "\n");
+    let item = detect::classify(short.as_bytes());
+    assert_eq!(item.stored(), 2);
+    assert!(item.crypto);
+    assert!(!item.native);
+    let no_change = short.replace(",-100\n", "\n");
+    let item = detect::classify(no_change.as_bytes());
+    assert_eq!(item.issue, Some((Some(3), "columns")));
+}
+
+#[test]
+fn an_extra_pending_field_stops_smart_and_dedicated_imports() {
+    let dir = Folder::new();
+    let kraken = "txid,refid,time,type,subtype,aclass,asset,amount,fee,balance\nK1,R1,2024-01-03 10:00:00,deposit,,currency,XXBT,0.02,0,0.02\n";
+    for (format, input) in [
+        (Format::Bitstamp, STAMP),
+        (Format::CoinTracking, CT),
+        (Format::Blockpit, BP),
+        (Format::Bitvavo, VAVO),
+        (Format::Bitcoinde, BITCOINDE),
+        (Format::LedgerLive, LEDGER),
+        (Format::Kraken, kraken),
+    ] {
+        let sep = if format == Format::Bitcoinde {
+            ';'
+        } else {
+            ','
+        };
+        let shown = input
+            .lines()
+            .enumerate()
+            .map(|(i, line)| {
+                let value = if i == 0 {
+                    "Transaction Status"
+                } else if i == 1 {
+                    "Pending"
+                } else {
+                    "Completed"
+                };
+                format!("{line}{sep}{value}\n")
+            })
+            .collect::<String>();
+        let path = dir.put(format.name(), &shown);
+        let target = tax_platform::Target {
+            scope: assets::Scope::Crypto,
+            wallet: "test",
+        };
+        let item = detect::classify(shown.as_bytes());
+        assert_eq!(item.status, "needs_input", "{format:?} {shown}");
+        assert!(item.reading.is_none());
+        assert!(
+            format.load_for(path.to_str().unwrap(), target).is_err(),
+            "{format:?}"
+        );
     }
 }

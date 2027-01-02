@@ -17,6 +17,7 @@ pub use overlap::{
 pub use pipeline::{
     prepare_journals, repair_journal_inputs, with_prebuild, Prepared, RepairedInputs,
 };
+pub use same_wallet::carry_import_facts;
 
 pub struct PricingScope<'a> {
     pub profile_id: &'a str,

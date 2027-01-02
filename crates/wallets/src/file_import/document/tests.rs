@@ -157,7 +157,7 @@ fn document_import_preserves_upload_key_through_evidence_attachment() {
         std::fs::read(&source).unwrap(),
     );
     std::fs::remove_file(source).unwrap();
-    let conn = fixture(false);
+    let conn = fixture(true);
     let outcome = import(
         &conn,
         root.path(),
@@ -172,6 +172,13 @@ fn document_import_preserves_upload_key_through_evidence_attachment() {
         scalar(&conn, "SELECT count(*) FROM attachments WHERE original_filename='receipt.png' AND sha256='f85736148c94b4c6ae60695c6614f5c33945b8a80d1b50d255243b21ab57b7f5'"),
         1
     );
+    let saved: Vec<u8> = conn
+        .query_row("SELECT content FROM attachment_contents", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(saved, b"Kassiber synthetic local OCR evidence\n");
+    assert!(!root.path().join("attachments/p").exists());
 }
 
 #[test]
@@ -227,6 +234,20 @@ fn document_coordinator_dedupes_attaches_only_changes_and_preserves_authority() 
         }
     }
 }
+fn no_managed_copy(root: &std::path::Path, conn: &Connection, encrypted: bool) {
+    let path = root.join("attachments/p");
+    if encrypted {
+        assert!(!path.exists());
+        assert!(!kassiber_store::optional::present(
+            conn,
+            kassiber_store::optional::MANAGED_EVIDENCE
+        )
+        .unwrap());
+    } else {
+        assert_eq!(std::fs::read_dir(path).unwrap().count(), 0);
+    }
+}
+
 #[test]
 fn document_late_attachment_failure_rolls_back_every_write_and_copy() {
     for encrypted in [false, true] {
@@ -251,10 +272,7 @@ fn document_late_attachment_failure_rolls_back_every_write_and_copy() {
             scalar(&conn, "SELECT last_processed_tx_count FROM profiles"),
             3
         );
-        let files = std::fs::read_dir(root.path().join("attachments/p"))
-            .unwrap()
-            .count();
-        assert_eq!(files, 0);
+        no_managed_copy(root.path(), &conn, encrypted);
     }
 }
 
@@ -272,12 +290,7 @@ fn document_managed_digest_failure_rolls_back_and_removes_the_copy() {
             scalar(&conn, "SELECT journal_input_version FROM profiles"),
             7
         );
-        assert_eq!(
-            std::fs::read_dir(root.path().join("attachments/p"))
-                .unwrap()
-                .count(),
-            0
-        );
+        no_managed_copy(root.path(), &conn, encrypted);
     }
 }
 

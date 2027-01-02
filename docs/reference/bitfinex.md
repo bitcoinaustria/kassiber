@@ -78,7 +78,8 @@ Bitfinex Reports (<https://report.bitfinex.com/>) exports Trades
 (`#,STARTED,UPDATED,CURRENCY,STATUS,AMOUNT,FEES,DESCRIPTION,TRANSACTION ID,NOTE`)
 and Ledgers (`#,DESCRIPTION,CURRENCY,AMOUNT,BALANCE,DATE,WALLET`). Import
 the Reports zip (at most 16 CSV members, through the bounded `.xlsx` zip
-reader) or one CSV; each file is recognised by its exact header. An active
+reader) or one CSV; each file is recognised by its required columns. Extra
+[annotation columns](imports.md#text-files-and-dates) are allowed. An active
 custodial ledger in `full` mode. Only `YYYY-MM-DD HH:mm:ss[.SSS]` dates are
 read, as UTC: set that format and the UTC zone before exporting. The trades
 export has no order type, so a trade is spot only when the ledgers export

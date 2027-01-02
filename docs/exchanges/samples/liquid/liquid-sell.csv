@@ -1,0 +1,2 @@
+Quote Currency,Base Currency,Execution Id,Type,Date,Open Qty,Price,Fee,Fee Currency,Amount
+EUR,BTC,example,Sold,2024-01-03,1,20000,1,EUR,20000

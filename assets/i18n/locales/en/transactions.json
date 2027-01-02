@@ -14,6 +14,22 @@
     "count_one": "{{count}} payment",
     "count_other": "{{count}} payments"
   },
+  "original": {
+    "title": "Original import",
+    "export": "Save an unencrypted copy",
+    "restore": "Locate original",
+    "saved": "Copy saved",
+    "failed": "Preview unavailable. You can still save the original file.",
+    "previewUnavailable": "Preview unavailable.",
+    "listFailed": "Could not load import files.",
+    "mismatch": "Could not verify this file. Select the unchanged original export.",
+    "saveError": "Could not save this copy. Choose a new file name.",
+    "unmatched": "No unique source row could be identified.",
+    "verified": "Original verified",
+    "focus": "Back to row",
+    "unprotected": "File still unencrypted. Check the original and its permissions.",
+    "lock": "Encrypt this project to keep original files."
+  },
   "timeline": {
     "title": "Timeline",
     "table": "Table",
@@ -648,7 +664,7 @@
       "unpairedAndPaired": "{{unpaired}} unpaired · {{paired}} paired",
       "unpaired": "{{count}} unpaired",
       "paired": "{{count}} paired",
-      "reviewAndPending": "{{review}} review · {{pending}} pending"
+      "wholeBook": "Whole book · all dates"
     },
     "aria": {
       "showIncoming": "Show incoming transactions",
@@ -657,21 +673,24 @@
       "showTransfers": "Show transfer transactions",
       "openPairingCandidates": "Open link suggestions",
       "showPairedSwaps": "Show paired swap transactions",
-      "showReviewQueue": "Show review queue transactions"
+      "showReviewQueue": "Open Review for the whole book"
     },
     "chart": {
       "titleDay": "Flow by active day",
       "titleMonth": "Flow by active month",
       "titleQuarter": "Flow by active quarter",
-      "subtitleDay_one": "{{count}} tx across {{buckets}} active day",
-      "subtitleDay_other": "{{count}} tx across {{buckets}} active days",
-      "subtitleMonth_one": "{{count}} tx across {{buckets}} active month",
-      "subtitleMonth_other": "{{count}} tx across {{buckets}} active months",
-      "subtitleQuarter_one": "{{count}} tx across {{buckets}} active quarter",
-      "subtitleQuarter_other": "{{count}} tx across {{buckets}} active quarters",
+      "activities_one": "{{count}} activity",
+      "activities_other": "{{count}} activities",
+      "swapOnce": "Both sides of a swap count once",
+      "subtitleDay_one": "{{count}} active day",
+      "subtitleDay_other": "{{count}} active days",
+      "subtitleMonth_one": "{{count}} active month",
+      "subtitleMonth_other": "{{count}} active months",
+      "subtitleQuarter_one": "{{count}} active quarter",
+      "subtitleQuarter_other": "{{count}} active quarters",
       "titleYear": "Flow by active year",
-      "subtitleYear_one": "{{count}} tx across {{buckets}} active year",
-      "subtitleYear_other": "{{count}} tx across {{buckets}} active years"
+      "subtitleYear_one": "{{count}} active year",
+      "subtitleYear_other": "{{count}} active years"
     },
     "tooltip": {
       "txCount": "{{count}} tx",
@@ -891,6 +910,7 @@
       "title": "Could not remove attachment"
     },
     "attachmentOpenFailed": {
+      "encrypted": "This attachment is encrypted. Use a version of Kassiber with attachment export to save a copy.",
       "title": "Could not open attachment"
     },
     "evidenceReuseFailed": {
@@ -918,6 +938,7 @@
     "transactionId": "Transaction ID",
     "transactionIdHint": "Canonical on-chain identifier or import row id, depending on the source.",
     "priceAtTime": "Price at time",
+    "bitpandaMarketHint": "Market value from the Bitpanda CSV. This alone does not establish cost basis.",
     "priceAtTimeHint": "Fiat price per unit used to value this transaction at the time it occurred.",
     "priceMissing": "Missing",
     "perAsset": "{{value}} / {{asset}}",
@@ -1584,6 +1605,7 @@
       "viewPricing": "View Pricing",
       "viewDetails": "View Details",
       "viewLinked": "View Linked",
+      "identifyTransfer": "Identify transfer",
       "viewBasisContext": "Fix cost basis",
       "openPricing": "Open Pricing",
       "exclude": "Exclude",

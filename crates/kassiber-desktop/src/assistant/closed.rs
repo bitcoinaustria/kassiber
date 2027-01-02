@@ -22,7 +22,7 @@ fn assistant_shown(app: &App) -> bool {
 /// Whether the closed bar shows, and in which mode.
 pub fn bar_mode(app: &App) -> Option<&'static str> {
     let mode = app.settings.prefs.closed_bar;
-    (super::hosts_panel(app)
+    (super::chat_available(app)
         && !assistant_shown(app)
         && !super::column_claimed(app)
         && mode != "hidden")
@@ -38,7 +38,7 @@ fn open_focused(s: &mut App) {
 /// Hook for the shell: the elements under the page's scroll, in order (none while locked or with AI features off).
 pub fn below_page(app: &App, cx: &mut rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     let mut v = Vec::new();
-    if !super::hosts_panel(app) || app.locked {
+    if !super::chat_available(app) {
         return v;
     }
     if !super::assistant_in_view(app) && !app.assistant.pending_consents.is_empty() {
@@ -249,7 +249,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         app.assistant.bar_unfolded = unfolded;
         changed = true;
     }
-    let on = super::hosts_panel(app);
+    let on = super::chat_available(app);
     // A new approval, or a failed turn, asks for the column once (the page holding it gives
     // it back); closing the panel again is the user's choice.
     let newest = app

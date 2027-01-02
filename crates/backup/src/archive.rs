@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-pub(crate) const MAX_MEMBER: u64 = 4 * 1024 * 1024 * 1024;
+pub(crate) const MAX_MEMBER: u64 = kassiber_store::evidence::MAX_BACKUP_MEMBER;
 
 pub(crate) fn finish(mut tar: tar::Builder<File>) -> Result<()> {
     tar.finish().map_err(io_error)?;

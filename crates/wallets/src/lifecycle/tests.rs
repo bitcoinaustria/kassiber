@@ -60,6 +60,39 @@ fn history(conn: &Connection, id: &str, raw: &str) {
     conn.execute("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,created_at) VALUES('tx','ws','p',?,'fp','2025-01-01','inbound','BTC',1,?,'2025-01-01')",[id,raw]).unwrap();
 }
 #[test]
+fn import_joins_only_the_destination_group() {
+    let conn = fixture();
+    let pair = |name: &str, script: &str| {
+        let first = create(&conn, name, json!({}));
+        let second = create(&conn, &format!("{name} again"), json!({}));
+        for wallet in [&first, &second] {
+            conn.execute(
+                "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,direction,asset,amount,raw_json,created_at)
+                 VALUES(?1,'ws','p',?1,?2,?1,'2025-01-01','inbound','BTC',1,?3,'2025-01-01')",
+                params![wallet, script.repeat(64), json!({"observer_owned_scripts":[script]}).to_string()],
+            ).unwrap();
+        }
+        (first, second)
+    };
+    let (first, second) = pair("Imported", "a");
+    let (_, other) = pair("Unrelated", "b");
+    let lock = kassiber_store::WriteLock::begin(&conn, "import").unwrap();
+    let targets = [second.as_str()].into();
+    lock.execute_batch("INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,paused,updated_at)
+        VALUES('p','journals:p','journals','Journal refresh',1,'2025')").unwrap();
+    assert!(join_imported_wallets(&lock, "p", &targets)
+        .unwrap()
+        .is_empty());
+    lock.execute_batch("UPDATE freshness_source_states SET paused=0")
+        .unwrap();
+    let joined = join_imported_wallets(&lock, "p", &targets).unwrap();
+    assert_eq!(joined.len(), 1);
+    assert_eq!(joined[&second], first);
+    assert!(resolve(&lock, "p", &other).is_ok());
+    assert_eq!(join_new_wallets(&lock, "p").unwrap().len(), 1);
+}
+
+#[test]
 fn removing_the_store_retires_only_its_automatic_prices() {
     let conn = fixture();
     let route = json!({"backend":"shop", "store_id":"S1"});
@@ -421,6 +454,72 @@ fn delete_guard_cascade_and_invalidation_are_profile_scoped() {
         2
     );
 }
+#[test]
+fn deleting_a_wallet_retires_only_its_saved_configurations_atomically() {
+    let conn = fixture();
+    create(&conn, "Vault", json!({}));
+    create(&conn, "Other", json!({}));
+    kassiber_store::optional::ensure(&conn, kassiber_store::optional::IMPORT_HISTORY).unwrap();
+    conn.execute_batch(
+        "INSERT INTO import_history(profile_id,id,instance,created_at,quiet,runs,inserted,modified,settled,checksum)
+         SELECT profile_id,id,'book','today',0,1,1,0,zeroblob(32),zeroblob(32) FROM wallets;
+         INSERT INTO import_history_changes(profile_id,history_id,ordinal,table_name,original_rowid,action,column_name,prior)
+         SELECT profile_id,id,0,'wallets',rowid,'update','config_json',label FROM wallets;
+         INSERT INTO import_history_changes(profile_id,history_id,ordinal,table_name,original_rowid,action,column_name,prior)
+         SELECT profile_id,id,1,'wallets',rowid,'update','id',id FROM wallets;
+         UPDATE import_history_changes SET original_rowid=original_rowid+100;
+         CREATE TRIGGER refuse_delete BEFORE DELETE ON wallets BEGIN SELECT RAISE(ABORT,'denied'); END;"
+    ).unwrap();
+    let delete = || {
+        execute(
+            &conn,
+            Operation::Delete {
+                profile_id: "p".into(),
+                wallet: "Vault".into(),
+                cascade: true,
+            },
+        )
+    };
+    assert!(delete().is_err());
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM import_history_changes WHERE column_name='config_json'"
+        ),
+        2
+    );
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM import_history WHERE length(checksum)=32"
+        ),
+        2
+    );
+    conn.execute_batch("DROP TRIGGER refuse_delete").unwrap();
+    delete().unwrap();
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM import_history_changes WHERE column_name='config_json'"
+        ),
+        1
+    );
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM import_history_changes WHERE prior='Other'"
+        ),
+        1
+    );
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM import_history WHERE length(checksum)=0 AND undone_at IS NULL"
+        ),
+        1
+    );
+}
+
 #[test]
 fn conflicting_labels_clear_fields_accounts_and_failed_invalidation_roll_back() {
     let conn = fixture();

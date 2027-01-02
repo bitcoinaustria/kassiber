@@ -1,0 +1,2 @@
+id,created_at,currency_code,transfer_type,amount,network,network_fee,state,blockchain_txn_id
+example,2024-01-03,BTC,withdrawal,1,BTC,0.001,succeeded,hash

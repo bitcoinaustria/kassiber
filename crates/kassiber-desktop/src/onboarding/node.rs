@@ -1844,11 +1844,12 @@ mod tests {
     }
 
     #[test]
-    fn import_opens_the_file_catalog_without_selecting_a_wallet() {
+    fn import_opens_smart_import_without_selecting_a_wallet() {
         let mut a = quiet_app();
-        crate::wallets::add::open_files(&mut a);
-        assert!(a.ov.add_open);
-        assert_eq!(a.ov.add_category, Some("files"));
+        a.onboarding.identity = Some(Default::default());
+        crate::wallets::imports::pick_files(&mut a, &mut Tx::default());
+        assert!(!a.ov.add_open);
+        assert_eq!(a.route.path(), "/imports");
         assert!(!crate::wallets::add::history_import(&a));
     }
 

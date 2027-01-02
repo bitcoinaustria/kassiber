@@ -1,4 +1,6 @@
 {
+  "showPrices": "Buchungen anzeigen oder Kurse eintragen",
+  "hidePrices": "Buchungen ausblenden",
   "payments": {
     "title": "Käufe und Verkäufe aus Bankzahlungen",
     "source": "Zahlungen aus",
@@ -1150,11 +1152,9 @@
   },
   "imports": {
     "connections": "Wallets & Quellen",
-    "sourcesHeading": "Verbindungsquellen",
-    "sourcesSubHeading": "Wähle den Quelltyp. Nur Watch-only- oder Read-only-Abläufe gehören hierher.",
-    "actionConfigure": "Konfigurieren",
-    "actionSetup": "Einrichten",
-    "actionPlanned": "Geplant"
+    "actionPlanned": "Geplant",
+    "early": "Im Aufbau",
+    "statementHint": "CSV oder CAMT.053, als Beleg für deine Käufe"
   },
   "inbox": {
     "updating": "Buchhaltung wird aktualisiert…",
@@ -1811,5 +1811,46 @@
       "refusedFitIntoReceipt": "Diese Ausgänge passen nicht zu diesem Eingang: Sobald die ersten ihn abdecken, bleibt für die übrigen nichts mehr übrig. Entferne das Häkchen bei den Ausgängen, die nicht dazugehören.",
       "refusedFitFromSend": "Diese Eingänge passen nicht zu diesem Ausgang: Zusammen sind sie mehr, als gesendet wurde. Entferne das Häkchen bei den Eingängen, die nicht daraus stammen."
     }
+  },
+  "checks": {
+    "imports_one": "Eine offene Frage zum Import",
+    "imports_other": "{{count}} offene Fragen zum Import",
+    "openImport": "Im Smart Import prüfen",
+    "importOverflow": "Beim Import wurden weitere Zeilen zurückgestellt",
+    "moreImports": "Weitere Zeilen in den Transaktionen prüfen",
+    "issues_one": "{{count}} Ursache zu prüfen",
+    "issues_other": "{{count}} Ursachen zu prüfen",
+    "select_one": "{{count}} exakten Treffer auswählen",
+    "select_other": "{{count}} exakte Treffer auswählen",
+    "clear": "Auswahl aufheben",
+    "ready_one": "{{count}} exakter Treffer",
+    "ready_other": "{{count}} exakte Treffer",
+    "eligible": "Keine konkurrierenden Treffer",
+    "limit": "Wähle Einträge ab, bis höchstens 250 exakte Treffer für die Vorschau ausgewählt sind.",
+    "show_one": "{{count}} Vorschlag anzeigen",
+    "show_other": "Alle {{count}} Vorschläge anzeigen",
+    "ai": "Mit AI prüfen",
+    "mixed": "Nur eindeutige exakte Treffer können gemeinsam verknüpft werden.",
+    "run": "Tools",
+    "address": "Adresse oder Transaktions-ID prüfen",
+    "exports": "Steuerexport vergleichen",
+    "transfer": "Ist das eine Übertragung zwischen deinen Wallets?",
+    "swap": "Gehören diese Transaktionen zusammen?",
+    "later": "Später",
+    "editBatch": "Auswahl ändern",
+    "preview": "Vorschau",
+    "wallets_one": "{{count}} Wallet",
+    "wallets_other": "{{count}} Wallets",
+    "several": "Wallets",
+    "seeAmounts": "Einzelbeträge",
+    "swapIds": "Über Swap-ID des Providers zugeordnet",
+    "hashes": "Über Zahlungs-Hash zugeordnet",
+    "ids": "Über Transaktions-ID zugeordnet",
+    "stale": "Journale nicht aktuell",
+    "selected_one": "{{count}} ausgewählt",
+    "selected_other": "{{count}} ausgewählt",
+    "previewSelection": "Vorschau",
+    "dependent_one": "{{count}} abhängige Transaktion",
+    "dependent_other": "{{count}} abhängige Transaktionen"
   }
 }

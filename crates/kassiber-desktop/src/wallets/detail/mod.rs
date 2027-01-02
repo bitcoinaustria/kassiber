@@ -20,6 +20,8 @@ mod coin_help;
 mod coins;
 mod descriptor;
 mod dialogs;
+pub(super) use coins::date_label;
+pub(super) use dialogs::rollback;
 pub(super) mod hero;
 pub(super) mod history;
 mod info;
@@ -28,6 +30,8 @@ mod keys;
 pub(crate) mod labels;
 pub(crate) mod menu;
 mod notices;
+mod originals;
+pub(crate) use originals::original_restored;
 mod overview;
 mod pages;
 pub(crate) mod signers;
@@ -251,6 +255,7 @@ pub struct RevealForm {
 
 /// The rollback dialog of `ImportRunsPanel`.
 pub struct Rollback {
+    pub blocking_transaction: Option<String>,
     pub batch: Value,
     pub plan: Option<Value>,
     pub plan_pending: bool,
@@ -317,6 +322,7 @@ pub struct State {
     pub utxos: Read<Value>,
     history: history::History,
     pub imports: Vec<Value>,
+    originals: originals::State,
     pub wallets: Read<Vec<Value>>,
     pub backends: Vec<Value>,
     pub encrypted: bool,
@@ -546,6 +552,7 @@ impl State {
 // ---- Reads -----------------------------------------------------------------------------------
 
 fn send_reads(app: &mut App, id: &str) {
+    app.wallets.detail.originals = Default::default();
     app.send("ui.wallets.list", Value::Null, "wallets.detail.wallets");
     txs::load(app);
     let dashboard = app.send_ticket(
@@ -689,6 +696,7 @@ pub(crate) fn open_address(a: &mut App, id: &str, index: Option<u32>) {
 
 pub(super) fn select_tab(app: &mut App, tab: Tab) {
     addresses::clear(app);
+    app.wallets.detail.originals = Default::default();
     app.wallets.detail.hist_hover = None;
     if tab == Tab::Addresses {
         if current(app).is_some_and(|c| addresses::available(app, &c)) {
@@ -830,6 +838,7 @@ fn current(app: &App) -> Option<Conn> {
 
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = descriptor::poll(app, tx);
+    changed |= originals::poll(app);
     let Some(c) = current(app) else {
         return changed;
     };
@@ -918,6 +927,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     let d = &mut app.wallets.detail;
     match tag {
+        originals::TAG => originals::reply(app, r),
         descriptor::TAG => descriptor::reply(app, r),
         "wallets.detail.list_edit" => list_edit_reply(app, r),
         // A late wallet-page read must not replace the list dialog's own data.
@@ -1776,6 +1786,21 @@ pub const SCENES: &[crate::app::Scene] = &[
         long_values(a);
     }),
     ("wallets-detail-long-details", long_details),
+    ("wallets-detail-import-original", originals::scene),
+    ("wallets-detail-import-undo", |app| {
+        originals::scene(app);
+        app.wallets.detail.rollback = Some(Rollback {
+            blocking_transaction: None,
+            batch: serde_json::json!({"id":"whole:example"}),
+            plan: Some(
+                serde_json::json!({"whole_import":true,"runs":2,"transactions_to_delete":12,"wallets_removed":1,"restored":3,"import_originals_removed":2,"plan_digest":"example"}),
+            ),
+            plan_pending: false,
+            pending: false,
+            error: None,
+        });
+    }),
+    ("wallets-detail-import-retry", originals::retry_scene),
     // The rollback confirmation of an import whose file name has no space or hyphen to break
     // at: the whole name stays inside the dialog. Nothing is planned or deleted.
     ("wallets-detail-long-rollback", |a| {
@@ -1785,6 +1810,7 @@ pub const SCENES: &[crate::app::Scene] = &[
             "KrakenLedgerExport_FullYearStatement_Account0042_NotaryVaultVienna_2025.csv".into();
         batch["import_review"] = json!({"reason":"csv_bom", "rows":1});
         a.wallets.detail.rollback = Some(Rollback {
+            blocking_transaction: None,
             batch,
             plan: Some(json!({"custody_legs_detached": 2, "reimport_ranges_cleared": 1})),
             plan_pending: false,

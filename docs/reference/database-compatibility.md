@@ -28,6 +28,16 @@ Policy history and saved comparison revisions stay with the original book.
 A reset that keeps decisions preserves them. A full data wipe deletes
 them, while the active settings survive.
 
+Remembered column matchings use the settings key
+`import.table_match.profile.<id>`, with no new table or column. Older builds
+ignore it. It moves with a separated book. A full data wipe and deleting the
+book remove it.
+
+The settings key `import.holds.profile.<id>` keeps, for each row an import held
+for review, the transactions it may repeat. It follows the same rules. An older
+build ignores it, so including a held row there does not set the other one
+aside.
+
 The one-time
 `wasabi-owned-legs-v1` audit marks processed books with active Wasabi
 history on descriptor or xpub wallets stale for a rebuild. The check uses
@@ -350,8 +360,9 @@ booked as a disposal and a new acquisition rather than held.
   journals like any import; the user can re-include the row, and a later
   sync does not exclude it again. A row an authored custody component
   anchors keeps its stored evidence. `_kassiber_reversed_by` is reserved:
-  every file import strips it, and only the Kraken API sync sets it
-  ([Kraken API](imports.md#kraken-api)). An older build reads the stored
+  every reader strips incoming markers. Only the native [Kraken API](imports.md#kraken-api)
+  and [Spot Ledger](imports.md#kraken-spot-ledger-csv) readers set it after
+  verifying an exact reversal pair. An older build reads the stored
   `excluded` flag and tag as the user's own and the raw keys as inert data.
 
 ## Exchange movements without a txid
@@ -1068,6 +1079,41 @@ null; this adds no database or product format. See the
 [uncovered numeric paths](r4-journal-pipeline.md#r4-10-uncovered-numeric-paths).
 
 ## Opt-in schema groups
+
+### Imported originals and managed evidence
+
+Encrypted projects create `managed_evidence` when storing a managed file
+or migrating an existing one. `attachment_contents` follows the attachment
+identity. A keep-decisions reset moves those bytes to
+`parked_attachment_contents` until the corresponding decision rebinds.
+Both plain and encrypted books add the optional `import_history` group
+on the first recorded file import. `import_history` keeps the ordered profile receipts.
+`import_history_changes` stores ordered typed previous values and links
+runs to receipts. A wallet configuration change includes the wallet ID
+so it remains identifiable after a profile move renumbers the rows.
+Removing a wallet or its public keys deletes that wallet's
+saved configurations and clears the affected receipts' checksums in the
+same transaction. An empty checksum prevents preview and reversal. The
+receipt stays in sequence so a reversal cannot skip over it.
+These values inherit the book's encryption setting and
+remain in plain text in unencrypted books. The import and its history
+commit together. Older books
+get no invented before-images. Full wipe clears both tables for that
+profile. Separation copies a profile's history, but a different database
+instance cannot replay the old changes. Network partition refuses books
+using this feature. Older Rust builds that do not know this group refuse
+the database after first use.
+
+The `import_evidence` group stores `import_originals` by profile and digest,
+`import_sources` by run and digest, and `import_evidence_links` for transactions
+including previously existing payments. After a [re-import](imports.md#re-importing-a-newer-export),
+an earlier run's `import_sources` row can point to a more complete export.
+`import_batches` retains the name and digest of the actual input. The book
+removes the old bytes only after the last source releases them.
+A full wipe clears the profile's
+evidence. Project separation transfers these tables. Network partition
+refuses profiles with binary evidence. Older Rust builds that do not know
+these groups refuse to open the project database after first use.
 
 ### Assistant working copies
 

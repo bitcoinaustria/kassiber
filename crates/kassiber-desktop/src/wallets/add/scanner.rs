@@ -350,7 +350,6 @@ fn preview_label(s: &State) -> String {
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
-    let _ = cx;
     let s = &app.wallets.add.scanner;
     if !s.open {
         return;
@@ -360,14 +359,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     } else {
         s.title.clone()
     };
-    let width = 640.0f32.min(
-        if app.shell.window_w > 0.0 {
-            app.shell.window_w
-        } else {
-            1440.0
-        } - tk.r(2.0),
-    );
-    let inner_w = width - 2.0 * tk.r(1.25) - 2.0;
 
     // DialogHeader.
     let header = col()
@@ -420,7 +411,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
             .child(text(status).font(tk.txs(500.0)).color(tk.fg)),
     );
 
-    content_and_mount(app, tk, layer, width, inner_w, &title, header, modes, s);
+    content_and_mount(app, tk, layer, cx.window_size().0, &title, header, modes, s);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -428,8 +419,7 @@ fn content_and_mount(
     app: &App,
     tk: &Tk,
     layer: &mut Vec<El>,
-    width: f32,
-    inner_w: f32,
+    win_w: f32,
     title: &str,
     header: El,
     modes: El,
@@ -437,6 +427,8 @@ fn content_and_mount(
 ) {
     // The square preview (`aspect-square rounded-lg border bg-black`), capped to the window's
     // height so the Cancel / Use buttons stay visible without scrolling on laptop displays.
+    let width = 640.0f32.min(win_w - tk.r(2.0));
+    let inner_w = width - 2.0 * tk.r(1.25) - 2.0;
     let win_h = crate::shell::window_h(app);
     let max_h = crate::shell::dialog_max_h(tk, win_h);
     let side = inner_w.min((max_h - tk.r(19.0)).max(200.0)).min(420.0);
@@ -678,7 +670,7 @@ fn content_and_mount(
             .on_press(close),
         )
         .child(use_btn);
-    mount(app, tk, layer, width, title, header, body, footer);
+    mount(app, tk, layer, win_w, width, title, header, body, footer);
 }
 
 /// The camera `<select>` (`h-8 rounded-md border-white/20 bg-black/70 text-xs text-white`), its
@@ -757,6 +749,7 @@ fn mount(
     app: &App,
     tk: &Tk,
     layer: &mut Vec<El>,
+    win_w: f32,
     width: f32,
     label: &str,
     header: El,
@@ -857,11 +850,6 @@ fn mount(
     for sh in shadows {
         surface = surface.box_shadow(sh);
     }
-    let win_w = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
     layer.push(crate::shell::centered(surface, win_w, width, top));
 }
 

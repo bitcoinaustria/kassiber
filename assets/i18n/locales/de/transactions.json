@@ -14,6 +14,22 @@
     "count_one": "{{count}} Zahlung",
     "count_other": "{{count}} Zahlungen"
   },
+  "original": {
+    "title": "Importdatei",
+    "export": "Unverschlüsselte Kopie speichern",
+    "restore": "Original auswählen",
+    "saved": "Kopie gespeichert",
+    "failed": "Vorschau nicht verfügbar. Du kannst das Original weiterhin speichern.",
+    "previewUnavailable": "Vorschau nicht verfügbar.",
+    "listFailed": "Importdateien konnten nicht geladen werden.",
+    "mismatch": "Datei konnte nicht bestätigt werden. Wähle den unveränderten Originalexport aus.",
+    "saveError": "Kopie konnte nicht gespeichert werden. Wähle einen neuen Dateinamen.",
+    "unmatched": "Die ursprüngliche Zeile lässt sich nicht eindeutig zuordnen.",
+    "verified": "Original geprüft",
+    "focus": "Zur Zeile",
+    "unprotected": "Datei noch unverschlüsselt. Prüfe das Original und die Dateirechte.",
+    "lock": "Verschlüssle dieses Projekt, um Originaldateien aufzubewahren."
+  },
   "timeline": {
     "title": "Zeitachse",
     "table": "Tabelle",
@@ -648,7 +664,7 @@
       "unpairedAndPaired": "{{unpaired}} unverknüpft · {{paired}} verknüpft",
       "unpaired": "{{count}} unverknüpft",
       "paired": "{{count}} verknüpft",
-      "reviewAndPending": "{{review}} Prüfung · {{pending}} ausstehend"
+      "wholeBook": "Gesamtes Buch · alle Zeiträume"
     },
     "aria": {
       "showIncoming": "Eingehende Transaktionen anzeigen",
@@ -657,21 +673,24 @@
       "showTransfers": "Übertragungen anzeigen",
       "openPairingCandidates": "Verknüpfungsvorschläge öffnen",
       "showPairedSwaps": "Verknüpfte Swap-Transaktionen anzeigen",
-      "showReviewQueue": "Transaktionen der Prüfliste anzeigen"
+      "showReviewQueue": "Prüfliste des gesamten Buchs öffnen"
     },
     "chart": {
       "titleDay": "Bewegungen pro aktivem Tag",
       "titleMonth": "Bewegungen pro aktivem Monat",
       "titleQuarter": "Bewegungen pro aktivem Quartal",
-      "subtitleDay_one": "{{count}} Tx über {{buckets}} aktiven Tag",
-      "subtitleDay_other": "{{count}} Tx über {{buckets}} aktive Tage",
-      "subtitleMonth_one": "{{count}} Tx über {{buckets}} aktiven Monat",
-      "subtitleMonth_other": "{{count}} Tx über {{buckets}} aktive Monate",
-      "subtitleQuarter_one": "{{count}} Tx über {{buckets}} aktives Quartal",
-      "subtitleQuarter_other": "{{count}} Tx über {{buckets}} aktive Quartale",
+      "activities_one": "{{count}} Vorgang",
+      "activities_other": "{{count}} Vorgänge",
+      "swapOnce": "Beide Seiten eines Swaps zählen zusammen",
+      "subtitleDay_one": "{{count}} aktiver Tag",
+      "subtitleDay_other": "{{count}} aktive Tage",
+      "subtitleMonth_one": "{{count}} aktiver Monat",
+      "subtitleMonth_other": "{{count}} aktive Monate",
+      "subtitleQuarter_one": "{{count}} aktives Quartal",
+      "subtitleQuarter_other": "{{count}} aktive Quartale",
       "titleYear": "Bewegungen pro aktivem Jahr",
-      "subtitleYear_one": "{{count}} Tx über {{buckets}} aktives Jahr",
-      "subtitleYear_other": "{{count}} Tx über {{buckets}} aktive Jahre"
+      "subtitleYear_one": "{{count}} aktives Jahr",
+      "subtitleYear_other": "{{count}} aktive Jahre"
     },
     "tooltip": {
       "txCount": "{{count}} Tx",
@@ -891,6 +910,7 @@
       "title": "Anhang konnte nicht entfernt werden"
     },
     "attachmentOpenFailed": {
+      "encrypted": "Dieser Anhang ist verschlüsselt. Speichere eine Kopie mit einer Kassiber-Version, die Anhänge exportieren kann.",
       "title": "Anhang konnte nicht geöffnet werden"
     },
     "evidenceReuseFailed": {
@@ -938,6 +958,7 @@
     "transactionId": "Transaktions-ID",
     "transactionIdHint": "Kanonische on-chain-Kennung oder Import-Zeilen-ID, je nach Quelle.",
     "priceAtTime": "Damaliger Kurs",
+    "bitpandaMarketHint": "Marktwert laut Bitpanda-CSV. Daraus allein ergeben sich keine Anschaffungskosten.",
     "priceAtTimeHint": "Fiat-Preis pro Einheit, mit dem diese Transaktion zum damaligen Zeitpunkt bewertet wurde.",
     "priceMissing": "Fehlt",
     "perAsset": "{{value}} / {{asset}}",
@@ -1584,6 +1605,7 @@
       "viewPricing": "Bewertung ansehen",
       "viewDetails": "Details ansehen",
       "viewLinked": "Verknüpfungen ansehen",
+      "identifyTransfer": "Transfer einordnen",
       "viewBasisContext": "Anschaffungskosten ergänzen",
       "openPricing": "Bewertung öffnen",
       "exclude": "Ausnehmen",

@@ -48,8 +48,6 @@ pub mod role {
     pub const SOURCE_ROW: f32 = 1.375;
     /// The add-connection summary's `size-12` tile: `size-9`, the catalog's usual logo size.
     pub const SOURCE_SUMMARY: f32 = 2.25;
-    /// The Imports card's `size-10` box: `size-9`, as in the summary.
-    pub const SOURCE_CARD: f32 = 2.25;
     /// `ConnectionAssetBadge` `sm` (`size-8`) and `md` (`size-9`): the bitcoin coin's
     /// `p-0.5 scale-115` size, which every other asset now shares.
     pub const ASSET_BADGE_SM: (f32, f32) = (1.875, 2.0);

@@ -1,0 +1,2 @@
+Order ID,Type,Date,Amount EUR,Amount Crypto,Crypto,Rate EUR,Mining Fee Crypto,Total Fee EUR,Transaction
+order,sell,2025-01-02T10:00:00Z,100,0.002,BTC,,0,0,match

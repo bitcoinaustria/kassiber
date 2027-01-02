@@ -91,7 +91,7 @@
   },
   {
     "kind": "traderepublic",
-    "summary": "Trade Republic transaction CSV importer for its Bitcoin rows with exact trade pricing.",
+    "summary": "Trade Republic transaction CSV importer for crypto rows by ticker with exact trade pricing.",
     "requires": "",
     "config_fields": "source_file, source_format"
   },

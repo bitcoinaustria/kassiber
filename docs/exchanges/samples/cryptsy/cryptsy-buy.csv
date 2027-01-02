@@ -1,0 +1,2 @@
+TradeID,OrderType,Market,Price,Quantity,Total,Fee,Net,Timestamp
+example,Buy,BTC/EUR,20000,1,20000,1,20001,2024-01-03 10:00:00

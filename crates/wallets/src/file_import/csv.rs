@@ -15,73 +15,93 @@ pub(super) fn rows(text: &str) -> Result<Vec<Row>, AppError> {
 }
 /// [`rows`] with another field delimiter (Bitcoin.de exports use `;`).
 pub(super) fn rows_delimited(text: &str, delimiter: char) -> Result<Vec<Row>, AppError> {
-    let mut records = Vec::new();
-    let mut row = Vec::new();
-    let mut field = String::new();
-    let mut count = 0;
-    let mut quoted = false;
-    let mut start = true;
-    let mut touched = false;
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if quoted {
-            if ch == '"' {
-                if chars.peek() == Some(&'"') {
-                    chars.next();
-                } else {
-                    quoted = false;
-                    continue;
+    dictionaries(platform_csv::provider_rows(text, delimiter)?)
+}
+
+/// Extra annotations in otherwise fixed layouts. Accept complete names only.
+/// In particular, "extra fee" and "payment status" must reach the reader.
+pub(super) fn annotation(name: &str) -> bool {
+    let name = name.trim().to_ascii_lowercase();
+    let prefix = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let stem = prefix.trim_end_matches([' ', '_', '-']);
+    let numbered = prefix.len() < name.len();
+    matches!(
+        stem,
+        "metadata"
+            | "meta"
+            | "annotation"
+            | "label"
+            | "tag"
+            | "tags"
+            | "export note"
+            | "export label"
+            | "export_note"
+            | "export_label"
+            | "extra"
+            | "custom field"
+            | "custom_field"
+    ) || numbered
+        && (stem == "column"
+            || stem
+                .strip_suffix("col")
+                .is_some_and(|s| s.len() <= 1 && s.bytes().all(|c| c.is_ascii_alphabetic())))
+}
+
+/// Check the original width before projecting annotations out of a fixed
+/// layout. Keep the original file separately for evidence. In particular,
+/// new metadata must not change row identities or positional fields.
+pub(super) fn export_rows(text: &str, delimiter: char) -> Result<Vec<Row>, AppError> {
+    dictionaries(export_records(text, delimiter)?)
+}
+
+pub(super) fn export_records(text: &str, delimiter: char) -> Result<Vec<Vec<String>>, AppError> {
+    let mut records = platform_csv::provider_rows(text, delimiter)?;
+    if let Some(header) = records.first() {
+        let keep: Vec<_> = header.iter().map(|h| !annotation(h)).collect();
+        if keep.contains(&false) {
+            validate_headers(header)?;
+            for row in &mut records {
+                if row.len() != keep.len() {
+                    return Err(AppError::new(
+                        "validation",
+                        "CSV row does not match the header width",
+                    ));
                 }
-            }
-        } else {
-            if ch == '"' && start {
-                quoted = true;
-                start = false;
-                touched = true;
-                continue;
-            }
-            if ch == delimiter || ch == '\r' || ch == '\n' {
-                if ch == delimiter || touched || !row.is_empty() {
-                    row.push(std::mem::take(&mut field));
-                }
-                if ch != delimiter {
-                    if ch == '\r' && chars.peek() == Some(&'\n') {
-                        chars.next();
-                    }
-                    // The first blank row is the empty fieldnames list;
-                    // later blank rows are ignored by DictReader.
-                    if !row.is_empty() || records.is_empty() {
-                        records.push(std::mem::take(&mut row));
-                    }
-                    touched = false;
-                } else {
-                    touched = true;
-                }
-                start = true;
-                count = 0;
-                continue;
+                let mut columns = keep.iter();
+                row.retain(|_| *columns.next().expect("checked row width"));
             }
         }
-        field.push(ch);
-        count += 1;
-        if count > 131_072 {
-            return Err(AppError::new(
-                "internal_error",
-                "field larger than field limit (131072)",
-            ));
-        }
-        start = false;
-        touched = true;
     }
-    if touched || !row.is_empty() {
-        row.push(field);
-        records.push(row);
+    Ok(records)
+}
+
+/// A file already screened by Smart Import can have an extra, internal
+/// column carrying the asset or direction derived from the filename.
+pub(super) fn history_rows(text: &str) -> Result<Vec<Row>, AppError> {
+    let mut rows = platform_csv::rows_with(text, ',')?;
+    rows.retain(|row| !row.is_empty());
+    dictionaries(rows)
+}
+
+/// Mapping by name creates a dictionary of this width even for a short
+/// record. Bound both the number of entries and the repeated key bytes.
+pub(super) fn check_expansion(header: &[String], rows: usize) -> Result<(), AppError> {
+    let bytes = header.iter().map(String::len).sum::<usize>();
+    if header.len().saturating_mul(rows) > inbox::MAX_CELLS
+        || bytes.saturating_mul(rows) > inbox::MAX_HEADINGS
+    {
+        return Err(workbook::too_large());
     }
+    Ok(())
+}
+
+pub(super) fn dictionaries(records: Vec<Vec<String>>) -> Result<Vec<Row>, AppError> {
     let mut records = records.into_iter();
     let Some(header) = records.next() else {
         return Ok(vec![]);
     };
     validate_headers(&header)?;
+    check_expansion(&header, records.len())?;
     // Coinos v3 uses one unnamed column positionally. Multiple unnamed
     // columns are safe only if they are empty spreadsheet spacers.
     let spacers = header.iter().filter(|h| h.trim().is_empty()).count() > 1;

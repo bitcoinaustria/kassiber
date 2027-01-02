@@ -28,6 +28,7 @@ pub(crate) struct Availability {
 pub(super) fn wallet_dialog_open(a: &App) -> bool {
     let d = &a.wallets.detail;
     a.ov.add_open
+        || wallets::imports::picking(a)
         || a.wallets.account_groups.editing()
         || wallets::bulk::reviewing(a)
         || a.wallets.sources.clear.is_some()
@@ -101,8 +102,7 @@ impl Availability {
         use Action::*;
         match action {
             Add => self.public_keys,
-            Setup => self.setup && self.public_keys,
-            Import => self.setup,
+            Setup | Import => self.setup && self.public_keys,
             SyncAll => self.sync_all,
             Sync => self.sync,
             Page(_) => self.wallet,
@@ -118,14 +118,11 @@ pub(crate) fn run(a: &mut App, tx: &mut Tx, action: Action) {
         Add => {
             crate::native::intent::dispatch(a, &crate::native::intent::Intent::Action("add-wallet"))
         }
-        Setup | Import => {
+        Import => wallets::imports::pick_files(a, tx),
+        Setup => {
             a.navigate("/connections");
             if a.route.path() == "/connections" {
-                if action == Import {
-                    wallets::add::open_files(a);
-                } else {
-                    wallets::add::open(a, None);
-                }
+                wallets::add::open(a, None);
             }
         }
         SyncAll => crate::native::intent::wallet_sync(a),
@@ -506,10 +503,11 @@ mod tests {
         assert_eq!(a.wallets.detail.tab, Tab::Transactions);
         assert!(a.sent.is_empty());
         shortcut(&mut a, 'i', true);
-        assert_eq!(a.ov.add_selected, Some("csv"));
+        assert_eq!(a.route.path(), "/imports");
+        assert!(wallets::imports::picking(&a));
         shortcut(&mut a, 'a', true);
         assert!(a.wallets.add.deferred.is_none());
-        assert_eq!(a.ov.add_selected, Some("csv"));
+        assert!(!a.ov.add_open && wallets::imports::picking(&a));
         assert!(
             !a.sent
                 .iter()
@@ -592,7 +590,7 @@ mod tests {
         assert!(!a.ov.add_open);
         a.locked = false;
         fire(&mut a, &mut tx, "kassiber:workflow:connections-imports");
-        assert!(a.ov.add_open);
-        assert_eq!(a.ov.add_selected, Some("csv"));
+        assert!(!a.ov.add_open);
+        assert_eq!(a.route.path(), "/imports");
     }
 }

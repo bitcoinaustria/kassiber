@@ -1,0 +1,3 @@
+type,date,reference,price.currency,price.amount,cost.currency,cost.amount,fee.currency,fee.amount,value.currency,value.amount
+exchange,2025-01-02T10:00:00Z,order,EUR,,EUR,100,EUR,1.2,BTC,0.002
+withdrawal,2025-01-03T10:00:00Z,withdraw,EUR,,EUR,0,BTC,0.00001,BTC,0.00199

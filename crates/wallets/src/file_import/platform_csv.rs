@@ -11,12 +11,14 @@ fn visit(
     strict: bool,
     emit: impl FnMut(Vec<String>) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
-    shared::visit(text, d, bare_cr, max_columns, strict, emit, parse_error)
+    shared::visit(text, d, bare_cr, max_columns, strict, emit, |error| {
+        parse_error(error, max_columns)
+    })
 }
 
-fn parse_error(error: ParseError) -> AppError {
+fn parse_error(error: ParseError, max_columns: usize) -> AppError {
     match error {
-        ParseError::TooWide => super::workbook::too_large(),
+        ParseError::TooWide => too_wide(max_columns),
         ParseError::InvalidQuote => AppError::new("inbox_invalid_quotes", "Invalid quoted field"),
         ParseError::BareCr => AppError::new(
             "internal_error",
@@ -38,6 +40,14 @@ fn word(c: char) -> bool {
 fn sniff(text: &str) -> Dialect {
     sniff_decided(text).0
 }
+/// [`text_rows`] with a delimiter the caller has settled.
+pub(super) fn rows_with(text: &str, delimiter: char) -> Result<Vec<Vec<String>>, AppError> {
+    let dialect = fixed(delimiter);
+    match parse(text, dialect, true) {
+        (records, None) => Ok(records),
+        (_, Some(error)) => Err(error),
+    }
+}
 /// `csv.Sniffer().sniff(text[:8192], delimiters=",;\t|").delimiter`, or
 /// `None` where the Sniffer raises "Could not determine delimiter".
 pub(crate) fn sniffed_delimiter(text: &str) -> Option<char> {
@@ -52,11 +62,12 @@ pub(super) fn text_rows(text: &str) -> Result<Vec<Vec<String>>, AppError> {
     if kassiber_pytext::strip(text).is_empty() {
         return Ok(vec![]);
     }
-    // `io.StringIO(text, newline="")`: a bare carriage return ends a record.
-    match parse(text, sniff(text), true) {
-        (records, None) => Ok(records),
-        (_, Some(error)) => Err(error),
-    }
+    let mut records = Vec::new();
+    bounded(text, inbox_dialect(text), false, |row| {
+        records.push(row);
+        Ok(())
+    })?;
+    Ok(records)
 }
 /// `csv.Sniffer().sniff(text[:8192], delimiters=",;\t|")`, falling back to
 /// the excel dialect when it cannot decide, then `csv.reader` over
@@ -84,25 +95,119 @@ pub(super) fn visit_delimited(
     visit(text, sniff(text), true, max_columns, false, row)
 }
 
+/// Rank delimiters by the number of records of equal width, then width.
+/// A clipped sample from the short dialect sniffer can end mid-record in
+/// a wide export, leaving it without a usable delimiter.
+pub(super) fn table_delimiter(text: &str) -> char {
+    // A single malformed line can otherwise allocate millions of candidate
+    // fields before the strict reader has a chance to check the width.
+    let prefix = &text[..text.floor_char_boundary((128 * 1024).min(text.len()))];
+    let sample: String = prefix.split_inclusive('\n').take(200).collect();
+    let score = |delimiter: char| {
+        let rows = rows_with(&sample, delimiter).unwrap_or_default();
+        let mut widths: BTreeMap<usize, usize> = BTreeMap::new();
+        for row in rows.iter().filter(|row| row.len() > 1) {
+            *widths.entry(row.len()).or_default() += 1;
+        }
+        widths.into_iter().map(|(width, n)| (n, width)).max()
+    };
+    let mut best = (',', None);
+    for delimiter in [',', ';', '\t', '|'] {
+        let found = score(delimiter);
+        if found > best.1 {
+            best = (delimiter, found);
+        }
+    }
+    best.0
+}
+
+fn inbox_dialect(text: &str) -> Dialect {
+    let (dialect, decided) = sniff_decided(text);
+    if decided {
+        dialect
+    } else {
+        fixed(table_delimiter(text))
+    }
+}
+
+pub(super) fn inbox_delimiter(text: &str) -> char {
+    inbox_dialect(text).delimiter
+}
+
 /// Refuse truncated quoted fields during inbox inspection. The provider
 /// importers retain their existing non-strict csv.reader dialect.
 pub(super) fn visit_inbox(
     text: &str,
-    max_columns: usize,
     fixed_delimiter: Option<char>,
     row: impl FnMut(Vec<String>) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
-    let dialect = if let Some(delimiter) = fixed_delimiter {
-        Dialect {
-            delimiter,
-            quote: '"',
-            double: true,
-            spaces: false,
+    let dialect = fixed_delimiter.map_or_else(|| inbox_dialect(text), fixed);
+    bounded(text, dialect, true, row)
+}
+
+fn fixed(delimiter: char) -> Dialect {
+    Dialect {
+        delimiter,
+        quote: '"',
+        double: true,
+        spaces: false,
+    }
+}
+
+/// Screen records as they are read, before allocating a table. Count blank
+/// records too, so both a correction and its evidence use the same ordinal.
+fn bounded(
+    text: &str,
+    dialect: Dialect,
+    strict: bool,
+    mut emit: impl FnMut(Vec<String>) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    let (mut rows, mut cells) = (0, 0);
+    visit(text, dialect, true, inbox::MAX_COLUMNS, strict, |row| {
+        rows += 1;
+        cells += row.len();
+        if rows > inbox::CSV_ROWS + 1 || cells > inbox::MAX_CELLS {
+            return Err(AppError::new(
+                "validation",
+                format!(
+                    "A CSV can have up to {} data rows and {} cells including the header",
+                    inbox::CSV_ROWS,
+                    inbox::MAX_CELLS
+                ),
+            )
+            .with_details(dict([(
+                "limit",
+                s(if rows > inbox::CSV_ROWS + 1 {
+                    "rows"
+                } else {
+                    "cells"
+                }),
+            )]))
+            .with_hint("Export a shorter date range or remove unused columns."));
         }
-    } else {
-        sniff(text)
-    };
-    visit(text, dialect, true, max_columns, true, row)
+        emit(row)
+    })
+}
+
+/// Provider CSVs keep their fixed dialect and legacy quote handling.
+pub(super) fn provider_rows(text: &str, delimiter: char) -> Result<Vec<Vec<String>>, AppError> {
+    let mut rows = vec![];
+    bounded(text, fixed(delimiter), false, |row| {
+        if !row.is_empty() || rows.is_empty() {
+            rows.push(row);
+        }
+        Ok(())
+    })?;
+    Ok(rows)
+}
+
+fn too_wide(max_columns: usize) -> AppError {
+    AppError::new(
+        "validation",
+        format!("This table has more than {max_columns} columns"),
+    )
+    .with_details(dict([("limit", s("columns"))]))
+    .with_hint("Remove unused columns and export the transactions again.")
 }
 
 pub(super) fn load(file: &str) -> Result<(Vec<String>, Vec<csv::Row>), AppError> {
@@ -111,15 +216,16 @@ pub(super) fn load(file: &str) -> Result<(Vec<String>, Vec<csv::Row>), AppError>
 
 /// Use the same header normalization for a bounded, already-read inbox selection.
 pub(super) fn table(records: Vec<Vec<String>>) -> Result<(Vec<String>, Vec<csv::Row>), AppError> {
-    let mut records = records
-        .into_iter()
-        .filter(|r| r.iter().any(|s| !kassiber_pytext::strip(s).is_empty()));
+    let mut records = records;
+    records.retain(|r| r.iter().any(|s| !kassiber_pytext::strip(s).is_empty()));
+    let mut records = records.into_iter();
     let header: Vec<String> = records
         .next()
         .unwrap_or_default()
         .iter()
         .map(|s| kassiber_pytext::strip(s).to_owned())
         .collect();
+    csv::check_expansion(&header, records.len())?;
     csv::validate_columns(header.iter().enumerate().filter(|(_, s)| !s.is_empty()))?;
     let rows = records
         .map(|r| {

@@ -1,0 +1,2 @@
+Date,Reference ID,Transaction Type,From Account,To Account,From Amount,From Currency,To Amount,To Currency,Status
+2024-01-03,example,switch_currency,a,b,20000,EUR,1,BTC,completed

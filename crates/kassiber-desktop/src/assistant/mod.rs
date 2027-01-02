@@ -37,12 +37,7 @@ pub(crate) fn draft_document(
     bytes: std::sync::Arc<Vec<u8>>,
     range: Option<String>,
 ) {
-    if !app.prefs.ai_features
-        || app.prefs.hide_sensitive()
-        || app.locked
-        || app.switching()
-        || !hosts_panel(app)
-    {
+    if !chat_available(app) || app.prefs.hide_sensitive() || app.switching() {
         return;
     }
     let snapshot = std::sync::Arc::downgrade(&bytes);
@@ -471,7 +466,7 @@ pub fn collapse(app: &mut App) {
 }
 
 pub fn expand(app: &mut App) {
-    if !hosts_panel(app) {
+    if !chat_available(app) {
         return;
     }
     open_panel(app);
@@ -480,10 +475,13 @@ pub fn expand(app: &mut App) {
     app.assistant.draft.focused = true;
 }
 
-/// The panel exists at all (`AssistantLayout` mounts only with AI features on); otherwise
-/// `txdetail` keeps drawing its details on its own, as before.
+/// The side panel also hosts transaction details and local shortcuts.
 pub fn hosts_panel(app: &App) -> bool {
-    app.prefs.ai_features && !app.locked
+    !app.locked
+}
+
+pub(crate) fn chat_available(app: &App) -> bool {
+    hosts_panel(app) && app.prefs.ai_features
 }
 
 /// `assistantColumnClaimed`: the expanded Transactions table holds the whole column
@@ -504,11 +502,9 @@ fn release_column(app: &mut App) {
 pub fn tabs(app: &App) -> Vec<Front> {
     let mut v = Vec::new();
     let claimed = column_claimed(app);
-    if app.assistant.tab_open && !claimed {
+    if app.prefs.ai_features && app.assistant.tab_open && !claimed {
         v.push(Front::Assistant);
-        if app.prefs.ai_features {
-            v.push(Front::Files);
-        }
+        v.push(Front::Files);
     }
     if app.prefs.developer_tools && !claimed {
         v.extend(app.assistant.surfaces.iter().map(|s| Front::Surface(*s)));
@@ -612,17 +608,18 @@ pub fn toggle_side_panel(app: &mut App, tx: &mut Tx) {
     }
     // While a page holds the column the panel is out of view, so the toggle shows it (the
     // page gives the column back) rather than closing something unseen.
-    if column_claimed(app) {
+    if app.prefs.ai_features && column_claimed(app) {
         open_panel(app);
         app.assistant.draft.focused = true;
         return;
     }
     if panel_shown(app) {
         hide_panel(app);
-    } else if tabs(app).is_empty() {
+    } else if app.prefs.ai_features && tabs(app).is_empty() {
         open_panel(app);
         app.assistant.draft.focused = true;
     } else {
+        release_column(app);
         app.assistant.menu = None;
         app.prefs.right_panel_open = true;
         if front(app) == Some(Front::Assistant) {
@@ -1089,6 +1086,9 @@ pub fn reset(app: &mut App) {
 
 /// `openAssistantPanel`: the assistant tab, in front, in a shown panel.
 pub fn open_panel(app: &mut App) {
+    if !chat_available(app) {
+        return;
+    }
     release_column(app);
     app.assistant.tab_open = true;
     set_front(app, Front::Assistant);
@@ -1202,7 +1202,7 @@ pub fn gap_focus(gap_id: &str, started: Option<&str>, book: chat::Book) -> Optio
 /// context (the user's draft stays as it is), then the panel opens as its own launcher opens it
 /// (panel::open_surface). With no record loaded it only opens the panel.
 pub fn open_about_detail(app: &mut App) {
-    if !hosts_panel(app) {
+    if !chat_available(app) {
         return;
     }
     let record = app.detail.open.as_ref().and_then(|o| o.record.clone());

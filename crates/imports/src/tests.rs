@@ -6,6 +6,49 @@ fn digest(plan: &Value) -> String {
 }
 
 #[test]
+fn rollback_binds_restored_originals_and_only_removes_the_last_copy() {
+    let conn = fixture(1);
+    let old = digest(&plan(&conn, "p", "b").unwrap());
+    kassiber_store::optional::ensure(&conn, kassiber_store::optional::IMPORT_EVIDENCE).unwrap();
+    conn.execute_batch(
+        "INSERT INTO import_originals VALUES ('p','a',x'01'),('p','unused',x'02');
+        INSERT INTO import_sources VALUES ('p','b','a','private.csv')",
+    )
+    .unwrap();
+    assert_eq!(
+        rollback(&conn, "p", "b", &old).unwrap_err().code,
+        "rollback_plan_stale"
+    );
+    let only = plan(&conn, "p", "b").unwrap();
+    assert_eq!(
+        get(&only, "import_originals_removed"),
+        Some(&Value::from(1))
+    );
+    assert!(!format!("{only:?}").contains("private.csv"));
+    conn.execute_batch("INSERT INTO import_sources VALUES ('p','c','a','second.csv')")
+        .unwrap();
+    assert_eq!(
+        rollback(&conn, "p", "b", &digest(&only)).unwrap_err().code,
+        "rollback_plan_stale"
+    );
+    let shared = plan(&conn, "p", "b").unwrap();
+    assert!(get(&shared, "import_originals_removed").is_none());
+    rollback(&conn, "p", "b", &digest(&shared)).unwrap();
+    assert_eq!(count(&conn, "import_originals"), 2);
+    let last = plan(&conn, "p", "c").unwrap();
+    let receipt = rollback(&conn, "p", "c", &digest(&last)).unwrap();
+    assert_eq!(
+        get(&receipt, "import_originals_removed"),
+        Some(&Value::from(1))
+    );
+    assert_eq!(count(&conn, "import_originals"), 1);
+    let remaining: String = conn
+        .query_row("SELECT sha256 FROM import_originals", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(remaining, "unused");
+}
+
+#[test]
 fn rollback_refuses_new_and_replaced_attachments_and_stale_inputs() {
     let conn = fixture(2);
     for edit in [
@@ -56,6 +99,8 @@ fn fixture(rows: usize) -> Connection {
         ALTER TABLE transactions ADD COLUMN occurred_at TEXT;
         ALTER TABLE transactions ADD COLUMN external_id TEXT;
         ALTER TABLE transactions ADD COLUMN excluded INTEGER DEFAULT 0;
+        CREATE TABLE transaction_edit_events(id TEXT PRIMARY KEY,profile_id TEXT,transaction_id TEXT,reason TEXT);
+        CREATE TABLE transaction_edit_fields(event_id TEXT,field TEXT,before_value TEXT);
         BEGIN",
     )
     .unwrap();
@@ -93,6 +138,36 @@ fn count(conn: &Connection, table: &str) -> i64 {
         r.get(0)
     })
     .unwrap()
+}
+
+#[test]
+fn rollback_rechecks_which_transaction_counts_after_preview() {
+    let conn = fixture(1);
+    let earlier = digest(&plan(&conn, "p", "b").unwrap());
+    conn.execute_batch(
+        "UPDATE transactions SET excluded=1 WHERE id='old';
+         INSERT INTO transaction_edit_events VALUES('answer','p','old','Set aside: transaction tx-0 counts instead');
+         INSERT INTO transaction_edit_fields VALUES('answer','excluded','false');",
+    )
+    .unwrap();
+    assert_eq!(plan(&conn, "p", "b").unwrap_err().code, "conflict");
+    assert_eq!(
+        rollback(&conn, "p", "b", &earlier).unwrap_err().code,
+        "conflict"
+    );
+    assert_eq!(count(&conn, "transactions"), 3);
+
+    // A later independent exclusion supersedes the answer.
+    conn.execute_batch(
+        "INSERT INTO transaction_edit_events VALUES('revert','p','old','Counts again'),
+                                                   ('manual','p','old','Manual exclusion');
+         INSERT INTO transaction_edit_fields VALUES('revert','excluded','true'),
+                                                   ('manual','excluded','false');",
+    )
+    .unwrap();
+    let fresh = digest(&plan(&conn, "p", "b").unwrap());
+    rollback(&conn, "p", "b", &fresh).unwrap();
+    assert_eq!(count(&conn, "transactions"), 2);
 }
 
 #[test]

@@ -1,0 +1,2 @@
+DateTime,Transaction Type,Asset In (Quantity),Asset In (Currency),Asset Out (Quantity),Asset Out (Currency),Transaction Fee (Quantity),Transaction Fee (Currency)
+2024-01-03,BUY,1,BTC,20000,EUR,1,EUR

@@ -1,0 +1,2 @@
+Id,Currency,Address,Hash,Amount,Fee,Status,Created At,Updated At
+example,BTC,,,1,0,success,2024-01-03UTC10:00:00,2024-01-03UTC10:01:00

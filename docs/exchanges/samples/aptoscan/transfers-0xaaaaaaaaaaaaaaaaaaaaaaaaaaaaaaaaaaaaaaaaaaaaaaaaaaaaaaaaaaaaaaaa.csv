@@ -1,0 +1,2 @@
+Version,Block,Time,Coin_Type,From,To,Amount,Fee,Success
+1,1,1704240000000000,0x1::aptos_coin::AptosCoin,b,0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,1,0.001,true

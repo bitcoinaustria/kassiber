@@ -25,6 +25,7 @@ pub mod header;
 mod label;
 pub mod linked;
 pub mod loan;
+mod originals;
 pub mod rail;
 pub(crate) mod raw;
 pub mod refund;
@@ -183,6 +184,7 @@ pub struct Open {
     confirmation: Option<confirmation::Preview>,
     signatures: signatures::State,
     raw: Option<raw::State>,
+    originals: originals::State,
     pub loading: bool,
     pub error: Option<String>,
     /// Coin trail: ids to go back to.
@@ -266,10 +268,15 @@ impl Open {
     }
 
     fn visible_in_book(&self, app: &App) -> bool {
+        !app.prefs.hide_sensitive() && self.in_current_book(app)
+    }
+
+    fn in_current_book(&self, app: &App) -> bool {
+        !self.loading && self.generation == Some(app.book_generation) && self.same_book_scope(app)
+    }
+
+    fn same_book_scope(&self, app: &App) -> bool {
         !app.locked
-            && !app.prefs.hide_sensitive()
-            && !self.loading
-            && self.generation == Some(app.book_generation)
             && self.scope.as_ref().is_some_and(|s| {
                 s == &app.expected_scope()
                     && s["profile_id"].is_string()
@@ -293,6 +300,7 @@ impl Open {
             confirmation: None,
             signatures: Default::default(),
             raw: None,
+            originals: originals::State::default(),
             loading: true,
             error: None,
             trail,
@@ -426,6 +434,8 @@ impl Target {
 
 pub struct DetailUi {
     pub open: Option<Box<Open>>,
+    // The daemon can finish writing after the originating tab has closed.
+    restores: Vec<originals::Restore>,
     pub confirmation_codes: Vec<crate::verify_qr::Pending>,
     /// The copy button showing its check, and until when.
     pub copied: Option<(String, f64)>,
@@ -512,6 +522,7 @@ impl Default for DetailUi {
     fn default() -> Self {
         DetailUi {
             open: None,
+            restores: Vec::new(),
             confirmation_codes: Vec::new(),
             copied: None,
             tabs: vec![],
@@ -998,6 +1009,7 @@ pub fn side_reads(app: &mut App, to: &Target) {
         send_to(app, to.clone(), kind, args, tag);
     }
     signatures::read(app, to);
+    originals::read(app, to);
 }
 
 // ---- Request targets ---------------------------------------------------------------------------
@@ -1057,6 +1069,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     if tag == confirmation::TAG {
         confirmation::reply(app, r);
+        return;
+    }
+    if tag == originals::TAG {
+        originals::reply(app, r);
         return;
     }
     if tag == raw::TAG {

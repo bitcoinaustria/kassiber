@@ -43,6 +43,34 @@ fn import(book: &Book, file: &str, ambiguous: bool) -> Value {
         },
     )
 }
+#[test]
+fn replacing_a_reviewed_path_cannot_substitute_other_labels() {
+    let (tmp, book) = book();
+    let file = write(&tmp, r#"{"type":"tx","ref":"single","label":"reviewed"}"#);
+    let bytes = std::fs::read(&file).unwrap();
+    write(
+        &tmp,
+        r#"{"type":"tx","ref":"single","label":"replacement"}"#,
+    );
+    for apply in [None, Some(false)] {
+        run(
+            &book,
+            Bip329::Reviewed {
+                file: file.clone(),
+                bytes: bytes.clone(),
+                apply,
+            },
+        );
+    }
+    assert_eq!(
+        scalar(
+            &book,
+            "SELECT count(*) FROM bip329_labels WHERE label='reviewed'"
+        ),
+        1
+    );
+}
+
 fn scalar(book: &Book, query: &str) -> i64 {
     book.connection()
         .query_row(query, [], |r| r.get(0))

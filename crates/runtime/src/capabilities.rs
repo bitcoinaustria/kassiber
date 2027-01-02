@@ -174,7 +174,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.transactions.graph
     ui.transactions.search ui.transactions.ledger_template
     ui.transactions.history ui.activity.history ui.activity.stale
-    ui.attachments.list ui.attachments.open ui.wallets.list ui.wallets.keys ui.wallets.utxos ui.sources.coverage
+    ui.attachments.list ui.attachments.open ui.attachments.import_sources ui.attachments.preview_original ui.wallets.list ui.wallets.keys ui.wallets.utxos ui.sources.coverage
     ui.sources.groups
     ui.wallets.groups.activity ui.wallets.groups.list ui.wallets.groups.options
     ui.wallets.checkpoints.list ui.wallets.checkpoints.activity
@@ -207,7 +207,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.freshness.status
     ui.workspace.health ui.projects.list ui.next_actions ui.review.badges
     ui.wallets.inbox_preview ui.wallets.inbox_plan ui.source_funds.bank_lines.p2p_statement
-    ui.wallets.ledger_preview ui.wallets.import_preview ui.wallets.analyze_file ui.wallets.preview_descriptor
+    ui.wallets.ledger_preview ui.wallets.import_preview ui.wallets.table_match ui.wallets.analyze_file ui.wallets.preview_descriptor
     ui.imports.list
     ui.wallets.detect_script_types ui.connections.sources ui.connections.btcpay.key_guide
     ui.connections.exchange.status ui.connections.coinos.key_guide
@@ -231,7 +231,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.reports.balance_history ui.reports.exit_tax_preview ui.reports.wealth_preview ui.reports.preview_layout
     ui.transfers.review_context ui.transactions.review_context
     ui.report.blockers
-    ui.rates.latest ui.attachments.add ui.attachments.copy
+    ui.rates.latest ui.attachments.add ui.attachments.copy ui.attachments.export_evidence ui.attachments.restore_original
     ui.attachments.rename ui.attachments.remove ui.wallets.identify_onchain
     ui.wallets.groups.save ui.wallets.groups.dissolve
     ui.wallets.checkpoints.add ui.wallets.checkpoints.remove
@@ -266,7 +266,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.network.offline.set ui.node.location ui.node.login ui.node.start ui.node.enable_txindex ui.node.stop
     ui.freshness.run ui.freshness.cancel ui.freshness.pause
     ui.freshness.resume ui.workspace.freshness.run ui.workspace.create
-    ui.workspace.rename ui.wallets.create ui.wallets.import_file ui.wallets.inbox_apply
+    ui.workspace.rename ui.wallets.create ui.wallets.import_file ui.wallets.inbox_apply ui.wallets.inbox_undo
     internal.chain_analysis.stage internal.document_import.stage ui.wallets.document_import.preview
     ui.wallets.document_import.import ui.wallets.import_samourai
     ui.connections.btcpay.create ui.connections.btcpay.attach ui.connections.btcpay.detach ui.connections.bullbitcoin_wallet.create

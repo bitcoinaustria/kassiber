@@ -4,6 +4,14 @@ use super::exchange::Columns;
 use super::river::{abs, arithmetic, nonnegative, number, repr, truth, zero};
 use super::*;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "order id",
+    "type",
+    "mining fee crypto",
+    "amount eur",
+    "amount crypto",
+]];
+
 const REQUIRED: &[&str] = &[
     "Order ID",
     "Type",
@@ -127,7 +135,18 @@ pub(super) fn record(
         |t| format!("Coinfinity {kind} - {t}"),
     );
     let rate = match number(columns.get(&["Rate EUR"]))? {
-        Some(rate) => Some(rate),
+        Some(rate) => {
+            let qty = abs(amount.clone())?;
+            if !settlement::agrees(&qty, &rate, &abs(fiat.clone())?, "EUR")?
+                && !settlement::agrees(&qty, &rate, &value, "EUR")?
+            {
+                return Err(AppError::new(
+                    "validation",
+                    "Coinfinity rate disagrees with both gross and net EUR",
+                ));
+            }
+            Some(rate)
+        }
         None if truth(&amount) => Some(arithmetic(&value, &abs(amount.clone())?, '/')?),
         None => None,
     };

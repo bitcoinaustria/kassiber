@@ -116,7 +116,7 @@ fn sheets(a: &App) -> SheetControls {
         current: |a| current(a)?.grid.as_mut(),
         ask: None,
     };
-    if crate::assistant::hosts_panel(a) {
+    if crate::assistant::chat_available(a) {
         c.ask = Some(|a, tx, id, index, s| {
             if !active(a) {
                 return;
@@ -194,7 +194,7 @@ pub(crate) fn view(a: &App, cx: &Cx<App>, tk: &Tk) -> El {
             .on_press(move |a: &mut App| crate::toastopen::external(a, &saved)),
         );
     }
-    if crate::assistant::hosts_panel(a)
+    if crate::assistant::chat_available(a)
         && let Some(bytes) = d.doc.attachment()
     {
         let snapshot = std::sync::Arc::downgrade(bytes);

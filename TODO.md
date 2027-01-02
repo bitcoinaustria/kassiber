@@ -709,10 +709,11 @@ starts from `0d4fbc28`; the complete service slice remains open.
 - [x] Add [encrypted AI restore points](docs/reference/privacy-and-security.md#automatic-ai-restore-points)
   for chat and MCP writes, desktop preview and removal, and per-turn history
   with navigation to transaction edits.
-- [ ] Encrypt managed evidence for encrypted projects. Keep file keys and
-  references in SQLCipher, stream authenticated files through a shared store,
-  and verify migration, crash recovery, backup, rotation and deletion. Preserve
-  independent attachment identities. Keep explicit exports portable.
+- [x] Store managed attachments and import originals inside SQLCipher for
+  encrypted projects. Verify legacy files before cleanup and preserve
+  independent attachment identities. Show matching rows in transaction details.
+- [ ] Stream oversized managed evidence and verify crash recovery, rotation,
+  backup and deletion across platforms. Keep explicit exports portable.
 - [x] Share verified attachment copies across compatible restore points, show
   total storage and retain recovery metadata before database migrations.
 - [ ] Let a plaintext restore-point import resume after its process was killed
@@ -2653,6 +2654,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   "Recalculate", "Process ledger"), and a book with any quarantine shows the
   first-sync card on every refresh. Done when the bell carries events only and
   one verb is used everywhere.
+- [x] Group exact transfers in Review, preview selected matches across pages,
+  and ask about individual exceptions one at a time. Smart Import and Review
+  link to each other. See [desktop](docs/reference/desktop.md).
 - [ ] Finish folding the old review pages into Review and its neighbours: the
   sidebar's Tools group is gone (its pages sit under Extras), but paired-transfer
   history still lives on Transfers rather than as a Transactions
@@ -2713,6 +2717,55 @@ See [tax countries](docs/reference/tax-countries.md) and
 - [x] Lead a bank statement or public wallet export found by Smart Import to its
   own review, and name Sparrow's own wallet file without opening it
   ([Smart Import](docs/reference/smart-import.md#statements-and-wallet-files)).
+- [x] Let Smart Import ask instead of refusing: every recognized export joins the
+  plan, known skipped rows are counted, and each undecided file names what it
+  needs ([decisions](docs/reference/smart-import.md#decisions)).
+- [x] Let Smart Import decide repeats by itself: the same coins stay out, partly
+  matching rows are held for review, tax tools fill gaps account by account, and
+  one Undo takes back the whole drop
+  ([rules](docs/reference/smart-import.md#what-kassiber-decides)).
+- [x] After a tax export, Smart Import and exchange syncs count missing
+  transactions even inside the exported period. Match withdrawals across fee
+  conventions and [keep genuine conflicts for review](docs/reference/exchange-contract.md#after-a-tax-tool).
+- [x] Apply the same checks to [direct exchange file imports](docs/reference/imports.md#cross-source-checks-for-direct-files)
+  (`wallets import-*` and the source's setup).
+- [x] Keep [whole file import receipts and Undo](docs/reference/imports.md#whole-import-history)
+  across locks and restarts using the book's encryption setting, with a guarded preview.
+- [ ] Hold a swap the book may have for review instead of leaving it out by name,
+  which needs a pair that can wait for its legs to be included.
+- [ ] When the exchange's own data matches a tax tool's rows one to one, exclude
+  the tool's rows in the same transaction.
+- [ ] Read older years of an exchange known only from a date, only with an exact
+  opening balance.
+- [ ] Fill empty comments from a tax tool, without its tax marker tokens, and show
+  type differences in Reconcile without applying them.
+- [ ] Read Coinpanda's documented CSV. Verify Koinly history and bulk-edit
+  layouts against original exports, including two-wallet transfers.
+- [ ] Keep a tax tool's lots and cost basis as evidence only.
+- [ ] Read Ledger Live exports with a filled `Account xpub` column.
+- [ ] Read UTF-16 exports with a byte order mark. Latin-1 needs an owner decision.
+- [x] Read Kraken's `ledgers.csv` through the API's ledger mapping, including
+  the 16-column layout. Verify identical IDs and one booking across both import
+  orders. See the [BittyTax importer survey](docs/plan/24-crypto-assets.md#bittytax-importer-survey)
+  for other missing formats.
+- [x] Read Coinbase retail activity with title rows, Coinbase Pro fills,
+  selected Binance.US `User ID,Time` transactions and additional
+  [Smart Import histories](docs/exchanges/history.md#8-implemented-coverage).
+- [ ] Verify those layouts with original exports. Extend split account
+  records, internal transfers and localized variants with independent samples.
+- [ ] Read Relai and Bison exports, which need real files first.
+- [ ] Offer watch-only setup for BitBox and wallet exports missing the
+  units needed to import a standalone history.
+- [ ] Make 50,000-row exports faster and lighter. A release build plans one in
+  about 14 seconds and 1.6 GB, growing with the rows alone, and confirming
+  plans it again before it stores it.
+- [x] Open a single unfamiliar table directly from the usual Smart Import
+  picker or drop target. Keep the explicit preview under Add source. See [Smart Import](docs/reference/smart-import.md#tables-with-matched-columns).
+- [ ] Column matcher: offer "between my own" for a row type like `Umbuchung`. Without a sign the
+  row has no direction, which a held row needs too.
+- [ ] Smart Import, still separate: exports inside a `.zip`, Bitfinex's trades,
+  movements and ledgers as one import, and exports priced in another currency
+  than the book's.
 - [x] Import bank statements (CAMT.053, bank CSV) as source-of-funds evidence:
   exact amounts, masked IBANs, deduped re-imports, rollback, exact unique
   purchase suggestions, accept into a reviewed `fiat_purchase` source, report
@@ -2799,7 +2852,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   from the Rotki survey: Bison and Crypto.com App (CSV; need
   real samples), Revolut, Nexo, KuCoin, Bybit and OKX.
 - [x] Relai order CSV ([spec](docs/exchanges/relai.md)) and Trade Republic
-  transaction CSV, Bitcoin rows ([spec](docs/exchanges/traderepublic.md)).
+  transaction CSV, crypto rows by ticker ([spec](docs/exchanges/traderepublic.md)).
 - [ ] Confirm both with a real file: Trade Republic's Bitcoin transfers, card
   payments and Saveback in Bitcoin, and a sale by an Austrian customer (`tax`);
   Relai's payout delay and Lightning payouts.

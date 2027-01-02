@@ -360,6 +360,11 @@ impl Meta {
     }
 }
 
+/// The three catalog IDs share a single entry. Stored imports still name their parser.
+pub fn table_source(id: &str) -> bool {
+    matches!(id, "generic-ledger" | "custom-import" | "csv")
+}
+
 pub fn source(id: &str) -> Option<&'static Source> {
     SOURCES.iter().find(|s| s.id == id)
 }

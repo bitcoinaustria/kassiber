@@ -34,7 +34,10 @@ executors, and result redaction, within the access the user grants.
     labels and watches, and the tools that leave the machine: wallet sync,
     rate rebuild and live rates, maintenance runs, node and Lightning reads,
     and chain-analysis acquisition. File imports are chat-only (they need an
-    attachment), so agents have none. Before a read, stale journals (and the
+    attachment), so agents have none. The read-only `imports_list` tool can
+    show whole-import dates and counts with `history: true` and no wallet.
+    Pass the last whole-import ID as `before` to see older entries.
+    Before a read, stale journals (and the
     derived chain-analysis index) are refreshed locally, the same refresh the
     desktop runs when a report opens. For a confirmed payment,
     `reports_export` with `report=transaction_confirmation` and `format=pdf`

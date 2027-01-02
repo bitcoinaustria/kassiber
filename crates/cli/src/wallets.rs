@@ -8,6 +8,49 @@ use kassiber_wallets::{config, descriptors, material, Operation};
 use serde_json::{json, Value as Json};
 use std::io::{Read, Write};
 
+/// The `INDEX=VALUE` answers of a Smart Import plan, one object per file.
+fn inbox_choices(namespace: &Namespace) -> Result<Value, AppError> {
+    let mut choices: Vec<(i64, Value)> = Vec::new();
+    for key in ["wallet", "label", "timezone", "overlap", "rows", "columns"] {
+        let Some(Value::List(answers)) = namespace.get(&format!("inbox_{key}")) else {
+            continue;
+        };
+        for answer in answers {
+            let text = kassiber_envelope::py_str(answer);
+            let (index, value) = text
+                .split_once('=')
+                .and_then(|(index, value)| Some((index.trim().parse::<i64>().ok()?, value)))
+                .filter(|(index, value)| *index > 0 && !value.trim().is_empty())
+                .ok_or_else(|| {
+                    AppError::new("validation", format!("--{key} needs INDEX=VALUE"))
+                        .with_hint("Use the file number of the plan, for example --wallet 2=new.")
+                })?;
+            let at = choices.iter().position(|(known, _)| *known == index);
+            let at = at.unwrap_or_else(|| {
+                choices.push((index, dict([("index", Value::from(index))])));
+                choices.len() - 1
+            });
+            if kassiber_envelope::get(&choices[at].1, key).is_some() {
+                return Err(AppError::new(
+                    "validation",
+                    format!("--{key} is given twice for file {index}"),
+                ));
+            }
+            let value = match key {
+                // The matching is in a file of its own.
+                "columns" => plan_json(&kassiber_wallets::file_import::ledger::read_map(
+                    value.trim(),
+                )?)?,
+                _ => s(value.trim()),
+            };
+            kassiber_envelope::set(&mut choices[at].1, key, value);
+        }
+    }
+    Ok(Value::List(
+        choices.into_iter().map(|(_, choice)| choice).collect(),
+    ))
+}
+
 pub fn execute(
     namespace: &Namespace,
     book: &mut dyn Book,
@@ -17,12 +60,19 @@ pub fn execute(
     stdin_is_tty: bool,
 ) -> Result<Value, AppError> {
     if let Some(command @ ("inbox-plan" | "inbox-apply")) = namespace.text("wallets_command") {
-        let args = dict(
+        let mut args = dict(
             ["paths", "token", "selected", "confirm"]
                 .into_iter()
                 .filter_map(|key| namespace.get(key).map(|value| (key, value.clone()))),
         );
-        return book.inbox_batch(&args, command == "inbox-apply");
+        kassiber_envelope::set(&mut args, "choices", inbox_choices(namespace)?);
+        let mut result = book.inbox_batch(&args, command == "inbox-apply")?;
+        // Only a running daemon remembers what it could take back. Use
+        // `imports rollback` for a single run.
+        if let Value::Dict(fields) = &mut result {
+            fields.retain(|(key, _)| *key != "undo".into());
+        }
+        return Ok(result);
     }
     if let Some(command @ ("attach-btcpay" | "attach-bullbitcoin-wallet" | "sync-btcpay")) =
         namespace.text("wallets_command")
@@ -160,6 +210,24 @@ pub fn execute(
             );
         }
         "import-ledger" => {
+            if let Some(mut plan) = table_plan(namespace)? {
+                if namespace.text("changed_rows") == Some("import") {
+                    return Err(AppError::new(
+                        "validation",
+                        "--plan never stores a row of the table twice",
+                    )
+                    .with_hint("Use --changed-rows skip to keep the book's version."));
+                }
+                plan.state_fee(amount_includes_fee(namespace));
+                let file = namespace.text("file").unwrap_or_default();
+                return book.import_table(
+                    &profile_id,
+                    &wallet,
+                    kassiber_wallets::file_import::ledger::map_path(file)?,
+                    plan,
+                    namespace.text("changed_rows") == Some("skip"),
+                );
+            }
             return book.import_ledger_file(
                 kassiber_wallets::file_import::Request {
                     profile_id,
@@ -173,7 +241,7 @@ pub fn execute(
                     amount_includes_fee: amount_includes_fee(namespace),
                 },
                 column_map,
-            )
+            );
         }
         "import-csv"
         | "import-json"
@@ -334,6 +402,37 @@ pub fn execute(
     book.wallets(operation)
 }
 
+/// `--plan`: a matching for any table, inline or from an `@file`.
+fn table_plan(
+    namespace: &Namespace,
+) -> Result<Option<kassiber_wallets::file_import::table_match::Plan>, AppError> {
+    let raw = kassiber_pytext::strip(namespace.text("plan").unwrap_or_default());
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    if namespace.text("column_map").is_some() {
+        return Err(AppError::new(
+            "validation",
+            "Pass either --plan or --column-map",
+        ));
+    }
+    let raw = match raw.strip_prefix('@') {
+        Some(file) => kassiber_wallets::file_import::ledger::read_map(file)?,
+        None => raw.into(),
+    };
+    kassiber_wallets::file_import::table_match::Plan::from_python(&plan_json(&raw)?).map(Some)
+}
+
+/// A plan's JSON, or the plan in a saved answer of `analyze-file --plan`.
+fn plan_json(raw: &str) -> Result<Value, AppError> {
+    let value = kassiber_pytext::loads(raw).map_err(|_| {
+        AppError::new("validation", "plan must be valid JSON")
+            .with_hint("Start from the plan of wallets analyze-file --plan '{}'.")
+    })?;
+    let plan = kassiber_envelope::get(&value, "data").unwrap_or(&value);
+    Ok(kassiber_envelope::get(plan, "plan").unwrap_or(plan).clone())
+}
+
 fn column_map(
     namespace: &Namespace,
 ) -> Result<Option<kassiber_wallets::file_import::ledger::ColumnMap>, AppError> {
@@ -449,6 +548,9 @@ pub fn material_text(namespace: &Namespace, payload: &Value) -> Result<String, A
 /// local only, no book, no AI call and no network access.
 pub fn analyze_file(namespace: &Namespace) -> Result<Value, AppError> {
     use kassiber_wallets::file_import::analysis;
+    if let Some(plan) = table_plan(namespace)? {
+        return match_table(namespace, &plan, "sample_rows");
+    }
     let mapping = column_map(namespace)?;
     let rows = match namespace.get("sample_rows") {
         Some(Value::Int(rows)) if *rows > 0.into() => usize::try_from(rows.clone())
@@ -464,6 +566,26 @@ pub fn analyze_file(namespace: &Namespace) -> Result<Value, AppError> {
     )
 }
 
+/// `--plan` without an import: the answer of `ui.wallets.table_match`, with
+/// no book, so without its currency and its remembered matchings.
+fn match_table(
+    namespace: &Namespace,
+    plan: &kassiber_wallets::file_import::table_match::Plan,
+    limit: &str,
+) -> Result<Value, AppError> {
+    use kassiber_wallets::file_import::{ledger, table_match};
+    let path = ledger::map_path(namespace.text("file").unwrap_or_default())?;
+    if !path.is_file() {
+        return Err(AppError::new("not_found", "File not found").with_hint("Check the path."));
+    }
+    let path = path.to_string_lossy();
+    let limit = match namespace.get(limit) {
+        Some(Value::Int(rows)) => Some(usize::try_from(rows.clone()).unwrap_or(0)),
+        _ => None,
+    };
+    table_match::answer(&path, plan, limit, &table_match::Memory::default())
+}
+
 /// `write_generic_ledger_template(args.file)`: `.csv` by extension, else
 /// `.xlsx`. No book is opened.
 pub fn ledger_template(namespace: &Namespace) -> Result<Value, AppError> {
@@ -477,6 +599,9 @@ pub fn ledger_template(namespace: &Namespace) -> Result<Value, AppError> {
 }
 
 pub fn preview_ledger(namespace: &Namespace) -> Result<Value, AppError> {
+    if let Some(plan) = table_plan(namespace)? {
+        return match_table(namespace, &plan, "limit");
+    }
     let mapping = column_map(namespace)?;
     let limit = namespace
         .get("limit")

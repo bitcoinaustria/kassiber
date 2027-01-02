@@ -253,7 +253,7 @@ pub(super) fn evidence(row: &Value) -> Option<Evidence> {
                 BeforeFee,
             )
         }
-        "kraken_api" => {
+        "kraken_api" | "kraken_csv" => {
             // Kraken stores a buy at cost. A trade fee expressed in quote
             // currency need not have been *charged* in that currency.
             if let Some(leg) = raw.get("cash_leg") {
@@ -300,10 +300,8 @@ pub(super) fn evidence(row: &Value) -> Option<Evidence> {
     if !shown.is_positive() {
         return None;
     }
-    if method == "kraken_api" && buy {
-        if shown != stored {
-            return None;
-        }
+    // Older Kraken API purchases stored the amount before the cash fee.
+    if method == "kraken_api" && buy && shown == stored {
         result.total = charge
             .as_ref()
             .and_then(|f| bounded_price(shown.add(f, &CTX).ok()?).ok());

@@ -1,6 +1,6 @@
 //! Bitfinex Reports exports (report.bitfinex.com) as an active custodial
 //! ledger: the trades, movements and ledgers CSVs, one at a time or together
-//! in the Reports zip, each recognised by its exact header and mapped by the
+//! in the Reports zip, each recognised by its required header and mapped by the
 //! API sync's rules, so both write the same records and ids. Only the
 //! `YYYY-MM-DD` date format is read, as UTC. docs/reference/bitfinex.md.
 use super::*;
@@ -25,7 +25,8 @@ const DATES: &str = "In Bitfinex Reports, set the date format to YYYY-MM-DD and 
 /// one CSV.
 fn files(file: &str) -> Result<Vec<String>, AppError> {
     let mut magic = [0u8; 4];
-    let read = std::fs::File::open(file).and_then(|mut f| std::io::Read::read(&mut f, &mut magic));
+    let read = kassiber_paths::upload::open(file)
+        .and_then(|mut f| std::io::Read::read(&mut f, &mut magic));
     if !read.is_ok_and(|n| n == 4 && magic == *b"PK\x03\x04") {
         // A BOM is dropped as in a zip member, so an extracted member imports.
         return Ok(vec![csv::read_text(file)?]);
@@ -62,7 +63,7 @@ pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), 
         ExportSource::Csv(text) => vec![text],
     };
     for text in texts {
-        let mut rows = csv::rows(text)?;
+        let mut rows = csv::export_rows(text, ',')?;
         let blank = |r: &csv::Row| {
             let values = r.data.as_object().into_iter().flat_map(|o| o.values());
             r.rest.is_none()

@@ -41,6 +41,9 @@ fn clear(key: &'static str) -> impl Fn(&mut App) + 'static {
         }
         s.errors.remove(key);
         s.required_hint = None;
+        if key == "sourceFile" {
+            super::inputs_changed(a);
+        }
     }
 }
 
@@ -357,7 +360,10 @@ fn browse(
     on_pick: fn(&mut App, String),
 ) -> El {
     button(tk, key, Variant::Outline, Size::Sm, None, &label, true).on_press(
-        move |_a: &mut App, tx: &mut Tx| {
+        move |a: &mut App, tx: &mut Tx| {
+            let Some(token) = super::begin_file_dialog(a) else {
+                return;
+            };
             let mut opts = rune::FileDialogOptions {
                 title: title.clone(),
                 ..Default::default()
@@ -365,9 +371,11 @@ fn browse(
             for (n, exts) in &filters {
                 opts = opts.filter(n.clone(), exts);
             }
-            tx.open_file(
-                opts,
-                move |a: &mut App, result, _tx: &mut Tx| match result {
+            tx.open_file(opts, move |a: &mut App, result, _tx: &mut Tx| {
+                if !super::finish_file_dialog(a, token) {
+                    return;
+                }
+                match result {
                     Ok(Some(p)) => on_pick(a, p.to_string_lossy().into_owned()),
                     Ok(None) => {}
                     Err(e) => a.toast(
@@ -379,8 +387,8 @@ fn browse(
                         )),
                         Some("file-picker"),
                     ),
-                },
-            );
+                }
+            });
         },
     )
 }
@@ -481,7 +489,7 @@ fn set_ledger_file(a: &mut App, path: String) {
             a,
             Some(ledger_preview::Source {
                 filename: path,
-                bytes_b64: b64(&bytes),
+                bytes_base64: b64(&bytes),
                 importable: true,
             }),
         ),
@@ -572,66 +580,7 @@ fn source_file_setup(app: &App, tk: &Tk, sync_label: Option<String>) -> Vec<El> 
         out.extend(bisq_fields(app, tk));
     }
     if ledger {
-        let busy = st(app).template_pending;
-        out.push(
-            // `flex flex-wrap justify-between gap-2`: the hint is wider than the line, so the
-            // buttons wrap under it.
-            col()
-                .w_full()
-                .px(tk.r(0.75))
-                .py(tk.r(0.5))
-                .gap(tk.r(0.5))
-                .radius(tk.r(0.375))
-                .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-                .border_layout()
-                .child(
-                    text(t("connections:add.genericLedger.templateHint"))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .wrap()
-                        .w_full(),
-                )
-                .child(
-                    row()
-                        .gap(tk.r(0.5))
-                        .child({
-                            let b = button(
-                                tk,
-                                "add-template-xlsx",
-                                Variant::Outline,
-                                Size::Sm,
-                                None,
-                                &t(if busy {
-                                    "connections:add.genericLedger.templateWorking"
-                                } else {
-                                    "connections:add.genericLedger.downloadXlsx"
-                                }),
-                                !busy,
-                            );
-                            if busy {
-                                b
-                            } else {
-                                b.on_press(|a: &mut App| submit::download_template(a, "xlsx"))
-                            }
-                        })
-                        .child({
-                            let b = button(
-                                tk,
-                                "add-template-csv",
-                                Variant::Ghost,
-                                Size::Sm,
-                                None,
-                                &t("connections:add.genericLedger.downloadCsv"),
-                                !busy,
-                            );
-                            if busy {
-                                b
-                            } else {
-                                b.on_press(|a: &mut App| submit::download_template(a, "csv"))
-                            }
-                        }),
-                ),
-        );
+        out.push(template_links(tk, st(app).template_pending));
         if let Some(p) = ledger_preview::view(app, tk) {
             out.push(p);
         }
@@ -646,6 +595,32 @@ fn source_file_setup(app: &App, tk: &Tk, sync_label: Option<String>) -> Vec<El> 
         out.push(sync_after(app, tk, &l));
     }
     out
+}
+
+/// The blank template, for who has no file yet.
+fn template_links(tk: &Tk, busy: bool) -> El {
+    let link = |key: &str, label: &str, format: &'static str| {
+        let b = button(tk, key, Variant::Link, Size::Xs, None, &t(label), !busy);
+        if busy {
+            b
+        } else {
+            b.on_press(move |a: &mut App| submit::download_template(a, format))
+        }
+    };
+    let first = if busy {
+        "connections:add.genericLedger.templateWorking"
+    } else {
+        "connections:add.genericLedger.downloadXlsx"
+    };
+    row()
+        .flex_wrap()
+        .gap(tk.r(1.))
+        .child(link("add-template-xlsx", first, "xlsx"))
+        .child(link(
+            "add-template-csv",
+            "connections:add.genericLedger.downloadCsv",
+            "csv",
+        ))
 }
 
 /// The generic formats whose files say whether a send's amount includes its fee
@@ -723,8 +698,8 @@ fn bisq_fields(app: &App, tk: &Tk) -> Vec<El> {
             file_filters(src.id),
             set_companion_file,
         ));
-    let zone = t("connections:add.exportFile.bisqTimezoneLabel");
-    vec![
+    let expanded = st(app).import.advanced;
+    let mut fields = vec![
         setup_field(
             tk,
             &label,
@@ -732,7 +707,29 @@ fn bisq_fields(app: &App, tk: &Tk) -> Vec<El> {
             err(app, "companionFile"),
             Some(t("connections:add.exportFile.bisqTransactionsHelper")),
         ),
-        setup_field(
+        row().child(
+            button(
+                tk,
+                "bisq-advanced",
+                Variant::Ghost,
+                Size::Sm,
+                Some(if expanded {
+                    &I::CHEVRON_DOWN
+                } else {
+                    &I::CHEVRON_RIGHT
+                }),
+                &t("connections:walletImport.advanced"),
+                true,
+            )
+            .on_press(|a: &mut App| {
+                let s = stm(a);
+                s.import.advanced = !s.import.advanced;
+            }),
+        ),
+    ];
+    if expanded {
+        let zone = t("connections:add.exportFile.bisqTimezoneLabel");
+        fields.push(setup_field(
             tk,
             &zone,
             field_input(
@@ -748,8 +745,9 @@ fn bisq_fields(app: &App, tk: &Tk) -> Vec<El> {
             ),
             err(app, "sourceTimezone"),
             Some(t("connections:add.exportFile.bisqTimezoneHelper")),
-        ),
-    ]
+        ));
+    }
+    fields
 }
 
 /// A two-way toggle: one full-width segmented control, the chosen side raised.
@@ -1462,7 +1460,7 @@ fn descriptor_fields(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> V
             None,
             Some(|a: &mut App| {
                 if selected(a).id == "descriptor" {
-                    public::reset(a);
+                    public::edited(a);
                     let material = &st(a).form.wallet_material.text;
                     if material.len() > 1024 * 1024 || wallet_material::private_fields(material) {
                         stm(a).form.wallet_material = rune::TextEdit::default();
@@ -3331,9 +3329,11 @@ fn pick_core_cookie(a: &mut App, tx: &mut rune::Tx) {
 }
 
 fn pick_core_folder(a: &mut App, tx: &mut rune::Tx) {
+    let Some(token) = super::begin_file_dialog(a) else {
+        return;
+    };
     stm(a).core_binding = None;
     stm(a).core_detect_req = None;
-    let generation = st(a).form_gen;
     tx.open_folder(
         rune::FileDialogOptions {
             title: t("connections:add.core.pickDataTitle"),
@@ -3342,7 +3342,7 @@ fn pick_core_folder(a: &mut App, tx: &mut rune::Tx) {
         },
         move |a: &mut App, result: rune::FileDialogResult, _: &mut rune::Tx| {
             // The answer may arrive after the form closed or changed.
-            if !a.ov.add_open || st(a).form_gen != generation || super::submitting(a) {
+            if !super::finish_file_dialog(a, token) || super::submitting(a) {
                 return;
             }
             if let Ok(Some(path)) = result

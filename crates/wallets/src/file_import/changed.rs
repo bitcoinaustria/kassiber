@@ -296,7 +296,7 @@ fn same_economics(
     format: &str,
     r: &Record,
 ) -> Result<Vec<Fields>, AppError> {
-    query_fields(
+    let mut candidates = query_fields(
         conn,
         "SELECT DISTINCT t.* FROM transactions t \
          JOIN import_batch_transactions bt ON bt.transaction_id=t.id \
@@ -315,7 +315,54 @@ fn same_economics(
             r.fields["fee"],
             string(&r.fields, "external_id"),
         ],
-    )
+    )?;
+    if history::by_name(format).is_some() {
+        if let Some(reference) = history::Reference::of(&r.fields) {
+            candidates.retain(|row| {
+                !history::Reference::distinct(
+                    Some(&reference),
+                    history::Reference::of(row).as_ref(),
+                )
+            });
+        }
+    }
+    if let Some(venue) = history::HistoryVenue::of(&r.fields) {
+        candidates.retain(|row| {
+            !history::HistoryVenue::distinct(Some(&venue), history::HistoryVenue::of(row).as_ref())
+        });
+    }
+    Ok(candidates)
+}
+
+/// An omitted Gemini output index changes the generated ID. Index the opposite
+/// form once per wallet so a corrected amount or date cannot hide the overlap.
+fn gemini_credits(
+    conn: &Connection,
+    wallet: &str,
+) -> Result<BTreeMap<(String, String, bool), String>, AppError> {
+    let mut statement = conn
+        .prepare_cached(
+            "SELECT t.id, t.asset, t.raw_json FROM transactions t
+             WHERE t.wallet_id=?1 AND t.direction='inbound'
+               AND EXISTS (SELECT 1 FROM import_batch_transactions bt
+                 JOIN import_batches b ON b.id=bt.batch_id WHERE bt.transaction_id=t.id
+                   AND b.wallet_id=t.wallet_id AND b.profile_id=t.profile_id AND b.source_format=?2)
+             ORDER BY t.created_at, t.id",
+        )
+        .map_err(database_error)?;
+    let rows = statement
+        .query_map(params![wallet, history::Source::Gemini.name()], read_fields)
+        .map_err(database_error)?;
+    let mut credits = BTreeMap::new();
+    for row in rows {
+        let row = row.map_err(database_error)?;
+        if let Some((asset, hash, indexed)) = history::gemini_credit(&row) {
+            credits
+                .entry((asset, hash, !indexed))
+                .or_insert_with(|| string(&row, "id"));
+        }
+    }
+    Ok(credits)
 }
 
 /// The rows of this import that look like an unclaimed stored row, keyed by
@@ -343,6 +390,32 @@ pub(super) fn conflicts(
             .is_some_and(|keys| keys.iter().any(|k| kept_key(k, &live) == Some(key)))
     };
     let mut found = BTreeMap::new();
+    let credits = if screen.format == Some(history::Source::Gemini.name())
+        && records
+            .iter()
+            .zip(matched)
+            .any(|(r, m)| m.is_none() && history::gemini_credit(&r.fields).is_some())
+    {
+        Some(gemini_credits(conn, wallet)?)
+    } else {
+        None
+    };
+    // The stored rows a matched table's file rows became, read once and only
+    // when such a row is new under its present reading (`table_match`).
+    let marks: Vec<Option<String>> = records
+        .iter()
+        .zip(matched)
+        .map(|(r, m)| {
+            m.is_none()
+                .then(|| table_match::source_key(&r.fields))
+                .flatten()
+        })
+        .collect();
+    let sources = if marks.iter().any(Option::is_some) {
+        table_match::same_source_rows(conn, wallet)?
+    } else {
+        Default::default()
+    };
     // Every identical copy of an incoming row gets the first copy's answer.
     let mut by_key: BTreeMap<String, Found> = BTreeMap::new();
     for (index, r) in records.iter().enumerate() {
@@ -391,6 +464,19 @@ pub(super) fn conflicts(
         if let Some(format) = screen.format {
             if let Some(row) = free(same_economics(conn, wallet, format, r)?) {
                 record(index, Conflict::Reidentified(row));
+                continue;
+            }
+        }
+        // A Gemini credit with a missing output, or the same file row
+        // booked earlier under another reading.
+        let credit = credits
+            .as_ref()
+            .and_then(|c| c.get(&history::gemini_credit(&r.fields)?));
+        let previous = marks[index].iter().filter_map(|m| sources.get(m)).flatten();
+        for id in credit.into_iter().chain(previous) {
+            if let Some(row) = free(stored_row(conn, id)?.into_iter().collect()) {
+                record(index, Conflict::Corrected(row));
+                break;
             }
         }
     }
@@ -595,8 +681,21 @@ fn refusal(
             })
             .unwrap_or_default();
         parts.push(format!(
-            "{} the id of a stored row with another amount or fee{example}",
-            plural(corrected, "row has", "rows have")
+            "{}{example}",
+            if found
+                .keys()
+                .any(|i| table_match::source_key(&records[*i].fields).is_some())
+            {
+                format!(
+                    "{} imported before with another amount, date, fee or direction",
+                    plural(corrected, "row was", "rows were")
+                )
+            } else {
+                format!(
+                    "{} the id of a stored row with another amount or fee",
+                    plural(corrected, "row has", "rows have")
+                )
+            }
         ));
     }
     let mut message = parts.join("; ");

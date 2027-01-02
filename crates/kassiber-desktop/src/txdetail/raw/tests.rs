@@ -253,3 +253,515 @@ fn a_parked_tab_keeps_no_bytes_and_payment_hashes_offer_none() {
     a.detail.open.as_mut().unwrap().record.as_mut().unwrap()["paymentMethod"] = json!("Lightning");
     assert!(!open(&a));
 }
+
+#[test]
+fn original_exports_deliver_each_result_when_two_are_pending() {
+    use crate::{app::tests::answer_error, txdetail::originals};
+    let mut a = app();
+    let serial = a.detail.open.as_ref().unwrap().serial;
+    let save = "ui.attachments.export_evidence";
+    let mut ids = Vec::new();
+    for path in ["first.csv", "second.csv"] {
+        originals::request(
+            &mut a,
+            serial,
+            save,
+            &json!({"batch":"b","sha256":"sha"}),
+            json!({"path":path}),
+        );
+        let id = a
+            .pending
+            .iter()
+            .find(|(id, (_, k, _))| k == save && !ids.contains(*id))
+            .unwrap()
+            .0
+            .clone();
+        ids.push(id);
+    }
+    drop_answers(&mut a);
+    answer_error(
+        &mut a,
+        &ids[0],
+        json!({"code":"io_error","message":"write failed"}),
+    );
+    a.pump();
+    assert_eq!(
+        a.toasts.last().unwrap().title,
+        crate::i18n::t("transactions:original.saveError")
+    );
+    answer(&mut a, &ids[1], save, json!({}));
+    a.pump();
+    assert_eq!(
+        a.toasts.last().unwrap().title,
+        crate::i18n::t("transactions:original.saved")
+    );
+}
+
+#[test]
+fn original_restore_refreshes_other_tabs_in_the_same_batch_without_opening_them() {
+    check_sibling_refresh(false);
+    check_sibling_refresh(true);
+}
+
+fn check_sibling_refresh(close_source: bool) {
+    use crate::txdetail::{activate, originals};
+    let list = "ui.attachments.import_sources";
+    let restore = "ui.attachments.restore_original";
+    let mut a = app();
+    a.detail.tabs.push(TabSlot {
+        parked: None,
+        pinned: true,
+    });
+    for (id, batch) in [("sibling", "b"), ("unrelated", "other"), ("loading", "b")] {
+        let mut tab = app().detail.open.take().unwrap();
+        tab.record.as_mut().unwrap()["id"] = json!(id);
+        let to = tab.target(Value::Null);
+        a.detail.tabs.push(TabSlot {
+            parked: Some(tab),
+            pinned: true,
+        });
+        originals::read(&mut a, &to);
+        if id != "loading" {
+            let request = a
+                .pending
+                .iter()
+                .find(|(_, (_, k, _))| k == list)
+                .unwrap()
+                .0
+                .clone();
+            drop_answers(&mut a);
+            answer(
+                &mut a,
+                &request,
+                list,
+                json!({"encrypted":true,"sources":[
+                    {"name":"old.csv","batch":batch,"sha256":"old","saved":false}
+                ]}),
+            );
+            a.pump();
+        }
+    }
+    let serial = a.detail.open.as_ref().unwrap().serial;
+    originals::request(
+        &mut a,
+        serial,
+        restore,
+        &json!({"batch":"b","sha256":"old"}),
+        json!({"path":"old.csv"}),
+    );
+    let request = a
+        .pending
+        .iter()
+        .find(|(_, (_, k, _))| k == restore)
+        .unwrap()
+        .0
+        .clone();
+    activate(&mut a, 1);
+    if close_source {
+        crate::txdetail::close_tab(&mut a, 0);
+    }
+    a.sent.clear();
+    drop_answers(&mut a);
+    answer(&mut a, &request, restore, json!({"saved":true}));
+    a.pump();
+    let mut reads: Vec<_> = a
+        .sent
+        .iter()
+        .map(|(kind, args)| {
+            assert_eq!(kind, list);
+            assert_eq!(args["expected_scope"], a.expected_scope());
+            args["transaction"].as_str().unwrap()
+        })
+        .collect();
+    reads.sort();
+    if close_source {
+        assert_eq!(reads, ["loading", "sibling"]);
+    } else {
+        assert_eq!(reads, ["loading", "row", "sibling"]);
+    }
+}
+
+#[test]
+fn original_restore_survives_refresh_but_cannot_follow_a_book_switch() {
+    use crate::txdetail::originals;
+    let restore = "ui.attachments.restore_original";
+    for changed_book in [false, true] {
+        let mut a = app();
+        let serial = a.detail.open.as_ref().unwrap().serial;
+        let start = |a: &mut App| {
+            originals::request(
+                a,
+                serial,
+                restore,
+                &json!({"batch":"b","sha256":"old"}),
+                json!({"path":"old.csv"}),
+            )
+        };
+        start(&mut a);
+        let id = a
+            .pending
+            .iter()
+            .find(|(_, (_, kind, _))| kind == restore)
+            .unwrap()
+            .0
+            .clone();
+        let before = a.sent.len();
+        a.book_generation += 1;
+        if changed_book {
+            a.detail.open.as_mut().unwrap().scope =
+                Some(json!({"workspace_id":"other","profile_id":"p"}));
+        }
+        drop_answers(&mut a);
+        answer(&mut a, &id, restore, json!({}));
+        a.pump();
+        if changed_book {
+            assert_eq!(a.sent.len(), before);
+            continue;
+        }
+        assert_eq!(a.sent.len(), before + 1);
+        assert_eq!(a.sent.last().unwrap().0, "ui.attachments.import_sources");
+        a.detail.open.as_mut().unwrap().generation = Some(a.book_generation);
+        start(&mut a);
+        assert_eq!(a.sent.len(), before + 2);
+        assert_eq!(a.sent.last().unwrap().0, restore);
+    }
+}
+
+fn original_panel() -> rune::Runtime<App> {
+    let size = (390., 810.);
+    rune::App::new(rune::AppSpec::new(
+        "tx-original",
+        size,
+        app,
+        |a: &App, _: &mut rune::Cx<App>| {
+            let o = a.detail.open.as_deref().unwrap();
+            crate::txdetail::tabs::details(a, &a.tk(), o, o.record.as_ref().unwrap(), 390.)
+        },
+    ))
+    .headless_runtime(size, rune::Env::new(true, 1.))
+}
+
+fn deliver(a: &mut App, kind: &str, data: Value) {
+    let id = a
+        .pending
+        .iter()
+        .find(|(_, (tag, k, _))| *tag == crate::txdetail::originals::TAG && k == kind)
+        .unwrap()
+        .0
+        .clone();
+    drop_answers(a);
+    answer(a, &id, kind, data);
+    a.pump();
+    assert!(!a.reads.contains_key(kind));
+}
+
+#[test]
+fn original_list_can_retry_an_initial_failure_and_keeps_the_last_success() {
+    use crate::txdetail::originals;
+    let mut rt = original_panel();
+    let list = "ui.attachments.import_sources";
+    let read = |a: &mut App| {
+        let to = a.detail.open.as_ref().unwrap().target(Value::Null);
+        originals::read(a, &to);
+    };
+    let draw = |rt: &mut rune::Runtime<App>| {
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+    };
+    rt.update(|a, _| {
+        read(a);
+        let id = a
+            .pending
+            .iter()
+            .find(|(_, (_, k, _))| k == list)
+            .unwrap()
+            .0
+            .clone();
+        drop_answers(a);
+        crate::app::tests::refuse(a, &id, "io_error");
+        a.pump();
+    });
+    draw(&mut rt);
+    assert!(rt.find("txd-src-retry").is_some());
+    rt.click("txd-src-retry");
+    assert_eq!(rt.state.sent.len(), 2);
+    assert_eq!(rt.state.sent[1].1["transaction"], "row");
+    assert_eq!(
+        rt.state.sent[1].1["expected_scope"],
+        rt.state.expected_scope()
+    );
+    rt.update(|a, _| {
+        deliver(
+            a,
+            list,
+            json!({"sources":[{"name":"old.csv","batch":"b","saved":false}]}),
+        );
+        read(a);
+        deliver(a, list, Value::Null);
+    });
+    draw(&mut rt);
+    assert!(rt.find("txd-src-toggle").is_some());
+    assert!(rt.find("txd-src-retry").is_some());
+    rt.update(|a, _| a.prefs.privacy = Privacy::HideAmounts);
+    draw(&mut rt);
+    assert!(rt.find("txd-src-retry").is_none());
+    rt.update(|a, _| a.prefs.privacy = Privacy::Normal);
+    draw(&mut rt);
+    rt.click("txd-src-retry");
+    rt.update(|a, _| deliver(a, list, json!({"sources":[]})));
+    draw(&mut rt);
+    assert!(rt.find("txd-src-retry").is_none());
+    assert!(rt.find("txd-src-toggle").is_none());
+}
+
+#[test]
+fn restoring_a_newer_export_refreshes_the_default_and_keeps_its_preview() {
+    use crate::txdetail::originals;
+    let mut rt = original_panel();
+    let list = "ui.attachments.import_sources";
+    let restore = "ui.attachments.restore_original";
+    let preview = "ui.attachments.preview_original";
+    let old = json!({"name":"old.csv","batch":"prior","sha256":"old","saved":true});
+    let mut new = json!({"name":"new.csv","batch":"latest","sha256":"new","saved":false});
+    rt.update(|a, _| {
+        let to = a.detail.open.as_ref().unwrap().target(Value::Null);
+        originals::read(a, &to);
+        deliver(a, list, json!({"encrypted":true,"sources":[old,new]}));
+    });
+    rt.settle_all();
+    rt.frame(1. / 60.);
+    rt.click("txd-src-toggle");
+    rt.update(|a, _| {
+        assert_eq!(a.sent.last().unwrap().1["batch"], "prior");
+        deliver(a, preview, json!({}));
+        let panel = a.detail.open.as_ref().unwrap().serial;
+        originals::request(a, panel, restore, &new, json!({"path":"new.csv"}));
+        deliver(a, restore, json!({"saved":true}));
+        assert_eq!(a.sent.iter().filter(|(k, _)| k == list).count(), 2);
+        new["saved"] = json!(true);
+        deliver(a, list, json!({"encrypted":true,"sources":[new,old]}));
+        assert_eq!(
+            a.sent.iter().rev().find(|(k, _)| k == preview).unwrap().1["batch"],
+            "latest"
+        );
+        deliver(
+            a,
+            preview,
+            json!({"header":["ID"],"start":1,"end":1,"total":1,"matched":1,
+            "rows":[{"number":2,"cells":["match"],"hit":true}]}),
+        );
+    });
+    rt.settle_all();
+    rt.frame(1. / 60.);
+    assert!(rt.find("txd-evidence-hit-0").is_some());
+    rt.click("txd-src-toggle");
+    rt.settle_all();
+    rt.frame(1. / 60.);
+    assert!(rt.find("txd-src-list").is_none());
+    rt.click("txd-src-toggle");
+    assert_eq!(rt.state.sent.last().unwrap().1["batch"], "latest");
+}
+
+#[test]
+fn import_original_expands_in_place_and_drops_private_rows_on_lock() {
+    use crate::txdetail::originals;
+    let mut rt = original_panel();
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.find("txd-src-toggle").is_none());
+    let height = |a: &rune::Runtime<App>| {
+        a.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("txd-details-grid"))
+            .unwrap()
+            .rect[3]
+    };
+    let before = height(&rt);
+    rt.update(|a, _| {
+        let to = a.detail.open.as_ref().unwrap().target(Value::Null);
+        originals::read(a, &to);
+        deliver(
+            a,
+            "ui.attachments.import_sources",
+            json!({"encrypted":true,"sources":[
+                {"name":"example.csv","batch":"b","sha256":"sha","saved":true}
+            ]}),
+        );
+    });
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.state.sent.len(), 1);
+    assert_eq!(height(&rt), before);
+    assert!(rt.find("txd-src-list").is_none());
+    assert!(rt.find("txd-src-save-0").is_none());
+    rt.click("txd-src-toggle");
+    assert_eq!(rt.state.sent[1].0, "ui.attachments.preview_original");
+    assert_eq!(rt.state.sent[1].1["transaction"], "row");
+    assert_eq!(rt.state.sent[1].1["expected_scope"]["profile_id"], "p");
+    // Complete an export while the original is still loading. Its reply
+    // must not cancel the pending preview or consume the highlighted rows.
+    rt.update(|a, _| {
+        let serial = a.detail.open.as_ref().unwrap().serial;
+        originals::request(
+            a,
+            serial,
+            "ui.attachments.export_evidence",
+            &json!({"batch":"b","sha256":"sha"}),
+            json!({"path":"example.csv"}),
+        );
+        deliver(a, "ui.attachments.export_evidence", json!({}));
+        assert_eq!(
+            a.toasts.last().unwrap().title,
+            crate::i18n::t("transactions:original.saved")
+        );
+    });
+    rt.update(|a,_|deliver(a,"ui.attachments.preview_original",json!({"header":["ID","Amount"],"start":1,"end":2,"total":2,"matched":1,"rows":[{"number":2,"cells":["other","2"],"hit":false},{"number":3,"cells":["match","1"],"hit":true}]})));
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.find("txd-evidence-hit-0").is_none());
+    assert!(rt.find("txd-evidence-hit-1").is_some());
+    assert!(rt.find("txd-src-save-0").is_some());
+    rt.update(|a, _| {
+        a.locked = true;
+        assert!(drop_stale(a));
+        a.locked = false;
+    });
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.find("txd-evidence-hit-1").is_none());
+    assert!(rt.find("txd-src-list").is_none());
+    rt.update(|a, _| {
+        let to = a.detail.open.as_ref().unwrap().target(Value::Null);
+        originals::read(a, &to);
+        deliver(
+            a,
+            "ui.attachments.import_sources",
+            json!({"encrypted":true,"sources":[
+                {"name":"old.csv","saved":false}, {"name":"other.csv","saved":true}
+            ]}),
+        );
+    });
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(height(&rt), before);
+    assert!(rt.find("txd-src-find-0").is_none());
+    rt.click("txd-src-toggle");
+    rt.frame(1. / 60.);
+    assert!(rt.find("txd-src-find-0").is_some());
+    assert!(rt.find("txd-src-1").is_some());
+    rt.update(|a, _| {
+        let serial = a.detail.open.as_ref().unwrap().serial;
+        originals::request(
+            a,
+            serial,
+            "ui.attachments.restore_original",
+            &json!({"batch":"b","sha256":"old"}),
+            json!({"path":"old.csv"}),
+        );
+    });
+    rt.click("txd-src-toggle");
+    rt.frame(1. / 60.);
+    assert!(rt.find("txd-src-list").is_none());
+    rt.update(|a, _| {
+        deliver(a, "ui.attachments.restore_original", json!({}));
+        assert_eq!(a.sent.last().unwrap().0, "ui.attachments.import_sources");
+        deliver(
+            a,
+            "ui.attachments.import_sources",
+            json!({"encrypted":true,"sources":[
+                {"name":"old.csv","sha256":"old","saved":true}, {"name":"other.csv","saved":true}
+            ]}),
+        );
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("txd-src-list").is_none());
+    assert_eq!(rt.state.sent.len(), 6);
+    rt.click("txd-src-toggle");
+    rt.frame(1. / 60.);
+    assert!(rt.find("txd-src-save-0").is_some());
+    assert!(rt.find("txd-src-find-0").is_none());
+    rt.click("txd-src-toggle");
+    for privacy in [Privacy::HideAmounts, Privacy::HideAll] {
+        let item = json!({"name":"old.csv","batch":"b","sha256":"old","saved":false});
+        rt.update(|a, _| {
+            let to = a.detail.open.as_ref().unwrap().target(Value::Null);
+            originals::read(a, &to);
+            deliver(
+                a,
+                "ui.attachments.import_sources",
+                json!({"encrypted":true,"sources":[item]}),
+            );
+        });
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        rt.click("txd-src-toggle");
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-src-find-0").is_some());
+        rt.update(|a, _| {
+            let serial = a.detail.open.as_ref().unwrap().serial;
+            let before = a.sent.len();
+            for path in ["old.csv", "second.csv"] {
+                originals::request(
+                    a,
+                    serial,
+                    "ui.attachments.restore_original",
+                    &item,
+                    json!({"path":path}),
+                );
+            }
+            assert_eq!(a.sent.len(), before + 1);
+            a.prefs.privacy = privacy;
+            deliver(a, "ui.attachments.restore_original", json!({}));
+            assert_eq!(a.sent.len(), before + 2);
+            assert_eq!(a.sent.last().unwrap().0, "ui.attachments.import_sources");
+            deliver(
+                a,
+                "ui.attachments.import_sources",
+                json!({"encrypted":true,"sources":[
+                    {"name":"old.csv","batch":"b","sha256":"old","saved":true},
+                    {"name":"other.csv","batch":"b","sha256":"other","saved":true}
+                ]}),
+            );
+        });
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-src-toggle").is_none());
+        rt.update(|a, _| a.prefs.privacy = Privacy::Normal);
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-src-list").is_none());
+        rt.click("txd-src-toggle");
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-src-save-0").is_some());
+        assert!(rt.find("txd-src-find-0").is_none());
+        rt.click("txd-src-toggle");
+    }
+    rt.update(|a, _| {
+        let to = a.detail.open.as_ref().unwrap().target(Value::Null);
+        originals::read(a, &to);
+        deliver(
+            a,
+            "ui.attachments.import_sources",
+            json!({"encrypted":true,"sources":[
+                {"name":"same.csv","batch":"latest","sha256":"new","saved":true},
+                {"name":"same.csv","batch":"prior","sha256":"old","saved":true}
+            ]}),
+        );
+    });
+    // Let the previous list finish collapsing before measuring the grid.
+    rt.settle_all();
+    rt.frame(1. / 60.);
+    assert_eq!(height(&rt), before);
+    rt.click("txd-src-toggle");
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.sent.last().unwrap().1["batch"], "latest");
+    assert!(rt.find("txd-src-1").is_some());
+    rt.click("txd-src-1");
+    assert_eq!(rt.state.sent.last().unwrap().1["batch"], "prior");
+}

@@ -25,9 +25,11 @@ pub mod picker;
 mod public;
 pub mod scanner;
 mod setup;
-mod submit;
+pub(super) mod submit;
 mod usb;
 mod wasabi_connect;
+
+pub(in crate::wallets) use submit::existing_wallets;
 
 use crate::gpu::Frost;
 use std::collections::HashMap;
@@ -95,6 +97,10 @@ pub struct Form {
     pub gap_limit: TextEdit,
     pub target_wallet: String,
     pub source_file: TextEdit,
+    /// The Smart Import file this setup was opened with.
+    pub inbox: Option<InboxFile>,
+    /// A one-time file can fail after wallet creation has committed.
+    pending_file: Option<PendingFile>,
     /// Bisq's Funds > Transactions export, read beside the trade history.
     pub companion_file: TextEdit,
     /// The IANA zone of the computer that wrote a local-time export (Bisq).
@@ -244,8 +250,10 @@ impl Form {
             gap_limit: te("40"),
             target_wallet: String::new(),
             source_file: te(""),
+            inbox: None,
+            pending_file: None,
             companion_file: te(""),
-            source_timezone: te(&local_time_zone()),
+            source_timezone: te(""),
             amount_includes_fee: None,
             samourai: [te(""), te(""), te(""), te("")],
             wasabi_mode: if m.source_format == Some("wasabi_bundle") {
@@ -376,6 +384,8 @@ pub struct State {
     pub coverage_req: Option<(u64, Option<submit::Sent>)>,
     /// Bumped on open/reset and Core edits to drop stale picker and probe replies.
     pub form_gen: u64,
+    /// Hide the form while the native file chooser owns input.
+    file_dialog: Option<std::sync::Arc<()>>,
     pub copied_address: Option<String>,
     pub template_pending: bool,
     pub bip329_export_pending: bool,
@@ -495,20 +505,23 @@ pub fn known_wallet_import_source(kind: Option<&str>) -> Option<&'static Source>
 
 /// `sourceForConnectionCategory`.
 pub fn source_for_category(category: &str, history: bool) -> Option<&'static Source> {
+    if category == "files" {
+        return source("generic-ledger");
+    }
     crate::overview::catalog::SOURCES
         .iter()
         .find(|s| s.category == category && (!history || is_history_source(s)))
 }
 
 /// Review's "Import history" for `wallet` (None: the user picks the target): the dialog opens on
-/// the CSV format among the file formats, and once the wallet list is in, a wallet whose kind
+/// custom tables among the file formats, and once the wallet list is in, a wallet whose kind
 /// names one parser opens straight on that format's setup.
 pub fn open_history(app: &mut App, wallet: Option<String>) {
     if submitting(app) {
         return;
     }
     open(app, None);
-    let csv = source("csv").unwrap_or(&crate::overview::catalog::SOURCES[0]);
+    let csv = source("generic-ledger").unwrap_or(&crate::overview::catalog::SOURCES[0]);
     app.ov.add_category = Some("files");
     app.ov.add_selected = Some(csv.id);
     reset_form(app, csv);
@@ -522,10 +535,11 @@ pub fn open_history(app: &mut App, wallet: Option<String>) {
     seed_history_source(app);
 }
 
-/// Offer local file formats in a new book, without assuming a target wallet.
+/// Enter the manual file catalog for picker tests.
+#[cfg(test)]
 pub fn open_files(app: &mut App) {
     if !submitting(app) {
-        open(app, Some("csv"));
+        open(app, Some("generic-ledger"));
         stm(app).step = Step::Source;
     }
 }
@@ -645,14 +659,90 @@ pub fn open(app: &mut App, initial_source: Option<&str>) {
     load_reads(app);
 }
 
+/// A file Smart Import opens in a setup: what its field shows, and how the daemon finds it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InboxFile {
+    /// Its name in the import list, told when it was imported.
+    pub key: String,
+    /// The path in the file field; only the file's name when it was found in a folder.
+    pub shown: String,
+    /// Sent as `inbox` in place of a path the page does not have. The daemon reads the
+    /// selection again and refuses other bytes.
+    pub selection: Option<Value>,
+}
+
+#[derive(Clone)]
+struct PendingFile {
+    wallet: String,
+    label: String,
+    file: InboxFile,
+    scope: Value,
+}
+
+impl Form {
+    /// The Smart Import file, unless the user picked another one since.
+    fn inbox_file(&self) -> Option<&InboxFile> {
+        if self.wasabi_mode != "bundle-file" {
+            return None;
+        }
+        self.inbox.as_ref().filter(|f| {
+            f.shown.is_empty()
+                || [&self.source_file, &self.bip329_file]
+                    .iter()
+                    .any(|e| e.text == f.shown)
+        })
+    }
+
+    /// Names a file from a folder by its selection instead of a path.
+    fn inbox_args(&self, args: &mut Value) {
+        let Some(file) = self.inbox_file() else {
+            return;
+        };
+        let (Some(selection), Some(args)) = (&file.selection, args.as_object_mut()) else {
+            return;
+        };
+        for field in ["source_file", "file"] {
+            if args.get(field).and_then(Value::as_str) == Some(file.shown.as_str()) {
+                args.remove(field);
+                args.insert("inbox".into(), selection.clone());
+            }
+        }
+    }
+}
+
 /// Smart Import found a public wallet export: the setup's own review of that
 /// file, read again by the daemon. The path stays with the preview.
-pub(super) fn open_inbox_export(app: &mut App, selection: Value) {
+pub(super) fn open_inbox_export(app: &mut App, selection: Value, key: String) {
     if app.locked || app.prefs.hide_sensitive() || app.ov.add_open || submitting(app) {
         return;
     }
     open(app, Some("descriptor"));
     public::from_inbox(app, selection);
+    stm(app).form.inbox = Some(InboxFile {
+        key,
+        shown: String::new(),
+        selection: None,
+    });
+}
+
+/// The setup of `source_id` with a Smart Import file already chosen.
+pub(super) fn open_inbox_file(app: &mut App, source_id: &'static str, file: Option<InboxFile>) {
+    if app.locked || app.ov.add_open || submitting(app) {
+        return;
+    }
+    open(app, Some(source_id));
+    let kind = meta(source_id);
+    if kind.source_format == Some("wasabi_bundle") {
+        stm(app).form.wasabi_mode = "bundle-file";
+    }
+    let Some(file) = file else { return };
+    let shown = file.shown.clone();
+    stm(app).form.inbox = Some(file);
+    if kind.setup == Some(SetupKind::Bip329) {
+        stm(app).form.bip329_file = TextEdit::new(&shown);
+    } else {
+        stm(app).form.source_file = TextEdit::new(&shown);
+    }
 }
 
 /// Whether [`open_addresses`] can take this address.
@@ -753,6 +843,18 @@ pub fn reset_form(app: &mut App, src: &'static Source) {
 /// old inputs.
 pub fn inputs_changed(app: &mut App) {
     let s = stm(app);
+    if s.form.inbox_file().is_none() {
+        // A basename from a folder isn't a usable path outside this binding.
+        if s.form
+            .inbox
+            .as_ref()
+            .is_some_and(|file| file.selection.is_some() && file.shown == s.form.source_file.text)
+        {
+            s.form.source_file = TextEdit::default();
+        }
+        s.form.inbox = None;
+        s.form.pending_file = None;
+    }
     s.last_import = None;
     s.refused = None;
     s.asset_notice = None;
@@ -796,6 +898,13 @@ pub fn select_source_for_setup(app: &mut App, id: &str) {
 
 /// The scanner's result (`onMaterialScanned`).
 pub fn on_material_scanned(app: &mut App, material: String) {
+    if public::editable(app) {
+        stm(app).form.inbox = None;
+    }
+    set_material(app, material);
+}
+
+fn set_material(app: &mut App, material: String) {
     if selected(app).id == "descriptor" {
         if !public::editable(app) {
             return;
@@ -823,6 +932,29 @@ fn can_continue(app: &App, src: &Source) -> bool {
     !src.planned
         && (m.kind() != SetupKind::Planned || m.forward_to.is_some())
         && (!history_import(app) || is_history_source(src))
+}
+
+/// Both the row and the footer go straight to the native picker. Keep the
+/// wallet named by Review even when the wallet list has not arrived yet.
+fn choose_table(app: &mut App, tx: &mut Tx) {
+    if !app.ov.add_open
+        || st(app).step != Step::Source
+        || st(app).hardware
+        || submitting(app)
+        || app.locked
+        || app.switching()
+        || app.prefs.hide_sensitive()
+        || app.shell.settings_open
+    {
+        return;
+    }
+    let wallet = st(app)
+        .history
+        .as_ref()
+        .map(|h| h.target.clone())
+        .filter(|id| !id.is_empty() && id != "__new__");
+    close(app);
+    super::imports::pick_table(app, tx, wallet);
 }
 
 /// Continue: advance to the setup step (the forward target's for brand sources) without
@@ -938,10 +1070,57 @@ fn add_liquid_server(app: &mut App) {
     }
 }
 
+struct FileDialog {
+    token: std::sync::Arc<()>,
+    form: u64,
+    scope: Value,
+}
+
+fn begin_file_dialog(app: &mut App) -> Option<FileDialog> {
+    if !app.ov.add_open
+        || app.locked
+        || app.switching()
+        || st(app).file_dialog.is_some()
+        || scanner::is_open(app)
+    {
+        return None;
+    }
+    let token = std::sync::Arc::new(());
+    stm(app).file_dialog = Some(token.clone());
+    Some(FileDialog {
+        token,
+        form: st(app).form_gen,
+        scope: app.expected_scope(),
+    })
+}
+
+fn finish_file_dialog(app: &mut App, dialog: FileDialog) -> bool {
+    if !st(app)
+        .file_dialog
+        .as_ref()
+        .is_some_and(|t| std::sync::Arc::ptr_eq(t, &dialog.token))
+    {
+        return false;
+    }
+    stm(app).file_dialog = None;
+    app.ov.add_open
+        && !app.locked
+        && !app.switching()
+        && dialog.form == st(app).form_gen
+        && dialog.scope == app.expected_scope()
+}
+
 pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
+    if st(app).file_dialog.is_some() {
+        return;
+    }
+    if scanner::is_open(app) && !app.locked && !app.prefs.hide_sensitive() {
+        return scanner::view(app, cx, tk, layer);
+    }
     // vertically centred, `sm:h-[740px] sm:max-w-[960px] lg:max-w-[1040px]`,
     // never past `--kb-dialog-max-h` (the window less the top and 1 rem).
-    let (win_w, win_h) = cx.window_size();
+    let win_w = cx.window_size().0;
+    let win_h = crate::shell::window_h(app);
     let top = crate::shell::dialog_top_centered(tk, win_h, "add-connection-dialog");
     let importing = st(app).step == Step::Setup && selected(app).id == "descriptor";
     let reviewing = importing && public::review(app).is_some();
@@ -1076,11 +1255,23 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     if history_import(app) && setup_step && meta(src.id).kind() == SetupKind::FileWallet {
         body = body.child(setup::history_target_block(app, tk, &mut popups));
     }
-    let body = body.child(col().w_full().grow(1.0).min_h(0.0).child(body_inner));
+    let body = body.child(
+        col()
+            .key(if setup_step {
+                "add-setup-body"
+            } else {
+                "add-picker-body"
+            })
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(body_inner),
+    );
 
     // Footer: `gap-2 border-t px-5 py-3 sm:justify-between`.
     let mut footer = row()
         .w_full()
+        .flex_wrap()
         .px(tk.r(1.25))
         .py(tk.r(0.75))
         .gap(tk.r(0.5))
@@ -1099,6 +1290,19 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
             !busy,
         );
         footer.child(if busy { b } else { b.on_press(setup_back) })
+    } else if picker::choice(app).is_some_and(|s| s.id == "generic-ledger") {
+        footer.child(
+            button(
+                tk,
+                "add-fixed-format",
+                Variant::Ghost,
+                Size::Sm,
+                None,
+                &t("connections:catalog.formats.genericCsvJson"),
+                true,
+            )
+            .on_press(|a: &mut App| select_source_for_setup(a, "csv")),
+        )
     } else {
         footer.child(el())
     };
@@ -1178,6 +1382,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         }
     } else {
         let choice = picker::choice(app);
+        let table = choice.is_some_and(|c| c.id == "generic-ledger");
         let ready = choice.is_some_and(|c| can_continue(app, c));
         let b = button(
             tk,
@@ -1185,14 +1390,18 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
             Variant::Default,
             Size::Sm,
             None,
-            &t(if !choice.is_some_and(|c| c.planned) {
+            &t(if table {
+                "connections:inbox.chooseTable"
+            } else if !choice.is_some_and(|c| c.planned) {
                 "connections:add.continue"
             } else {
                 "connections:add.plannedLabel"
             }),
             ready,
         );
-        if ready {
+        if ready && table {
+            b.on_press(choose_table)
+        } else if ready {
             b.on_press(continue_to_setup)
         } else {
             b
@@ -1270,9 +1479,6 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     setup::selects(app, tk, layer);
     if let Some(h) = &st(app).required_hint {
         layer.push(required_bubble(tk, h));
-    }
-    if scanner::is_open(app) && !app.locked && !app.prefs.hide_sensitive() {
-        scanner::view(app, cx, tk, layer);
     }
 }
 
@@ -1381,7 +1587,10 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             stm(app).focus_search = false;
             tx.focus("add-search".to_owned(), false);
         }
-        if let Some(p) = stm(app).pending_save.take() {
+        if st(app).pending_save.is_some()
+            && let Some(token) = begin_file_dialog(app)
+        {
+            let p = stm(app).pending_save.take().unwrap();
             let opts = rune::FileDialogOptions {
                 title: p.title.clone(),
                 file_name: Some(p.default_name.clone()),
@@ -1390,9 +1599,11 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             .filter(p.filter.0.clone(), &p.filter.1);
             let file = p.file.clone();
             let done = p.done;
-            tx.save_file(
-                opts,
-                move |a: &mut App, result, _tx: &mut Tx| match result {
+            tx.save_file(opts, move |a: &mut App, result, _tx: &mut Tx| {
+                if !finish_file_dialog(a, token) {
+                    return;
+                }
+                match result {
                     Ok(Some(path)) => match std::fs::copy(&file, &path) {
                         Ok(_) => done(a, Some(path.to_string_lossy().into_owned())),
                         Err(e) => stm(a).setup_error = Some(e.to_string()),
@@ -1400,8 +1611,8 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
                     // Cancelled: the export stays in the book's exports folder.
                     Ok(None) => done(a, None),
                     Err(e) => stm(a).setup_error = Some(e.0),
-                },
-            );
+                }
+            });
             changed = true;
         }
     } else if app.route.path() == "/connections"
@@ -1589,9 +1800,6 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-add-ledger-preview", |a| {
         scene_ledger(a, "ledger.csv")
-    }),
-    ("wallets-add-ledger-preview-unrecognized", |a| {
-        scene_ledger(a, "unknown.csv")
     }),
     ("wallets-add-ledger-preview-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
@@ -1808,6 +2016,42 @@ pub fn scoped(app: &App, mut args: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_previous_file_picker_cannot_fill_or_dismiss_a_reopened_form() {
+        let mut a = crate::app::tests::quiet_app();
+        open(&mut a, Some("csv"));
+        let old = begin_file_dialog(&mut a).unwrap();
+        assert!(begin_file_dialog(&mut a).is_none());
+        close(&mut a);
+        open(&mut a, Some("csv"));
+        let current = begin_file_dialog(&mut a).unwrap();
+        assert!(!finish_file_dialog(&mut a, old));
+        assert!(finish_file_dialog(&mut a, current));
+    }
+
+    #[test]
+    fn old_table_names_and_formats_find_one_entry() {
+        let mut a = crate::app::tests::quiet_app();
+        open_files(&mut a);
+        for term in [
+            "",
+            "custom-import",
+            "csv",
+            "generic ledger",
+            "allgemeines journal",
+            "json",
+            "tsv",
+            "xlsx",
+        ] {
+            a.ov.add_search = TextEdit::new(term);
+            assert_eq!(
+                picker::choice(&a).map(|s| s.id),
+                Some("generic-ledger"),
+                "{term}"
+            );
+        }
+    }
 
     #[test]
     fn returning_to_the_same_api_setup_keeps_the_provider_and_forgets_the_old_key() {
@@ -2526,6 +2770,7 @@ mod tests {
                 "opening scanner clears any lingering validation bubble"
             );
             check(&mut rt, "scanner");
+            assert!(rt.find("add-connection-dialog").is_none());
             let cancel_rect = el_rect(&rt, "scanner-cancel");
             assert!(
                 cancel_rect[1] + cancel_rect[3] <= 900.0,

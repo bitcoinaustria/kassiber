@@ -1125,7 +1125,7 @@ fn close_rollback(a: &mut App) {
     a.wallets.detail.rollback = None;
 }
 
-fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
+pub(in crate::wallets) fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let Some(r) = app.wallets.detail.rollback.as_ref() else {
         return;
     };
@@ -1139,15 +1139,32 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .or_else(|| s(&r.batch, "source_format"))
         .unwrap_or("")
         .to_owned();
-    let mut items: Vec<El> = vec![ui::dialog_header(
-        tk,
-        &t("connections:detail.imports.confirmTitle"),
-        &tc(
-            "connections:detail.imports.confirmBody",
-            n,
-            &[("file", &file)],
-        ),
-    )];
+    let whole = s(&r.batch, "id").is_some_and(|id| id.starts_with("whole:"));
+    let mut items = if whole {
+        let detail = match &r.plan {
+            Some(plan) => tc(
+                "connections:detail.imports.wholeBody",
+                n,
+                &[("runs", &plan["runs"].to_string())],
+            ),
+            None => t("connections:detail.imports.wholeScope"),
+        };
+        vec![ui::dialog_header(
+            tk,
+            &t("connections:detail.imports.wholeTitle"),
+            &detail,
+        )]
+    } else {
+        vec![ui::dialog_header(
+            tk,
+            &t("connections:detail.imports.confirmTitle"),
+            &tc(
+                "connections:detail.imports.confirmBody",
+                n,
+                &[("file", &file)],
+            ),
+        )]
+    };
     let batch = r
         .plan
         .as_ref()
@@ -1203,6 +1220,8 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         None,
         &t(if r.plan_pending {
             "connections:detail.imports.loadingPlan"
+        } else if whole {
+            "connections:detail.imports.whole"
         } else {
             "connections:detail.imports.confirmAction"
         }),
@@ -1210,6 +1229,20 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     );
     if enabled {
         ok = ok.on_press(actions::confirm_rollback);
+    } else if let Some(id) = r.blocking_transaction.clone() {
+        ok = button(
+            tk,
+            "wd-rollback-inspect",
+            Variant::Outline,
+            Size::Sm,
+            None,
+            &t("connections:detail.imports.inspectEdit"),
+            true,
+        )
+        .on_press(move |a: &mut App| {
+            close_rollback(a);
+            crate::txdetail::open(a, &id, "details");
+        });
     }
     items.push(ui::dialog_footer(
         tk,

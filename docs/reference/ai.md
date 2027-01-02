@@ -507,6 +507,12 @@ row's id and amounts). Attached images and PDFs are not shown to a restricted
 chat provider at all. This restriction also applies on loopback and in
 Full access mode.
 
+An [import original](imports.md#import-originals) saved with a transaction
+is separate from a file attached to chat. Neither access level gives the
+assistant or MCP the desktop's original-file listing, preview, export or
+recovery operations. To discuss an export with a provider, explicitly
+attach the file to the conversation.
+
 Set it in the provider form (**Restrict what the assistant can use**) or with
 `kassiber ai providers create|update --agent-access full|restricted`. The
 daemon resolves the stored grant before each turn. A direct
@@ -2965,7 +2971,13 @@ transaction ids, never the values; a file whose rows look like rows the book
 has under another id or amount is a blocker (`import_changed_rows`) the user
 answers in the desktop or CLI ([re-importing](imports.md#re-importing-a-newer-export)). Only file
 and exchange wallets, or a new `custom` wallet, are targets. Applied imports
-are ordinary import runs. The list and rollback plan can flag
+are ordinary import runs. `ui_imports_list` with `history: true` returns the
+active book's whole-import receipts, with dates and counts only. A
+`whole:` ID can be previewed as the batch. Removing a connection, reversing
+answers about held rows or restoring earlier transaction values requires
+local review. This includes counting a previously excluded row again. The
+assistant never receives the previous values stored for Undo.
+The list and rollback plan can flag
 [older imports](imports.md#checking-older-files) with an `import_review`
 reason and row count. The warning exposes no source keys or cell values.
 For a minimized preview of the newest import, `ui_imports_list` with
@@ -2975,14 +2987,17 @@ warnings without sharing the filename or batch ID. This reference cannot
 delete anything. An actual rollback needs the detailed batch and a fresh plan.
 `ui_imports_list`, `ui_imports_rollback_plan` and the
 consented, plan-bound `ui_imports_rollback` undo them, except when a rollback
-would delete reviewed work, detach custody links or unlink checkpoint
-evidence. Those cases require local review. The plan reports affected
-custody legs, checkpoint links and cleared file ranges as
+would delete reviewed work, remove the last saved copy of an import file,
+detach custody links or unlink checkpoint evidence. Those cases require
+local review. The plan reports affected custody legs, checkpoint links,
+saved originals and cleared file ranges as
 counts. The consent digest includes the core rollback scope, which the writer
 checks again before deleting.
 No tool takes a path,
 and results never carry one. A restricted provider gets counts and the column
-plan, without dates, amounts or the filename. Descriptor, xpub, address and
+plan, without dates, amounts or the filename. Import lists and rollback
+previews also omit manual cell edits and their file binding for restricted
+providers. Descriptor, xpub, address and
 credential-backed connections are never created by the assistant:
 `ui_wallets_request_input` returns a typed handoff the desktop shows as a setup
 button. `ui_wallets_list` gives each wallet a `completeness_class` and

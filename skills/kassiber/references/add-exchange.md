@@ -39,6 +39,9 @@ code change.
     --column-map '{"date":"Trade Date","type":"Action","amount":"Qty","fiat_value":"Total"}'
   ```
 
+  Or let Kassiber match the columns and answer what it asks
+  ([matching](../../../docs/reference/imports.md#matching-the-columns-of-any-table)):
+  `analyze-file --plan '{}'`, then `import-ledger --plan @answer.json`.
   Work the plan out from the headers `analyze-file` returns and re-run it until
   `next_step.action` is `import`. Add `type_map` when the file labels rows in
   another language or house style (`{"type_map": {"ACQ-MKT": "Buy"}}`); German

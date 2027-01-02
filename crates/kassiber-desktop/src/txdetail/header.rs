@@ -622,6 +622,7 @@ pub fn banner(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
         match &q {
             Some(Quarantine {
                 explanation: Some(e),
+                reason,
                 target,
                 ..
             }) => (
@@ -630,6 +631,9 @@ pub fn banner(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
                 Some(e.provide.clone()),
                 t(match target {
                     Tab::Pricing => "transactions:sheet.banner.viewPricing",
+                    Tab::Tax if reason == "exchange_movement_unclassified" => {
+                        "transactions:sheet.banner.identifyTransfer"
+                    }
                     Tab::Tax => "transactions:sheet.banner.viewBasisContext",
                     Tab::Linked => "transactions:sheet.banner.viewLinked",
                     _ => "transactions:sheet.banner.viewDetails",

@@ -17,7 +17,9 @@
 
 ## 2. Austrian tax notes
 
-- Price, amount and fee are exact per order.
+- A supplied BTC price must agree with the amount before fees under the
+  [execution rounding limits](history.md#execution-evidence). The fee
+  increases the cost of a purchase or reduces sale proceeds.
 - Swiss provider. No Austrian KESt in the export.
 
 ## 3. Row types
