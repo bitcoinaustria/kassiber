@@ -308,6 +308,8 @@ fn frozen_residuals(definition: &mut Value) {
     // (docs/reference/tax.md#customer-payments-and-refunds).
     let newer: &[(&str, &str)] = match name.as_str() {
         "transactions_metadata_update" => &[
+            // The shared tool description now covers Auto as well as manual consent.
+            ("Update transaction metadata under the active permission mode.", "Update reviewed transaction metadata after explicit consent."),
             ("(customer_payment, income,", "(income,"),
             ("inbound; refund, sell,", "inbound; sell,"),
             (" `customer_payment` is a sale by the owner's business and `refund` pays such a customer back; `refund_of` names the payment a refund pays back, null forgets it.", ""),
