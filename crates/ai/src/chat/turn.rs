@@ -1347,7 +1347,10 @@ impl Worker {
                     }
                     let previous = session.batch.previous.take();
                     match self.prepare_calculation(&mut dispatch.call, &session.refused, previous) {
-                        Ok(job) if job.returns_to_model(&self.turn) => {
+                        Ok(job)
+                            if session.agent.has_recipient()
+                                && job.returns_to_model(&self.turn) =>
+                        {
                             self.calculate_for_model(host, &mut session, dispatch, job)?;
                         }
                         Ok(job) => {

@@ -186,10 +186,12 @@ pub fn redact_evidence_for_ai(value: &Value) -> Value {
 /// Auto keeps the evidence and its accounting facts without duplicating
 /// transaction notes or local attachment names in nested records.
 pub(crate) fn auto_evidence(value: &Value) -> Value {
-    filter_keys(value, &|key| {
+    let mut result = filter_keys(value, &|key| {
         evidence_key_is_sensitive(key)
             || matches!(key, Key::Str(k) if matches!(k.as_str(),Some("note" | "notes" | "description" | "counterparty" | "filename" | "original_filename" | "raw_json" | "wallet_config_json")))
-    })
+    });
+    redact_attachment_labels(&mut result);
+    result
 }
 
 /// `_redact_source_funds_payload_for_ai(value)`.
@@ -210,7 +212,8 @@ fn redact_attachment_labels(row: &mut Value) {
                 .iter()
                 .any(|(key, _)| key == &Key::from("attachment_type"))
             {
-                fields.retain(|(key, _)| key != &Key::from("label"));
+                // Both fields can repeat the original filename, including OCR labels.
+                fields.retain(|(key, _)| !matches!(key, Key::Str(k) if k.is("label") || k.is("display_label")));
             }
             for (_, v) in fields {
                 redact_attachment_labels(v);
@@ -2426,6 +2429,24 @@ mod journal_verify_bound_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_keeps_accounting_labels_but_drops_nested_attachment_names() {
+        let row = dict([
+            ("attachment_type", s("file")),
+            ("original_filename", s("personal.pdf")),
+            ("label", s("personal.pdf")),
+            ("display_label", s("OCR source: personal.pdf")),
+            ("media_type", s("application/pdf")),
+        ]);
+        let data = dict([
+            ("label", s("Income")),
+            ("attachments", Value::List(vec![row])),
+        ]);
+        let result = dumped(&auto_evidence(&data));
+        assert!(result.contains("Income") && result.contains("application/pdf"));
+        assert!(!result.contains("personal.pdf"));
+    }
 
     fn dumped(value: &Value) -> String {
         dumps(value, &Options::new()).unwrap()
