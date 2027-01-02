@@ -3,7 +3,6 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
 pub(super) const MAX_SOURCE: u64 = 25 * 1024 * 1024;
@@ -66,14 +65,15 @@ pub(super) fn source_path(raw: &str) -> Result<PathBuf, AppError> {
     let path = kassiber_paths::Context::from_env()
         .and_then(|ctx| ctx.expand_user(Path::new(if raw.is_empty() { "." } else { raw })))
         .map_err(|e| AppError::new(e.code, e.message))?;
-    if !path.exists() {
+    let uploaded = kassiber_paths::upload::bytes(&path).is_some();
+    if !uploaded && !path.exists() {
         return Err(AppError::new(
             "not_found",
             format!("Document source not found: {}", path.display()),
         )
         .with_hint("Choose an existing image or PDF file."));
     }
-    if !path.is_file() {
+    if !uploaded && !path.is_file() {
         return Err(AppError::new(
             "validation",
             "Document source must be a file",
@@ -103,7 +103,7 @@ pub(super) fn source_path(raw: &str) -> Result<PathBuf, AppError> {
             ),
         )])));
     }
-    let size = fs::metadata(&path).map_err(io)?.len();
+    let size = kassiber_paths::upload::len(&path).map_err(io)?;
     if size > MAX_SOURCE {
         return Err(AppError::new(
             "validation",
@@ -137,7 +137,7 @@ pub(super) fn mime(path: &Path) -> &'static str {
     }
 }
 pub(super) fn hash(path: &Path) -> Result<String, AppError> {
-    let mut file = fs::File::open(path).map_err(io)?;
+    let mut file = kassiber_paths::upload::open(path).map_err(io)?;
     let mut digest = Sha256::new();
     let mut bytes = vec![0; 1024 * 1024];
     loop {
@@ -164,9 +164,12 @@ pub(in crate::file_import) fn managed_path(root: &Path, relative: &str) -> Optio
     path.starts_with(root).then_some(path)
 }
 
+#[cfg(test)]
 pub(in crate::file_import) struct Temp(PathBuf);
+#[cfg(test)]
 impl Temp {
     pub(in crate::file_import) fn new(label: &str) -> Result<Self, AppError> {
+        use std::sync::atomic::{AtomicU64, Ordering};
         static SERIAL: AtomicU64 = AtomicU64::new(0);
         loop {
             let id = SERIAL.fetch_add(1, Ordering::Relaxed);
@@ -195,26 +198,46 @@ impl Temp {
         &self.0
     }
 }
+#[cfg(test)]
 impl Drop for Temp {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+pub(in crate::file_import) fn memory_snapshot(
+    name: &str,
+    bytes: Vec<u8>,
+) -> Result<kassiber_paths::upload::Upload, AppError> {
+    let mut random = [0u8; 32];
+    getrandom::fill(&mut random)
+        .map_err(|_| AppError::new("internal_error", "Cannot allocate document snapshot"))?;
+    let nonce = crate::file_import::sha256_hex(&random);
+    Ok(kassiber_paths::upload::Upload::new(&nonce, name, bytes))
+}
 pub(super) struct Snapshot {
     pub(super) path: PathBuf,
-    _temp: Temp,
+    _upload: Option<kassiber_paths::upload::Upload>,
 }
 impl Snapshot {
     pub(super) fn new(path: &Path) -> Result<Self, AppError> {
-        let temp = Temp::new("ocr-source")?;
-        let stable = temp.path().join(path.file_name().unwrap_or_default());
-        let mut input = fs::File::open(path).map_err(io)?.take(MAX_SOURCE + 1);
-        let mut output = fs::File::create(&stable).map_err(io)?;
-        std::io::copy(&mut input, &mut output).map_err(io)?;
-        source_path(&stable.to_string_lossy())?;
+        if kassiber_paths::upload::bytes(path).is_some() {
+            return Ok(Self {
+                path: path.into(),
+                _upload: None,
+            });
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .map_err(io)?
+            .take(MAX_SOURCE + 1)
+            .read_to_end(&mut bytes)
+            .map_err(io)?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let held = memory_snapshot(&name, bytes)?;
+        let stable = source_path(held.key())?;
         Ok(Self {
             path: stable,
-            _temp: temp,
+            _upload: Some(held),
         })
     }
 }
@@ -242,7 +265,10 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 pub(super) fn image_part(path: &Path) -> Result<Py, AppError> {
-    let bytes = std::fs::read(path).map_err(files::io)?;
+    let bytes = kassiber_paths::upload::read(path).map_err(files::io)?;
+    image_bytes(path, &bytes)
+}
+pub(super) fn image_bytes(path: &Path, bytes: &[u8]) -> Result<Py, AppError> {
     Ok(dict([
         ("type", s("image_url")),
         (
@@ -252,7 +278,7 @@ pub(super) fn image_part(path: &Path) -> Result<Py, AppError> {
                 s(format!(
                     "data:{};base64,{}",
                     files::mime(path),
-                    base64(&bytes)
+                    base64(bytes)
                 )),
             )]),
         ),

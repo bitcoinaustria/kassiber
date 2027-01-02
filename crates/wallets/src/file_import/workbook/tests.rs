@@ -2218,3 +2218,24 @@ fn calculation_uses_complete_plain_tables_only() {
         assert!(view::calculation(&path, &args, Access::Full).is_err());
     }
 }
+
+#[test]
+fn uploaded_workbook_reads_and_saves_from_the_same_in_memory_bytes() {
+    let rows = sheet(
+        &[
+            (1, vec![text("A1", "Payment")]),
+            (2, vec![text("A2", "100.00")]),
+        ],
+        "",
+    );
+    let bytes = xlsx(&[("Reconciliation", "", rows)], &[]);
+    let upload =
+        crate::file_import::document::files::memory_snapshot("payment.xlsx", bytes.clone())
+            .unwrap();
+    let key = upload.key();
+    assert!(!std::path::Path::new(key).exists());
+    let workbook = Workbook::read(key).unwrap();
+    assert_eq!(workbook.sheets[0].cell(2, 1).unwrap().text, "100.00");
+    assert!(can_keep(key, &bytes));
+    assert!(!can_keep(key, b"changed"));
+}

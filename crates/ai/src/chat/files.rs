@@ -127,7 +127,7 @@ fn image_part(data: &[u8], media_type: &str) -> Value {
 /// `image_view(path)` without Pillow: within the byte limit the image is
 /// sent as it is.
 pub fn image_view(path: &Path) -> std::io::Result<ChatFileView> {
-    let data = std::fs::read(path)?;
+    let data = kassiber_paths::upload::read(path)?;
     let Some(media_type) = media_type(&data) else {
         return Ok(ChatFileView::not_shown(
             "not shown: not a PNG, JPEG, GIF or WebP image",
@@ -377,6 +377,9 @@ fn snapshot_with_slots(
     const FAILED: &str = "not shown: the file could not be read";
     if cancelled() || !cfg!(any(target_os = "linux", target_os = "macos")) {
         return Err(FAILED);
+    }
+    if let Some(bytes) = kassiber_paths::upload::bytes(path) {
+        return Ok(bytes);
     }
     let _turn = turns.acquire(4)?;
     let worker = workers.acquire(8)?;
@@ -791,8 +794,8 @@ pub fn chat_message_attachments(state: &Value) -> Vec<Value> {
                 ("filename", s(text(get(entry, "filename")))),
                 ("kind", s(kind_of(entry))),
             ];
-            if let Ok(meta) = std::fs::metadata(text(get(entry, "source_file"))) {
-                shown.push(("size_bytes", Value::from(meta.len() as i64)));
+            if let Ok(size) = kassiber_paths::upload::len(text(get(entry, "source_file"))) {
+                shown.push(("size_bytes", Value::from(size as i64)));
             }
             dict(shown)
         })

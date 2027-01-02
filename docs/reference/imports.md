@@ -1021,7 +1021,8 @@ Document import (`crates/wallets/src/file_import/document/pdf.rs`) prepares
 PDFs with the system `pdfinfo` and `pdftoppm` in
 [isolated readers](privacy-and-security.md#isolated-document-readers).
 Install Poppler and, on Linux, Bubblewrap. A failed sandbox launch prevents
-PDF extraction. The calling process creates and removes temporary pages.
+PDF extraction. The calling process pipes the snapshot to each reader and
+validates rendered page bytes in memory before passing them to local OCR.
 Report preview and export use the separate `crates/pdf` engine. The backend
 redacts generic database failures and removes a managed copy
 after a source-digest mismatch; these

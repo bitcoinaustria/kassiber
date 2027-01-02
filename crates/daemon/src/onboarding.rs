@@ -632,7 +632,7 @@ fn analyze_file(daemon: &mut Daemon, args: &Value) -> Result<Value, AppError> {
             .with_hint("Choose the file again and retry.")
     })?;
     let mut result = analysis::analyze_upload(&bytes, &extension, mapping.as_ref(), rows)?;
-    // The temporary path is gone; never hand it back as if it were importable.
+    // Return only the original display name for an in-memory upload.
     if let Value::Dict(fields) = &mut result {
         for (key, value) in fields.iter_mut() {
             if *key == kassiber_pyjson::Key::from("source") {

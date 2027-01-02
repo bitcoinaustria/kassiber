@@ -687,8 +687,10 @@ as plaintext. Official report exports still write ordinary files.
 
 Assistant Files previews an encrypted working copy in memory. Keeping a
 file leaves the original alone. Exporting writes an unencrypted copy at the
-chosen location. Uploads and reattachments use owner-only temporary plaintext
-files until the daemon releases the grant. A crash can interrupt cleanup.
+chosen location. Uploads, reattachments, analysis snapshots and rendered OCR pages
+stay in process memory during use. The operating system may page memory
+to disk or include it in a crash dump. This change does not erase any
+temporary files left by older versions.
 A PDF or image can contain sensitive material that text filters cannot detect.
 Deleting a saved copy does not revoke a live upload or remove backup copies.
 
@@ -1477,15 +1479,15 @@ review and send only the required report and specific supporting evidence.
   Names, sizes, capture times, encryption mode and limited recovery metadata
   are visible without unlocking. Protect the entire project folder.
 - The desktop stages chat attachments, including picked and dropped files
-  and PDFs added from a tab, as bytes. The daemon writes each upload
-  to an owner-only file in a private `kassiber-chat-uploads-*` directory under
-  the OS temporary directory. The daemon checks for 30 minutes of inactivity
-  when staging or accessing documents and removes expired files then. It also
-  drops files above the sixteen-file limit, on a project or profile switch,
-  restore, lock or daemon exit. Removing a card or starting a new chat stops
-  the chat using it immediately. The next upload removes unfinished uploads
-  idle for five minutes. Files can remain on disk past either idle interval.
-  Staging alone contacts no provider.
+  and PDFs added from a tab, in memory. Up to two incomplete uploads
+  and sixteen document grants are held at once. Each upload is limited to
+  25 MiB. The daemon checks for 30 minutes of inactivity when staging or
+  accessing documents. It releases grants on eviction, project or profile
+  switch, restore, lock or exit. A preview can share its original's bytes
+  until the last grant and in-flight reader release them. The next upload
+  discards unfinished uploads idle for five minutes. Staging alone contacts
+  no provider. Explicitly attaching evidence to a transaction still uses the
+  book's managed attachment storage.
 - Liquid descriptor wallets embed **private SLIP77 blinding keys** in
   `wallets.config_json`. Anyone who can read the DB can unblind your
   confidential outputs.

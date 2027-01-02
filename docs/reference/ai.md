@@ -2855,7 +2855,8 @@ A chat holds up to eight files. Pick them with **+**, drop them on the
 assistant or use **Add to chat** on a saved document tab. The desktop reads each file and sends it to the
 daemon as bytes in chunks of at most 512 KiB through
 `ui.chat.attachments.upload`, up to 25 MiB per file, so no path leaves the app. Each
-returns an opaque token and is staged with the chat's file list: CSV, TSV, XLSX, XLSM, PDF, PNG,
+returns an opaque token. The daemon holds uploads in memory, including
+files reattached from Files. The supported formats are CSV, TSV, XLSX, XLSM, PDF, PNG,
 JPEG, WebP and GIF. The composer shows each file as a card with its type and
 size, and an image as a small thumbnail: for a pasted one the renderer draws
 it from the bytes it already holds, for a picked or dropped one the daemon

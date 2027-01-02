@@ -176,7 +176,7 @@ fn stored(root: &Path, relative: &str) -> (Option<PathBuf>, bool) {
 }
 
 pub(crate) fn hash(path: &Path, destination: Option<&Path>) -> Result<(i64, String)> {
-    let mut input = fs::File::open(path).map_err(io)?;
+    let mut input = kassiber_paths::upload::open(path).map_err(io)?;
     let mut output = destination.map(fs::File::create).transpose().map_err(io)?;
     let mut digest = Sha256::new();
     let mut bytes = vec![0; 1024 * 1024];
@@ -511,13 +511,14 @@ pub fn execute(
                         .map_err(|e| AppError::new(e.code, e.message))?
                         .expand_user(Path::new(file))
                         .map_err(|e| AppError::new(e.code, e.message))?;
-                    if !source.exists() {
+                    let uploaded = kassiber_paths::upload::bytes(&source).is_some();
+                    if !uploaded && !source.exists() {
                         return Err(AppError::new(
                             "not_found",
                             format!("Attachment file '{file}' not found"),
                         ));
                     }
-                    if !source.is_file() {
+                    if !uploaded && !source.is_file() {
                         return Err(AppError::new(
                             "validation",
                             format!("Attachment path '{file}' is not a file"),

@@ -16,7 +16,7 @@ use kassiber_envelope::{dict, get, py_str, s, success, truthy, AppError};
 use kassiber_pyjson::{Key, Value};
 use kassiber_runtime::store::ReviewedDocument;
 use kassiber_wallets::file_import::document::{staged_source, DocumentPreview};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 pub const KINDS: &[&str] = &[
@@ -41,6 +41,7 @@ const RENDERER_FIELDS: [&str; 6] = [
 #[derive(Clone)]
 pub(crate) struct Session {
     pub source_file: String,
+    upload: Option<std::sync::Arc<kassiber_paths::upload::Upload>>,
     workspace_id: String,
     profile_id: String,
     data_root: String,
@@ -59,9 +60,6 @@ pub(crate) struct Scope<'a> {
 #[derive(Default)]
 pub(crate) struct Sessions {
     sessions: HashMap<String, Session>,
-    /// Files the daemon wrote for a pasted attachment; deleted with the last
-    /// session that refers to them.
-    owned_files: HashSet<String>,
     pub(crate) uploads: ChatUploads,
 }
 
@@ -131,21 +129,8 @@ impl Sessions {
     /// `_drop_locked(token)`: an uploaded file goes with the last session
     /// that refers to it.
     fn drop_session(&mut self, token: &str) {
-        let Some(session) = self.sessions.remove(token) else {
-            return;
-        };
-        if !self.owned_files.contains(&session.source_file)
-            || self
-                .sessions
-                .values()
-                .any(|other| other.source_file == session.source_file)
-        {
-            return;
-        }
-        self.owned_files.remove(&session.source_file);
-        chat_uploads::discard_upload(&session.source_file);
+        self.sessions.remove(token);
     }
-
     fn evict(&mut self) {
         while self.sessions.len() > MAX_SESSIONS {
             let oldest = self
@@ -176,17 +161,15 @@ impl Sessions {
         &mut self,
         source_file: String,
         scope: &Scope<'_>,
-        owned: bool,
+        upload: Option<kassiber_paths::upload::Upload>,
     ) -> Result<String, AppError> {
         let now = Instant::now();
         let token = token()?;
         self.prune(now);
-        if owned {
-            self.owned_files.insert(source_file.clone());
-        }
         self.sessions.insert(
             token.clone(),
             Session {
+                upload: upload.map(std::sync::Arc::new),
                 source_file,
                 workspace_id: scope.workspace_id.into(),
                 profile_id: scope.profile_id.into(),
@@ -393,21 +376,19 @@ impl Daemon {
 
     /// Only a still-live, daemon-owned upload can become a working copy.
     pub(crate) fn workspace_upload(&mut self, token: &str) -> Result<(String, Vec<u8>), AppError> {
-        use std::io::Read;
         let source = self.document_source(token)?;
-        if !self.document_sessions.owned_files.contains(&source) {
-            return Err(unavailable());
-        }
+        let upload = self
+            .document_sessions
+            .sessions
+            .get(token)
+            .and_then(|s| s.upload.as_ref())
+            .ok_or_else(unavailable)?;
         let path = std::path::Path::new(&source);
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(unavailable)?;
-        let file = kassiber_paths::open_regular_nofollow(path).map_err(|_| unavailable())?;
-        let mut bytes = Vec::new();
-        file.take(25 * 1024 * 1024 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| unavailable())?;
+        let bytes = kassiber_paths::upload::read(upload.key()).map_err(|_| unavailable())?;
         if bytes.is_empty()
             || bytes.len() > 25 * 1024 * 1024
             || !kassiber_wallets::file_import::workbook::can_keep(&source, &bytes)
@@ -483,7 +464,7 @@ impl Daemon {
                 profile_id: &profile_id,
                 data_root: &data_root,
             },
-            false,
+            None,
         )?;
         // Python adds a `thumbnail` of a chat image when Pillow is present;
         // the Rust daemon has no image codec and, like Python without
@@ -532,16 +513,17 @@ impl Daemon {
             }
             Received::Complete(completed) => completed,
         };
+        let source = completed.upload.key().to_owned();
         let token = self.document_sessions.stage(
-            completed.path.clone(),
+            source.clone(),
             &Scope {
                 workspace_id: &workspace_id,
                 profile_id: &profile_id,
                 data_root: &data_root,
             },
-            true,
+            Some(completed.upload),
         )?;
-        let path = std::path::Path::new(&completed.path);
+        let path = std::path::Path::new(&source);
         Ok(dict([
             ("complete", Value::Bool(true)),
             ("document_token", s(token)),
@@ -556,9 +538,7 @@ impl Daemon {
                     ("size_bytes", Value::from(completed.size_bytes)),
                     (
                         "kind",
-                        s(kassiber_wallets::file_import::analysis::file_kind(
-                            &completed.path,
-                        )),
+                        s(kassiber_wallets::file_import::analysis::file_kind(&source)),
                     ),
                 ]),
             ),
@@ -761,7 +741,7 @@ mod tests {
     fn document_grants_stay_bound_to_their_book_and_preview() {
         let mut sessions = Sessions::default();
         let token = sessions
-            .stage("/files/receipt.png".into(), &scope("p"), false)
+            .stage("/files/receipt.png".into(), &scope("p"), None)
             .unwrap();
         assert_eq!(token.len(), 43);
         assert!(token
@@ -816,25 +796,27 @@ mod tests {
     #[test]
     fn an_uploaded_file_goes_with_the_last_grant_that_names_it() {
         let directory = tempfile::tempdir().unwrap();
-        let holder = directory.path().join("upload");
-        std::fs::create_dir(&holder).unwrap();
-        let file = holder.join("paste.csv");
-        std::fs::write(&file, b"a").unwrap();
-        let path = file.to_string_lossy().into_owned();
+        let upload = kassiber_paths::upload::Upload::new("test", "paste.csv", vec![1]);
+        let path = upload.key().to_owned();
         let mut sessions = Sessions::default();
-        let token = sessions.stage(path.clone(), &scope("p"), true).unwrap();
+        let token = sessions
+            .stage(path.clone(), &scope("p"), Some(upload))
+            .unwrap();
         let preview = sessions
             .create_preview(&token, dict([("rows", Value::List(vec![]))]), &scope("p"))
             .unwrap();
         sessions.consume(&token);
-        assert!(file.exists(), "the preview grant still names it");
+        assert!(
+            kassiber_paths::upload::bytes(&path).is_some(),
+            "the preview grant still names it"
+        );
         sessions.consume(&preview);
-        assert!(!file.exists() && !holder.exists());
+        assert!(kassiber_paths::upload::bytes(&path).is_none());
         // A picked file is the user's own and is never deleted.
         let picked = directory.path().join("picked.csv");
         std::fs::write(&picked, b"a").unwrap();
         let token = sessions
-            .stage(picked.to_string_lossy().into_owned(), &scope("p"), false)
+            .stage(picked.to_string_lossy().into_owned(), &scope("p"), None)
             .unwrap();
         sessions.consume(&token);
         sessions.clear();

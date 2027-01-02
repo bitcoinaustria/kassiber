@@ -16235,8 +16235,8 @@ unchanged.
   A match is ownership evidence for display only; it grants no custody, basis
   or tax fact.
 - The ledger preview decodes uploads with CPython's strict base64 rules and
-  previews them through the existing native generic-ledger reader from a
-  private temporary copy, like Python. Nothing is persisted.
+  previews them through the native generic-ledger reader using a bounded
+  in-memory snapshot. Nothing is persisted.
 - Script-type detection is not local: Python probes receive index 0 of each
   script type on the selected backend. The request is the user's explicit
   "detect" action, so the native probe goes only through `kassiber-net` under

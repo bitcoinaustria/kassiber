@@ -123,7 +123,7 @@ pub(super) fn read_text(file: &str) -> Result<String, AppError> {
     read_text_direct(file)
 }
 fn exists(file: &str) -> Result<(), AppError> {
-    if !std::path::Path::new(file).exists() {
+    if kassiber_paths::upload::bytes(file).is_none() && !std::path::Path::new(file).exists() {
         return Err(
             AppError::new("not_found", format!("Import file not found: {file}"))
                 .with_hint("Check the wallet source_file or pass an existing --file path."),
@@ -165,7 +165,7 @@ pub(super) fn read_json(file: &str, label: &str, checked: bool) -> Result<Py, Ap
 }
 
 pub(super) fn read_bytes(file: &str) -> Result<Vec<u8>, AppError> {
-    std::fs::read(file).map_err(|e| {
+    kassiber_paths::upload::read(file).map_err(|e| {
         let reason = e
             .raw_os_error()
             .map(|n| std::io::Error::from_raw_os_error(n).to_string());

@@ -419,7 +419,7 @@ fn document_snapshot_is_private_stable_and_removed_on_drop() {
     let directory = snapshot.path.parent().unwrap().to_path_buf();
     assert_eq!(snapshot.path.file_name(), source.file_name());
     assert_eq!(
-        std::fs::read(&snapshot.path).unwrap(),
+        kassiber_paths::upload::read(&snapshot.path).unwrap(),
         b"Kassiber synthetic local OCR evidence\n"
     );
     std::fs::write(&source, b"changed after snapshot").unwrap();
@@ -428,15 +428,10 @@ fn document_snapshot_is_private_stable_and_removed_on_drop() {
         files::hash(&snapshot.path).unwrap()
     );
     assert!(!directory.starts_with(root.path()));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            std::fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
-            0o700
-        );
-    }
+    let key = snapshot.path.clone();
+    assert!(!key.exists());
     drop(snapshot);
+    assert!(kassiber_paths::upload::read(&key).is_err());
     assert!(!directory.exists());
 }
 

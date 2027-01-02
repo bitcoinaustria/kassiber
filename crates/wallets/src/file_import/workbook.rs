@@ -348,7 +348,7 @@ impl Workbook {
             .with_hint("Re-save the file as .xlsx or CSV and try again."));
         }
         let file = std::path::Path::new(path);
-        if !file.is_file() {
+        if kassiber_paths::upload::bytes(file).is_none() && !file.is_file() {
             return Err(
                 AppError::new("not_found", format!("File not found: {path}"))
                     .with_hint("Check the path."),
@@ -479,7 +479,7 @@ fn reworded(mut error: AppError) -> AppError {
 fn delimited_bytes(path: &str) -> Result<Vec<u8>, AppError> {
     use std::io::Read;
     let mut bytes = vec![];
-    std::fs::File::open(path)
+    kassiber_paths::upload::open(path)
         .and_then(|f| f.take(MAX_DELIMITED_BYTES + 1).read_to_end(&mut bytes))
         .map_err(unreadable)?;
     if bytes.len() as u64 > MAX_DELIMITED_BYTES {

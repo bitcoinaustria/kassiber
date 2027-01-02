@@ -2344,7 +2344,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// book's profile, the format and the file's bytes, so a create or import
 /// that carries it refuses a file that changed since (`check_file_preview`).
 pub fn file_preview_token(profile: &str, format: Format, file: &str) -> Result<String, AppError> {
-    let bytes = std::fs::read(file).map_err(|_| {
+    let bytes = kassiber_paths::upload::read(file).map_err(|_| {
         AppError::new("not_found", format!("Source file not found: {file}"))
             .with_hint("Choose an existing local export file.")
     })?;
@@ -4151,6 +4151,12 @@ pub(crate) fn file_snapshot_bounded(file: &str, limit: u64) -> FileSnapshot {
     };
     if file.starts_with("inline:") {
         return nothing;
+    }
+    if let Some(b) = kassiber_paths::upload::bytes(file) {
+        return FileSnapshot {
+            sha256: (b.len() as u64 <= limit).then(|| sha256_hex(&b)),
+            size: Some(b.len() as i64),
+        };
     }
     let Ok(handle) = kassiber_paths::open_regular_nofollow(std::path::Path::new(file)) else {
         return nothing;
