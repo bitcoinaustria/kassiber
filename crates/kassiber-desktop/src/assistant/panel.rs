@@ -12,7 +12,7 @@ use rune::{Color, Cx, Drag, El, Key, KeyEvent, Phase, Tx, col, el, row, text};
 
 use super::composer::{self, Opts};
 use super::empty::{self, Host};
-use super::{Front, Menu, Surface, page};
+use super::{Front, Menu, Surface, page, pdf};
 use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
@@ -70,6 +70,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
         .unwrap_or(app.shell.window_w);
     let sheet = window > 0.0 && window < SHEET_BELOW && !super::expanded(app);
     let front = super::front(app);
+    let split =
+        (front == Some(Front::Assistant) && pdf::active(app)).then(|| pdf::Split::new(app, cx, tk));
     let front_label = match front {
         Some(Front::Assistant) => t("assistant:panel.title"),
         Some(Front::Surface(s)) => s.label(),
@@ -90,7 +92,29 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
         .fill(if sheet { tk.popover } else { tk.background });
     // Keep the modal sheet below its own tab menus and other overlays.
     let panel_layer = layer.len();
-    panel = panel.child(tab_bar(app, tk, sheet, layer));
+    if split.is_some() {
+        pdf::menu(app, tk, layer);
+    }
+    if let Some(split) = &split
+        && split.only_pdf(app)
+    {
+        return Some(
+            row()
+                .key("asst-dock")
+                .w(0.)
+                .min_w(0.)
+                .grow(1.)
+                .h_full()
+                .child(split.view(app, tk)),
+        );
+    }
+    panel = panel.child(tab_bar(
+        app,
+        tk,
+        sheet,
+        split.as_ref().is_some_and(|s| s.compact),
+        layer,
+    ));
     panel = match front {
         Some(Front::Assistant) => panel.child(body(app, cx, tk, sheet, layer)),
         Some(Front::Surface(s)) => {
@@ -150,6 +174,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
     };
     // The resize handle is absent when expanded. Keep the conversation in
     // the first child slot so Rune retains the same scroll viewport.
+    if let Some(split) = split {
+        return Some(split.with_chat(app, tk, outer, panel));
+    }
     outer = outer.child(panel.grow(1.0).min_w(0.0));
     if !app.detail.maximized {
         outer = outer.child(resize_handle(tk));
@@ -211,7 +238,7 @@ fn resize_handle(tk: &Tk) -> El {
 }
 
 /// The tab bar's ghost icon button (1.75 rem, the size of icon buttons in rows and bars).
-fn icon_xs(tk: &Tk, key: &str, glyph: &'static rune::Icon, label: String) -> El {
+pub(super) fn icon_xs(tk: &Tk, key: &str, glyph: &'static rune::Icon, label: String) -> El {
     crate::ui::button::icon_button(
         tk,
         key,
@@ -330,7 +357,10 @@ fn chip_tab(
         } else {
             tk.accent.alpha(0.6)
         })
-        .on_hover_change(move |a: &mut App, on: bool, _: &mut Tx| {
+        .on_hover_change(move |a: &mut App, on: bool, tx: &mut Tx| {
+            if which == Front::Assistant {
+                super::context::hover(a, on, tx);
+            }
             if on {
                 a.assistant.tab_hover = Some(which);
             } else if a.assistant.tab_hover == Some(which) {
@@ -373,6 +403,11 @@ fn chip_tab(
                 .checked(active)
                 .label(label.clone())
                 .focusable(active)
+                .on_focus_change(move |a: &mut App, on, tx| {
+                    if which == Front::Assistant {
+                        super::context::focus(a, on, tx);
+                    }
+                })
                 .on_press(move |a: &mut App| super::set_front(a, which))
                 .on_key(
                     move |a: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
@@ -403,7 +438,10 @@ pub fn assistant_tab(app: &App, tk: &Tk) -> El {
         t("assistant:panel.title"),
         t("assistant:panel.close"),
         close,
-        |a| a.assistant.tab_open = false,
+        |a| {
+            a.assistant.thread.pdf = Default::default();
+            a.assistant.tab_open = false;
+        },
     )
 }
 
@@ -441,7 +479,7 @@ fn own_tabs(app: &App, tk: &Tk) -> Vec<El> {
 }
 
 /// The tab bar (`h-10 border-b border-border/60 px-2 gap-1`).
-fn tab_bar(app: &App, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
+fn tab_bar(app: &App, tk: &Tk, sheet: bool, compact_pdf: bool, layer: &mut Vec<El>) -> El {
     let a = &app.assistant;
     let mut tabs = row()
         .gap(tk.r(0.25))
@@ -458,6 +496,7 @@ fn tab_bar(app: &App, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
             any = true;
         }
     }
+    super::context::mount(app, tk, layer);
     let add_open = a.menu == Some(Menu::PanelAdd);
     let add = icon_xs(tk, "asst-add-surface", &I::PLUS, t("assistant:panel.add")).menu_trigger(
         add_open,
@@ -480,7 +519,9 @@ fn tab_bar(app: &App, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
     let mut right = row().gap(tk.r(0.125)).center_y();
     if super::front(app) == Some(Front::Assistant) {
         if a.streaming {
-            let label = if a.queued.is_empty() {
+            let label = if !a.pending_consents.is_empty() {
+                t("assistant:consent.waiting")
+            } else if a.queued.is_empty() {
                 t("assistant:dock.working")
             } else {
                 crate::i18n::tc("assistant:dock.workingQueued", a.queued.len(), &[])
@@ -496,7 +537,7 @@ fn tab_bar(app: &App, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
         if a.incognito {
             right = right.child(page::incognito_marker(app, tk));
         }
-        let open = matches!(a.menu, Some(Menu::More | Menu::History));
+        let open = matches!(a.menu, Some(Menu::More | Menu::History | Menu::Files));
         right = right.child(
             icon_xs(
                 tk,
@@ -512,7 +553,14 @@ fn tab_bar(app: &App, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
             page::more_menu(app, tk, layer);
         }
     }
-    if sheet {
+    if super::front(app) == Some(Front::Assistant) && pdf::active(app) {
+        if compact_pdf {
+            right = right.child(
+                icon_xs(tk, "asst-pdf-show", &I::FILE, t("assistant:pdf.show"))
+                    .on_press(|a: &mut App| a.assistant.thread.pdf.chat = false),
+            );
+        }
+    } else if sheet {
         right = right.child(
             icon_xs(tk, "asst-hide", &I::X, t("assistant:panel.hide"))
                 .help(format!("{} (Esc)", t("assistant:panel.hide")))
@@ -978,6 +1026,56 @@ fn an_unanswered_failure_can_be_dismissed_inspected_and_retried() {
 }
 
 #[test]
+fn sent_attachments_can_be_removed_from_more_without_changing_the_message() {
+    use super::{
+        chat,
+        model::{FileState, Msg, Role},
+    };
+    let size = (1280., 800.);
+    let spec = rune::AppSpec::new("Assistant", size, chat::tests::ready_app, |app, cx| {
+        let mut layer = vec![];
+        let body = crate::shell::view(app, cx, &app.tk(), col(), &mut layer);
+        rune_kit::root(body, layer)
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.update(|a, tx| {
+        tx.instant();
+        a.onboarding.identity = Some(Default::default());
+        a.locked = false;
+        a.shell.window_w = size.0;
+        a.shell.window_h = size.1;
+        a.assistant.book = chat::book_now(a);
+        let mut pdf = super::synthetic::files().remove(1);
+        pdf.state = FileState::Sent;
+        let mut msg = Msg::new("q", Role::User, "Explain the numbers");
+        msg.attachments.push(pdf.view.clone());
+        a.assistant.messages.push(msg);
+        a.assistant.chat_files.push(pdf);
+        super::open_panel(a);
+    });
+    let settle = |rt: &mut rune::Runtime<App>| {
+        for _ in 0..8 {
+            rt.frame(1. / 60.);
+        }
+    };
+    settle(&mut rt);
+    assert!(rt.find("asst-attachments-panel").is_none());
+    for key in ["asst-more", "asst-menu-files", "asst-sent-file-0"] {
+        assert!(rt.find(key).is_some(), "{key}");
+        rt.click(key);
+        settle(&mut rt);
+    }
+    assert!(rt.state.assistant.chat_files.is_empty());
+    assert_eq!(rt.state.assistant.messages[0].attachments.len(), 1);
+    assert!(rt.state.assistant.menu.is_none());
+    rt.click("asst-more");
+    settle(&mut rt);
+    assert!(rt.find("asst-menu-history").is_some());
+    assert!(rt.find("asst-menu-files").is_none());
+    assert!(!rt.state.sent.iter().any(|(k, _)| k == "ai.chat"));
+}
+
+#[test]
 fn the_sidebar_expands_and_restores_one_conversation() {
     use super::{
         chat,
@@ -1001,6 +1099,7 @@ fn the_sidebar_expands_and_restores_one_conversation() {
         a.assistant.messages = (0..24)
             .map(|i| Msg::new(format!("q{i}"), Role::User, "Hello?"))
             .collect();
+        a.assistant.permission = super::PermissionMode::FullAccess;
         a.assistant.draft = rune::TextEdit::new("unfinished");
         a.assistant.panel_width = 512.;
         super::open_panel(a);
@@ -1049,9 +1148,12 @@ fn the_sidebar_expands_and_restores_one_conversation() {
         );
         assert_eq!(rt.state.back.len(), back);
         assert_eq!(super::screen::current(&rt.state), context);
+        assert!(rt.find("asst-context-page-panel").is_none());
+        assert!(rt.find("asst-attachments-panel").is_none());
         rt.click("asst-more");
         settle(&mut rt);
         for action in [
+            "asst-menu-page",
             "asst-menu-history",
             "asst-menu-incognito",
             "asst-export",
@@ -1072,6 +1174,12 @@ fn the_sidebar_expands_and_restores_one_conversation() {
             (menu[1] + menu[3] - last[1] - last[3]).abs() < 12.,
             "{menu:?} {last:?}"
         );
+        rt.click("asst-menu-page");
+        settle(&mut rt);
+        assert!(super::tray::build(&rt.state).screen.is_null());
+        rt.click("asst-menu-page");
+        settle(&mut rt);
+        assert_eq!(super::tray::build(&rt.state).screen, context);
         rt.update(|a, _| a.assistant.menu = None);
         settle(&mut rt);
     }
@@ -1225,4 +1333,83 @@ fn resizing_and_resetting_chat_preserves_the_transaction_width() {
     set_width(&mut a, None);
     assert_eq!(super::docked_width(&a), MIN_WIDTH);
     assert_eq!(a.detail.width, 750.);
+}
+
+#[test]
+fn quote_selection_attaches_only_the_highlight_and_keeps_the_draft() {
+    use super::{
+        chat,
+        model::{Msg, Role},
+    };
+    let size = (420., 640.);
+    let spec = rune::AppSpec::new("Assistant", size, chat::tests::ready_app, |app, cx| {
+        let mut layer = vec![];
+        let p = body(app, cx, &app.tk(), false, &mut layer);
+        rune_kit::root(col().w_full().h_full().child(p), layer)
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.state.assistant.book = chat::book_now(&rt.state);
+    rt.state.assistant.messages = vec![
+        Msg::new("q", Role::User, "My own words"),
+        Msg::new("a", Role::Assistant, "A **small** fee was charged."),
+    ];
+    chat::accept_recipient(&mut rt.state);
+    chat::replace_draft(&mut rt.state, "How much?", false);
+    let settle = |rt: &mut rune::Runtime<App>| {
+        for _ in 0..4 {
+            rt.frame(1. / 60.);
+        }
+    };
+    let press = |rt: &mut rune::Runtime<App>, key: &str| {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(rt);
+    };
+    settle(&mut rt);
+    let [x, y, _, h] = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref() == Some("A small fee was charged."))
+        .unwrap()
+        .rect;
+    let y = y + h / 2.;
+    rt.pointer_move(x + 1., y);
+    rt.pointer_down(x + 1., y);
+    rt.pointer_move(x + 65., y);
+    settle(&mut rt);
+    assert!(rt.find("asst-quote-selection").is_none());
+    rt.pointer_up(x + 65., y);
+    settle(&mut rt);
+    let excerpt = rt.selected_text().unwrap();
+    assert!(excerpt.contains("small") && !excerpt.contains("charged"));
+    press(&mut rt, "asst-quote-selection");
+    assert!(rt.find("asst-quote-comment").is_some());
+    press(&mut rt, "asst-quote-save");
+    assert_eq!(rt.state.assistant.draft.pills().count(), 1);
+    assert!(rt.state.assistant.draft.text.contains(&excerpt));
+    assert!(rt.state.assistant.draft.focused);
+    assert!(rt.find("asst-quote-selection").is_none());
+    rt.update(|_, tx| tx.select_text("asst-msg-q-body", 3..6));
+    settle(&mut rt);
+    press(&mut rt, "asst-quote-selection");
+    press(&mut rt, "asst-quote-save");
+    assert_eq!(rt.state.assistant.draft.pills().count(), 2);
+    let end = rt.state.assistant.draft.pills().next().unwrap().0.end;
+    rt.update(|s, tx| {
+        s.assistant.draft.set_caret(end);
+        tx.focus("asst-input-panel", true);
+    });
+    settle(&mut rt);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Backspace,
+        mods: Default::default(),
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.assistant.draft.pills().count(), 1);
+    assert!(!rt.state.sent.iter().any(|(k, _)| k == "ai.chat"));
+    chat::submit(&mut rt.state);
+    assert_eq!(rt.state.assistant.messages[2].content, "How much?\n\n> own");
+    assert!(rt.state.assistant.thread.quotes.is_empty());
 }

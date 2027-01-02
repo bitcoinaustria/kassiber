@@ -1937,7 +1937,7 @@ impl App {
         self.reports.diag.popup = None;
         // Replay consent and its passphrase belong to the book they were given for.
         self.reports.diag.replay = Default::default();
-        let mut a = std::mem::take(&mut *self.assistant);
+        let a = std::mem::take(&mut *self.assistant);
         self.assistant.selection = a.selection;
         self.assistant.selection_row = a.selection_row;
         self.assistant.effort = a.effort;
@@ -2009,7 +2009,6 @@ impl App {
                 old_groups,
                 old_period,
                 a.messages,
-                a.thread.take_markdown(),
             ));
         }
     }
@@ -2165,7 +2164,7 @@ impl App {
             && !crate::settings::showing(self)
             && (self.route.path() == to || self.route.0 == to)
         {
-            self.detail.maximized = false;
+            crate::assistant::collapse(self);
             self.shell.close_popups();
             return;
         }
@@ -2190,7 +2189,7 @@ impl App {
         self.native.find = None;
         crate::shell::on_leave(self);
         crate::shell::sidebar::reveal_route(self);
-        self.detail.maximized = false;
+        crate::assistant::collapse(self);
     }
 
     /// Back (⌘[, the title bar, mouse buttons, the history swipe). An entry the route guard
@@ -2202,7 +2201,7 @@ impl App {
             return;
         }
         if crate::assistant::expanded(self) {
-            self.detail.maximized = false;
+            crate::assistant::collapse(self);
             self.shell.close_popups();
             return;
         }

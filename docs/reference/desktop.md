@@ -125,6 +125,11 @@ remembers its active tab. The tab bar's maximize button gives the
 panel the whole page column. In an expanded chat, messages and the
 composer share a centered column up to 48 rem wide. The assistant
 remembers its own width when you drag the panel's left edge.
+Custom [charts in chat](ai.md#visuals-in-chat) appear inline in both
+layouts. Switch between lines and bars, hover to read exact values,
+expand the chart or use **…** to view the table or copy CSV.
+Hiding sensitive data hides the whole local chart, including its labels.
+
 Below 1024px the unexpanded panel appears as a sheet. It slides in
 from the right (always leaving a 48px strip in view) on a dimmed, softly
 blurred backdrop and is modal (focus moves in, the page is hidden from
@@ -2157,10 +2162,43 @@ renders an additional, sharper image of the current page from the same
 in-memory drawing. Escape closes the split preview. After saving, it returns to the
 page with the confirmation.
 
-Names and IDs are off by default. In Reports choose **This PDF** for a
-single version or **This visit** for subsequent exports until you revoke
-permission or leave Reports. Changing wallets, year or format clears the
-one-PDF permission. The expanded viewer also offers **Names and IDs for
+**Saved reports and [assistant analyses](ai.md#working-with-tables-and-cached-prices)**
+open in document tabs. Click a confirmed PDF,
+CSV or XLSX export filename to read it alongside the conversation. PDFs
+use the same paper and toolbar as Reports. Drag the
+divider to resize, or double-click it to restore the 40/60 split. Maximize
+the document to hide chat temporarily. Narrow windows show one pane at a
+time. The back arrow returns to chat and the file button brings the document back.
+Hover over a tab for the full filename. Click its close icon, middle-click
+the tab or press Escape to close the selected document. Right-click for
+file and tab actions. Closing the last document restores the previous panel.
+
+CSV and Excel previews are read-only. Scroll in either direction and select
+text to copy it. Use the tabs below the grid to switch worksheets or CSV
+tables. Each keeps its scroll position. The full report and wealth statement
+store their CSV tables in a ZIP. Austrian E 1kv uses a folder. Both open
+directly without unpacking anything.
+
+Use **Add to chat** in the document bar or a tab's context menu to attach
+the saved copy to your draft. For a CSV bundle this adds only the selected
+CSV. For Excel it adds the entire workbook. Type a question and send it
+when ready. While a saved document is open or a PDF or table is in the draft, ordinary
+questions omit the page behind the chat. Pinned items and explicit page requests
+keep their own context. Closing a tab leaves the attachment in place.
+Remove it from the draft or, after sending, use **More actions → Attachments**
+to stop including it in follow-ups. The original message keeps its file card.
+
+Up to four documents stay open per conversation. Opening a fifth closes the oldest.
+Each tab holds a snapshot of up to 32 MiB. Close and reopen the tab to read
+a changed file. Viewing a saved PDF requires
+the [local document reader](privacy-and-security.md#isolated-document-readers).
+If a preview is unavailable, use **Open externally**. Live report previews
+and saved tables work without the PDF reader.
+
+**Names and IDs** defaults to **Hidden**. Choose **This PDF only** for a
+single version or **Until I leave Reports** for subsequent exports. Choose
+**Hidden** to revoke permission. Changing wallets, year or format clears the
+one-PDF permission. The standalone viewer also offers **Names and IDs for
 this PDF only** in **PDF options**. Exit tax has its own switch.
 The Reports setting covers tax, accounting, wealth and summary exports.
 While it is on, the Exports header shows **With names and IDs**. Click

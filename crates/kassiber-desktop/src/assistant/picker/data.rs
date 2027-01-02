@@ -15,6 +15,7 @@ pub struct ModelRow {
     pub id: String,
     pub display_name: Option<String>,
     pub owned_by: Option<String>,
+    pub api_format: Option<String>,
     pub source_provider: Option<String>,
     /// `local` | `remote` | `tee`.
     pub privacy_posture: Option<String>,
@@ -53,6 +54,7 @@ impl ModelRow {
             id: v["id"].as_str()?.to_owned(),
             display_name: s("display_name"),
             owned_by: s("owned_by"),
+            api_format: s("api_format"),
             source_provider: s("source_provider"),
             privacy_posture: s("privacy_posture"),
             privacy_reason: s("privacy_reason"),
@@ -620,6 +622,16 @@ pub fn fast_mode(
     p: Option<&Provider>,
     model: Option<&ModelRow>,
 ) -> (bool, Option<String>, Option<&'static str>) {
+    // The daemon derives each proxy row's format from the checked family,
+    // including namespaced aliases. Only Codex goes over Responses.
+    if p.is_some_and(|p| p.kind == "cli_proxy") {
+        let eligible = model.is_some_and(|m| {
+            m.api_format.as_deref() == Some("responses")
+                && runs_assistant(m)
+                && m.supports_fast_mode != Some(false)
+        });
+        return (eligible, None, Some("cli_proxy"));
+    }
     let Some(runtime) = p.and_then(|p| native_runtime(&p.base_url)) else {
         return (false, None, None);
     };
@@ -786,6 +798,32 @@ mod tests {
             &serde_json::json!({"providers": [{"name": name, "base_url": url, "kind": kind}]}),
         )
         .remove(0)
+    }
+
+    #[test]
+    fn proxy_speed_depends_on_checked_format_and_chat_support() {
+        let proxy = provider("proxy", "http://localhost:8317/v1", "cli_proxy");
+        let other = provider("other", "http://localhost:8317/v1", "remote");
+        assert!(!fast_mode(Some(&proxy), None).0);
+        for (row, expected) in [
+            (
+                serde_json::json!({"id":"work/alias","api_format":"responses"}),
+                true,
+            ),
+            (
+                serde_json::json!({"id":"gpt-6","api_format":"chat_completions","supports_fast_mode":true}),
+                false,
+            ),
+            (serde_json::json!({"id":"gpt-6","owned_by":"openai"}), false),
+            (
+                serde_json::json!({"id":"gpt-image","unsupported_reason":"not_a_chat_model"}),
+                false,
+            ),
+        ] {
+            let model = ModelRow::parse(&row).unwrap();
+            assert_eq!(fast_mode(Some(&proxy), Some(&model)).0, expected);
+            assert!(!fast_mode(Some(&other), Some(&model)).0);
+        }
     }
 
     #[test]

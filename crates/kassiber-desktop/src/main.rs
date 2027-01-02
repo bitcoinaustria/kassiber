@@ -618,22 +618,16 @@ fn main() {
     .on_close_request(native::lifecycle::close)
     .on_quit_request_with_reason(native::lifecycle::quit)
     .on_memory_warning(|a, _| {
-        // Keep selections, zoom and drafts. Geometry and markdown are computed
-        // locally and can be rebuilt from the existing snapshot on demand.
+        // Keep selections, zoom and drafts. Chart geometry can be rebuilt
+        // from the existing snapshot. Rune owns the Markdown cache.
         if a.locked || a.native.hidden || !matches!(a.route.path(), "/overview" | "/") {
             drop(a.chart.install(None, None));
         }
         a.txs.invalidate_wallet_labels();
-        if !assistant::assistant_in_view(a) && a.route.path() != "/assistant" {
-            drop(a.assistant.thread.take_markdown());
-        }
         false
     })
     .on_rest(|a, _| {
         txdetail::graph::reclaim();
-        if a.route.path() != "/assistant" && !assistant::panel_shown(a) {
-            drop(a.assistant.thread.take_markdown());
-        }
         if a.shell.popup.is_none() {
             a.shell.clear_search_cache();
         }

@@ -145,11 +145,13 @@ pub fn user(app: &App, tk: &Tk, m: &Msg) -> El {
         }
         c = c.child(files);
     }
-    let mut body = text(m.content.clone())
+    let body = text(m.content.clone())
+        .key(format!("{key}-body"))
         .font(tk.tsm(400.0))
         .color(tk.fg)
         .wrap_anywhere()
         .selectable(true);
+    let mut body = super::super::quote::selectable(body, &m.id);
     let mut bubble = col()
         .max_w(max_w(width))
         .radius(tk.r(1.0))
@@ -1199,7 +1201,7 @@ fn failure(app: &App, tk: &Tk, m: &Msg, key: &str) -> El {
     card.child(actions)
 }
 
-pub fn assistant(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>) -> El {
+pub fn assistant(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>, reports: &[&str]) -> El {
     let key = format!("asst-msg-{}", m.id);
     let streaming = matches!(m.status, MsgStatus::Streaming | MsgStatus::Pending);
     // The reply in the order it arrived: its work (steps and cards), then the answer it ends
@@ -1326,19 +1328,10 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>) -> El {
         } else {
             for (index, result) in results.iter().enumerate() {
                 if let Some(name) = result["report_filename"].as_str() {
-                    if super::report::allowed(app, name) {
-                        let file = name.to_owned();
-                        c = c.child(
-                            text(name.to_owned())
-                                .font(tk.tsm(400.0))
-                                .wrap_anywhere()
-                                .link(
-                                    rune::Link::new(0..name.len(), "report").label(name.to_owned()),
-                                )
-                                .on_link(move |app: &mut App, _, _: &mut Tx| {
-                                    super::report::open(app, &file)
-                                }),
-                        );
+                    if reports.contains(&name)
+                        && !answer.is_some_and(|s| md::links_report(split_checkpoint(s).0, name))
+                    {
+                        c = c.child(md::report_link(tk, name));
                     }
                 } else if result.get("chart").is_some() {
                     if let Some(v) = visual::local_chart(&m.id, index, result) {
@@ -1358,11 +1351,11 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>) -> El {
     }
     if let Some(answer) = answer {
         let (prose, packet) = split_checkpoint(answer);
-        let mut answer =
-            col()
-                .w_full()
-                .min_w(0.0)
-                .child(md::view(app, tk, &key, prose, md::Look::Answer));
+        let body = col()
+            .w_full()
+            .min_w(0.0)
+            .child(md::answer(app, tk, &key, prose, reports, streaming));
+        let mut answer = super::super::quote::selectable(body, &m.id);
         if has_work {
             answer = answer.mt(tk.r(0.25));
         }
@@ -1854,7 +1847,7 @@ mod tests {
             msg.provenance = Some(serde_json::json!({"privacy_receipt":{
                 "remote_provider":true,"tools_denied":2,"cross_book_data_disclosed":true
             }}));
-            assistant(app, &app.tk(), &msg, &mut vec![])
+            assistant(app, &app.tk(), &msg, &mut vec![], &[])
         }
         let size = (580.0, 260.0);
         let mut rt = rune::App::new(rune::AppSpec::new(

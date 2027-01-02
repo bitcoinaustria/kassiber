@@ -20,13 +20,16 @@ pub mod chat;
 pub mod checks;
 pub mod closed;
 pub mod composer;
+mod context;
 pub mod empty;
 pub mod evidence;
 pub mod model;
 pub mod motion;
 pub mod page;
 pub mod panel;
+mod pdf;
 pub mod picker;
+mod quote;
 pub mod screen;
 pub mod setup;
 pub mod stream;
@@ -71,6 +74,8 @@ pub enum Menu {
     More,
     /// The same menu with its History submenu open.
     History,
+    /// Previously sent attachments available for follow-up questions.
+    Files,
     /// The panel's `+` (Open in side panel) menu.
     PanelAdd,
 }
@@ -188,8 +193,6 @@ pub struct Ui {
     pub chat_files: Vec<ChatFile>,
     /// The queue tray row whose ⋯ menu is open (its queued question's id).
     pub queue_menu: Option<String>,
-    /// The composer whose "files in this chat" list is open (its host: `page`, `panel`, `bar`).
-    pub files_menu: Option<&'static str>,
     pub focus: Option<Focus>,
     /// `assistantModelSelection`: (provider, model). Set it with [`choose`], which records the
     /// row it names.
@@ -226,12 +229,8 @@ pub struct Ui {
     pub hidden_open: Option<(Kind, String)>,
     /// The Transactions chart selection removed from the tray, kept out until it changes.
     pub hidden_chart: Option<crate::transactions::model::ChartSel>,
-    /// The page card is removed: the next question leaves the page out (`tray::toggle_page`).
+    /// Omit page context from the next question (More actions).
     pub page_off: bool,
-    /// The route of the page context this conversation last shared with a question. While the
-    /// open page is still that one, the composer draws it as a one-line pill instead of the
-    /// card (`tray::page_known`); the page is sent with every question either way.
-    pub page_shared: Option<String>,
     /// Bumped by every fresh conversation (`generationRef`) and every submit (`promptRevisionRef`).
     pub generation: u64,
     pub prompt_revision: u64,
@@ -270,6 +269,7 @@ pub struct Ui {
     pub seen_detail: Option<u64>,
     /// The tab chip under the pointer (its icon turns into the close mark).
     pub tab_hover: Option<Front>,
+    context: context::Card,
     // ---- Overlays and reads ----
     pub menu: Option<Menu>,
     pub providers: Load<Vec<Provider>>,
@@ -338,7 +338,6 @@ impl Default for Ui {
             files: vec![],
             chat_files: vec![],
             queue_menu: None,
-            files_menu: None,
             focus: None,
             selection: None,
             selection_row: None,
@@ -358,7 +357,6 @@ impl Default for Ui {
             hidden_open: None,
             hidden_chart: None,
             page_off: false,
-            page_shared: None,
             generation: 0,
             prompt_revision: 0,
             turn_generation: 0,
@@ -379,6 +377,7 @@ impl Default for Ui {
             opened_for: false,
             seen_detail: None,
             tab_hover: None,
+            context: Default::default(),
             menu: None,
             providers: Load::Idle,
             runtime: vec![],
@@ -422,7 +421,14 @@ pub fn owns(path: &str) -> bool {
 }
 
 pub fn expanded(app: &App) -> bool {
-    app.detail.maximized && assistant_in_view(app)
+    assistant_in_view(app) && (app.detail.maximized || pdf::active(app))
+}
+
+/// Leave both forms of expansion on navigation. Report tabs only hold
+/// previews. Drafts and staged copies belong to the conversation.
+pub fn collapse(app: &mut App) {
+    app.assistant.thread.pdf = Default::default();
+    app.detail.maximized = false;
 }
 
 pub fn expand(app: &mut App) {
@@ -542,6 +548,7 @@ pub fn close_surface(app: &mut App, s: Surface) {
 
 /// Hides the panel, keeping its tabs (`setRightPanelOpen(false)` also restores a maximized panel).
 pub fn hide_panel(app: &mut App) {
+    app.assistant.thread.pdf = Default::default();
     app.prefs.right_panel_open = false;
     app.detail.maximized = false;
     app.detail.tab_menu = None;
@@ -591,7 +598,14 @@ pub fn pick_front(tabs: &[Front], remembered: Front) -> Option<Front> {
 /// Every frame: start the reads the current route needs (local reads only), advance timers.
 /// True when anything changed.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
-    let mut changed = false;
+    // Welcome has no assistant, even if the last book left the panel or composer open.
+    // A read against the default book could trigger an unlock challenge, retiring
+    // the session that is preparing a demo. Mount only once the chosen book is ready.
+    if crate::onboarding::shows(app) || app.switching() {
+        return false;
+    }
+    let mut changed = pdf::poll(app, tx);
+    changed |= context::poll(app, tx);
     let visible = assistant_in_view(app);
     // The closed bar's composer sends too, so it reads the providers as the panel does.
     if (panel_shown(app) || closed::bar_mode(app).is_some())
@@ -816,6 +830,7 @@ pub fn choose(app: &mut App, row: RowId, model: String) {
         || app.assistant.selection_row.as_ref() != Some(&row)
     {
         chat::hold_queue(app);
+        app.assistant.fast_mode = false;
     }
     app.assistant.selection = Some(selection);
     app.assistant.selection_row = Some(row);
@@ -1207,11 +1222,18 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(ev.key, Key::Escape) && app.assistant.queue_menu.take().is_some() {
         return true;
     }
-    if matches!(ev.key, Key::Escape) && app.assistant.files_menu.take().is_some() {
-        return true;
-    }
     if app.assistant.menu.is_some() && matches!(ev.key, Key::Escape) {
         app.assistant.menu = None;
+        return true;
+    }
+    if matches!(ev.key, Key::Escape) && app.assistant.context.open {
+        context::dismiss(app);
+        return true;
+    }
+    if matches!(ev.key, Key::Escape) && assistant_in_view(app) && pdf::active(app) {
+        if app.assistant.thread.pdf.menu.take().is_none() {
+            pdf::close_current(app);
+        }
         return true;
     }
     // ⌘I / Ctrl+I shows and hides the whole side panel in its last state.
@@ -1254,12 +1276,6 @@ fn scene_model(a: &mut App) {
     choose_here(a, "ollama", "qwen3.6:35b");
 }
 
-/// SYNTHETIC: a question of this chat already shared the open page (`tray::page_known`).
-fn scene_page_shared(a: &mut App) {
-    let page = screen::current(a);
-    a.assistant.page_shared = page["route"].as_str().map(str::to_owned);
-}
-
 fn scene_surface(a: &mut App, s: Surface) {
     a.prefs.developer_tools = true;
     scene_panel(a);
@@ -1288,6 +1304,16 @@ fn worked_open(a: &mut App) {
         a.assistant.thread.toggles.insert(k.into(), true);
     }
     synthetic::load_worked(a);
+}
+
+fn expired_consent(a: &mut App) {
+    synthetic::load_consent(a);
+    a.assistant.pending_consents.clear();
+    stream::apply_record(
+        &mut a.assistant.messages[1],
+        &json!({"kind":"ai.chat.tool_result","data":{"call_id":"cc2","ok":false,"reason":"consent_timeout"}}),
+        false,
+    );
 }
 
 /// SYNTHETIC: every name the assistant shows made too long for its box: staged and sent files,
@@ -1350,6 +1376,12 @@ fn scene_share(a: &mut App, prompt: &str, source: &str, output: Value) {
     let call = &mut a.assistant.messages[1].tool_calls[1];
     call.name = card.name.clone();
     call.arguments = card.arguments_preview.clone();
+}
+
+fn scene_searches(a: &mut App, searches: Value) {
+    let card = &mut a.assistant.pending_consents[0];
+    card.arguments_preview["searches"] = searches;
+    a.assistant.messages[1].tool_calls[1].arguments = card.arguments_preview.clone();
 }
 
 /// The expanded Assistant with one way of the setup opened, and a preset chosen.
@@ -1446,6 +1478,25 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         synthetic::load_basics(a);
         a.assistant.menu = Some(Menu::More);
+    }),
+    ("assistant-context", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_report(a);
+        let mut f = synthetic::files().remove(0);
+        f.state = model::FileState::Sent;
+        a.assistant.chat_files.push(f);
+        a.assistant.context.open = true;
+    }),
+    ("assistant-sent-files", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_basics(a);
+        a.assistant.chat_files = synthetic::files();
+        for file in &mut a.assistant.chat_files {
+            file.state = model::FileState::Sent;
+        }
+        a.assistant.menu = Some(Menu::Files);
     }),
     ("assistant-history", |a| {
         scene_page(a);
@@ -1544,13 +1595,14 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_model(a);
         scene_panel(a);
     }),
-    // The page card removed: the next question leaves the page out.
+    // The next question leaves the page out.
     ("assistant-panel-transactions-page-off", |a| {
         a.navigate("/transactions");
         crate::transactions::prime(a, false);
         scene_model(a);
         scene_panel(a);
         a.assistant.page_off = true;
+        a.assistant.menu = Some(Menu::More);
     }),
     // The panel's own surfaces (developer tools on, as their pages need).
     ("assistant-panel-logs", |a| scene_surface(a, Surface::Logs)),
@@ -1657,10 +1709,70 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         synthetic::load(a);
     }),
+    ("assistant-code", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_code(a);
+    }),
     ("assistant-thread-basics", |a| {
         scene_model(a);
         scene_page(a);
         synthetic::load_basics(a);
+    }),
+    ("assistant-checklist", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_checklist(a);
+    }),
+    ("assistant-tables", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_report(a);
+        for name in [
+            "kassiber-austrian-e1kv-2025.xlsx",
+            "kassiber-transactions-2025.csv",
+            "kassiber-report-2026.zip",
+            "kassiber-austrian-e1kv-2025-csv-20261231",
+        ] {
+            let mut reply = model::Msg::new(name, model::Role::Assistant, format!("`{name}`"));
+            reply.provenance = Some(json!({"local_results":[{"report_filename":name}]}));
+            a.assistant.messages.push(reply);
+        }
+        a.assistant.context.open = true;
+    }),
+    ("assistant-report", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_report(a);
+    }),
+    ("assistant-reports", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_report(a);
+        let other = "kassiber-tax-2026.pdf";
+        let mut reply = model::Msg::new(
+            "second",
+            model::Role::Assistant,
+            format!("**Tax PDF** · `{other}`"),
+        );
+        reply.provenance = Some(json!({"local_results":[{"report_filename":other}]}));
+        a.assistant.messages.push(reply);
+    }),
+    ("assistant-quotes", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_basics(a);
+        quote::sample(a, "One Kraken withdrawal has no price", "Which withdrawal?");
+        quote::sample(a, "Journals were processed before the last import.", "");
+        a.assistant.draft.insert("What do I do next?");
+    }),
+    ("assistant-panel-quotes", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_basics(a);
+        quote::sample(a, "One Kraken withdrawal has no price", "Which withdrawal?");
+        quote::sample(a, "Journals were processed before the last import.", "");
+        a.assistant.draft.insert("What do I do next?");
     }),
     ("assistant-thread-open", |a| {
         scene_model(a);
@@ -1692,6 +1804,21 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_model(a);
         scene_panel(a);
         synthetic::load_books(a);
+    }),
+    ("assistant-chart", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_chart(a, "line");
+    }),
+    ("assistant-chart-dense", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_dense_chart(a);
+    }),
+    ("assistant-panel-chart", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_chart(a, "bar");
     }),
     ("assistant-thread-visuals", |a| {
         scene_model(a);
@@ -1737,6 +1864,11 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("assistant-picker-model", picker::scene_model),
     ("assistant-picker-effort", picker::scene_effort),
     ("assistant-picker-permission", picker::scene_permission),
+    ("assistant-picker-auto-book", |a| {
+        picker::scene_effort(a);
+        a.assistant.permission = PermissionMode::Auto;
+        a.assistant.picker.perm_open = Some("panel");
+    }),
     ("assistant-picker-search", picker::scene_search),
     // SYNTHETIC: the favorites store is empty on a fresh book.
     ("assistant-picker-favorites", picker::scene_favorites),
@@ -1745,6 +1877,14 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("assistant-picker-trigger", picker::scene_trigger_traits),
     // SYNTHETIC (a cached Ollama listing; nothing is checked): the overhauled picker's states.
     ("assistant-picker-models", picker::scene_models),
+    ("assistant-picker-standard", |a| {
+        scene_page(a);
+        picker::scene_speed(a, false);
+    }),
+    ("assistant-picker-fast", |a| {
+        scene_page(a);
+        picker::scene_speed(a, true);
+    }),
     ("assistant-picker-highlight", picker::scene_highlight),
     (
         "assistant-picker-search-models",
@@ -1806,6 +1946,23 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.assistant.permission = PermissionMode::Auto;
         chat::accept_recipient(a);
         chat::set_permission_mode(a, PermissionMode::FullAccess);
+    }),
+    // SYNTHETIC: review the destination of a restored Auto conversation.
+    ("assistant-reopened-auto", |a| {
+        choose_here(a, "claude", "opus");
+        scene_page(a);
+        picker::poll(a, &mut Tx::default());
+        a.assistant.messages = vec![
+            Msg::new("q", model::Role::User, "Show my wallet balances."),
+            Msg::new(
+                "a",
+                model::Role::Assistant,
+                "The balances are based on the last sync.",
+            ),
+        ];
+        a.assistant.permission = PermissionMode::Auto;
+        chat::replace_draft(a, "What were the five largest movements?", false);
+        chat::review_draft(a);
     }),
     // A short question typed with a model chosen: the send button is live.
     ("assistant-typed-send", |a| {
@@ -1911,6 +2068,79 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         synthetic::load_consent(a);
     }),
+    ("assistant-thread-verified-export", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+        a.assistant.messages[0].content = "Save a verified Excel report for Summit.".into();
+        let response = &mut a.assistant.messages[1];
+        response.thinking_segments.clear();
+        let card = &mut a.assistant.pending_consents[0];
+        card.name = "ui.reports.export".into();
+        card.egresses = false;
+        card.reversible = false;
+        card.can_allow_session = false;
+        card.arguments_preview =
+            json!({"report":"full","format":"xlsx","wallet":"Summit","verify":true});
+        let call = &mut response.tool_calls[1];
+        call.name = card.name.clone();
+        call.arguments = card.arguments_preview.clone();
+    }),
+    ("assistant-thread-analysis", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+        a.assistant.messages[0].content =
+            "Convert this spreadsheet to EUR and save the result in Excel.".into();
+        let response = &mut a.assistant.messages[1];
+        response.thinking_segments.clear();
+        let card = &mut a.assistant.pending_consents[0];
+        card.name = "ai.save_analysis".into();
+        card.egresses = false;
+        card.reversible = false;
+        card.can_allow_session = false;
+        card.arguments_preview = json!({"format":"xlsx","rows":500});
+        response.tool_calls[0].name = "ui.chat_files.inspect".into();
+        let call = &mut response.tool_calls[1];
+        call.name = card.name.clone();
+        call.arguments = card.arguments_preview.clone();
+    }),
+    ("assistant-thread-signers", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+        a.assistant.messages[0].content = "Who signed the payments?".into();
+        let response = &mut a.assistant.messages[1];
+        response.thinking_segments.clear();
+        let card = &mut a.assistant.pending_consents[0];
+        card.name = "ui.wallets.signers".into();
+        card.egresses = false;
+        card.can_allow_session = false;
+        card.arguments_preview = json!({"provider":"Example AI","wallet":"Reserve"});
+        let call = &mut response.tool_calls[1];
+        call.name = card.name.clone();
+        call.arguments = card.arguments_preview.clone();
+    }),
+    ("assistant-thread-local-errors", |a| {
+        scene_model(a);
+        scene_page(a);
+        a.assistant.synthetic = true;
+        for (code, prompt) in [
+            ("ai_calculation", "Compare monthly totals."),
+            ("ai_worker", "Check my wallets."),
+        ] {
+            let mut answer = model::Msg::new(code, model::Role::Assistant, "");
+            answer.status = model::MsgStatus::Error;
+            answer.error_code = Some(code.into());
+            answer.error_message = Some(code.into());
+            a.assistant.messages.push(model::Msg::new(
+                format!("q-{code}"),
+                model::Role::User,
+                prompt,
+            ));
+            a.assistant.messages.push(answer);
+        }
+    }),
     ("assistant-panel-private", |a| {
         scene_share(
             a,
@@ -1961,10 +2191,11 @@ pub const SCENES: &[crate::app::Scene] = &[
             "Which payments match these invoices?",
             "ui.transactions.search",
             json!({"ok":true,"total":2,"hasMore":false,"observations":[
-                {"id":"entry-1","account":"Summit","direction":"outbound","asset":"BTC","principal":"0.00302311","occurredAt":"2025-01-04T00:00:00Z","kind":"withdrawal","feeMsat":0},
+                {"id":"entry-1","account":"Summit","direction":"outbound","asset":"BTC","principal":"0.00302311","occurredAt":"2025-01-04T00:00:00Z","kind":"withdrawal","feeMsat":0,"fiatCurrency":"EUR","fiatValue":-283.41,"pricingSourceKind":"manual","pricingQuality":"exact"},
                 {"id":"entry-2","account":"Summit","direction":"outbound","asset":"BTC","principal":"0.00210001","occurredAt":"2025-04-04T00:00:00Z","kind":"withdrawal","feeMsat":0}
             ]}),
         );
+        scene_searches(a, json!([{"query":"invoice","query_field":"note"}]));
     }),
     ("assistant-panel-many-share", |a| {
         let results: Vec<_> = (0..8)
@@ -1988,12 +2219,19 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("assistant-panel-batch-share", |a| {
         scene_share(
             a,
-            "Compare my 2025 deposits and withdrawals.",
+            "Compare deposits from Ridge and withdrawals for equipment.",
             "ui.transactions.batch",
             json!({"results":[
                 {"ok":true,"total":3,"individual_legs":true,"includes_excluded":true,"groups":[{"count":3,"asset":"BTC","direction":"inbound","principal":"0.12014783","fee":"0","walletDelta":"0.12014783"}]},
                 {"ok":true,"total":5,"individual_legs":true,"includes_excluded":true,"groups":[{"count":5,"asset":"BTC","direction":"outbound","principal":"0.07719812","fee":"0.00000123","walletDelta":"-0.07719935"}]}
             ]}),
+        );
+        scene_searches(
+            a,
+            json!([
+                {"query":"Ridge","query_field":"counterparty"},
+                {"query":"equipment","query_field":"note"}
+            ]),
         );
     }),
     ("assistant-panel-totals-share", |a| {
@@ -2108,6 +2346,27 @@ pub const SCENES: &[crate::app::Scene] = &[
         synthetic::load_consent(a);
         chat::send_consent(a, "cc2", "deny");
     }),
+    ("assistant-thread-consent-timeout", |a| {
+        scene_model(a);
+        scene_page(a);
+        expired_consent(a);
+    }),
+    ("assistant-panel-consent-timeout", |a| {
+        scene_model(a);
+        scene_panel(a);
+        expired_consent(a);
+        a.assistant.messages[1].status = model::MsgStatus::Done;
+        a.assistant.streaming = false;
+    }),
+    ("assistant-thread-consent-timeout-open", |a| {
+        scene_model(a);
+        scene_page(a);
+        expired_consent(a);
+        a.assistant
+            .thread
+            .toggles
+            .insert("asst-step-call-ca1-cc2-open".into(), true);
+    }),
     ("assistant-thread-consent-denied-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         scene_model(a);
@@ -2191,33 +2450,28 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_model(a);
         scene_page(a);
         synthetic::load_queue(a, 3);
-        scene_page_shared(a);
     }),
     ("assistant-thread-queue-light", |a| {
         a.prefs.theme = crate::app::ThemeMode::Light;
         scene_model(a);
         scene_page(a);
         synthetic::load_queue(a, 3);
-        scene_page_shared(a);
     }),
     ("assistant-thread-queue-long", |a| {
         scene_model(a);
         scene_page(a);
         synthetic::load_queue(a, 5);
-        scene_page_shared(a);
     }),
     ("assistant-panel-queue", |a| {
         scene_model(a);
         scene_panel(a);
         synthetic::load_queue(a, 3);
-        scene_page_shared(a);
     }),
     // The ⋯ menu of the second row (Move to front).
     ("assistant-thread-queue-menu", |a| {
         scene_model(a);
         scene_page(a);
         synthetic::load_queue(a, 3);
-        scene_page_shared(a);
         a.assistant.queue_menu = Some("sq1".into());
     }),
     // SYNTHETIC: a reply that narrates between its calls, in the order it arrived: a sentence,
@@ -2253,31 +2507,11 @@ pub const SCENES: &[crate::app::Scene] = &[
             .insert("asst-work-ia1".into(), true);
         synthetic::load_interleaved(a, true);
     }),
-    // SYNTHETIC: a page this chat already shared with a question is a one-line pill beside
-    // the files the next message adds; left out, the pill is dimmed and struck.
-    ("assistant-thread-pill", |a| {
+    ("assistant-thread-files", |a| {
         scene_model(a);
         scene_page(a);
         synthetic::load(a);
-        scene_page_shared(a);
         a.assistant.files = synthetic::files();
-    }),
-    ("assistant-panel-transactions-pill", |a| {
-        a.navigate("/transactions");
-        crate::transactions::prime(a, false);
-        scene_model(a);
-        scene_panel(a);
-        synthetic::load(a);
-        scene_page_shared(a);
-    }),
-    ("assistant-panel-transactions-pill-off", |a| {
-        a.navigate("/transactions");
-        crate::transactions::prime(a, false);
-        scene_model(a);
-        scene_panel(a);
-        synthetic::load(a);
-        scene_page_shared(a);
-        a.assistant.page_off = true;
     }),
     // SYNTHETIC: one failure, with the same message in both state fields.
     ("assistant-thread-error", |a| {
@@ -2306,7 +2540,6 @@ pub const SCENES: &[crate::app::Scene] = &[
                 stopping: false,
                 prompt: a.assistant.messages[0].content.clone(),
                 parked: Some(tray::capture(a, book)),
-                previous_page: None,
                 new_files: vec![],
                 carried: vec![],
                 sent_keys: vec![],
@@ -2378,6 +2611,20 @@ pub const SCENES: &[crate::app::Scene] = &[
         setup_way(a, "local", Some("openai-compatible"))
     }),
     // SYNTHETIC: Test connection answered with three models (no probe is started).
+    ("assistant-setup-proxy-tested", |a| {
+        use crate::settings::aiform::{self as af, Slot};
+        setup_way(a, "app", Some("cli-proxy"));
+        let f = af::form_mut(a, Slot::Assistant);
+        f.base_url = rune::TextEdit::new("http://localhost:8317/v1");
+        f.remote_ack = true;
+        f.test = af::TestRun {
+            state: "no_model",
+            target: af::test_fingerprint(f),
+            listing: af::listing_fingerprint(f),
+            data: json!({"model_count": 24, "models": (0..24).map(|id| json!({"id":format!("alias-{id}")})).collect::<Vec<_>>()}),
+            ..Default::default()
+        };
+    }),
     ("assistant-setup-local-tested", |a| {
         setup_way(a, "local", Some("ollama"));
         setup_tested(a);

@@ -95,9 +95,34 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     stats::on_reply(app, tag, r);
 }
 
-/// The edit mode's clock: the long press and the wiggle. True when the view changed.
+/// The plot can stay mounted but inert under a maximized panel. Its tooltip
+/// lives in the window layer, outside the page's clip and accessibility tree.
+pub(crate) fn chart_covered(app: &App) -> bool {
+    !matches!(app.route.path(), "/" | "/overview")
+        || app.locked
+        || crate::onboarding::shows(app)
+        || app.onboarding.import_root_error.is_some()
+        || crate::settings::showing(app)
+        || crate::assistant::expanded(app)
+        || ((app.detail.maximized || crate::txdetail::view::sheet_mode(app))
+            && (crate::assistant::panel_shown(app) || crate::assistant::detail_in_view(app)))
+}
+
+/// A hidden plot may never receive a pointer leave. Forget the hover so
+/// restoring the page cannot bring the old balance or transaction back.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
-    grid::poll(app, tx)
+    let changed = grid::poll(app, tx);
+    if (app.chart.hover != [None; 2]
+        || app.chart.hover_dot != [None; 2]
+        || app.chart.cross_y != [None; 2])
+        && chart_covered(app)
+    {
+        app.chart.hover = [None; 2];
+        app.chart.hover_dot = [None; 2];
+        app.chart.cross_y = [None; 2];
+        return true;
+    }
+    changed
 }
 
 /// Keys while the Overview is shown (Escape closes its sheets and dialogs); true consumes.
@@ -130,6 +155,63 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 pub fn open_transaction_detail(app: &mut App, id: &str) {
     // The shared docked panel (txdetail), as the web's Overview now uses.
     crate::txdetail::open(app, id, "details");
+}
+
+#[test]
+fn narrow_overview_allows_hover_after_hiding_retained_detail() {
+    let mut a = crate::app::tests::quiet_app();
+    a.onboarding.identity = Some(Default::default());
+    a.route = crate::app::Route("/overview".into());
+    a.shell.window_w = 720.;
+    a.prefs.ai_features = true;
+    open_transaction_detail(&mut a, "test");
+    a.prefs.right_panel_open = true;
+    crate::assistant::set_front(&mut a, crate::assistant::Front::Detail);
+    assert!(crate::assistant::detail_in_view(&a));
+    assert!(chart_covered(&a));
+    crate::assistant::hide_panel(&mut a);
+    assert!(a.detail.open.is_some());
+    assert!(!chart_covered(&a));
+}
+
+#[test]
+fn maximized_assistant_drops_overview_hover_even_without_pointer_leave() {
+    let size = (2000., 1255.);
+    let spec = rune::AppSpec {
+        poll: Some(|a, _, tx| poll(a, tx)),
+        ..rune::AppSpec::new("overview", size, crate::app::tests::quiet_app, crate::view)
+    };
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.update(|a, _| {
+        a.onboarding.identity = Some(Default::default());
+        a.route = crate::app::Route("/overview".into());
+        a.prefs.ai_features = true;
+        crate::assistant::open_panel(a);
+        let data = serde_json::json!({"connections":[{"id":"test"}],"portfolioSeries":[
+            {"date":"2026-03-02","balanceBtc":1},
+            {"date":"2026-04-04","balanceBtc":2}
+        ]});
+        a.overview = Load::Ready(crate::model::Snapshot::parse(&data).unwrap());
+        a.chart.hover[0] = Some(0);
+        a.chart.cross_y[0] = Some(20.);
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("chart-tip-card-0").is_some());
+    rt.update(|a, _| {
+        a.chart.hover_dot[0] = Some(0);
+        a.navigate("/assistant");
+    });
+    rt.frame(1. / 60.);
+    assert!(crate::assistant::expanded(&rt.state));
+    assert!(rt.find("chart-tip-card-0").is_none());
+    assert_eq!(rt.state.chart.hover_dot[0], None);
+    assert_eq!(rt.state.chart.cross_y[0], None);
+    rt.update(|a, _| a.detail.maximized = false);
+    rt.frame(1. / 60.);
+    assert!(rt.find("chart-tip-card-0").is_none());
+    rt.update(|a, _| a.chart.hover[0] = Some(0));
+    rt.frame(1. / 60.);
+    assert!(rt.find("chart-tip-card-0").is_some());
 }
 
 #[test]

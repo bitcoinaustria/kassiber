@@ -21,7 +21,7 @@
 //! Files: the composer holds the files the next message adds (`files`). A submitted message
 //! takes the ready ones with it, into the queue or straight into its turn; once a turn carried
 //! them they are the chat's (`chat_files`) and every later turn names their tokens again, as
-//! the daemon resolves attachments per turn. The chat holds eight in all (`file_count`). The composer's "files in this chat" list removes any of
+//! the daemon resolves attachments per turn. The chat holds eight in all (`file_count`). The Attachments menu removes any of
 //! them (`remove_chat_file`): a removed file's token is not named again.
 //!
 //! Every AI kind here is sent only from the user's own action (Enter, Send, Approve, Stop, a
@@ -75,7 +75,6 @@ pub struct Turn {
     pub prompt: String,
     /// The submitted draft, so a failed dispatch can restore its exact tray.
     pub parked: Option<Parked>,
-    pub previous_page: Option<String>,
     /// Tokens this turn showed for the first time.
     pub new_files: Vec<String>,
     /// The files this turn's message brought into the chat: given back to the composer when
@@ -99,6 +98,8 @@ pub struct Queued {
 
 #[derive(Clone, Debug)]
 pub struct Parked {
+    /// Draft selections travel with this question only, never screen context.
+    pub quotes: Vec<super::quote::Span>,
     pub context: Value,
     pub book: Book,
     pub page_off: bool,
@@ -111,6 +112,7 @@ pub struct Parked {
 impl Parked {
     pub fn page(context: Value, book: Book) -> Self {
         Self {
+            quotes: vec![],
             context,
             book,
             page_off: false,
@@ -548,7 +550,9 @@ pub fn return_to_draft(app: &mut App, prompts: &[String]) {
         parts.push(current);
     }
     parts.extend(missing.into_iter().cloned());
+    let quotes = super::quote::snapshot(app);
     replace_draft(app, &parts.join("\n\n"), false);
+    super::quote::restore(app, quotes);
 }
 
 /// `replaceDraft`: new text in place of the draft (a parked handoff goes with it).
@@ -557,15 +561,20 @@ pub fn replace_draft(app: &mut App, text: &str, focus: bool) {
     e.focused = focus || app.assistant.draft.focused;
     e.set_caret(text.len());
     app.assistant.draft = e;
+    app.assistant.thread.quotes.clear();
+    app.assistant.thread.quote_editor = None;
     app.assistant.parked = None;
     app.assistant.recall = None;
 }
 
-fn refuse_in_other_book(app: &mut App, prompt: &str, generated: bool) {
-    if !generated {
-        return_to_draft(app, &[prompt.to_owned()]);
+fn refuse_in_other_book(app: &mut App, prompt: &str, parked: Option<&Parked>) {
+    let mut returned = false;
+    if let Some(p) = parked.filter(|p| !p.handoff() && !p.file_check) {
+        let text = super::quote::message(&p.quotes, prompt, false);
+        returned = !text.is_empty();
+        return_to_draft(app, &[text]);
     }
-    notice_book_switched(app, !generated, generated);
+    notice_book_switched(app, returned, !returned);
 }
 
 /// `refuseBookLoading`: not taken before the open book's ids are known.
@@ -645,6 +654,9 @@ pub fn send_prompt(app: &mut App, prompt: &str, explicit: Option<Parked>) -> boo
         }
     };
     parked.file_check = file_check;
+    if from_composer {
+        parked.quotes = super::quote::snapshot(app);
+    }
     // A page request or chart follow-up must leave a separate draft's tray intact.
     let separate = !from_composer && has_draft(app);
     if !separate {
@@ -751,22 +763,15 @@ pub fn holds_file(app: &App, token: &str) -> bool {
         || a.queued.iter().any(|q| q.files.iter().any(ready))
 }
 
-/// Remove (the composer's "files in this chat" list): the chat lets go of the sent file `key`.
+/// Remove a sent file from the active attachments for later questions.
 /// Later turns no longer name its token, so the daemon no longer offers it to the model; what
 /// earlier turns already read of it stays in the conversation.
 pub fn remove_chat_file(app: &mut App, key: &str) {
     let a = &mut app.assistant;
     a.chat_files.retain(|f| f.key != key);
     a.shown.remove(key);
-    if a.chat_files.is_empty() {
-        a.files_menu = None;
-    }
-}
-
-/// A question shared this page context: the chat has shown its page card (`tray::page_known`).
-fn note_page(app: &mut App, context: &Value) {
-    if let Some(route) = context["route"].as_str() {
-        app.assistant.page_shared = Some(route.to_owned());
+    if a.chat_files.is_empty() && a.menu == Some(super::Menu::Files) {
+        a.menu = None;
     }
 }
 
@@ -821,8 +826,13 @@ fn hold(app: &mut App, prompt: String, parked: Parked, files: Vec<ChatFile>) {
 }
 
 fn hold_draft(app: &mut App, draft: String, book: Book) {
-    let files = take_files(app);
-    if draft.is_empty() && files.is_empty() {
+    if draft.is_empty()
+        && !app
+            .assistant
+            .files
+            .iter()
+            .any(|f| f.state == FileState::Ready)
+    {
         return;
     }
     let mut parked = app
@@ -832,6 +842,8 @@ fn hold_draft(app: &mut App, draft: String, book: Book) {
         .unwrap_or_else(|| super::tray::capture(app, book));
     // This text comes from the composer, including edits after a failed check.
     parked.file_check = false;
+    parked.quotes = super::quote::snapshot(app);
+    let files = take_files(app);
     hold(app, draft, parked, files);
 }
 
@@ -848,8 +860,10 @@ pub fn edit_queued(app: &mut App, id: &str) {
     let draft = app.assistant.draft.text.trim().to_owned();
     let row = &app.assistant.queued[i];
     let separate = !app.assistant.files.is_empty()
+        || app.assistant.draft.pills().next().is_some()
         || (!draft.is_empty()
             && (row.held
+                || !row.parked.quotes.is_empty()
                 || (!row.files.is_empty() && same_book(&row.parked.book, book_now(app).as_ref()))
                 || row.parked.handoff()
                 || app.assistant.parked.is_some()));
@@ -860,13 +874,14 @@ pub fn edit_queued(app: &mut App, id: &str) {
         };
         hold_draft(app, draft.clone(), book);
     }
-    let item = app.assistant.queued.remove(i);
+    let mut item = app.assistant.queued.remove(i);
     let text = if draft.is_empty() || separate {
         item.parked.draft_text(&item.prompt).to_owned()
     } else {
         format!("{}\n\n{draft}", item.prompt)
     };
     replace_draft(app, &text, true);
+    super::quote::restore(app, std::mem::take(&mut item.parked.quotes));
     app.assistant.parked = Some(item.parked);
     give_back(app, item.files);
 }
@@ -904,7 +919,8 @@ fn send_next(app: &mut App) -> bool {
     let own: Vec<String> = stale
         .iter()
         .filter(|q| !q.parked.handoff() && !q.parked.file_check && !q.prompt.is_empty())
-        .map(|q| q.prompt.clone())
+        .map(|q| super::quote::message(&q.parked.quotes, &q.prompt, false))
+        .filter(|text| !text.is_empty())
         .collect();
     return_to_draft(app, &own);
     let generated = stale.iter().any(|q| q.parked.handoff());
@@ -1016,7 +1032,7 @@ pub fn run_turn(
             .iter()
             .any(|(_, _, b)| b.as_ref().is_some_and(|b| *b != turn_book))
     {
-        refuse_in_other_book(app, prompt, generated);
+        refuse_in_other_book(app, prompt, asked.as_ref());
         return false;
     }
     if bound.is_none() {
@@ -1029,7 +1045,12 @@ pub fn run_turn(
         .iter()
         .map(|m| json!({"role": role_str(m.role), "content": m.content}))
         .collect();
-    messages.push(json!({"role": "user", "content": prompt}));
+    let message = super::quote::message(
+        asked.as_ref().map_or(&[], |p| p.quotes.as_slice()),
+        prompt,
+        true,
+    );
+    messages.push(json!({"role": "user", "content": message}));
     let seed = app
         .assistant
         .seed_pending
@@ -1208,7 +1229,7 @@ pub fn run_turn(
     app.assistant.recipient = Some(sent_to);
     let user_id = stream::make_id("user");
     let assistant_id = stream::make_id("answer");
-    let mut user = Msg::new(user_id.clone(), Role::User, prompt);
+    let mut user = Msg::new(user_id.clone(), Role::User, message);
     if evidence.is_none() {
         user.attachments = new_files.iter().map(|(_, v)| v.clone()).collect();
     }
@@ -1235,8 +1256,6 @@ pub fn run_turn(
         );
         return false;
     };
-    let previous_page = app.assistant.page_shared.clone();
-    note_page(app, &screen);
     app.assistant.streaming = true;
     app.assistant.turn = Some(Turn {
         request_id,
@@ -1250,7 +1269,6 @@ pub fn run_turn(
         stopping: false,
         prompt: prompt.to_owned(),
         parked: asked,
-        previous_page,
         new_files: new_files.into_iter().map(|(k, _)| k).collect(),
         carried: adds,
         sent_keys: sent.into_iter().map(|(key, _, _)| key).collect(),
@@ -1408,7 +1426,6 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
         let unsent = r.error_detail["dispatch_failed"] == true;
         if !turn.started && (code == "stale_context" || unsent) {
             // Nothing ran: drop the turn it never had.
-            app.assistant.page_shared = turn.previous_page;
             app.assistant
                 .messages
                 .retain(|m| m.id != turn.user_id && m.id != turn.assistant_id);
@@ -1419,16 +1436,17 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
             app.assistant
                 .chat_files
                 .retain(|f| !turn.carried.iter().any(|c| c.key == f.key));
-            if let Some(parked) = turn.parked {
+            if let Some(mut parked) = turn.parked {
                 if !same_book(&parked.book, book_now(app).as_ref()) || (!unsent && parked.handoff())
                 {
-                    refuse_in_other_book(app, &turn.prompt, parked.handoff() || parked.file_check);
+                    refuse_in_other_book(app, &turn.prompt, Some(&parked));
                     return;
                 }
                 if has_draft(app) {
                     hold(app, turn.prompt, parked, turn.carried);
                 } else {
                     replace_draft(app, parked.draft_text(&turn.prompt), false);
+                    super::quote::restore(app, std::mem::take(&mut parked.quotes));
                     app.assistant.parked = Some(parked);
                     give_back(app, turn.carried);
                 }
@@ -1532,7 +1550,7 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
             q.files.retain(|f| !expired.contains(&f.key));
         }
         a.queued
-            .retain(|q| !q.prompt.is_empty() || !q.files.is_empty());
+            .retain(|q| !q.prompt.is_empty() || !q.files.is_empty() || !q.parked.quotes.is_empty());
         let n = expired.len();
         app.toast(
             ToastTone::Warning,
@@ -1575,6 +1593,7 @@ pub fn abort(app: &mut App) {
 
 /// `reset()` of the stream: the running turn is cancelled and detached; an empty conversation.
 fn reset_stream(app: &mut App) {
+    super::quote::clear(app);
     cancel_active(app);
     app.assistant.turn = None;
     let a = &mut app.assistant;
@@ -1600,6 +1619,7 @@ pub fn load_messages(app: &mut App, messages: Vec<Msg>, session: Option<String>)
     if app.assistant.turn.is_some() {
         return;
     }
+    super::quote::clear(app);
     let a = &mut app.assistant;
     a.messages = messages;
     a.streaming = false;
@@ -1625,10 +1645,11 @@ fn clear_evidence(app: &mut App) {
 pub fn start_fresh(app: &mut App) {
     clear_evidence(app);
     app.assistant.seed_pending = None;
-    app.assistant.page_shared = None;
     app.assistant.files.clear();
     app.assistant.chat_files.clear();
-    app.assistant.files_menu = None;
+    if app.assistant.menu == Some(super::Menu::Files) {
+        app.assistant.menu = None;
+    }
     app.assistant.uploads.clear();
     app.assistant.upload_busy = false;
     app.assistant.shown.clear();
@@ -1838,7 +1859,6 @@ fn prepare_branch(app: &mut App, count: usize) {
             count,
         });
     }
-    a.page_shared = None;
 }
 
 /// `branchFromMessage`: a fresh, unsaved conversation up to and including `id`.
@@ -1929,9 +1949,10 @@ pub fn resumed(app: &mut App, messages: Vec<Msg>, id: Option<String>) {
     let a = &mut app.assistant;
     a.page_off = false;
     a.incognito = false;
-    a.page_shared = None;
     a.chat_files.clear();
-    a.files_menu = None;
+    if a.menu == Some(super::Menu::Files) {
+        a.menu = None;
+    }
     a.queue_menu = None;
     a.uploads.clear();
     a.upload_busy = false;
@@ -2046,8 +2067,8 @@ pub fn poll(app: &mut App) -> bool {
     // The queue sends its next question once the answer ended and the book is ready.
     changed |= send_next(app);
     // The files list goes with its last file.
-    if app.assistant.files_menu.is_some() && app.assistant.chat_files.is_empty() {
-        app.assistant.files_menu = None;
+    if app.assistant.menu == Some(super::Menu::Files) && app.assistant.chat_files.is_empty() {
+        app.assistant.menu = None;
         changed = true;
     }
     // A row's menu goes with its row.
@@ -2159,6 +2180,78 @@ pub(super) mod tests {
     fn chats(app: &App) -> Vec<&Value> {
         let sent = app.sent.iter().filter(|(k, _)| k == "ai.chat");
         sent.map(|(_, a)| a).collect()
+    }
+
+    #[test]
+    fn quotes_belong_to_one_question_across_queue_edit_and_retry() {
+        let mut app = ready_app();
+        assert!(send_prompt(&mut app, "First?", None));
+        let (r, _) = running(&mut app);
+        super::super::quote::sample(&mut app, "Öl\n\n€12", "Why?");
+        super::super::quote::sample(&mut app, "Two", "");
+        app.assistant.draft.insert("Check?");
+        submit(&mut app);
+        assert!(app.assistant.thread.quotes.is_empty());
+        let id = app.assistant.queued[0].id.clone();
+        edit_queued(&mut app, &id);
+        assert_eq!(app.assistant.draft.text, "Why? Two Check?");
+        assert_eq!(app.assistant.draft.pills().count(), 2);
+        submit(&mut app);
+        super::super::quote::sample(&mut app, "For later", "");
+        crate::app::tests::answer(&mut app, &r, "ai.chat", json!({"finish_reason":"stop"}));
+        app.pump();
+        poll(&mut app);
+        let expected = "> Öl\n> \n> €12\n\nWhy?\n\n> Two\n\nCheck?";
+        assert_eq!(chats(&app)[1]["messages"][2]["content"], expected);
+        let (r, id) = running(&mut app);
+        crate::app::tests::answer_error(
+            &mut app,
+            &r,
+            json!({"code":"ai_auth_failed","message":"Failed"}),
+        );
+        app.pump();
+        retry(&mut app, &id);
+        assert_eq!(chats(&app)[2]["messages"][2]["content"], expected);
+        assert_eq!(app.assistant.draft.text.trim(), "For later");
+        clear_chat(&mut app);
+        assert!(app.assistant.draft.text.is_empty());
+        assert!(app.assistant.thread.quotes.is_empty());
+    }
+
+    #[test]
+    fn failed_dispatch_after_book_switch_drops_quote_previews_too() {
+        let mut app = ready_app();
+        super::super::quote::sample(&mut app, "Old book", "");
+        app.assistant.draft.insert("Explain");
+        submit(&mut app);
+        let (r, _) = running(&mut app);
+        app.reads.get_mut("ui.profiles.snapshot").unwrap().data["activeProfileId"] =
+            json!("different");
+        crate::app::tests::answer_error(
+            &mut app,
+            &r,
+            json!({"code": "stale_context", "message": "The active book changed"}),
+        );
+        app.pump();
+        assert_eq!(app.assistant.draft.text, "Explain");
+        assert!(app.assistant.thread.quotes.is_empty());
+    }
+
+    #[test]
+    fn quotes_never_return_with_a_stale_books_queued_text() {
+        let mut app = ready_app();
+        assert!(send_prompt(&mut app, "First?", None));
+        super::super::quote::sample(&mut app, "Old book", "");
+        app.assistant.draft.insert("Explain");
+        submit(&mut app);
+        super::super::quote::sample(&mut app, "Another selection", "");
+        app.reads.get_mut("ui.profiles.snapshot").unwrap().data["activeProfileId"] =
+            json!("different");
+        poll(&mut app);
+        assert_eq!(app.assistant.draft.text, "Explain");
+        assert!(app.assistant.thread.quotes.is_empty());
+        assert!(app.assistant.queued.is_empty());
+        assert_eq!(chats(&app).len(), 1);
     }
 
     fn delta(request: &str, text: &str) -> Value {
@@ -2351,8 +2444,7 @@ pub(super) mod tests {
         assert_eq!(sent["desktop_guidance"], true);
     }
 
-    /// A page's own request that waited in the queue comes back parked: its page card shows
-    /// the page it was asked on, and sending it again shares that page as a page request.
+    /// A queued page request keeps its original page through editing.
     #[test]
     fn an_edited_page_request_keeps_its_page() {
         let mut app = ready_app();
@@ -2369,7 +2461,6 @@ pub(super) mod tests {
         assert_eq!(app.assistant.draft.text, "Why is this held?");
         let parked = app.assistant.parked.as_ref().expect("parked again");
         assert_eq!(parked.context["route"], "/journals");
-        assert!(!super::super::tray::page_known(&app), "its page is a card");
         assert!(send_prompt(&mut app, "Why is this held?", None));
         let q = &app.assistant.queued[0];
         assert_eq!(
@@ -3100,7 +3191,7 @@ pub(super) mod tests {
         app.assistant.files = vec![up];
         app.assistant.uploads = vec![crate::assistant::composer::Upload {
             key: "upload-1".into(),
-            bytes: vec![0; 8],
+            bytes: vec![0; 8].into(),
             offset: 0,
             upload_id: None,
             book: book(),

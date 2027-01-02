@@ -154,7 +154,7 @@ fn basics() -> Vec<Msg> {
         json!({"all": true}),
         None,
     );
-    denied.reason = Some("Declined by the user.".into());
+    denied.reason = Some("user_denied".into());
     denied.segment_id = Some("s2".into());
     let ready = visual(
         "c7",
@@ -733,6 +733,93 @@ pub fn load(a: &mut App) {
 /// Only the first turn: reasoning, tool calls, a readiness visual and a markdown answer.
 pub fn load_basics(a: &mut App) {
     a.assistant.messages = basics();
+    a.assistant.synthetic = true;
+}
+
+pub fn load_checklist(a: &mut App) {
+    let reply = concat!(
+        "### Export checklist\n\n",
+        "- [ ] **Check coverage.** Import any missing statements.\n",
+        "- [ ] **Review exceptions.** Check pending entries in [Transactions](/transactions) and open [Review](/review).\n",
+        "- [x] **Journals and prices.** All imported transactions are priced.\n",
+        "- [ ] **Verify and export.** Open [Reports](/reports) and select the tax year."
+    );
+    a.assistant.messages = vec![
+        Msg::new("request", Role::User, "Prepare a tax export checklist."),
+        assistant("checklist", reply),
+    ];
+    a.assistant.synthetic = true;
+}
+
+pub fn load_report(a: &mut App) {
+    let name = "kassiber-wealth-2026-12-31-minimal-20270102-120000.pdf";
+    let mut m = assistant("report", &format!("**Holdings PDF** · `{name}`"));
+    m.provenance = Some(json!({"local_results":[{"report_filename":name}]}));
+    a.assistant.messages = vec![
+        Msg::new(
+            "request",
+            Role::User,
+            "Export my holdings without wallet identifiers.",
+        ),
+        m,
+        Msg::new("follow", Role::User, "Which file should I keep?"),
+        assistant("file", &format!("Keep {name} with your estate records.")),
+    ];
+    a.assistant.book = super::chat::book_now(a);
+    a.assistant.synthetic = true;
+}
+
+pub fn load_chart(a: &mut App, kind: &str) {
+    let user = Msg::new(
+        "uc",
+        Role::User,
+        "Compare the two strategies in my CSV by month.",
+    );
+    let mut reply = assistant("ac", "");
+    reply.provenance = Some(json!({"local_results":[{"chart":{
+        "kind":kind, "title":"Monthly returns", "unit":"EUR",
+        "table":"Month\tRecurring buys\tLump sum\nJan\t210\t160\nFeb\t390\t220\nMar\t-180\t-430\nApr\t110\t280\nMay\t250\t\nJun\t450\t260\nJul\t380\t190\nAug\t600\t420"
+    }}]}));
+    a.assistant.messages = vec![user, reply];
+    a.assistant.synthetic = true;
+}
+
+pub fn load_dense_chart(a: &mut App) {
+    use std::fmt::Write;
+    let mut table = String::from("Day\tA\tB");
+    for i in 1..=2400 {
+        let phase = i as f64 / 80.;
+        let first = if i == 417 {
+            98
+        } else {
+            (phase.sin() * 45.) as i32
+        };
+        write!(table, "\n{i}\t{first}\t").unwrap();
+        if !(900..1000).contains(&i) {
+            write!(table, "{}", (phase.cos() * 30.) as i32).unwrap();
+        }
+    }
+    let user = Msg::new("uc", Role::User, "Compare both strategies over 2,400 days.");
+    let mut reply = assistant("ac", "");
+    reply.provenance = Some(json!({"local_results":[{"chart":{
+        "kind":"line", "title":"Daily returns", "unit":"EUR", "table":table
+    }}]}));
+    a.assistant.messages = vec![user, reply];
+    a.assistant.synthetic = true;
+}
+
+pub fn load_code(a: &mut App) {
+    let user = Msg::new(
+        "uc",
+        Role::User,
+        "How many key slots can each wallet lose before quorum fails?",
+    );
+    let mut reply = assistant("ac", "");
+    reply.provenance = Some(json!({
+        "local_results":[{"wallets":["W1 = Summit","W2 = Reserve","W3 = Archive"],
+            "calculation": "W1 | Can lose one key\nW2 | Needs every key\nW3 | Signing rule unknown"}]
+    }));
+    a.assistant.messages = vec![user, reply];
     a.assistant.synthetic = true;
 }
 

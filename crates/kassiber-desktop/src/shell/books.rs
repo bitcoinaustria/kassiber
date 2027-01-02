@@ -233,7 +233,7 @@ fn on_list_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn switch_label(app: &App) -> String {
+pub(crate) fn switch_label(app: &App) -> String {
     let book = book_label(app);
     let spoken = if app.demo.active.is_some() {
         format!("{book}, {}", t("chrome:demo.region"))

@@ -335,6 +335,7 @@ pub fn tile(
                 tk.fg.alpha(0.8)
             };
             return shell.child(caption).child(frame::spark(
+                &frame_key(id, pv),
                 &s.balance_series,
                 slot.w,
                 slot.h,

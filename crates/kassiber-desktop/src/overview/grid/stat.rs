@@ -476,7 +476,7 @@ fn tile(app: &App, tk: &Tk, s: Stat, style: TextStyle, inner_w: f32, room_for_sp
         let line = if app.prefs.hide_shares() {
             el().w_full().h(h)
         } else {
-            frame::spark(&values, inner_w, h, ink)
+            frame::spark(&s.key, &values, inner_w, h, ink)
         };
         let line = line.privacy(hide);
         c = c.child(col().w_full().grow(1.0).min_h(h).justify_end().child(line));
@@ -521,6 +521,7 @@ mod tests {
                             "Guthaben",
                             format!("€ 1.234.56{i},89"),
                         )
+                        .spark(vec![0.0, 0.0], tk.fg)
                     })
                     .collect();
                 col()
@@ -535,6 +536,12 @@ mod tests {
                 rt.frame(1. / 60.);
             }
             let els = rt.elements();
+            let drawings: std::collections::BTreeSet<_> = els
+                .iter()
+                .filter_map(|e| e.key.as_deref())
+                .filter(|key| key.starts_with("spark-"))
+                .collect();
+            assert_eq!(drawings.len(), 5, "equal series on five distinct tiles");
             for i in 0..5 {
                 let key = format!("tile-{i}");
                 let amount = format!("€ 1.234.56{i},89");

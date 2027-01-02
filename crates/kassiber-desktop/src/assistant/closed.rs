@@ -201,7 +201,9 @@ fn conversation_button(app: &App, tk: &Tk, shortcut: &str) -> Option<El> {
     } else {
         ic(&I::MESSAGE_SQUARE_TEXT, tk.r(0.875), tk.muted_fg).a11y_hidden()
     };
-    let words = if a.streaming {
+    let words = if !a.pending_consents.is_empty() {
+        t("assistant:consent.waiting")
+    } else if a.streaming {
         t("assistant:dock.working")
     } else {
         tc("assistant:page.messageCount", a.messages.len(), &[])
@@ -331,9 +333,8 @@ mod dock_tray_tests {
     fn the_dock_shows_the_tray_when_it_shares_an_item() {
         let mut app = crate::app::tests::quiet_app();
         app.route = crate::app::Route("/reports".into());
-        let shows = |app: &crate::app::App| {
-            !composer::context_cards(app, &app.tk(), "panel", true).is_empty()
-        };
+        let shows =
+            |app: &crate::app::App| !composer::context_cards(app, &app.tk(), "panel").is_empty();
         assert!(!shows(&app));
         let book = ("w".to_owned(), "p".to_owned());
         app.assistant.focus =

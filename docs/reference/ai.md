@@ -336,6 +336,14 @@ If in doubt, keep inference local, or restrict the provider's agent access.
 
 ### Sharing in desktop chat
 
+Select text in a message and choose **Cite** to attach it at the cursor.
+Add an optional comment and press Enter to save it in the draft. Click a
+quote to review or edit the comment. Backspace removes the quote as a unit.
+**Send** submits the whole draft, including the selected text and comments,
+as ordinary message text to the chosen model. This also applies in Approval.
+The selection action is available on message text only. Local result cards
+and approval previews stay separate.
+
 Open the model picker beside Send and choose one [permission mode](#permission-modes)
 in its footer for both data sharing and actions. **Auto** is the default for new desktop chats.
 Choose **Approval** for more review or **Full access** to trust the
@@ -405,8 +413,9 @@ Reopening a saved chat keeps its mode. The Send menu names the destination
 and explains the mode's sharing rules before the first follow-up.
 If the next message could send previously withheld attachments, the Send
 menu shows the destination and says the chat includes attachments.
-The page chip shows context for the next send. Changing mode alone sends
-nothing and holds queued work.
+When page sharing is available, **More actions → Include [page name]**
+controls it for the next question. Changing mode alone sends nothing and
+holds queued work.
 Saving evidence with a file waits for an explicit continuation. In Private,
 the continuation reports the outcome, including when you mark evidence
 unavailable, without adding case IDs to the message. If you change models while
@@ -728,10 +737,13 @@ whose prompts leave this device the way says so and what does not leave
 (descriptors, xpubs, secrets and wallet files), holds the acknowledgement,
 which test and save require, and **Restrict what the assistant can use**,
 unticked, which sets the provider's [agent access](#agent-access) to
-restricted. **Test connection** is the only thing that contacts the provider;
-once it lists models they appear as choices, and in the Assistant panel
-**Use** *model* saves the provider, makes it the default and the chat's model.
-In Settings the footer saves without a test. Editing a saved provider opens
+restricted. After **Test connection** or **Test & discover**, **Add provider**
+saves the connection and makes it the default in the Assistant panel.
+The default model under **Advanced** is optional. Without one, the composer
+uses the first usable model from the checked list when available. Choose
+another in the model picker. Settings also allows saving without a test.
+Saving a new CLI proxy or changing its address or credentials refreshes its
+model list using the saved connection. Editing a saved provider opens
 its fields in one column (name, address, key, privacy, model and test).
 Restricting access is optional. Off-device providers still require
 acknowledgement. The desktop test
@@ -751,9 +763,8 @@ remote or TEE choice.
 To use an OpenRouter key, choose **With an API key** → **OpenRouter**, paste
 the key, acknowledge, and press **Test connection**.
 OpenRouter lists hundreds of models, so without a default model the test lists
-them but checks no reply ("Choose a model to check that it can answer."). The
-listed models that can run the assistant then appear as choices, and testing
-again with one of them checks a reply, the format and tools. OpenAI works the same way.
+them without sending a test prompt. To check a reply, the format and tools,
+enter a default model under **Advanced** and test again. OpenAI works the same way.
 
 **Advanced** holds the API format: **Auto (recommended)**, **Responses API** or
 **Chat Completions** (see [Choosing the format](#choosing-the-format)). It is
@@ -1155,15 +1166,13 @@ standard speed and the daemon emits an `ai.chat.status` with phase
 The phase stays available in machine provenance and saved history.
 The desktop only shows the separate notice for
 `reasoning_effort_unavailable` (see [Reasoning effort over
-HTTP](#reasoning-effort-over-http)). Copilot, OpenCode
-and HTTP providers have no fast mode, and no provider stores it as a default.
-The option (`options.fast_mode`, a boolean) crosses to the provider broker only
-when it is `true` and is never put in an HTTP request body. The desktop offers
-the Standard | Fast toggle in the model picker's footer only for a model whose checked row advertises
-it; that row depends on the installed CLI's version, so nothing is offered
-before Check models (which never runs on its own). It drops the toggle when the
-selected model changes to one that does not offer it;
-`kassiber chat --fast` requests it from the CLI.
+HTTP](#reasoning-effort-over-http)). Copilot and OpenCode have no fast mode.
+The [CLI proxy](ai-cli-proxy.md) also offers **Fast** for checked Codex
+chat rows on the Responses route. It sends the priority service tier when
+requested. Other HTTP connections ignore the internal fast-mode flag.
+The picker shows **Standard** and **Fast** only for eligible checked models.
+Changing models resets the choice to **Standard**. No provider stores Fast
+as a default. The CLI can request it with `kassiber chat --fast`.
 
 Model discovery follows each provider's protocol. Where discovery supplies
 aliases, forward those aliases rather than maintaining versioned model IDs in
@@ -1184,6 +1193,12 @@ or launcher below the page while it is not in the panel (see
 streams its progress records to the running request so the UI can render
 loading status, reasoning (`<think>`), and the answer in real time without
 blocking navigation.
+
+Rune renders Markdown as replies stream and when reopening saved chats.
+Right-click a web link or in-app link to open it or copy its destination.
+Markdown task lists show read-only checkboxes. A checkmark reflects
+what the model wrote and has no effect on the book or report readiness.
+Copying the list preserves the `[ ]` and `[x]` markers.
 
 The picker uses a provider rail plus a searchable model list. **Check models**
 discovers only the selected provider through `ai.list_models`; checking one
@@ -2394,18 +2409,17 @@ it.
 The context is
 inserted as untrusted navigation state immediately before the current user
 turn; it never grants filesystem access and is not a replacement for a typed
-read tool. When page sharing is active, the composer shows the page beside
-the attached files as a card or a compact chip. Removing it leaves the page (route,
-filters, counts and the chart selection) out of the next question only, so a
-pinned or open item then travels as its typed entity and capability packs
-alone, and with no item the turn carries no `screen_context`. A page's
-question asked before a model was chosen waits in the composer with the page
-it was asked on, shown as its page card; removing that card sends the draft
-without a page. Whatever else a
-question shares shows as more removable cards in the same row (the folded dock
-shows only these), built from the app's typed state by one function
-(`tray::build` in `crates/kassiber-desktop/src/assistant/tray.rs`) that also
-produces the `screen_context`, so the cards and the request cannot disagree.
+read tool. When detailed access includes the current page, the assistant's
+**More actions** menu shows a checked **Include [page name]** option.
+Clear it to omit the route, filters, counts and chart selection from the
+next question. A pinned or open item then travels as its typed entity and
+capability packs alone. With no item, the turn carries no `screen_context`.
+If a question from a page waits for a model, the menu refers to the page
+where the question originated.
+
+The composer shows removable cards for specific items and chart selections.
+`tray::build` in `crates/kassiber-desktop/src/assistant/tray.rs` builds
+them from the same typed state as the request.
 In order it lists the item (a transaction, or a custody gap from its review on
 the Transfers page, pinned with "Ask about this" for the following turns until
 the user removes it; with nothing pinned, the transaction open in the detail
@@ -2781,14 +2795,16 @@ puts waiting questions on hold. Opening a saved chat in the same book also
 holds the current draft and its ready files, cancels unfinished uploads and
 leaves previously sent files behind. These drafts require **Send now** or editing
 and resubmitting. They never run automatically in the new conversation.
-In an ongoing chat, the current page appears as a removable chip. A pending
-page request keeps its original page card. Sent files leave the composer
-and can be removed from **Files in this chat** to exclude them from later turns.
+While a saved report is open or a PDF or table is in the draft, new questions omit
+the background page, its chart and any incidentally open item. Explicit
+pins remain visible. A pending page request or edited queued question
+keeps its original context. Sent files leave the composer. Use **More actions → Attachments**
+to exclude a file from future questions. Its card stays on the original message.
 
-A chat holds up to eight files, from the **+** button's native picker or
-dropped on the assistant. The desktop reads each file and sends it to the
+A chat holds up to eight files. Pick them with **+**, drop them on the
+assistant or use **Add to chat** on a saved document tab. The desktop reads each file and sends it to the
 daemon as bytes in chunks of at most 512 KiB through
-`ui.chat.attachments.upload`, up to 25 MB, so no path leaves the app. Each
+`ui.chat.attachments.upload`, up to 25 MiB per file, so no path leaves the app. Each
 returns an opaque token and is staged with the chat's file list: CSV, TSV, XLSX, XLSM, PDF, PNG,
 JPEG, WebP and GIF. The composer shows each file as a card with its type and
 size, and an image as a small thumbnail: for a pasted one the renderer draws
@@ -3029,6 +3045,20 @@ PDF, supply the exact book entry ID as `transaction`, a `language` and
 optionally `amounts` (`original`, `both` or `eur`). The service rechecks the
 turn's book and the confirmed payment before writing the file locally.
 The model receives artifact metadata only. The desktop preview stays private.
+
+When a report export returns a filename, click it in the answer or a later
+reply in the same chat. PDFs, CSV tables and XLSX workbooks open in the
+[document viewer](desktop.md) beside chat. Previewing a report keeps it
+local. **Add to chat** stages the displayed PDF, standalone CSV or full
+workbook and leaves the draft text intact. For a CSV bundle it stages only
+the selected table. Send a question to use the file under the current
+attachment permissions. Other formats open in the system's default app.
+Right-click a filename or document tab to open the saved report
+externally or reveal it in the file manager.
+Kassiber keeps the confirmed filename with the local answer when history
+is enabled. Older chats without a saved filename have no file action.
+Opening checks the active book and its managed reports folder. A path
+written by the model cannot grant access to a file.
 
 For a year-end handoff in any country, use `report=annual` with a required
 `year`. The active book sets the calendar, including a non-January start.

@@ -1105,6 +1105,32 @@ pub fn scene_light(a: &mut App) {
 pub fn scene_models(a: &mut App) {
     scene_with_models(a);
 }
+
+/// Two cached models that support Fast. Only the active one can be using it.
+pub fn scene_speed(a: &mut App, fast: bool) {
+    let url = "codex-cli://default";
+    a.assistant.providers = Load::Ready(Provider::parse_list(&json!({"providers":[
+        {"name":"Codex","base_url":url,"kind":"remote","enabled":true,"acknowledged_at":"2026-12-01T00:00:00Z"}
+    ]})));
+    let models = ["gpt-6.3-astra", "gpt-6.2-sol"].map(|id| {
+        let mut row = ModelRow::bare(id);
+        row.supports_fast_mode = Some(true);
+        row
+    });
+    a.assistant.picker.listings.insert(
+        "Codex".into(),
+        Snapshot {
+            models: models.into(),
+            stale: false,
+            error: None,
+            checked_at: Some("2026-12-01T00:00:00Z".into()),
+            endpoint: Some(url.into()),
+        },
+    );
+    crate::assistant::choose_here(a, "Codex", "gpt-6.2-sol");
+    a.assistant.fast_mode = fast;
+    open(a, "panel", false);
+}
 /// SYNTHETIC: the models listing, a row highlighted by the keyboard.
 pub fn scene_highlight(a: &mut App) {
     scene_with_models(a);
@@ -1412,6 +1438,31 @@ mod carry_tests {
             "is_default": default, "default_model": model}]}))
         .pop()
         .unwrap()
+    }
+
+    #[test]
+    fn a_saved_provider_without_a_default_model_uses_the_composer_picker() {
+        let url = "https://example.org/v1";
+        let mut a = crate::app::tests::quiet_app();
+        a.prefs.ai_features = true;
+        a.assistant.providers = Load::Ready(vec![row("service", url, true, None)]);
+        poll_once(&mut a);
+        assert!(!crate::assistant::empty::needs_setup(&a));
+        a.assistant.providers = Load::Ready(Provider::parse_list(&json!({"providers":[
+            {"name":"service","is_default":true,"base_url":url,"kind":"local","acknowledged_at":"2026-01-01"}
+        ]})));
+        assert!(crate::assistant::empty::needs_setup(&a));
+        assert!(sel(&a).is_none());
+        a.assistant.picker.listings.insert(
+            "service".into(),
+            Snapshot {
+                endpoint: Some(url.into()),
+                models: vec![ModelRow::bare("tts-1"), ModelRow::bare("chat")],
+                ..Default::default()
+            },
+        );
+        poll_once(&mut a);
+        assert_eq!(sel(&a), Some(("service", "chat")));
     }
 
     #[test]

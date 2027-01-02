@@ -264,7 +264,7 @@ It also holds the notices of `minicbor`, `async-hwi`, `serialport` and of the HI
 
 | Package | Version policy | Role | License |
 | --- | --- | --- | --- |
-| `rune` / `rune-kit` / `rune-notify` | git `e63ebe8` (exact) | Windowing, layout, text, GPU rendering, accessibility, widgets, file dialogs and OS notifications | MIT |
+| `rune` / `rune-kit` / `rune-markdown` / `rune-notify` | git `e63ebe8` (exact) | Windowing, layout, text, Markdown, GPU rendering, accessibility, widgets, file dialogs and OS notifications | MIT |
 | `bytemuck` | `1.25` | Vertex and uniform uploads for the transaction graph on Rune's compositor device | Zlib OR Apache-2.0 OR MIT |
 | `csv-core` | `0.1.13` | The report reader's CSV parser with fixed field buffers so preview limits apply before allocating a row | Unlicense OR MIT |
 | `zip` / `roxmltree` | `=9.1.3` / `0.21` | Reuse the report libraries for bounded local CSV bundles and Excel sheets. The standard library has no ZIP or XML parser. | MIT / MIT OR Apache-2.0 |
@@ -565,6 +565,7 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `rune-kit` | 0.0.1 | MIT | git (Rune) |
 | `rune-kit-core` | 0.0.1 | MIT | git (Rune) |
 | `rune-layout` | 0.0.1 | MIT | git (Rune) |
+| `rune-markdown` | 0.1.0 | MIT | git (Rune) |
 | `rune-media-surface` | 0.0.1 | MIT | git (Rune) |
 | `rune-motion` | 0.1.0 | MIT | git (Rune) |
 | `rune-notify` | 0.0.1 | MIT | git (Rune) |

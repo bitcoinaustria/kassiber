@@ -355,13 +355,13 @@ fn forwarded_feature(value: &str) -> bool {
 /// The Rune desktop app's own manifest (its own Cargo workspace). It alone may
 /// take Rune from git.
 const DESKTOP_MANIFEST: &str = "crates/kassiber-desktop/Cargo.toml";
-/// The one reviewed git source: Rune, pinned to a full commit, never a branch or tag.
+/// The desktop's reviewed git source: Rune, pinned to a full commit, never a branch or tag.
 const RUNE_GIT: &str = "https://github.com/anomalyco/rune";
 const RUNE_REV: &str = "e63ebe867d439027cacc81372c9931802c8ef512";
 
-/// All three crates must come from the same reviewed revision.
+/// All Rune crates must come from the same reviewed revision.
 fn pinned_rune(name: &str, table: &dyn TableLike) -> bool {
-    matches!(name, "rune" | "rune-kit" | "rune-notify")
+    matches!(name, "rune" | "rune-kit" | "rune-markdown" | "rune-notify")
         && table.get("git").and_then(Item::as_str) == Some(RUNE_GIT)
         && table.get("rev").and_then(Item::as_str) == Some(RUNE_REV)
         && table
@@ -1100,7 +1100,7 @@ fn the_proof_program_admits_only_its_pinned_sources() {
 #[test]
 fn desktop_manifest_admits_only_pinned_rune_git_sources() {
     let rune = format!(
-        "[dependencies]\nrune = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\", default-features = false, features = [\"svg\", \"metal-backend\"] }}\nrune-kit = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\" }}\n"
+        "[dependencies]\nrune = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\", default-features = false, features = [\"svg\", \"metal-backend\"] }}\nrune-kit = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\" }}\nrune-markdown = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\" }}\n"
     );
     assert!(!unreviewed_desktop_manifest(&rune), "{rune}");
     assert!(unreviewed_dependencies(&rune));

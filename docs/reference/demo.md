@@ -77,6 +77,10 @@ Only its [AI providers](#ai-providers) carry forward. Switching examples
 keeps the previous example on disk. **Leave demo** reopens the original
 book even after switching between examples.
 
+If you left the Assistant open, it waits until the demo opens before
+loading providers and recent chats. You can start a demo from Welcome
+without unlocking your own books.
+
 ## Where it lives
 
 `kassiber projects demo` writes a new directory

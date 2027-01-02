@@ -33,8 +33,22 @@
     "recentChats": "Letzte Chats"
   },
   "pdf": {
+    "add": "Zum Chat hinzufügen",
+    "addCsv": "{{name}} zum Chat hinzufügen",
+    "addWorkbook": "Arbeitsmappe zum Chat hinzufügen",
     "left": "Tabs nach links scrollen",
     "right": "Tabs nach rechts scrollen",
+    "others": "Andere schließen",
+    "after": "Tabs rechts schließen",
+    "all": "Alle schließen",
+    "maximize": "Dokument maximieren",
+    "restore": "Chat neben dem Dokument anzeigen",
+    "show": "Dokument anzeigen",
+    "external": "Extern öffnen",
+    "tabs": "Gespeicherte Dokumente",
+    "close": "{{name}} schließen",
+    "resize": "Größe von Chat und Dokument ändern",
+    "failed": "Vorschau nicht verfügbar",
     "sheets": "Tabellenblätter"
   },
   "dock": {
@@ -56,6 +70,8 @@
     "addMessage": "Über „Bearbeiten“ eine Nachricht hinzufügen",
     "files_one": "{{count}} Datei",
     "files_other": "{{count}} Dateien",
+    "quotes_one": "{{count}} Zitat",
+    "quotes_other": "{{count}} Zitate",
     "sendNow": "Jetzt senden",
     "sendNowHelp": "Laufende Antwort stoppen und diese Nachricht jetzt senden",
     "sendFirstHelp": "Diese Nachricht als erste senden",
@@ -125,7 +141,7 @@
     "loadingBook": "Dieses Buch wird geladen…",
     "queueMessage": "Nachricht in die Warteschlange stellen",
     "attach": "Datei anhängen",
-    "sharePage": "{{page}} mit der nächsten Frage teilen",
+    "sharePage": "{{page}} einbeziehen",
     "removeAttachment": "Anhang entfernen",
     "removeAttachmentNamed": "{{filename}} entfernen",
     "dropToAttach": "Zum Anhängen loslassen",
@@ -139,9 +155,9 @@
       "body": "Hänge eine CSV-, TSV-, XLSX-, PDF- oder Bilddatei an."
     },
     "attachmentTooLarge": {
-      "title": "Diese Datei ist zu groß zum Einfügen",
-      "body": "Eingefügte Dateien dürfen bis zu 25 MB groß sein. Größere hängst du über die +-Schaltfläche an.",
-      "bodyNamed": "{{filename}} ist größer als 25 MB. Größere Dateien hängst du über die +-Schaltfläche an."
+      "title": "Diese Datei ist zu groß zum Anhängen",
+      "body": "Anhänge dürfen bis zu 25 MiB groß sein.",
+      "bodyNamed": "{{filename}} überschreitet das Limit von 25 MiB pro Anhang."
     },
     "attachmentFailed": "Die Datei konnte nicht angehängt werden",
     "modelContext": "Modell-Kontext",
@@ -204,17 +220,15 @@
       "body_other": "{{filenames}} wurden vor zu langer Zeit angehängt und waren für den Assistenten nicht mehr lesbar, deshalb sind sie nicht mehr in diesem Chat. Hänge sie erneut an, falls sie noch gebraucht werden."
     },
     "contextLabel": "Mit der nächsten Frage geteilt",
-    "contextPage": "Diese Seite",
+    "quote": "Zitieren",
+    "shortenQuote": "Auswahl kürzen",
+    "quoteComment": "Optionalen Kommentar hinzufügen…",
+    "quoteSend": "Senden",
     "contextPinned": "Gefragt nach",
     "contextOpen": "Gerade geöffnet",
     "contextChart": "Diagrammauswahl",
-    "contextLeftOut": "Ausgelassen · zum Teilen klicken",
     "chatFiles": {
-      "count_one": "{{count}} Datei in diesem Chat",
-      "count_other": "{{count}} Dateien in diesem Chat",
-      "help": "Dateien, die dieser Chat mit jeder Frage sendet",
-      "title": "Dateien in diesem Chat",
-      "hint": "Werden mit jeder Frage gesendet. Entferne eine, damit sie nicht mehr gesendet wird.",
+      "title": "Anhänge",
       "remove": "Entfernen",
       "removeNamed": "{{filename}} aus diesem Chat entfernen"
     },
@@ -242,6 +256,7 @@
   },
   "message": {
     "imageReference": "Bildverweis",
+    "copyLink": "Link kopieren",
     "openImage": "Bild öffnen: {{name}}",
     "imageOpenFailed": "Das Bild konnte nicht geöffnet werden.",
     "thinking": "Denkt nach",
@@ -1564,9 +1579,6 @@
     "setUp": "Einrichten",
     "proxyLine": "Eine Adresse für die Abos, die bei einem CLIProxyAPI-Server angemeldet sind.",
     "mapleLine": "Dein Maple-Abo, über die Local API von Maple Work und einen dort erstellten Schlüssel.",
-    "chooseModel": "Modell wählen",
-    "useModel": "{{model}} verwenden",
-    "useModelEmpty": "Zuerst ein Modell wählen",
     "savedUpdates": "{{name}} ist schon einer deiner Provider; Speichern aktualisiert ihn."
   }
 }
