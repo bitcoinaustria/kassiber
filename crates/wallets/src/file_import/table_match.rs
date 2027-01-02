@@ -415,7 +415,9 @@ pub(super) fn import_table(
     let mut left_out = BTreeMap::new();
     let mut rows = vec![];
     let mut records = vec![];
-    for row in found.rows {
+    let mut matched = found.rows;
+    order_fills(&mut matched);
+    for row in matched {
         match row.record {
             Some(record) => {
                 let (input, normalized) = *record;
@@ -443,6 +445,50 @@ pub(super) fn import_table(
         left_out,
         settled,
     })
+}
+
+/// The book clock stores seconds. Within each second, assign source positions
+/// by the finer statement time. Keep ties and unrelated rows in file order.
+fn order_fills(rows: &mut [rows::Row]) {
+    let stamp = |row: &rows::Row| {
+        let input = &row.record.as_ref()?.0;
+        repeat::receipt_time(input.data["occurred_at"].as_str()?)
+    };
+    let mut groups = HashMap::<i64, Vec<(usize, i64)>>::new();
+    for record in rows.iter().filter_map(|row| row.record.as_ref()) {
+        let Some(date) = record.0.data["occurred_at"]
+            .as_str()
+            .filter(|s| s.contains('.'))
+        else {
+            continue;
+        };
+        if let Some(us) = repeat::receipt_time(date) {
+            groups.entry(us / 1_000_000).or_default();
+        }
+    }
+    if groups.is_empty() {
+        return;
+    }
+    for (i, row) in rows.iter().enumerate() {
+        if let Some(us) = stamp(row) {
+            if let Some(group) = groups.get_mut(&(us / 1_000_000)) {
+                group.push((i, us));
+            }
+        }
+    }
+    for group in groups
+        .values()
+        .filter(|g| !g.is_sorted_by_key(|(_, us)| *us))
+    {
+        let mut fills: Vec<_> = group
+            .iter()
+            .map(|&(i, us)| (us, rows[i].record.take()))
+            .collect();
+        fills.sort_by_key(|(us, _)| *us);
+        for (&(i, _), (_, record)) in group.iter().zip(fills) {
+            rows[i].record = record;
+        }
+    }
 }
 
 #[cfg(test)]

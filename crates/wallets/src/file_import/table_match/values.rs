@@ -527,7 +527,11 @@ pub(super) fn epoch(raw: &str) -> Option<String> {
         .parse::<i64>()
         .ok()
         .filter(|s| (1_230_940_800..4_102_444_800).contains(s))?;
-    crate::time::shifted("1970-01-01T00:00:00+00:00", seconds).ok()
+    let mut stamp = crate::time::shifted("1970-01-01T00:00:00+00:00", seconds).ok()?;
+    if raw.len() == 13 && &raw[10..] != "000" {
+        stamp.insert_str(stamp.len() - 1, &format!(".{}", &raw[10..]));
+    }
+    Some(stamp)
 }
 
 /// What a column's first cells look like.

@@ -1013,3 +1013,44 @@ fn numeric_repair_uses_the_provider_and_keeps_the_exact_original() {
         1
     );
 }
+
+#[test]
+fn matched_epoch_milliseconds_order_fills_within_a_book_second() {
+    let desk = book();
+    let text = "Timestamp,Type,Amount BTC
+1735689600900,Deposit,0.03
+1735689600007,Deposit,0.02
+1735689600,Deposit,0.01
+";
+    let table = file(&desk, "fills.csv", text);
+    let shown = ask(&desk, MATCH, &json!({"source_file":table}))["data"].clone();
+    assert_eq!(
+        shown["booked"][1]["date"], "2025-01-01T00:00:00.007Z",
+        "{shown}"
+    );
+    drop(
+        &desk,
+        &[&table],
+        json!([{"index":1,"wallet":"otc","columns":shown["plan"]}]),
+    );
+    let conn = desk.connection();
+    let mut query = conn
+        .prepare(
+            "SELECT t.amount, json_extract(t.raw_json,'$.Date') FROM transactions t
+         JOIN import_batch_transactions b ON b.transaction_id=t.id ORDER BY b.source_position",
+        )
+        .unwrap();
+    let rows = query
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        [
+            (1_000_000_000, "2025-01-01T00:00:00Z".into()),
+            (2_000_000_000, "2025-01-01T00:00:00.007Z".into()),
+            (3_000_000_000, "2025-01-01T00:00:00.900Z".into())
+        ]
+    );
+}

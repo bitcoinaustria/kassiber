@@ -943,6 +943,11 @@ The analyzer withholds a suspected preamble from remote models. You can also
 `ui.wallets.table_match` ([daemon](daemon.md#matching-a-table)) and `--plan` on
 the CLI read any CSV, TSV or XLSX table. Kassiber suggests what every column
 is, asks what the file leaves open, and shows each row as it would be booked.
+A matched timestamp column accepts 10-digit Unix seconds and 13-digit Unix
+milliseconds. The preview and ledger receipt retain nonzero milliseconds.
+The book clock uses whole seconds. Within a matched file, rows sharing a
+second take their source positions in order of their precise times, with
+file order breaking ties.
 
 ```
 kassiber wallets analyze-file --file export.csv --plan '{}' > match.json      # suggest, no DB
@@ -1609,7 +1614,7 @@ The run also stores the confirmed `column_map`, so a recurring export from the
 same platform can be re-imported with the same plan.
 
 Each created row keeps its position among the run's created rows
-(`import_batch_transactions.source_position`, 1-based, in file order). Journal
+(`import_batch_transactions.source_position`, 1-based, in file order except for [matched subsecond fills](#matching-the-columns-of-any-table)). Journal
 processing uses it to order rows that share a timestamp, such as exchange fills
 in one second ([same-time order](tax.md#same-time-order)). Rows a run only
 enriched keep the position of the run that created them; rows imported before

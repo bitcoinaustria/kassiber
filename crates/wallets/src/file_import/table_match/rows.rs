@@ -975,6 +975,7 @@ impl Reader<'_> {
         let date = self.date(line, asks)?;
         row.date = (!date.is_empty()).then(|| match date.len() {
             10 => date.clone(),
+            _ if date.ends_with('Z') => date.clone(),
             _ => crate::time::timestamp(&date).unwrap_or_else(|_| date.clone()),
         });
 
