@@ -2216,8 +2216,10 @@ Up to four documents stay open per conversation. Opening a fifth closes the olde
 Each tab holds a snapshot of up to 32 MiB. Close and reopen the tab to read
 a changed file. Viewing a saved PDF requires
 the [local document reader](privacy-and-security.md#isolated-document-readers).
-If a preview is unavailable, use **Open externally**. Live report previews
-and saved tables work without the PDF reader.
+If a saved report preview is unavailable, use **Open externally**. In Imports
+or the connection form, open the original file from its folder in your
+usual PDF reader or spreadsheet app. Live report previews and saved tables
+work without the PDF reader.
 
 **Names and IDs** defaults to **Hidden**. Choose **This PDF only** for a
 single version or **Until I leave Reports** for subsequent exports. Choose
