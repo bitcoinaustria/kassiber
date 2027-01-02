@@ -413,6 +413,23 @@ fn document_source_refusals_and_explicit_empty_selection_never_write() {
 }
 
 #[test]
+fn document_upload_keys_are_opaque_and_still_require_a_supported_type() {
+    // A dot component makes normalization observable even on Unix.
+    let upload = kassiber_paths::upload::Upload::new("ocr-test/.", "scan.pdf", vec![1]);
+    let key = upload.key().to_owned();
+    let path = files::source_path(&key).unwrap();
+    assert_eq!(path.to_str(), Some(key.as_str()));
+    drop(upload);
+    assert!(files::source_path(&key).is_err());
+
+    let other = kassiber_paths::upload::Upload::new("ocr-test/.", "scan.txt", vec![1]);
+    assert_eq!(
+        files::source_path(other.key()).unwrap_err().code,
+        "validation"
+    );
+}
+
+#[test]
 fn document_snapshot_is_private_stable_and_removed_on_drop() {
     let (root, source) = source();
     let snapshot = files::Snapshot::new(&source).unwrap();

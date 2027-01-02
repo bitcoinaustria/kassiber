@@ -45,7 +45,7 @@ pub(super) fn locator(value: &str) -> Result<(String, Option<String>), AppError>
         (!host.is_empty()).then(|| kassiber_pytext::lower(host)),
     ))
 }
-pub(super) fn source_path(raw: &str) -> Result<PathBuf, AppError> {
+fn local_path(raw: &str) -> Result<PathBuf, AppError> {
     let raw = kassiber_pytext::strip(raw);
     let (scheme, host) = locator(raw)?;
     if matches!(scheme.as_str(), "http" | "https") {
@@ -65,20 +65,29 @@ pub(super) fn source_path(raw: &str) -> Result<PathBuf, AppError> {
     let path = kassiber_paths::Context::from_env()
         .and_then(|ctx| ctx.expand_user(Path::new(if raw.is_empty() { "." } else { raw })))
         .map_err(|e| AppError::new(e.code, e.message))?;
-    let uploaded = kassiber_paths::upload::bytes(&path).is_some();
-    if !uploaded && !path.exists() {
+    if !path.exists() {
         return Err(AppError::new(
             "not_found",
             format!("Document source not found: {}", path.display()),
         )
         .with_hint("Choose an existing image or PDF file."));
     }
-    if !uploaded && !path.is_file() {
+    if !path.is_file() {
         return Err(AppError::new(
             "validation",
             "Document source must be a file",
         ));
     }
+    Ok(path)
+}
+
+pub(super) fn source_path(raw: &str) -> Result<PathBuf, AppError> {
+    // Upload keys are opaque. Path expansion rewrites separators on Windows.
+    let path = if kassiber_paths::upload::bytes(raw).is_some() {
+        PathBuf::from(raw)
+    } else {
+        local_path(raw)?
+    };
     let extension = suffix(&path);
     if ![".jpg", ".jpeg", ".png", ".webp", ".gif", ".pdf"].contains(&extension.as_str()) {
         return Err(AppError::new(
