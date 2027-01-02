@@ -678,7 +678,8 @@ fn numeric_rows(output: &str) -> Option<Vec<(String, String)>> {
             }
             lower = ch.is_ascii_lowercase();
         }
-        if label.trim().is_empty() || rows.iter().any(|(l, _)| l == &label) {
+        let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+        if label.is_empty() || rows.iter().any(|(l, _)| l == &label) {
             return None;
         }
         let value = match value.trim() {
@@ -698,7 +699,7 @@ fn numeric_rows(output: &str) -> Option<Vec<(String, String)>> {
                 if !digits(whole) || fraction.is_some_and(|s| !digits(s)) {
                     return None;
                 }
-                v.to_owned()
+                crate::format::decimal_input(v)
             }
         };
         let value = if (label.ends_with(" sat") || label.ends_with(" sats"))
@@ -727,11 +728,18 @@ fn local_numeric_layout_preserves_tokens_and_refuses_ambiguous_results() {
         rows[1],
         ("Change sat".into(), "-90071992547409930000".into())
     );
-    assert_eq!(rows[2].1, "0.00000000001");
+    assert_eq!(rows[2].1, crate::format::decimal_input("0.00000000001"));
+    let lang = crate::i18n::lang();
+    crate::i18n::set_lang(crate::i18n::Lang::De);
+    let decimal = numeric_rows(r#"{"amount_btc":"0.50000000"}"#);
+    crate::i18n::set_lang(lang);
+    assert_eq!(decimal.unwrap()[0].1, "0,50000000");
     assert_eq!(rows[3].1, t("assistant:action.yes"));
     for s in [
         r#"{"a":1,"a":2}"#,
         r#"{"a_b":1,"aB":2}"#,
+        r#"{"fee_sat":1,"fee_sat_":2}"#,
+        r#"{"fee_sat":1,"fee__sat":2}"#,
         r#"{"a":{}}"#,
         r#"{"a":[1,2]}"#,
         r#"{"x":"\u202e"}"#,

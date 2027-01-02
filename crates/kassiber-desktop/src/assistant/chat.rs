@@ -1045,7 +1045,11 @@ pub fn run_turn(
         .collect();
     let mut quotes = asked.as_ref().map_or_else(Vec::new, |p| p.quotes.clone());
     if !super::quote::resolve_ranges(&mut quotes, app.assistant.chat_files.iter().chain(&adds)) {
-        return_to_draft(app, &[super::quote::message(&quotes, prompt, false)]);
+        // A direct Send still has the original marks in the composer. Only
+        // recover the plain text when dispatching a question no longer there.
+        if app.assistant.draft.text.trim() != prompt {
+            return_to_draft(app, &[super::quote::message(&quotes, prompt, false)]);
+        }
         app.toast(
             ToastTone::Warning,
             &t("assistant:pdf.expiredRange"),
@@ -2199,6 +2203,20 @@ pub(super) mod tests {
     fn chats(app: &App) -> Vec<&Value> {
         let sent = app.sent.iter().filter(|(k, _)| k == "ai.chat");
         sent.map(|(_, a)| a).collect()
+    }
+
+    #[test]
+    fn expired_workbook_range_leaves_the_original_draft_intact() {
+        let mut app = ready_app();
+        super::super::quote::mark_range(&mut app, std::sync::Weak::new(), "A1:A3".into());
+        app.assistant.draft.insert("Check total");
+        let before = app.assistant.draft.text.clone();
+        for _ in 0..2 {
+            submit(&mut app);
+            assert_eq!(app.assistant.draft.text, before);
+            assert_eq!(app.assistant.draft.pills().count(), 1);
+            assert!(chats(&app).is_empty());
+        }
     }
 
     #[test]
