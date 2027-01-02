@@ -436,22 +436,22 @@
   {
     "id": "chat-upload-file-goes-with-last-grant",
     "file": "crates/daemon/src/documents_import.rs",
-    "find": "        if !self.owned_files.contains(&session.source_file)\n            || self\n                .sessions\n                .values()\n                .any(|other| other.source_file == session.source_file)\n        {",
-    "replace": "        if !self.owned_files.contains(&session.source_file) {",
+    "find": "            ..source.clone()",
+    "replace": "            upload: None,\n            ..source.clone()",
     "expect_failing": [
       "an_uploaded_file_goes_with_the_last_grant_that_names_it"
     ],
-    "rule": "A pasted file stays while any grant (a preview's too) still names it (#689)."
+    "rule": "A preview retains the in-memory upload after the source grant is consumed."
   },
   {
     "id": "chat-upload-picked-file-kept",
     "file": "crates/daemon/src/documents_import.rs",
-    "find": "        if !self.owned_files.contains(&session.source_file)\n            || self",
-    "replace": "        if false\n            || self",
+    "find": "        self.sessions.remove(token);",
+    "replace": "        if self.sessions.get(token).is_some_and(|s| s.upload.is_some()) { self.sessions.remove(token); }",
     "expect_failing": [
       "an_uploaded_file_goes_with_the_last_grant_that_names_it"
     ],
-    "rule": "Only files the daemon wrote are deleted; a picked file is the user's."
+    "rule": "Consuming a picked file revokes its grant while leaving the user file intact."
   },
   {
     "id": "chat-upload-chunks-in-order",

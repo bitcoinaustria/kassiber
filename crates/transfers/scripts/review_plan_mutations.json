@@ -82,12 +82,12 @@
   {
     "id": "RVP-quarantine-target",
     "file": "crates/journals/src/review_simulation.rs",
-    "find": "        if !before.get()?.quarantined.contains(&id) {",
-    "replace": "        if false && !before.get()?.quarantined.contains(&id) {",
+    "find": "if kind != \"price_override\" && !before.get()?.quarantined.contains(&id) {",
+    "replace": "if false && kind != \"price_override\" && !before.get()?.quarantined.contains(&id) {",
     "expect_failing": [
       "review_plans_match_complete_python_mixed_metadata_effects_and_refusals"
     ],
-    "rule": "Price and exclusion operations require a canonical initial quarantine case."
+    "rule": "Exclusion requires an initial quarantine case. A price override can replace a cached quote."
   },
   {
     "id": "RVP-acquisition-custody-guard",

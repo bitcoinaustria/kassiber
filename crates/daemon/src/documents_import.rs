@@ -819,6 +819,7 @@ mod tests {
             .stage(picked.to_string_lossy().into_owned(), &scope("p"), None)
             .unwrap();
         sessions.consume(&token);
+        assert!(sessions.source_for_preview(&token, &scope("p")).is_err());
         sessions.clear();
         assert!(picked.exists());
     }

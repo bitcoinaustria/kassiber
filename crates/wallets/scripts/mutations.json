@@ -8400,10 +8400,10 @@
   {
     "id": "W-document-pdf-page-count",
     "file": "crates/wallets/src/file_import/document/pdf.rs",
-    "find": "if rendered.len() != pages.len() {",
-    "replace": "if false && rendered.len() != pages.len() {",
+    "find": "if output.images.len() != pages.len() {",
+    "replace": "if false && output.images.len() != pages.len() {",
     "expect_failing": [
-      "document_pdf_render_failures_remove_all_temporary_images"
+      "document_pdf_render_failures_discard_all_pages"
     ],
     "rule": "A partial render never becomes a complete OCR input."
   },
@@ -8443,7 +8443,7 @@
     "find": "&header[..8] != b\"\\x89PNG\\r\\n\\x1a\\n\"",
     "replace": "false",
     "expect_failing": [
-      "document_pdf_render_failures_remove_all_temporary_images"
+      "document_pdf_render_failures_discard_all_pages"
     ],
     "rule": "Renderer output must have the PNG signature before image encoding."
   },

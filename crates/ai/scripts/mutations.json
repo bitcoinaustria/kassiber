@@ -979,8 +979,8 @@
   {
     "id": "S12-load-tools-restricted",
     "file": "crates/ai/src/executor.rs",
-    "find": "        crate::select::build_area_tools(&names, profile),\n        full_access(state),",
-    "replace": "        crate::select::build_area_tools(&names, profile),\n        true,",
+    "find": "crate::select::strip_on_device_only(entries, full_access(state))",
+    "replace": "crate::select::strip_on_device_only(entries, true)",
     "expect_failing": [
       "load_tools_adds_requested_areas_only_when_offered"
     ],
@@ -999,8 +999,8 @@
   {
     "id": "S12-once-only-rollback",
     "file": "crates/ai/src/consent.rs",
-    "find": "    \"ui.imports.rollback\",\n",
-    "replace": "    \"ui.imports.rollback.plan\",\n",
+    "find": "    \"ui.imports.rollback\",\n    \"ui.journals.quarantine.resolve\",",
+    "replace": "    \"ui.imports.rollback.plan\",\n    \"ui.journals.quarantine.resolve\",",
     "expect_failing": [
       "constants_match_python"
     ],
