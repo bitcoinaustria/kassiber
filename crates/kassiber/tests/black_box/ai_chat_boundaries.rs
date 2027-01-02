@@ -912,6 +912,7 @@ fn last_model_round_displays_the_calculation_locally() {
         match item["kind"].as_str().unwrap() {
             "error" | "ai.chat.tool_consent_required" => panic!("{item}"),
             "ai.chat" => {
+                assert_eq!(item["data"]["finish_reason"], "stop", "{item}");
                 assert_eq!(
                     item["data"]["provenance"]["local_results"][0]["calculation"], "42",
                     "{item}"

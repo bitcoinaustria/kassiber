@@ -541,8 +541,15 @@ impl Worker {
         session: &mut ToolSession,
         dispatch: Dispatch,
         job: Calculation,
-    ) -> Result<(), Stop> {
-        let reply = match self.run_calculation(host, job, Some(session)) {
+    ) -> Result<Option<String>, Stop> {
+        // With no further inference, show a successful answer locally. A
+        // correctable failure still goes through the normal exhausted turn.
+        let recipient = session.agent.has_recipient();
+        if !recipient {
+            self.close_calculation_provider()?;
+        }
+        let reply = match self.run_calculation(host, job, recipient.then_some(&mut *session)) {
+            Ok((Some(rendered), _)) if !recipient => return Ok(Some(rendered)),
             Ok((Some(rendered), _)) => Ok(rendered),
             Ok((None, _)) => return Err(error().into()),
             // Never forward guest exceptions, book errors or data-dependent details.
@@ -567,15 +574,11 @@ impl Worker {
         session
             .calls
             .observe(EXECUTE, &dict([("ok", Value::Bool(reply.is_ok()))]));
-        session.calculation_reply(&self.turn.chat, dispatch, reply)
+        session.calculation_reply(&self.turn.chat, dispatch, reply)?;
+        Ok(None)
     }
 
-    pub(super) fn calculate(
-        &mut self,
-        host: &mut dyn TurnHost,
-        content: &str,
-        job: Calculation,
-    ) -> Result<(), Stop> {
+    fn close_calculation_provider(&mut self) -> Result<(), Stop> {
         let chat = Arc::clone(&self.turn.chat);
         self.turn.registry.set_cancel_handler(&chat, None);
         #[cfg(windows)]
@@ -585,7 +588,16 @@ impl Worker {
             }
         }
         drop(self.client.take());
+        Ok(())
+    }
 
+    pub(super) fn calculate(
+        &mut self,
+        host: &mut dyn TurnHost,
+        content: &str,
+        job: Calculation,
+    ) -> Result<(), Stop> {
+        self.close_calculation_provider()?;
         let (rendered, labels) = self.run_calculation(host, job, None)?;
         if let Some(rendered) = rendered {
             self.display.computation(rendered, labels);

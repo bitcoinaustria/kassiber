@@ -1347,11 +1347,14 @@ impl Worker {
                     }
                     let previous = session.batch.previous.take();
                     match self.prepare_calculation(&mut dispatch.call, &session.refused, previous) {
-                        Ok(job)
-                            if session.agent.has_recipient()
-                                && job.returns_to_model(&self.turn) =>
-                        {
-                            self.calculate_for_model(host, &mut session, dispatch, job)?;
+                        Ok(job) if job.returns_to_model(&self.turn) => {
+                            if let Some(result) =
+                                self.calculate_for_model(host, &mut session, dispatch, job)?
+                            {
+                                self.display.computation(result, Vec::new());
+                                self.terminal(host, Some("stop".into()), content, None);
+                                return Ok(());
+                            }
                         }
                         Ok(job) => {
                             drop(session.agent);

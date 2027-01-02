@@ -2000,7 +2000,9 @@ The desktop assistant and `kassiber chat` opt into a bounded tool loop with
 The default is 24 model rounds, or 48 when the chat has attachments or the
 question selects review or source-of-funds tools. An explicit limit overrides
 this default (1–100). A calculation on the final round displays its result
-locally when no model round remains to explain it.
+locally when no model round remains to explain it. If an ordinary calculation
+needs correction on that round, the turn ends at its round limit so the user
+can continue. Local-only calculations still report their errors directly.
 When a turn runs out of rounds, **Keep going** sends a
 follow-up in the interface language using only files already sent to the
 chat. The draft keeps its text, files and page selection. Reopening a saved
