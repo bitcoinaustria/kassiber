@@ -70,6 +70,7 @@
     "askRange": "Ask about selection",
     "range": "Sheet {{sheet}} · {{range}}",
     "expiredRange": "This selection’s workbook is no longer attached. Select the cells again.",
+    "zoomPercent": "{{percent}}%",
     "zoomIn": "Zoom in",
     "zoomOut": "Zoom out",
     "add": "Add to chat",

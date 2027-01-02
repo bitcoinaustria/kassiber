@@ -105,7 +105,13 @@ impl Selection {
                     result.push('\t');
                 }
                 if let Some(value) = sheet.rows.get(row)?.get(column) {
-                    result.push_str(value);
+                    if value.contains(['\t', '\n', '\r', '"']) {
+                        result.push('"');
+                        result.push_str(&value.replace('"', "\"\""));
+                        result.push('"');
+                    } else {
+                        result.push_str(value);
+                    }
                 }
                 if result.len() > 1024 * 1024 {
                     return None;
@@ -114,6 +120,23 @@ impl Selection {
         }
         Some(result)
     }
+}
+
+#[test]
+fn copied_cells_keep_quotes_tabs_and_line_breaks_inside_their_fields() {
+    let table = super::table::read(
+        b"first,second,third\n\"A\tB\",\"line 1\r\nline 2\",\"say \"\"yes\"\"\"\n",
+        true,
+    )
+    .unwrap();
+    let selection = Selection {
+        start: [1, 2],
+        end: [0, 0],
+    };
+    assert_eq!(
+        selection.copy(&table).as_deref(),
+        Some("first\tsecond\tthird\n\"A\tB\"\t\"line 1\r\nline 2\"\t\"say \"\"yes\"\"\"")
+    );
 }
 
 type Current = fn(&mut App) -> Option<&mut Table>;
@@ -453,12 +476,6 @@ pub(crate) fn view(
                     return;
                 };
                 let [sx, sy] = g.scroll[selected];
-                if d.start_x < index_w + sx
-                    || d.start_y < row_h + sy
-                    || d.start_x >= *edges.last().unwrap()
-                {
-                    return;
-                }
                 let point = |x: f32, y: f32| {
                     let c = edges
                         .partition_point(|edge| *edge <= x)
@@ -471,12 +488,26 @@ pub(crate) fn view(
                     };
                     [r, c]
                 };
-                g.selection = Some(Selection {
-                    start: point(d.start_x, d.start_y),
-                    end: point(d.x, d.y),
-                });
+                // Only hit-test the anchor at press time. The frozen header and
+                // row numbers can scroll under the press during the gesture.
                 if d.phase == rune::Phase::Down {
+                    if d.start_x < index_w + sx
+                        || d.start_y < row_h + sy
+                        || d.start_x >= *edges.last().unwrap()
+                    {
+                        d.data = 0.;
+                        return;
+                    }
+                    d.data = 1.;
+                    let start = point(d.start_x, d.start_y);
+                    g.selection = Some(Selection { start, end: start });
                     tx.focus("asst-grid", false);
+                } else if d.data != 0.
+                    && let Some(s) = &mut g.selection
+                {
+                    s.end = point(d.x, d.y);
+                } else {
+                    return;
                 }
                 tx.instant();
             },

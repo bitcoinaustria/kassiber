@@ -70,6 +70,7 @@
     "askRange": "Auswahl besprechen",
     "range": "Blatt {{sheet}} · {{range}}",
     "expiredRange": "Die Arbeitsmappe dieser Auswahl ist nicht mehr angehängt. Wähle die Zellen erneut aus.",
+    "zoomPercent": "{{percent}} %",
     "zoomIn": "Vergrößern",
     "zoomOut": "Verkleinern",
     "add": "Zum Chat hinzufügen",

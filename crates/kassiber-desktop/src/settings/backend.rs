@@ -1230,7 +1230,9 @@ pub fn fixup(app: &mut App) -> bool {
         f.proxy_port = te("9050");
         changed = true;
     }
-    if d.is_electrum && f.e_ssl && (f.e_port.text == "50002" || f.e_port.text.trim().is_empty()) {
+    if d.is_electrum
+        && crate::onboarding::model::default_onion_tcp(&f.e_host.text, &f.e_port.text, f.e_ssl)
+    {
         f.e_ssl = false;
         f.e_port = te("50001");
         changed = true;
@@ -3689,6 +3691,28 @@ mod tests {
             app.settings.backend.e_host = te(host);
             assert!(derive(&app).effective_url.is_empty());
         }
+    }
+
+    #[test]
+    fn explicit_onion_transport_and_port_survive_settings_defaults() {
+        let mut app = crate::app::tests::quiet_app();
+        open_add(&mut app, Some("bitcoin"));
+        bind(&mut app, "main");
+        app.settings.backend.source = "custom";
+        apply_preset(&mut app);
+        for host in [
+            "ssl://example.onion:50002",
+            "example.onion:50002",
+            "ssl://example.onion",
+        ] {
+            app.settings.backend.e_host = te(host);
+            fixup(&mut app);
+            assert!(app.settings.backend.use_proxy);
+            assert_eq!(derive(&app).effective_url, "ssl://example.onion:50002");
+        }
+        app.settings.backend.e_host = te("example.onion");
+        fixup(&mut app);
+        assert_eq!(derive(&app).effective_url, "tcp://example.onion:50001");
     }
 
     /// A new backend on a testnet book moves to a testnet server once the binding arrives and

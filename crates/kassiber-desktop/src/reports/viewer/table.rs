@@ -64,6 +64,52 @@ impl Sheet {
     }
 }
 
+// Use the same dialect, record boundaries and legacy encodings as the
+// workbook reader. The original bytes accompany ranges sent to chat.
+#[path = "../../../../wallets/src/file_import/platform_csv/shared.rs"]
+mod delimited;
+
+fn word(c: char) -> bool {
+    c == '_' || c.is_alphanumeric()
+}
+
+fn imported_sheet(bytes: &[u8], budget: &mut Budget) -> Option<Sheet> {
+    let owned;
+    let text = if let Some(rest) = bytes.strip_prefix(b"\xef\xbb\xbf") {
+        std::str::from_utf8(rest).ok()?
+    } else if bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff") {
+        owned = delimited::utf16(&bytes[2..], bytes[0] == 0xff)?;
+        &owned
+    } else if let Ok(utf8) = std::str::from_utf8(bytes) {
+        utf8
+    } else {
+        owned = delimited::windows_1252(bytes);
+        &owned
+    };
+    if text.starts_with('\u{feff}') || text.contains('\0') {
+        return None;
+    }
+    let mut sheet = Sheet::default();
+    let (dialect, _) = delimited::sniff_decided(text);
+    delimited::visit(
+        text,
+        dialect,
+        true,
+        MAX_COLUMNS,
+        false,
+        |row| {
+            if !row.is_empty() && !sheet.widths.is_empty() && row.len() != sheet.widths.len() {
+                return Err(());
+            }
+            sheet.push(row, budget).ok_or(())
+        },
+        |_| (),
+    )
+    .ok()?;
+    (!sheet.widths.is_empty()).then_some(sheet)
+}
+
+// Generated report bundles have a fixed comma-delimited UTF-8 contract.
 fn csv_sheet(mut bytes: &[u8], budget: &mut Budget) -> Option<Sheet> {
     use csv_core::ReadFieldResult;
     let mut sheet = Sheet::default();
@@ -326,7 +372,17 @@ fn cell_value(cell: Node<'_, '_>, strings: &[String], formats: &[Style]) -> Opti
                 Format::Percent => Some(format!("{}%", fixed(v, 1).unwrap_or_else(|| v.into()))),
                 Format::Date(render) => {
                     // Excel's 1900 calendar includes a fictitious leap day at 60.
-                    let serial = v.parse::<i64>().ok()?;
+                    // These formats display only the day. A decimal fraction
+                    // represents the time of day and must never round up.
+                    let day = match v.split_once('.') {
+                        Some((day, time))
+                            if !time.is_empty() && time.bytes().all(|b| b.is_ascii_digit()) =>
+                        {
+                            day
+                        }
+                        _ => v,
+                    };
+                    let serial = day.parse::<i64>().ok()?;
                     if !(1..=2_958_465).contains(&serial) || serial == 60 {
                         return None;
                     }
@@ -590,7 +646,7 @@ pub(crate) fn read(bytes: &[u8], csv: bool) -> Option<Table> {
         text: MAX_TEXT,
     };
     let sheets = if csv {
-        vec![Arc::new(csv_sheet(bytes, &mut budget)?)]
+        vec![Arc::new(imported_sheet(bytes, &mut budget)?)]
     } else {
         workbook(bytes, &mut budget)?
     };
@@ -615,6 +671,43 @@ mod tests {
         let t = read(b"\xef\xbb\xbfamount,note\n1,", true).unwrap();
         assert_eq!(t.sheets[0].rows[0], ["amount", "note"]);
         assert_eq!(t.sheets[0].rows[1], ["1", ""]);
+    }
+
+    #[test]
+    fn imported_csv_matches_workbook_coordinates_and_encoding() {
+        let t = read(b"date;amount\r\n\r\n2026-04-04;1250\r\n", true).unwrap();
+        assert!(t.sheets[0].rows[1].is_empty());
+        assert_eq!(t.sheets[0].rows[2], ["2026-04-04", "1250"]);
+        let t = read(b"Name;Betrag\n\"M\xfcller; A\";\x80 1,50", true).unwrap();
+        assert_eq!(t.sheets[0].rows[1], ["Müller; A", "€ 1,50"]);
+        let bytes: Vec<u8> = "\u{feff}date\tamount\n2026-04-04\t1250"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let t = read(&bytes, true).unwrap();
+        assert_eq!(t.sheets[0].rows[1], ["2026-04-04", "1250"]);
+        assert!(read(b"\xff\xfeA", true).is_none());
+        assert!(read(b"\xef\xbb\xbf\xff", true).is_none());
+    }
+
+    #[test]
+    fn fractional_serials_keep_the_displayed_day() {
+        let formats = styles(
+            r#"<styleSheet><numFmts><numFmt numFmtId="164" formatCode="dd mmm yyyy"/></numFmts>
+                <cellXfs><xf numFmtId="164"/></cellXfs></styleSheet>"#,
+        )
+        .unwrap();
+        let source = r#"<worksheet><sheetData><row r="1">
+            <c r="A1"><v>45664.0</v></c><c r="B1"><v>45664.5</v></c>
+            <c r="C1"><v>45664.999999999999999999</v></c>
+        </row></sheetData></worksheet>"#;
+        let mut budget = Budget {
+            xml: 0,
+            cells: 3,
+            text: 100,
+        };
+        let sheet = worksheet("dates", source, &[], &formats, &mut budget).unwrap();
+        assert_eq!(sheet.rows[0], ["07 Jan 2025"; 3]);
     }
 
     #[test]

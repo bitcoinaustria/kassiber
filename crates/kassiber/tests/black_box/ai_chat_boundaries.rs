@@ -895,6 +895,38 @@ fn export_consent_never_carries_over_to_a_different_artifact() {
 }
 
 #[test]
+fn last_model_round_displays_the_calculation_locally() {
+    let (sandbox, provider, _, _) = fixture();
+    let mut live = start(&sandbox, &provider);
+    let job = json!({"input":"none","body":"return 21 * 2;"});
+    provider.queue(
+        "POST",
+        "responses",
+        vec![call("calc", "execute_javascript", &job.to_string())],
+    );
+    let mut args = auto_book("Calculate 21 times 2.");
+    args["tool_loop_max_iterations"] = json!(1);
+    live.write(&json!({"request_id":"last","kind":"ai.chat","args":args}));
+    loop {
+        let item: Value = serde_json::from_str(&live.read()).unwrap();
+        match item["kind"].as_str().unwrap() {
+            "error" | "ai.chat.tool_consent_required" => panic!("{item}"),
+            "ai.chat" => {
+                assert_eq!(
+                    item["data"]["provenance"]["local_results"][0]["calculation"], "42",
+                    "{item}"
+                );
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(provider.requests().len(), 1);
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+#[test]
 fn auto_calculation_returns_exact_totals_and_continues_without_a_second_send() {
     let (sandbox, provider, big, small) = fixture();
     let mut live = start(&sandbox, &provider);

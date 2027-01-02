@@ -571,6 +571,8 @@ the recipient and the book before releasing data or applying a change.
   exact bulk matches. Assistant bulk matching skips conflicts and transfers
   the owner previously unpaired. Individual pairing, strong matches,
   exclusions, rollbacks, custody decisions and settings still need review.
+  Auto omits attachment filenames and both attachment labels from evidence
+  reads because either label can repeat the filename.
   Auto can read filtered cells from a spreadsheet attached to a question
   and apply up to 50 price or transaction kind overrides together, including
   replacing existing prices. The book checks the input version and records the changes in
@@ -1991,7 +1993,9 @@ The desktop assistant and `kassiber chat` opt into a bounded tool loop with
 
 The default is 24 model rounds, or 48 when the chat has attachments or the
 question selects review or source-of-funds tools. An explicit limit overrides
-this default (1–100). When a turn runs out of rounds, **Keep going** sends a
+this default (1–100). A calculation on the final round displays its result
+locally when no model round remains to explain it.
+When a turn runs out of rounds, **Keep going** sends a
 follow-up in the interface language using only files already sent to the
 chat. The draft keeps its text, files and page selection. Reopening a saved
 chat restores the action even if the last answer was empty. The daemon

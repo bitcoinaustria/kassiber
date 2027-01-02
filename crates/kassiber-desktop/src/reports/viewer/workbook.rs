@@ -1,5 +1,5 @@
 use crate::app::App;
-use crate::i18n::t;
+use crate::i18n::{t, tr};
 use crate::reports::viewer::table::Table;
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
@@ -56,7 +56,7 @@ impl SheetControls {
         }
         if ev.is_command('c') {
             if let Some(value) = s.copy(g) {
-                tx.copy(value);
+                crate::osleaks::clipboard::copy(app, tx, value);
             }
             return true;
         }
@@ -140,7 +140,10 @@ impl SheetControls {
                         Variant::Ghost,
                         Size::Xs,
                         None,
-                        &format!("{}%", g.zoom),
+                        &tr(
+                            "assistant:pdf.zoomPercent",
+                            &[("percent", &g.zoom.to_string())],
+                        ),
                         true,
                     )
                     .on_press(move |a: &mut App| {
@@ -170,5 +173,16 @@ impl SheetControls {
             );
         }
         bar
+    }
+}
+
+#[test]
+fn workbook_zoom_uses_the_local_percent_spacing() {
+    use crate::i18n::{Lang, tr_in};
+    for (lang, expected) in [(Lang::En, "110%"), (Lang::De, "110 %")] {
+        assert_eq!(
+            tr_in("assistant:pdf.zoomPercent", lang, &[("percent", "110")]),
+            expected
+        );
     }
 }
