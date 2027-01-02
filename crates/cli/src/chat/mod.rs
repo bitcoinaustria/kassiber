@@ -2438,6 +2438,7 @@ mod tests {
         let mut options = args();
         options.yes = true;
         for tool in [
+            "ai.share_result",
             "ui.profiles.snapshot",
             "ui.workspace.overview.snapshot",
             "ui.wallets.addresses",

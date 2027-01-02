@@ -18,7 +18,7 @@ use crate::validate::py_eq;
 use crate::ToolError;
 
 /// Tools whose Python builder takes no arguments: the native read gets none.
-const ARGUMENTLESS: [&str; 12] = [
+const ARGUMENTLESS: [&str; 10] = [
     "status",
     "ui.overview.snapshot",
     "ui.workspace.health",
@@ -27,8 +27,6 @@ const ARGUMENTLESS: [&str; 12] = [
     "ui.wallets.list",
     "ui.backends.list",
     "ui.profiles.snapshot",
-    "ui.reports.balance_sheet",
-    "ui.reports.portfolio_summary",
     "ui.rates.summary",
     "ui.maintenance.settings",
 ];
@@ -1346,6 +1344,27 @@ pub fn read_for_ai(
                 &dict([("workspace_id", Value::Str(requested))]),
                 "gui",
             )
+        }
+        "ui.reports.balance_sheet"
+        | "ui.reports.portfolio_summary"
+        | "ui.reports.balance_history" => {
+            let args = if name == "ui.reports.balance_history" {
+                arguments
+            } else {
+                &empty
+            };
+            let mut report = book.read(kind, args, "gui")?;
+            // These native reports rely on the desktop's currency setting.
+            // Supply that same unit to an agent with no surrounding UI.
+            set(
+                &mut report,
+                "fiat_currency",
+                s(book.profile_fiat_currency()?),
+            );
+            Ok(report)
+        }
+        "ui.reports.tax_summary" => {
+            book.tax_summary(arguments, auto_sync.or_else(|| get(state, "auto_sync")))
         }
         "ui.report.blockers" => {
             let mut snapshot = book.report_blockers(auto_sync)?;

@@ -389,6 +389,9 @@ pub trait Book {
     fn report_blockers(&mut self, _auto_sync: Option<&Value>) -> Result<Value, ToolError> {
         Err(not_native("ui.report.blockers", "this book").into())
     }
+    fn tax_summary(&mut self, args: &Value, _sync: Option<&Value>) -> Result<Value, ToolError> {
+        self.read("ui.reports.tax_summary", args, "gui")
+    }
     /// The active profile's fiat currency (a visual's unit).
     fn profile_fiat_currency(&mut self) -> Result<String, ToolError> {
         Err(not_native("ui.visuals.render", "this book").into())
@@ -849,6 +852,9 @@ fn read(
             )?,
         );
         payload = projections::partial_basis_for_ai(kind, payload);
+        if get(state, crate::failures::STATE_CHAT_TURN).is_some() {
+            crate::chat::private::prepare_figures(kind, &call.arguments, &mut payload);
+        }
         crate::chat::rank::observe(state, kind, &call.arguments, &payload);
         if planned_auto_read && kind == "ui.report.blockers" {
             payload =

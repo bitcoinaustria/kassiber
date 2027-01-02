@@ -19,7 +19,7 @@ const POLL: Duration = Duration::from_millis(250);
 
 /// `AI_TOOL_ONCE_ONLY_CONSENT`: tools whose "allow for this chat" means
 /// "allow once".
-pub const ONCE_ONLY_CONSENT: [&str; 16] = [
+pub const ONCE_ONLY_CONSENT: [&str; 17] = [
     "ui.chat_files.wallets.apply",
     "ui.chat_files.reference.apply",
     "ui.chain_analysis.acquire.apply",
@@ -34,6 +34,8 @@ pub const ONCE_ONLY_CONSENT: [&str; 16] = [
     // Changes standing egress policy: one session grant must not keep
     // re-flipping it.
     "ui.maintenance.configure",
+    // A receipt, workbook and audit package share a tool name, never a grant.
+    "ui.reports.export",
     "ui.review.apply",
     // A grant for notes must never extend to tax or exclusion fields.
     "ui.transactions.metadata.update",
@@ -66,7 +68,8 @@ pub fn private_wallet_read(tool: &str) -> bool {
 
 /// In Approval and Auto these calls cannot inherit a grant, including --yes.
 pub fn explicit_confirmation(tool: &str) -> bool {
-    tool == "ai.share_result"
+    tool == "ai.save_analysis"
+        || tool == "ai.share_result"
         || tool == "ai.confirm_ranked_edit"
         || tool == "ai.confirm_import"
         || tool == "ai.confirm_document_reader"
@@ -81,6 +84,7 @@ pub fn explicit_confirmation(tool: &str) -> bool {
                 | "ui.wallets.groups.save"
                 | "ui.wallets.groups.dissolve"
                 | "ui.source_funds.evidence.inspect"
+                | "ui.source_funds.export"
         )
 }
 
@@ -109,6 +113,22 @@ pub(crate) fn follows_refresh_policy(tool: &str, args: &kassiber_pyjson::Value) 
         && matches!(args, Value::Dict(fields)
         if fields.is_empty() || matches!(fields.as_slice(), [(Key::Str(k), Value::Str(v))]
             if k.is("sync") && (v.is("never") || v.is("if_enabled"))))
+}
+
+/// Called only after report_export_target has validated the format and scope.
+/// A managed report is a local artifact, not a reversible edit. Leave proof,
+/// verification and evidence-bearing exports to a single explicit decision.
+/// An omitted workbook verification flag is normalized to false by the AI
+/// exporter, even though a desktop workbook defaults to a whole-book appendix.
+pub(crate) fn local_report(tool: &str, args: &kassiber_pyjson::Value) -> bool {
+    use kassiber_envelope::get;
+    use kassiber_pyjson::Value;
+    tool == "ui.reports.export"
+        && matches!(get(args, "report"), Some(Value::Str(report)) if matches!(report.as_str(),
+            Some("summary" | "full" | "annual" | "austrian_e1kv" | "capital_gains" | "wealth" | "exit_tax")))
+        && ["proof", "verify"]
+            .iter()
+            .all(|key| matches!(get(args, key), None | Some(Value::Bool(false))))
 }
 
 /// `AI_PERMISSION_MODES`: who approves a consented call. `approval` asks
@@ -362,6 +382,22 @@ impl ConsentState {
         state.pending_risk.retain(|(id, _)| id != call_id);
         state.decisions.remove(call_id);
         outcome
+    }
+}
+
+#[test]
+fn routine_reports_exclude_proofs_verification_and_evidence() {
+    let automatic =
+        |args| local_report("ui.reports.export", &kassiber_pytext::loads(args).unwrap());
+    assert!(automatic(r#"{"report":"full","format":"pdf"}"#));
+    for args in [
+        r#"{"report":"full","format":"pdf","proof":true}"#,
+        r#"{"report":"full","format":"xlsx","verify":true}"#,
+        r#"{"report":"audit_package","format":"package"}"#,
+        r#"{"report":"transaction_confirmation","format":"pdf"}"#,
+        r#"{"report":"unknown"}"#,
+    ] {
+        assert!(!automatic(args));
     }
 }
 

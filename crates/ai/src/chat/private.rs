@@ -5,6 +5,9 @@ use crate::pyval::{field, int, text};
 use kassiber_envelope::{dict, get, s, set};
 use kassiber_pyjson::Value;
 
+mod book;
+pub(crate) use book::prepare_figures;
+pub(super) use book::{observation, tied_observation};
 mod preview;
 pub(super) use preview::Disclosures;
 
@@ -541,6 +544,14 @@ pub(crate) fn automatic(name: &str, result: &Value) -> Option<Value> {
             "tool_not_advertised",
             "agent_access_restricted",
             "validation",
+            "not_found",
+            "ambiguous_reference",
+            "year_handoff_quarantined",
+            "export_blocked",
+            "database_busy",
+            "review_plan_stale",
+            "custody_review_plan_stale",
+            "stale_context",
             "tool_not_allowed",
             "stale_plan",
             "attachment_changed",
@@ -551,7 +562,21 @@ pub(crate) fn automatic(name: &str, result: &Value) -> Option<Value> {
         .into_iter()
         .find(|r| get(result, "reason") == Some(&s(*r)))
         .unwrap_or("tool_failed");
-        return Some(crate::executor::tool_result_denied(reason, None));
+        // Build guidance from constants only. The original message, details
+        // and even the remediation can contain private book or file text.
+        let mut failure = crate::executor::tool_result_denied(reason, None);
+        let hint = match reason {
+            "not_found" | "ambiguous_reference" => "Check the reference with the corresponding list or lookup tool. Ask the user if the intended match is unclear.",
+            "year_handoff_quarantined" => "The annual report is blocked by quarantined transactions. Check ui_report_blockers and ui_journals_quarantine_groups. Resolve the blockers and process journals before exporting.",
+            "export_blocked" => "Check report readiness and the requested export options before retrying. Do not claim a file was saved.",
+            "validation" => "Check required fields, types and allowed values against the tool schema. Use RFC3339 with an explicit offset for timestamps.",
+            "stale_plan" | "review_plan_stale" | "custody_review_plan_stale" | "import_plan_stale" => "Make a fresh plan, show the new effects and obtain any required approval again. Do not replay the old plan.",
+            "stale_context" => "Stop and ask the user to confirm the active book before continuing.",
+            "database_busy" => "The book is busy. Wait before retrying.",
+            _ => return Some(failure),
+        };
+        set(&mut failure, "next_step", s(hint));
+        return Some(failure);
     }
     let data = get(get(result, "envelope")?, "data")?;
     let summary = match name {
@@ -957,7 +982,12 @@ pub(super) fn totals(name: &str, result: &Value) -> Option<Value> {
 }
 
 /// A single ranked lookup needs just one observation or bounded tie choices.
-pub(super) fn ranked_details(name: &str, args: &Value, result: &Value) -> Option<Value> {
+pub(super) fn ranked_details(
+    name: &str,
+    args: &Value,
+    result: &Value,
+    financial: bool,
+) -> Option<Value> {
     let which = super::rank::side(name, args)?;
     let data = get(get(result, "envelope")?, "data")?;
     let (rows, tied) = match name {
@@ -975,13 +1005,17 @@ pub(super) fn ranked_details(name: &str, args: &Value, result: &Value) -> Option
     };
     let Value::List(rows) = rows else { return None };
     let first = rows.first()?;
+    let compact = |row: &Value| {
+        let projected = if financial {
+            book::priced_observation(row)
+        } else {
+            observation(row)
+        };
+        super::rank::compact(projected, which, tied)
+    };
     if tied == &Value::Bool(true) {
         if let Some(Value::List(choices)) = get(data, "tied_choices") {
-            let rows = choices
-                .iter()
-                .take(3)
-                .map(|row| super::rank::compact(row, which, tied))
-                .collect();
+            let rows = choices.iter().take(3).map(compact).collect();
             return Some(dict([
                 ("ok", Value::Bool(true)),
                 ("tied_choices", Value::List(rows)),
@@ -992,8 +1026,10 @@ pub(super) fn ranked_details(name: &str, args: &Value, result: &Value) -> Option
             ]));
         }
     }
-    let row = super::rank::compact(first, which, tied);
-    Some(dict([("ok", Value::Bool(true)), ("observation", row)]))
+    Some(dict([
+        ("ok", Value::Bool(true)),
+        ("observation", compact(first)),
+    ]))
 }
 
 #[cfg(test)]
@@ -1009,6 +1045,31 @@ mod tests {
                 dict([("data", kassiber_pytext::loads(data).unwrap())]),
             ),
         ])
+    }
+
+    #[test]
+    fn auto_book_selects_financial_fields_even_inside_nested_results() {
+        let data = result(
+            r#"{
+            "transaction": {
+                "id":"tx1", "principalMsat":9007199254740993, "fiatValue":135.23, "fiatCurrency":"EUR", "feeMsat":1200,
+                "note":"canary", "counterparty":"canary", "attachments":["canary"],
+                "account":{"label":"canary"}, "pair":{"type":"transfer","memo":"canary"}
+            },
+            "evidence":{"filename":"canary"}, "graph":["canary"]
+        }"#,
+        );
+        let projected = book::project("ui.transactions.resolve", &Value::Null, &data).unwrap();
+        let sent = model_copy(&projected);
+        for expected in ["tx1", "9007199254740993", "135.23", "1200", "transfer"] {
+            assert!(sent.contains(expected), "{sent}");
+        }
+        assert!(!sent.contains("canary"));
+        assert!(book::project("ui.wallets.signers", &Value::Null, &data).is_none());
+        for flag in ["include_graph", "include_privacy", "include_evidence"] {
+            let args = dict([(flag, Value::Bool(true))]);
+            assert!(book::project("ui.transactions.review_context", &args, &data).is_none());
+        }
     }
 
     #[test]

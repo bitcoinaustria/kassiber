@@ -300,6 +300,11 @@ pub fn parse(name: &str, args: &Value) -> Option<Action> {
                                     | "query"
                                     | "flow"
                             ) && v.is_string()
+                                || (k == "txids"
+                                    && row["query"].as_object().is_some_and(|q| q.len() == 2)
+                                    && v.as_array().is_some_and(|ids| {
+                                        ids.as_slice() == std::slice::from_ref(&row["id"])
+                                    }))
                                 || (k == "query_field"
                                     && matches!(
                                         v.as_str(),
@@ -804,11 +809,21 @@ pub(super) fn observation_group(tk: &Tk, rows: &[Value]) -> El {
     body
 }
 
+pub(super) fn match_label(query: &Value) -> &'static str {
+    match query["query_field"].as_str() {
+        Some("description") => "matchingDescription",
+        Some("counterparty") => "matchingCounterparty",
+        Some("note") => "matchingNote",
+        _ => "matching",
+    }
+}
+
 fn observation_amount(tk: &Tk, row: &Value) -> El {
     let largest = row["rank"] == "largest" || row["query"]["order"] == "desc";
     let title = t(
         match (
             row["chosenByDate"] == true
+                || row["query"]["txids"].is_array()
                 || (row.get("rank").is_none() && row.get("query").is_none()),
             largest,
             row["direction"] == "outbound",
@@ -847,15 +862,7 @@ fn observation_amount(tk: &Tk, row: &Value) -> El {
         ("wallet", "withinWallet"),
         ("since", "fromDate"),
         ("until", "toDate"),
-        (
-            "query",
-            match row["query"]["query_field"].as_str() {
-                Some("description") => "matchingDescription",
-                Some("counterparty") => "matchingCounterparty",
-                Some("note") => "matchingNote",
-                _ => "matching",
-            },
-        ),
+        ("query", match_label(&row["query"])),
         ("flow", "flow"),
     ] {
         if let Some(filter) = row["query"][field].as_str().filter(|v| !v.is_empty()) {
@@ -1956,25 +1963,27 @@ mod tests {
     #[test]
     fn apply_answers_the_consent_for_its_call() {
         let mut rt = cards(crate::i18n::Lang::En);
-        // A live answer waiting on the approval (not the scene's local stand-in).
-        rt.state.assistant.synthetic = false;
-        rt.state.assistant.turn = Some(crate::assistant::chat::Turn {
-            request_id: "req-1".into(),
-            assistant_id: "a7".into(),
-            user_id: "u7".into(),
-            stopping: false,
-            observed: Default::default(),
-            no_persist: false,
-            provider: "ollama".into(),
-            model: "m".into(),
-            started: true,
-            prompt: String::new(),
-            parked: None,
-            previous_page: None,
-            new_files: vec![],
-            carried: vec![],
-            sent_keys: vec![],
-            evidence: None,
+        // Redraw the buttons with the live request that owns this approval.
+        rt.update(|app, _| {
+            app.assistant.synthetic = false;
+            app.assistant.turn = Some(crate::assistant::chat::Turn {
+                previous_page: None,
+                request_id: "req-1".into(),
+                assistant_id: "a7".into(),
+                user_id: "u7".into(),
+                stopping: false,
+                observed: Default::default(),
+                no_persist: false,
+                provider: "ollama".into(),
+                model: "m".into(),
+                started: true,
+                prompt: String::new(),
+                parked: None,
+                new_files: vec![],
+                carried: vec![],
+                sent_keys: vec![],
+                evidence: None,
+            });
         });
         rt.frame(1.0 / 60.0);
         press(&mut rt, "asst-approval-x1-approve");
@@ -2004,7 +2013,7 @@ mod tests {
                 .all(|c| c.call_id != "x1")
         );
         // Undo on the applied link sends the hinted kind; the plan-bound one has no button.
-        assert!(rt.find("asst-tool-y3-undo").is_none());
+        assert!(rt.find("asst-tool-a8-y3-undo").is_none());
         press(&mut rt, "asst-action-a8-y1-undo");
         assert!(
             rt.state

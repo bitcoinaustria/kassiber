@@ -450,8 +450,8 @@ const CUSTODY_ARGS: &str =
     r#"{"action": "reopen", "gap_id": "gap-1", "expected_input_version": 0}"#;
 
 #[test]
-fn annual_report_rejects_bad_formats_before_one_local_save_decision() {
-    for mode in ["approval", "auto"] {
+fn annual_report_rejects_bad_formats_and_auto_saves_only_with_provider_access() {
+    for (mode, full) in [("approval", true), ("auto", true), ("auto", false)] {
         let provider = ScriptedProvider::new().unwrap();
         let export = |id, args| function_call_with(id, "ui_reports_export", args);
         provider.queue(
@@ -499,7 +499,10 @@ fn annual_report_rejects_bad_formats_before_one_local_save_decision() {
             &format!(r#"{{"sharing":"private","permission_mode":"{mode}","#),
             1,
         );
-        Worker::new(turn(&provider, &registry, &args)).run(&mut host);
+        let mut task = turn(&provider, &registry, &args);
+        task.provider.full_access = full;
+        task.chat.consent.set_permission_mode(mode);
+        Worker::new(task).run(&mut host);
         for id in ["excel", "pdf", "wide", "missing"] {
             assert_eq!(get(&host.result(id), "reason"), Some(&s("validation")));
         }
@@ -515,10 +518,14 @@ fn annual_report_rejects_bad_formats_before_one_local_save_decision() {
                 .iter()
                 .filter(|k| *k == "ai.chat.tool_consent_required")
                 .count(),
-            1
+            usize::from(mode != "auto" || !full)
         );
-        let card = consent_card(&host, "annual");
-        assert_eq!(get(&card, "name"), Some(&s("ui.reports.export")));
+        if mode == "auto" && full {
+            assert_eq!(approvals(&host, "annual"), [s("auto"), s("auto")]);
+        } else {
+            let card = consent_card(&host, "annual");
+            assert_eq!(get(&card, "name"), Some(&s("ui.reports.export")));
+        }
         let requests = provider.requests();
         let output = |index: usize| {
             let body = load(std::str::from_utf8(&requests[index].body).unwrap());
@@ -2408,6 +2415,8 @@ fn approved_signer_read_shares_the_rule_with_the_named_provider() {
     host.on_record = Some(answer_consent(&registry, "signers", "allow_once"));
     let mut task = turn(&provider, &registry, TOOLS);
     task.validated.permission_mode = "auto";
+    task.validated.private = true;
+    task.provider.full_access = true;
     task.chat.consent.set_permission_mode("auto");
     Worker::new(task).run(&mut host);
     let card = consent_card(&host, "signers");
@@ -2416,6 +2425,13 @@ fn approved_signer_read_shares_the_rule_with_the_named_provider() {
         Some(&s("tool-local"))
     );
     assert_eq!(host.reads.log.operations(), ["read:ui.wallets.signers"]);
+    assert_eq!(
+        host.kinds()
+            .iter()
+            .filter(|k| *k == "ai.chat.tool_consent_required")
+            .count(),
+        1
+    );
     let bodies = provider.bodies("responses");
     assert_eq!(bodies.len(), 2);
     assert!(!String::from_utf8_lossy(&bodies[0]).contains("secret-contact"));
@@ -2721,6 +2737,76 @@ fn general_help_does_not_open_the_book() {
         );
     }
     assert!(validate(&load(&TOOLS.replacen('{', r#"{"sharing":"unknown","#, 1))).is_err());
+}
+
+#[test]
+fn auto_shares_the_wallet_list_only_with_an_unrestricted_provider() {
+    for mode in ["approval", "full_access"] {
+        let args = TOOLS.replacen(
+            '{',
+            &format!(r#"{{"permission_mode":"{mode}","sharing":"book","#),
+            1,
+        );
+        assert!(validate(&load(&args)).is_err());
+    }
+    for (mode, full, sharing, persist, automatic) in [
+        ("auto", true, None, false, true),
+        ("auto", true, Some("book"), true, true),
+        ("auto", true, Some("private"), false, false),
+        ("auto", false, Some("book"), false, false),
+        ("approval", true, None, true, false),
+    ] {
+        let provider = ScriptedProvider::new().unwrap();
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        host.encrypted = true;
+        let answering = registry.clone();
+        host.on_record = Some(Box::new(move |record| {
+            if get(record, "kind") == Some(&s("ai.chat.tool_consent_required")) {
+                let card = get(record, "data").unwrap();
+                assert_eq!(get(card, "can_allow_session"), Some(&Value::Bool(false)));
+                let id = kassiber_envelope::py_str(get(card, "call_id").unwrap());
+                assert!(answering.record_consent(KEY, &id, "deny"));
+            }
+        }));
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(&[function_call("wallets", "ui_wallets_list")], None),
+                answer("done"),
+            ],
+        );
+        let mut args = load(TOOLS);
+        kassiber_envelope::set(&mut args, "permission_mode", s(mode));
+        if let Some(value) = sharing {
+            kassiber_envelope::set(&mut args, "sharing", s(value));
+        }
+        let mut request = turn(&provider, &registry, &dumps(&args));
+        request.provider.full_access = full;
+        request.provider.on_device = false;
+        request.validated.bind_provider(&request.provider);
+        assert!(request.validated.private);
+        request.validated.persist = Value::Bool(persist);
+        request.chat.consent.set_permission_mode(mode);
+        Worker::new(request).run(&mut host);
+        assert_eq!(
+            host.kinds()
+                .iter()
+                .filter(|k| *k == "ai.chat.tool_consent_required")
+                .count(),
+            usize::from(!automatic),
+            "{mode} {full} {sharing:?}"
+        );
+        let bodies = provider.bodies("responses");
+        assert_eq!(bodies.len(), 2);
+        let sent = String::from_utf8_lossy(&bodies[1]);
+        assert_eq!(
+            sent.contains("local-vault"),
+            automatic,
+            "{mode} {full} {sharing:?}"
+        );
+    }
 }
 
 #[test]

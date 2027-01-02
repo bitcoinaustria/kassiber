@@ -237,19 +237,16 @@ pub(super) struct Log<'a> {
     pub trailing: bool,
 }
 
-/// A call the user has to see: consent, errors, denials, applied changes and input requests stay
-/// as cards after the work timeline rather than folding into it.
+/// Live decisions, policy blocks, errors, applied changes and input requests need cards.
+/// Finished requests belong in the work history, even after a late approval acknowledgement.
 pub(super) fn needs_attention(c: &ToolCall) -> bool {
     if crate::assistant::stream::book_set_read(&c.name) && c.status == ToolStatus::Pending {
         return false;
     }
-    matches!(
-        c.status,
-        ToolStatus::AwaitingConsent | ToolStatus::Error
-    )
-        // The user's own denial leaves a note in the timeline; a refusal by policy or a
-        // timeout keeps its card.
-        || (c.status == ToolStatus::Denied && !denied_by_user(c))
+    if c.status == ToolStatus::Denied {
+        return !denied_by_user(c) && interruption(c).is_none();
+    }
+    matches!(c.status, ToolStatus::AwaitingConsent | ToolStatus::Error)
         || (c.status == ToolStatus::Pending && c.needs_consent)
         || matches!(
             c.approval.as_deref(),
@@ -268,6 +265,14 @@ pub(super) fn needs_attention(c: &ToolCall) -> bool {
 /// The user denied this call's consent.
 pub(super) fn denied_by_user(c: &ToolCall) -> bool {
     c.status == ToolStatus::Denied && c.reason.as_deref() == Some("user_denied")
+}
+
+pub(super) fn interruption(c: &ToolCall) -> Option<&'static str> {
+    match (c.status, c.reason.as_deref()) {
+        (ToolStatus::Denied, Some("consent_timeout")) => Some("assistant:work.timedOut"),
+        (ToolStatus::Denied, Some("cancelled")) => Some("assistant:work.cancelled"),
+        _ => None,
+    }
 }
 
 /// `chatMessageRounds` + `workLogItems` for what the flow does not name (all of a saved chat
@@ -974,11 +979,19 @@ fn provenance(m: &Msg) -> Option<String> {
     }
     let r = &p["privacy_receipt"];
     if r.is_object() {
-        parts.push(t(if r["remote_provider"].as_bool() == Some(true) {
-            "assistant:provenance.remoteProvider"
-        } else {
-            "assistant:provenance.localProvider"
-        }));
+        // Missing route metadata cannot establish that inference was local.
+        if let Some(remote) = r["remote_provider"].as_bool() {
+            // Older receipts classified every loopback provider as local.
+            let cloud_model = r["provider_kind"] == "local"
+                && p["model"]
+                    .as_str()
+                    .is_some_and(crate::assistant::picker::data::cloud_tagged);
+            parts.push(t(if remote || cloud_model {
+                "assistant:provenance.remoteProvider"
+            } else {
+                "assistant:provenance.localProvider"
+            }));
+        }
         if r["report_summary_shared"].as_bool() == Some(true) {
             parts.push(t("assistant:provenance.reportSummaryShared"));
         }
@@ -1732,6 +1745,25 @@ fn change_history(app: &App, tk: &Tk, key: &str, writes: &[Value]) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receipts_do_not_call_old_cloud_tags_or_unknown_destinations_local() {
+        let mut m = Msg::new("a", crate::assistant::model::Role::Assistant, "Reply");
+        for id in ["example:cloud", "example-cloud:latest"] {
+            m.provenance = Some(
+                serde_json::json!({"model":id, "privacy_receipt":{"provider_kind":"local", "remote_provider":false}}),
+            );
+            let label = provenance(&m).unwrap();
+            assert!(label.contains(&t("assistant:provenance.remoteProvider")));
+            assert!(!label.contains(&t("assistant:provenance.localProvider")));
+        }
+        m.provenance = Some(serde_json::json!({"privacy_receipt":{"provider_kind":"local"}}));
+        assert!(
+            !provenance(&m)
+                .unwrap_or_default()
+                .contains(&t("assistant:provenance.localProvider"))
+        );
+    }
 
     #[test]
     fn calculation_rows_only_resolve_complete_unambiguous_wallet_labels() {

@@ -25,7 +25,7 @@ pub fn make_id(prefix: &str) -> String {
 pub const NOTICE_PHASES: [&str; 1] = ["reasoning_effort_unavailable"];
 
 /// `AI_TOOL_ONCE_ONLY_CONSENT`.
-const ONCE_ONLY: [&str; 11] = [
+const ONCE_ONLY: [&str; 13] = [
     "ui.wallets.addresses",
     "ui.transactions.signatures",
     "ui.wallets.signers",
@@ -37,6 +37,8 @@ const ONCE_ONLY: [&str; 11] = [
     "ui.wallets.import_attachment.apply",
     "ui.wallets.import_document.apply",
     "ui.imports.rollback",
+    "ui.reports.export",
+    "ui.source_funds.export",
 ];
 
 const APPROVALS: [&str; 5] = ["required", "auto", "full_access", "session", "not_needed"];
@@ -154,7 +156,9 @@ fn tool_result_status(data: &Value) -> ToolStatus {
         return ToolStatus::Done;
     }
     match data["reason"].as_str() {
-        Some("tool_not_allowed" | "user_denied" | "consent_timeout") => ToolStatus::Denied,
+        Some("tool_not_allowed" | "user_denied" | "consent_timeout" | "cancelled") => {
+            ToolStatus::Denied
+        }
         _ => ToolStatus::Error,
     }
 }
@@ -343,7 +347,8 @@ pub fn consent_request(d: &Value) -> Option<Consent> {
         review_preview: (!d["review_preview"].is_null()).then(|| d["review_preview"].clone()),
         reversible: d["reversible"].as_bool() == Some(true),
         egresses: d["egresses"].as_bool() == Some(true),
-        can_allow_session: d["can_allow_session"].as_bool() != Some(false)
+        can_allow_session: name != "ai.share_result"
+            && d["can_allow_session"].as_bool() != Some(false)
             && !book_set_read(name)
             && !ONCE_ONLY.contains(&name),
     })
@@ -370,6 +375,14 @@ pub fn apply_consent_response(
     reason: Option<&str>,
 ) {
     for c in m.tool_calls.iter_mut().filter(|c| c.call_id == call_id) {
+        // The worker can finish before the daemon acknowledges the click.
+        // Its final result outranks a late acknowledgement or a late error.
+        if matches!(
+            c.status,
+            ToolStatus::Done | ToolStatus::Denied | ToolStatus::Error
+        ) {
+            continue;
+        }
         c.status = match (recorded, decision) {
             (true, "deny") => ToolStatus::Denied,
             (true, _) => ToolStatus::Running,
@@ -381,6 +394,19 @@ pub fn apply_consent_response(
             }
         } else {
             c.reason = Some(reason.unwrap_or("not_found").to_owned());
+        }
+    }
+}
+
+/// Stop drops late stream records, so settle any unanswered card here.
+/// A tool already released to run might still have committed a change.
+pub fn cancel_pending_consents(m: &mut Msg) {
+    for call in &mut m.tool_calls {
+        if call.status == ToolStatus::AwaitingConsent
+            || (call.status == ToolStatus::Pending && call.needs_consent)
+        {
+            call.status = ToolStatus::Denied;
+            call.reason = Some("cancelled".into());
         }
     }
 }
@@ -683,7 +709,7 @@ mod tests {
             ] {
                 let card = consent_request(&json!({
                     "call_id": "addresses", "name": "ui.wallets.addresses",
-                    "arguments_preview": {"wallet": "cold", "branch": branch, "index": 87, "count": count},
+                    "arguments_preview": {"wallet": "cold", "branch": branch, "index": 87, "count": count, "provider": "Cloud-7"},
                     "can_allow_session": true
                 }))
                 .unwrap();
@@ -691,7 +717,7 @@ mod tests {
                 let summary = card.display_summary();
                 assert!(summary.contains("cold") && summary.contains(&t(label)));
                 assert!(summary.contains("87") && summary.contains(&count.to_string()));
-                assert!(summary.to_lowercase().contains("provider"));
+                assert!(summary.contains("Cloud-7"));
             }
         }
         set_lang(previous);
@@ -709,13 +735,13 @@ mod tests {
             ] {
                 let card = consent_request(&json!({
                     "call_id": "signers", "name": name, "summary": "raw",
-                    "arguments_preview": {field: "target-7"}, "can_allow_session": true
+                    "arguments_preview": {field: "target-7", "provider": "Cloud-7", "local_calculation": true, "label": "W1 = Reserve"}, "egresses": false, "can_allow_session": true
                 }))
                 .unwrap();
                 assert!(!card.can_allow_session);
                 let summary = card.display_summary();
                 assert!(summary.contains("target-7"), "{summary}");
-                assert!(summary.to_lowercase().contains("provider"), "{summary}");
+                assert!(summary.contains("Cloud-7"), "{summary}");
             }
         }
         set_lang(previous);
@@ -724,6 +750,7 @@ mod tests {
     #[test]
     fn consent_requests_respect_once_only_tools() {
         for name in [
+            "ai.share_result",
             "ui.profiles.snapshot",
             "ui.workspace.overview.snapshot",
             "ui.wallets.groups.save",

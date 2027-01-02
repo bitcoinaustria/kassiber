@@ -182,8 +182,8 @@
     "to": "Through index",
     "rangeError": "Choose 1 to 1,000 consecutive indices between 0 and 2147483647.",
     "disclosure": "The file links all selected addresses and includes their local balances.",
-    "share_one": "Share {{count}} address, its observed activity and balance with the AI provider? Wallet {{wallet}} · {{branch}} · Index {{index}}",
-    "share_other": "Share up to {{count}} addresses, their observed activity and balances with the AI provider? Wallet {{wallet}} · {{branch}} · From index {{index}}",
+    "share_one": "Share {{count}} address, its observed activity and balance with the AI provider “{{provider}}”? Wallet {{wallet}} · {{branch}} · Index {{index}}",
+    "share_other": "Share up to {{count}} addresses, their observed activity and balances with the AI provider “{{provider}}”? Wallet {{wallet}} · {{branch}} · From index {{index}}",
     "export": "Export CSV",
     "tip": "Block {{height}}",
     "activity": "Activity",
@@ -3166,7 +3166,7 @@
     "failed": "The signers couldn't be updated. Reopen this wallet and try again.",
     "empty": "No payment checked yet. Open an outgoing payment to check its signatures.",
     "checked": "Checked payments",
-    "share": "Share the signer names and which of them signed the checked payments with the AI provider? Wallet {{wallet}}"
+    "share": "Share signing details for wallet {{wallet}} with “{{provider}}”? This includes signer names, key numbers, required signatures, total keys and saved checks (payment references, who signed, source, time and counts)."
   },
   "usb": {
     "tile": "USB, file or QR code",

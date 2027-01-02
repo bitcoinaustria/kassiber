@@ -155,6 +155,16 @@ impl AiBook for HostBook<'_> {
         Ok(kassiber_transactions::bank_statements::ai_project_bank_evidence(&value))
     }
 
+    fn tax_summary(&mut self, args: &Value, sync: Option<&Value>) -> Result<Value, ToolError> {
+        let summary = self
+            .daemon
+            .book_mut()
+            .map_err(tool_error)?
+            .tax_summary_for_ai(args, sync)
+            .map_err(tool_error)?;
+        Ok(kassiber_transactions::bank_statements::ai_project_bank_evidence(&summary))
+    }
+
     fn report_blockers(&mut self, auto_sync: Option<&Value>) -> Result<Value, ToolError> {
         self.daemon
             .book_mut()

@@ -10931,6 +10931,7 @@
    "ui.imports.rollback",
    "ui.journals.quarantine.resolve",
    "ui.maintenance.configure",
+   "ui.reports.export",
    "ui.review.apply",
    "ui.transactions.metadata.update",
    "ui.transfers.components.apply",

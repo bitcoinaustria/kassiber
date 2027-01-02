@@ -1777,7 +1777,7 @@
     "mixedKeys": "Verschiedene Schlüssel haben verschiedene Inputs signiert. Diese Zahlung lässt sich deshalb keiner einheitlichen Gruppe von Signern zuordnen.",
     "notVerified": "Die gespeicherte Transaktion ließ sich nicht verifizieren. Kassiber prüft auf jedem Input Standardsignaturen dieser Wallet über die ganze Transaktion.",
     "failed": "Die Signaturen konnten nicht geprüft werden. Lade die Zahlung neu und versuche es noch einmal.",
-    "share": "Die Namen der Schlüssel, die diese Zahlung signiert haben, mit dem KI-Provider teilen? Transaktion {{transaction}}"
+    "share": "Signaturdaten der Transaktion {{transaction}} mit „{{provider}}“ teilen? Dazu gehören Namen der Signer, Schlüsselnummern, benötigte Signaturen, Gesamtzahl der Schlüssel und gespeicherte Prüfungen (wer signiert hat, Quelle, Zeitpunkt und Anzahl)."
   },
   "raw": {
     "title": "Rohtransaktion",

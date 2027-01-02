@@ -825,6 +825,17 @@ fn discovery_hints_require_a_loadable_tool() {
     assert!(load_hint(attachment, "scoped", true).is_none());
 }
 
+/// Ordinary book navigation should not depend on terms in the prompt.
+pub(crate) const FINANCIAL_READS: [&str; 7] = [
+    "ui.wallets.list",
+    "ui.wallets.groups.list",
+    "ui.transactions.list",
+    "ui.transactions.search",
+    "ui.transactions.extremes",
+    "ui.transactions.resolve",
+    "ui.rates.summary",
+];
+
 /// Common tools for scoped HTTP chat. The model loads other areas as
 /// needed, regardless of the question's language or wording.
 pub(crate) fn focused_start(table: bool) -> Vec<&'static ToolEntry> {
@@ -832,13 +843,9 @@ pub(crate) fn focused_start(table: bool) -> Vec<&'static ToolEntry> {
         "ui.imports.list",
         "ui.imports.rollback.plan",
         "read_skill_reference",
-        "ui.transactions.list",
-        "ui.transactions.search",
-        "ui.transactions.extremes",
         "ui.transactions.metadata.update",
         "ui.transactions.history",
         "ui.transactions.review_context",
-        "ui.transactions.resolve",
         "ui.transfers.review_context",
         "ui.transfers.suggest",
         "ui.transfers.list",
@@ -849,8 +856,8 @@ pub(crate) fn focused_start(table: bool) -> Vec<&'static ToolEntry> {
         "ui.review.worklist",
         "ui.workspace.health",
         "ui.visuals.render",
-        "ui.wallets.list",
     ];
+    names.extend(FINANCIAL_READS);
     if table {
         names.extend([
             "ui.wallets.analyze_file",
