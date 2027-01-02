@@ -55,6 +55,9 @@ impl Host for Daemon {
     fn unlocked(&self) -> bool {
         self.book.is_some()
     }
+    fn security_key_active(&self) -> bool {
+        crate::secrets::protected(self)
+    }
     fn fingerprint(&self) -> Result<Fingerprint, AppError> {
         self.book
             .as_ref()
@@ -102,6 +105,7 @@ impl Host for Daemon {
             .close_for_restore(expected, self.project_id.as_deref())?;
         self.book = None;
         let _ = self.agent_access.end_lease(false);
+        self.key_registration = None;
         self.unlocked_passphrase = None;
         Ok(())
     }

@@ -12,6 +12,7 @@ struct Target {
     fail_install: bool,
     fail_invalidate: bool,
     invalidated: bool,
+    keyed: bool,
 }
 impl Drop for Target {
     fn drop(&mut self) {
@@ -38,6 +39,7 @@ impl Target {
             fail_install: false,
             fail_invalidate: false,
             invalidated: false,
+            keyed: false,
         }
     }
     fn preview(&self) -> Sessions {
@@ -64,6 +66,8 @@ impl Target {
                 expires: Instant::now() + Duration::from_secs(600),
                 incoming: dict::<&str>([]),
                 unavailable: true,
+                current_protection: Protection::current(self).unwrap(),
+                incoming_protection: Protection::Passphrase,
             }),
         }
     }
@@ -81,6 +85,9 @@ impl Host for Target {
     }
     fn unlocked(&self) -> bool {
         self.conn.is_some()
+    }
+    fn security_key_active(&self) -> bool {
+        self.keyed
     }
     fn fingerprint(&self) -> Result<Fingerprint> {
         fingerprint(self.conn.as_ref().unwrap(), &self.data, Some("target"))
@@ -573,6 +580,9 @@ fn export_paths_plaintext_and_secret_refusals_match_reference() {
 }
 
 fn bundle(root: &Path, encrypted: bool, corrupt: bool) -> PathBuf {
+    bundle_with_key(root, encrypted, corrupt, "inner-secret")
+}
+fn bundle_with_key(root: &Path, encrypted: bool, corrupt: bool, key: &str) -> PathBuf {
     let db = root.join(if encrypted {
         if corrupt {
             "source-corrupt.db"
@@ -583,10 +593,10 @@ fn bundle(root: &Path, encrypted: bool, corrupt: bool) -> PathBuf {
         "source-plain.db"
     });
     if encrypted {
-        kassiber_store::encryption::create_empty_database(&db, "inner-secret").unwrap();
+        kassiber_store::encryption::create_empty_database(&db, key).unwrap();
     }
     let conn = if encrypted {
-        kassiber_store::encryption::open_container(&db, Some("inner-secret")).unwrap()
+        kassiber_store::encryption::open_container(&db, Some(key)).unwrap()
     } else {
         Connection::open(&db).unwrap()
     };
@@ -604,6 +614,14 @@ fn bundle(root: &Path, encrypted: bool, corrupt: bool) -> PathBuf {
     let tarball = root.join("bundle.tar");
     let mut tar = tar::Builder::new(File::create(&tarball).unwrap());
     archive::append_file(&mut tar, &db, DATABASE).unwrap();
+    if kassiber_secrets::security_key::protected(key) {
+        archive::append_bytes(
+            &mut tar,
+            "config/settings.json",
+            br#"{"schema_version":1,"fido2_transition":{"previous_v1":{}}}"#,
+        )
+        .unwrap();
+    }
     archive::append_bytes(&mut tar, "attachments/proof", b"count-only evidence").unwrap();
     archive::append_bytes(&mut tar,"manifest.json",br#"{"schema_version":1,"entries":{"database":"kassiber.sqlite3","attachments_files":1},"secret_refs":{"ai_provider_refs":[{"provider_name":"test","store_id":"native"}]}}"#).unwrap();
     tar.finish().unwrap();
@@ -1070,4 +1088,98 @@ fn restore_encrypted_checkpoint(filename: &str) {
     assert_eq!(get(&result, "removed"), Some(&Value::Bool(true)));
     assert!(sessions.preview.is_none());
     assert!(!path.exists());
+}
+
+#[test]
+fn backup_preview_requires_both_recovery_code_and_original_passphrase() {
+    let mut host = Target::new();
+    let mut sessions = host.preview();
+    let root = tempfile::tempdir().unwrap();
+    let code = format!("KSK1-{}", "b".repeat(64));
+    let archive = bundle_with_key(root.path(), true, false, &format!("{code}:inner-secret"));
+    let mut args = preview_args(&archive);
+    assert!(sessions
+        .handle(&mut host, "ui.backup.preview", &args)
+        .is_err());
+    kassiber_envelope::set(&mut args, "recovery_secret", s(code.as_str()));
+    let data = sessions
+        .handle(&mut host, "ui.backup.preview", &args)
+        .unwrap();
+    assert!(!format!("{data:?}").contains(&code));
+    assert_eq!(get(&data, "incoming_protection"), Some(&s("security_key")));
+    kassiber_envelope::set(&mut args, "database_passphrase_secret", s("wrong"));
+    assert!(sessions
+        .handle(&mut host, "ui.backup.preview", &args)
+        .is_err());
+    assert!(sessions.preview.is_none());
+}
+
+#[test]
+fn restore_confirmation_is_bound_to_the_verified_protection() {
+    for (current, incoming) in [(true, false), (true, true), (false, true)] {
+        let mut host = Target::new();
+        host.keyed = current;
+        let mut sessions = Sessions::default();
+        let root = tempfile::tempdir().unwrap();
+        let key = if incoming {
+            format!("KSK1-{}:inner-secret", "a".repeat(64))
+        } else {
+            "inner-secret".into()
+        };
+        let archive = bundle_with_key(root.path(), true, false, &key);
+        let mut args = preview_args(&archive);
+        kassiber_envelope::set(&mut args, "database_passphrase_secret", s(key.as_str()));
+        let preview = sessions
+            .handle(&mut host, "ui.backup.preview", &args)
+            .unwrap();
+        assert_eq!(
+            get(&preview, "current_protection"),
+            Some(&s(if current { "security_key" } else { "plaintext" }))
+        );
+        assert_eq!(
+            get(&preview, "incoming_protection"),
+            Some(&s(if incoming {
+                "security_key"
+            } else {
+                "passphrase"
+            }))
+        );
+        assert_eq!(
+            get(&preview, "requires_protection_confirmation"),
+            Some(&Value::Bool(true))
+        );
+        let mut apply = dict([
+            ("token", get(&preview, "token").unwrap().clone()),
+            ("confirm", s("RESTORE")),
+        ]);
+        for invalid in [None, Some(s("true")), Some(Value::Bool(false))] {
+            if let Some(value) = invalid {
+                kassiber_envelope::set(&mut apply, "confirm_protection", value);
+            }
+            code(
+                sessions.handle(&mut host, "ui.backup.apply", &apply),
+                "backup_confirmation_required",
+            );
+            assert!(host.unlocked() && !host.invalidated);
+        }
+        kassiber_envelope::set(&mut apply, "confirm_protection", Value::Bool(true));
+        let result = sessions
+            .handle(&mut host, "ui.backup.apply", &apply)
+            .unwrap();
+        assert_eq!(get(&result, "security_key"), Some(&Value::Bool(incoming)));
+        assert_eq!(
+            get(&result, "security_key_rotating"),
+            Some(&Value::Bool(incoming))
+        );
+        kassiber_store::encryption::open_backup_container(&host.data.join(DATABASE), &key).unwrap();
+    }
+}
+
+#[test]
+fn protection_change_invalidates_restore_preview() {
+    let mut host = Target::new();
+    let mut sessions = host.preview();
+    host.keyed = true;
+    code(host.apply(&mut sessions), "stale_backup_preview");
+    assert!(host.unlocked() && sessions.preview.is_none());
 }

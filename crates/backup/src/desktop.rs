@@ -238,6 +238,7 @@ pub fn invalidate_credentials(
 pub trait Host {
     fn data_root(&self) -> &Path;
     fn unlocked(&self) -> bool;
+    fn security_key_active(&self) -> bool;
     fn fingerprint(&self) -> Result<Fingerprint>;
     fn summary(&self) -> Result<Value>;
     fn checkpoint_counts(&self) -> Result<Value> {
@@ -252,6 +253,37 @@ pub trait Host {
     fn release_owner(&mut self) -> Result<()>;
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Protection {
+    Plaintext,
+    Passphrase,
+    SecurityKey,
+}
+
+impl Protection {
+    fn current(host: &dyn Host) -> Result<Self> {
+        if host.security_key_active() {
+            Ok(Self::SecurityKey)
+        } else if kassiber_paths::looks_like_plaintext(&kassiber_paths::resolve_database_path(
+            host.data_root(),
+        ))
+        .map_err(service::restore_error)?
+        {
+            Ok(Self::Plaintext)
+        } else {
+            Ok(Self::Passphrase)
+        }
+    }
+
+    fn wire(self) -> Value {
+        s(match self {
+            Self::Plaintext => "plaintext",
+            Self::Passphrase => "passphrase",
+            Self::SecurityKey => "security_key",
+        })
+    }
+}
+
 struct Preview {
     token: String,
     imported: Import,
@@ -260,6 +292,16 @@ struct Preview {
     expires: Instant,
     incoming: Value,
     unavailable: bool,
+    current_protection: Protection,
+    incoming_protection: Protection,
+}
+
+impl Preview {
+    fn needs_confirmation(&self) -> bool {
+        // Even a key-to-key restore can reinstate retired registrations.
+        self.current_protection == Protection::SecurityKey
+            || self.incoming_protection == Protection::SecurityKey
+    }
 }
 
 #[derive(Default)]
@@ -379,10 +421,24 @@ impl Sessions {
                         "Recover this unencrypted copy into a separate empty project using backup import."));
                 }
                 let prepare = || -> Result<Preview> {
-                    let outer = if plain {
+                    let recovery;
+                    let database_pass = if plain {
                         None
-                    } else if checkpoint_id.is_some() {
-                        Some(secret(args, "database_passphrase_secret")?)
+                    } else {
+                        let pass = secret(args, "database_passphrase_secret")?;
+                        Some(
+                            if let Some(code) =
+                                string(args, "recovery_secret").filter(|s| !s.is_empty())
+                            {
+                                recovery = kassiber_secrets::security_key::recovery(pass, code)?;
+                                recovery.expose()
+                            } else {
+                                pass
+                            },
+                        )
+                    };
+                    let outer = if checkpoint_id.is_some() {
+                        database_pass
                     } else {
                         Some(secret(args, "backup_passphrase_secret")?)
                     };
@@ -399,13 +455,9 @@ impl Sessions {
                             "Backup database is not encrypted",
                         ));
                     }
-                    let conn = if plain {
-                        kassiber_store::encryption::open_container(&db, None)
-                    } else {
-                        kassiber_store::encryption::open_backup_container(
-                            &db,
-                            secret(args, "database_passphrase_secret")?,
-                        )
+                    let conn = match database_pass {
+                        Some(pass) => kassiber_store::encryption::open_backup_container(&db, pass),
+                        None => kassiber_store::encryption::open_container(&db, None),
                     }
                     .map_err(service::restore_error)?;
                     let check: String = conn
@@ -434,6 +486,16 @@ impl Sessions {
                         expires: Instant::now() + Duration::from_secs(600),
                         incoming,
                         unavailable,
+                        current_protection: Protection::current(host)?,
+                        // Use the secret that actually opened this database.
+                        // Registration metadata alone cannot prove protection.
+                        incoming_protection: match database_pass {
+                            None => Protection::Plaintext,
+                            Some(pass) if kassiber_secrets::security_key::protected(pass) => {
+                                Protection::SecurityKey
+                            }
+                            Some(_) => Protection::Passphrase,
+                        },
                     })
                 };
                 let preview = prepare().map_err(|e| {
@@ -468,6 +530,12 @@ impl Sessions {
                     ("token", s(preview.token.as_str())),
                     ("target_data_root", text(&preview.target.root)),
                     ("target", target),
+                    ("current_protection", preview.current_protection.wire()),
+                    ("incoming_protection", preview.incoming_protection.wire()),
+                    (
+                        "requires_protection_confirmation",
+                        Value::Bool(preview.needs_confirmation()),
+                    ),
                     ("incoming", preview.incoming.clone()),
                     (
                         "attachments_files",
@@ -506,6 +574,18 @@ impl Sessions {
                     return Err(stale());
                 }
                 let preview = self.preview.as_ref().expect("checked preview");
+                if preview.current_protection != Protection::current(host)? {
+                    self.clear();
+                    return Err(stale());
+                }
+                if preview.needs_confirmation()
+                    && get(args, "confirm_protection") != Some(&Value::Bool(true))
+                {
+                    return Err(AppError::new(
+                        "backup_confirmation_required",
+                        "Confirm the restored unlock requirements",
+                    ));
+                }
                 if preview.digest != digest_tree(&preview.imported.staging())? {
                     self.clear();
                     return Err(AppError::new(
@@ -531,6 +611,21 @@ impl Sessions {
                     Ok(dict([
                         ("warning", warning),
                         ("restored", Value::Bool(true)),
+                        (
+                            "database_encrypted",
+                            Value::Bool(preview.incoming_protection != Protection::Plaintext),
+                        ),
+                        (
+                            "security_key",
+                            Value::Bool(preview.incoming_protection == Protection::SecurityKey),
+                        ),
+                        (
+                            "security_key_rotating",
+                            Value::Bool(
+                                preview.incoming_protection == Protection::SecurityKey
+                                    && kassiber_secrets::security_key::rotating(host.data_root()),
+                            ),
+                        ),
                         ("locked", Value::Bool(true)),
                         (
                             "pre_restore_backup",

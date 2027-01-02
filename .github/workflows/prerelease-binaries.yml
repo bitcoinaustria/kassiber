@@ -12,6 +12,7 @@ on:
       - "crates/ai/skill_references/**"
       - "kassiber/data/**"
       - "scripts/build-rust-cli.sh"
+      - "scripts/build-macos-fido.sh"
       - "scripts/build-desktop-release.sh"
       - "scripts/release-container.sh"
       - "packaging/reproducible/**"

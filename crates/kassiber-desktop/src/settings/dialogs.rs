@@ -29,6 +29,7 @@ pub enum Confirmed {
 
 #[derive(Default)]
 pub struct Dialogs {
+    pub(super) fido: super::fido::Form,
     pub reset_open: bool,
     pub reset_pass: TextEdit,
     pub reset_confirm: TextEdit,
@@ -839,7 +840,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             }
             None => {
                 // An enrolled Touch ID follows the new passphrase.
-                crate::secrets::passphrase_changed(app, r);
+                if super::security::protected(app) {
+                    app.secrets.changing_to.pop_front();
+                } else {
+                    crate::secrets::passphrase_changed(app, r);
+                }
                 app.settings.dialog.pass_open = false;
             }
         },

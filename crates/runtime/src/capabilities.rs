@@ -298,7 +298,7 @@ const DAEMON_ADMIN_KINDS: &str = "
     ui.workspace.delete ui.profiles.reset_data ui.profiles.separate_plan ui.profiles.separate ui.profiles.delete ui.projects.create
     ui.projects.select ui.projects.rename ui.backup.export ui.backup.preview ui.backup.apply ui.backup.cancel
     ui.backup.checkpoints ui.backup.checkpoint_remove
-    ui.secrets.init ui.secrets.change_passphrase
+    ui.secrets.init ui.secrets.change_passphrase ui.secrets.security_key
     ui.secrets.forget_cli_unlock ui.wallets.delete ui.imports.rollback daemon.lock daemon.unlock
     ui.documents.rollback_statement
     ai.providers.create ai.providers.update ai.providers.set_api_key

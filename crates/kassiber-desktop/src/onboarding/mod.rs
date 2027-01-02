@@ -165,6 +165,12 @@ pub struct Ui {
     /// The book being opened (workspace, profile) until `ui.profiles.switch` answers.
     pending_open: Option<(Value, Value)>,
     pub import_pass: TextEdit,
+    pub import_factor: TextEdit,
+    pub import_key: bool,
+    pub import_recovery: bool,
+    key_interrupted: bool,
+    rotating: bool,
+    previous_registration: bool,
     pub import_reveal: bool,
     import_path_visible: bool,
     import_query: TextEdit,
@@ -246,14 +252,49 @@ impl Ui {
     }
 
     fn checking_folder(&self) -> bool {
-        self.step == 0 && (self.folder_read.is_some() || self.defaults_ticket.is_some())
+        (self.step == 0 && (self.folder_read.is_some() || self.defaults_ticket.is_some()))
+            || (self.step == SECURITY_STEP
+                && self.form.folder == Folder::Locked
+                && self.missing_factor())
     }
 
     fn needs_import_passphrase(&self) -> bool {
         self.import_selection.as_ref().is_some_and(|s| s.encrypted) && !self.import_unlocked
     }
 
+    fn clear_import_factor(&mut self) {
+        self.reveal.remove("folder-factor");
+        use zeroize::Zeroize;
+        self.import_factor.text.zeroize();
+        self.import_factor = TextEdit::new("");
+    }
+
+    fn missing_factor(&self) -> bool {
+        (self.import_recovery || (self.import_key && !cfg!(windows)))
+            && self.import_factor.text.is_empty()
+    }
+
+    fn factor_challenge(&mut self, r: &Reply) {
+        self.clear_import_factor();
+        self.import_key = true;
+        self.import_recovery = false;
+        self.rotating = r.error_detail["code"] == "security_key_rotating";
+        self.previous_registration = false;
+        self.key_interrupted = r.error_detail["code"] == "security_key_pending";
+    }
+
+    fn add_folder_factor(&mut self, auth: &mut Value) {
+        if self.import_key || self.import_recovery {
+            crate::app::add_key_factor(auth, self.import_recovery, &self.import_factor.text);
+            if self.rotating && self.previous_registration && !self.import_recovery {
+                auth["previous_registration"] = json!(true);
+            }
+            self.clear_import_factor();
+        }
+    }
+
     fn relock_import(&mut self) {
+        self.clear_import_factor();
         self.import_unlocked = false;
         self.loading_profiles = false;
         self.opening_profile = None;
@@ -442,7 +483,7 @@ pub fn enter_welcome_with(app: &mut App, probe: bool) {
     app.shell.close_popups();
     if app.locked {
         app.locked = false;
-        app.lock = Default::default();
+        *app.lock = Default::default();
     }
     if probe {
         probe_regtest(app);
@@ -484,7 +525,7 @@ pub(crate) fn enter_app(app: &mut App, identity: Identity) {
     app.onboarding.identity = Some(identity);
     app.onboarding.validated = false;
     app.locked = false;
-    app.lock = Default::default();
+    *app.lock = Default::default();
     app.daemon_auth_required = false;
     app.navigate("/overview");
     app.back.clear();
@@ -514,7 +555,7 @@ pub fn reset_welcome(app: &mut App) {
 fn drop_session(app: &mut App) {
     app.lock_session(false);
     app.locked = false;
-    app.lock = Default::default();
+    *app.lock = Default::default();
 }
 
 /// Welcome on the launch's own root. Inside the demo this is the demo's one way out
@@ -559,6 +600,10 @@ pub fn begin_new_set(app: &mut App) {
 
 fn prepare_setup(app: &mut App) {
     let ui = &mut app.onboarding;
+    ui.import_key = false;
+    ui.import_recovery = false;
+    ui.key_interrupted = false;
+    ui.rotating = false;
     cancel_folder_request(ui);
     ui.finish_error = None;
     ui.import_error = None;
@@ -668,6 +713,7 @@ fn request_defaults(app: &mut App) {
 /// inspects or unlocks the folder): its answer reaches nobody, so Setup is no longer busy with
 /// it.
 fn cancel_folder_request(ui: &mut Ui) {
+    ui.clear_import_factor();
     let finish_waits = ui
         .finishing
         .as_ref()
@@ -820,9 +866,7 @@ pub fn submit(app: &mut App) {
     if ui.step == SECURITY_STEP && ui.form.folder == Folder::Locked {
         ui.reveal.clear();
         ui.submitting = true;
-        let args = json!({"auth_response": {"passphrase_secret": ui.form.passphrase.text}});
-        app.onboarding.folder_request =
-            Some(app.send_ticket("daemon.unlock", args, TAG_STEP_UNLOCK));
+        request_folder_unlock(app, TAG_STEP_UNLOCK);
         return;
     }
     if ui.step + 1 < STEPS.len() {
@@ -964,9 +1008,29 @@ fn store_books(app: &mut App) {
     }
 }
 
+fn folder_key_challenge(r: &Reply) -> bool {
+    matches!(
+        r.error_detail["code"].as_str(),
+        Some("security_key_required" | "security_key_pending" | "security_key_rotating")
+    )
+}
+
 fn send_folder_unlock(app: &mut App) {
-    let args = json!({"auth_response": {"passphrase_secret": app.onboarding.form.passphrase.text}});
-    app.onboarding.folder_request = Some(app.send_ticket("daemon.unlock", args, TAG_FOLDER_UNLOCK));
+    request_folder_unlock(app, TAG_FOLDER_UNLOCK);
+}
+
+fn request_folder_unlock(app: &mut App, tag: &'static str) {
+    let ui = &mut app.onboarding;
+    if ui.missing_factor() {
+        cancel_folder_request(ui);
+        ui.submitting = false;
+        ui.step = SECURITY_STEP;
+        ui.reveal.clear();
+        return;
+    }
+    let mut args = json!({"auth_response": {"passphrase_secret": ui.form.passphrase.text}});
+    ui.add_folder_factor(&mut args["auth_response"]);
+    app.onboarding.folder_request = Some(app.send_ticket("daemon.unlock", args, tag));
 }
 
 /// Sends one of Finish's requests: its answer reaches only the Finish that sent it.
@@ -1157,6 +1221,7 @@ pub fn picked(app: &mut App, path: &std::path::Path) {
     // Never submit a passphrase drafted for the previous folder.
     let ui = &mut app.onboarding;
     ui.importing = true;
+    ui.clear_import_factor();
     ui.import_pass = TextEdit::new("");
     ui.import_reveal = false;
     ui.import_error = None;
@@ -1181,6 +1246,13 @@ pub fn picked(app: &mut App, path: &std::path::Path) {
             app.onboarding.open_error = None;
             app.onboarding.import_pass = TextEdit::new("");
             app.onboarding.import_pass.focused = encrypted;
+            app.onboarding.import_key = app
+                .daemon_ready
+                .as_ref()
+                .is_some_and(|s| s["security_key"] == true);
+            app.onboarding.import_recovery = false;
+            app.onboarding.key_interrupted = false;
+            app.onboarding.rotating = false;
             if !encrypted {
                 unlock_import(app, None);
             }
@@ -1196,7 +1268,8 @@ pub fn unlock_import(app: &mut App, passphrase: Option<String>) {
     ui.open_error = None;
     let mut args = json!({"require_existing_project": true});
     if let Some(p) = passphrase.filter(|p| !p.is_empty()) {
-        args["auth_response"] = json!({"passphrase_secret": p});
+        args["auth_response"] = json!({"passphrase_secret":p});
+        ui.add_folder_factor(&mut args["auth_response"]);
     }
     app.send("daemon.unlock", args, TAG_UNLOCK);
 }
@@ -1204,6 +1277,7 @@ pub fn unlock_import(app: &mut App, passphrase: Option<String>) {
 pub fn submit_import_pass(app: &mut App) {
     let p = app.onboarding.import_pass.text.clone();
     if p.is_empty()
+        || app.onboarding.missing_factor()
         || app.onboarding.loading_profiles
         || app.onboarding.importing
         || app.switching()
@@ -1237,6 +1311,7 @@ pub fn open_profile(app: &mut App, workspace: Value, profile: Value) {
 
 /// "Back to new setup": the folder closes and Welcome starts over.
 pub fn cancel_import(app: &mut App) {
+    app.onboarding.clear_import_factor();
     app.onboarding.import_error = None;
     app.onboarding.import_pass = TextEdit::new("");
     clear_import(
@@ -1754,6 +1829,24 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         TAG_NAMES | TAG_STEP_UNLOCK | TAG_FOLDER_UNLOCK
             if !claimed(app, &app.onboarding.folder_request) => {}
+        TAG_STEP_UNLOCK | TAG_FOLDER_UNLOCK
+            if r.error.is_some()
+                && (app.onboarding.import_key
+                    || app.onboarding.import_recovery
+                    || folder_key_challenge(r)) =>
+        {
+            let ui = &mut app.onboarding;
+            // Preserve any completed setup work when another factor is required.
+            cancel_folder_request(ui);
+            ui.submitting = false;
+            if folder_key_challenge(r) {
+                ui.factor_challenge(r);
+            } else {
+                ui.finish_error = Some(crate::app::credential_failure(r, true));
+            }
+            ui.step = SECURITY_STEP;
+            ui.reveal.clear();
+        }
         TAG_NAMES => {
             app.onboarding.folder_request = None;
             if r.error.is_none() {
@@ -1798,10 +1891,22 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         TAG_UNLOCK | TAG_PROFILES | TAG_SWITCH if r.error_detail["code"] == "auth_required" => {
             app.onboarding.relock_import();
         }
+        TAG_UNLOCK
+            if matches!(
+                r.error_detail["code"].as_str(),
+                Some("security_key_required" | "security_key_pending" | "security_key_rotating")
+            ) =>
+        {
+            app.onboarding.loading_profiles = false;
+            app.onboarding.factor_challenge(r);
+        }
         TAG_UNLOCK => match &r.error {
             Some(_) => {
                 app.onboarding.loading_profiles = false;
-                let m = crate::app::unlock_failure(r);
+                let m = crate::app::credential_failure(
+                    r,
+                    app.onboarding.import_key || app.onboarding.import_recovery,
+                );
                 let msg = if m.is_empty() {
                     t("onboarding:shell.errorOpenProject")
                 } else {
@@ -2008,7 +2113,8 @@ pub fn poll(app: &mut App) -> bool {
     // (`handleAuthRequired` + `passphraseRequired`).
     if app.locked {
         app.locked = false;
-        app.lock = Default::default();
+        let keyed = app.lock.security_key;
+        *app.lock = Default::default();
         app.daemon_auth_required = false;
         let msg = t("onboarding:shell.passphraseRequired");
         // A lock retires both setup reads. Retry missing presets only after unlock.
@@ -2038,6 +2144,13 @@ pub fn poll(app: &mut App) -> bool {
             );
         if relocked {
             app.onboarding.form.folder = Folder::Locked;
+        }
+        if app.onboarding.form.folder == Folder::Locked {
+            app.onboarding.clear_import_factor();
+            app.onboarding.import_key = keyed;
+            app.onboarding.import_recovery = false;
+            app.onboarding.key_interrupted = false;
+            app.onboarding.rotating = false;
         }
         if app.onboarding.submitting {
             finish_failed(app, msg);
@@ -2793,6 +2906,52 @@ mod folder_tests {
             assert_eq!(app.onboarding.step, 0);
             assert!(app.onboarding.form.name_taken());
             assert_eq!(sent(&app, "ui.onboarding.complete"), 0);
+        }
+    }
+
+    #[test]
+    fn locked_setup_requires_one_fresh_factor_for_step_and_finish() {
+        for (step, tag) in [
+            (SECURITY_STEP, TAG_STEP_UNLOCK),
+            (STEPS.len() - 1, TAG_FOLDER_UNLOCK),
+        ] {
+            let mut app = at_review(Folder::Locked, DbMode::Sqlcipher);
+            app.onboarding.step = step;
+            submit(&mut app);
+            deliver(
+                &mut app,
+                tag,
+                Value::Null,
+                Some(json!({"code":"security_key_pending"})),
+            );
+            assert_eq!(app.onboarding.step, SECURITY_STEP);
+            assert!(app.onboarding.import_key && app.onboarding.key_interrupted);
+            if !cfg!(windows) {
+                submit(&mut app);
+            }
+            assert_eq!(sent(&app, "daemon.unlock"), 0, "missing factor");
+            for recovery in [false, true] {
+                app.onboarding.import_recovery = recovery;
+                app.onboarding.import_factor = TextEdit::new("synthetic factor");
+                submit(&mut app);
+                let (kind, args) = app.sent.last().unwrap();
+                assert_eq!(kind, "daemon.unlock");
+                let auth = &args["auth_response"];
+                assert!(auth["passphrase_secret"].is_string());
+                assert_eq!(
+                    auth.get("pin_secret").is_some(),
+                    !recovery && !cfg!(windows)
+                );
+                assert_eq!(auth["windows_security"] == true, !recovery && cfg!(windows));
+                assert_eq!(auth.get("recovery_secret").is_some(), recovery);
+                assert!(app.onboarding.import_factor.text.is_empty());
+                deliver(
+                    &mut app,
+                    TAG_STEP_UNLOCK,
+                    Value::Null,
+                    Some(json!({"code":"local_auth_denied"})),
+                );
+            }
         }
     }
 

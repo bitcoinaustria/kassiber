@@ -185,6 +185,7 @@ const NEEDLES: &[&str] = &[
     "libc::{",
     "syscall",
     "nix::sys::socket",
+    "WindowsWebServices",
     "WinSock",
     "WinHttp",
     "WinInet",
@@ -707,6 +708,54 @@ fn scan(path: &Path, own: &Path, failures: &mut Vec<String>) {
     failures.extend(found);
 }
 
+// windows-sys places the WebAuthn ABI alongside web service clients. Only
+// the USB adapter imports these data types and constants. Keep the module
+// name visible to the scanner for every other use, including glob imports.
+fn webauthn_types(source: &str) -> String {
+    const IMPORT: &str = "use windows_sys::Win32::Networking::WindowsWebServices::{";
+    let Some((_, rest)) = source.split_once(IMPORT) else {
+        return source.to_owned();
+    };
+    let Some((names, _)) = rest.split_once("};") else {
+        return source.to_owned();
+    };
+    if names
+        .trim()
+        .trim_end_matches(',')
+        .split(',')
+        .map(str::trim)
+        .all(|name| {
+            name.starts_with("WEBAUTHN_")
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        })
+    {
+        source.replacen(IMPORT, "use ReviewedWebAuthnTypes::{", 1)
+    } else {
+        source.to_owned()
+    }
+}
+
+#[test]
+fn webauthn_allowance_is_limited_to_data_types_and_constants() {
+    let source = |items: &str| {
+        format!("use windows_sys::Win32::Networking::WindowsWebServices::{{{items}}};")
+    };
+    let types = source("WEBAUTHN_ASSERTION, WEBAUTHN_API_VERSION_6,");
+    assert!(bypass(&types));
+    assert!(!bypass(&webauthn_types(&types)));
+    for items in [
+        "*",
+        "WsOpenChannel",
+        "WEBAUTHN_ASSERTION, WsOpenChannel",
+        "WEBAUTHN_ASSERTION as Alias",
+    ] {
+        assert!(bypass(&webauthn_types(&source(items))));
+    }
+    assert!(bypass(&webauthn_types(&(types + &source("WsOpenChannel")))));
+}
+
 fn scan_source_file(path: &Path, relative: &Path) -> bool {
     let bytes = fs::read(path).unwrap();
     let source = String::from_utf8_lossy(&bytes);
@@ -754,6 +803,11 @@ fn scan_source_file(path: &Path, relative: &Path) -> bool {
             Cow::Borrowed(&source)
         };
         net_word(&literal_checked)
+    };
+    let source = if relative == Path::new("crates/store/src/fido_device/windows.rs") {
+        Cow::Owned(webauthn_types(&source))
+    } else {
+        source
     };
     bypass(&source) || net_identifier
 }

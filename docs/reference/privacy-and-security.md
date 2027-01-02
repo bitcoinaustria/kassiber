@@ -1690,7 +1690,8 @@ journal mode and durability settings do not change. See the
 - `<state-root>/projects/<project>/data/kassiber.sqlite3` — when encrypted, contents are
   protected by SQLCipher 4 with stock PBKDF2-HMAC-SHA512
   (`kdf_iter = 256000`). Recoverable with the upstream `sqlcipher`
-  binary using only the passphrase.
+  binary using the passphrase for an ordinary encrypted set, or the
+  [combined secret](#fido2-security-keys) for a set protected by a security key.
 - The pre-migration plaintext file is preserved as
   `kassiber.pre-encryption.sqlite3.bak` so `mv` rolls back the change.
   Kassiber refuses to overwrite an existing rollback backup at that path.
@@ -1739,10 +1740,138 @@ stops background freshness workers, clears the in-memory passphrase, and then
 requires the selected project's passphrase before reads, AI tools, reports,
 exports, or backups can touch that project.
 
+#### FIDO2 security keys
+
+**Settings → Security → Security key** adds a second factor to an already
+encrypted set. Every book in the set shares it. Use one or two USB FIDO2 keys
+with a PIN, ES256 and the `hmac-secret` extension. A key reset destroys access through
+that credential. Save the recovery code separately from the passphrase.
+
+Confirm your passphrase, give the key a unique name and register it. On
+Linux and macOS enter the key PIN in Kassiber. On Windows choose **Security
+key** in Windows Security. Touch the device each time it flashes. Disconnect
+and reconnect the key for a fresh test. Write down the entire recovery code
+without spaces, then enter it from your copy. Review and confirm the change
+within ten minutes. The app locks and saved unlock methods are invalidated.
+
+**Manage keys.** One set can have two keys. Each works with the passphrase.
+Connect one key at a time. Choose **More options → Identify a key** if the two look alike.
+Use the **…** menu to test, rename or replace a key, or remove it when a
+second key is available. These names are local to Kassiber. Removing a key
+does not erase its credentials for other applications.
+
+| Goal | What you need in addition to the current passphrase |
+| --- | --- |
+| Add a second key | Existing key or current recovery code, then a different key. The code and the first key stay valid. |
+| Replace one of two | The key you are keeping, then a different key. You can do this with both slots full. |
+| Remove one of two | The key you are keeping. If a key is missing, select that key for removal. |
+| Replace your only key | Current key or recovery code, then the new device. |
+| Lost all keys | Recovery code and a new key. This replaces all registrations. |
+| Change recovery code | Each registered key. Remove any lost key first. |
+| Turn off security keys | One registered key or the recovery code, then a new passphrase of at least 12 characters. |
+
+Replacement, removal and code changes issue a fresh recovery code. Save and
+confirm it before applying the change. Review the names of the retiring,
+retained and new keys. These changes rekey the live database directly,
+without an intermediate passphrase-only state. Earlier copies still need
+their original credentials. Keep the corresponding codes with your backup
+records, separate from the passphrases. Cancelling leaves the books unchanged.
+An unused credential may already have been created on the new device.
+A normal passphrase change keeps the registered keys and code.
+
+**Recovery.** The recovery code is the second factor in printable form.
+Anyone with the code and passphrase can open the database without the device.
+Losing the passphrase, or losing all registered keys and the code, means loss of access.
+Restore a protected backup or checkpoint with its original passphrase and
+recovery code. The archive password, when required, is separate. Older copies
+(including migration files and checkpoints) retain exactly their earlier
+protection. Restoring an older copy can reinstate retired keys and codes
+or remove the key requirement entirely. When the current set or the restored
+copy uses a key, the desktop requires separate confirmation of the restored
+unlock requirements. Check the registrations after unlocking the restored set.
+
+For independent SQLCipher 4 recovery the complete password is the exact
+recovery code (`KSK1-` and 64 lowercase hex characters), one ASCII colon, then
+the exact UTF-8 passphrase, preserving spaces and punctuation. This is the
+input to SQLCipher's normal salted password KDF. The two components have an
+unambiguous boundary. A copied database has no passphrase-only alternative.
+Use protected input, never a command argument or log. The ordinary interactive
+CLI asks for a PIN or recovery code. On Windows, type `key` to open
+Windows Security or press Enter for recovery. Descriptor input uses the combined
+password on the existing secret descriptor. A broker lease explicitly
+authorized after unlocking still grants scoped access until it ends.
+An unlocked daemon retains the combined database credential in memory just
+as it retains an ordinary password. Sensitive actions in that session can
+recheck the passphrase against the existing factor. Locking ends that access.
+A pending device prompt does not delay session revocation. A native prompt
+may take time to close. Kassiber discards its result after cancellation.
+The protection does not cover an unlocked session, a compromised operating
+system, plaintext sidecars or files exported separately.
+
+**Implementation and interruption.** Only explicit requests to register or
+verify a key access USB. Kassiber uses the local RP ID `db.kassiber.invalid`,
+fresh challenges, user presence and verification, and signed assertions.
+The 32-byte random salt, credential ID and public verification key are public
+metadata in `config/settings.json`. The PIN and plaintext recovery code are never
+written there. The optional `labels_v1` stores the names and dates encrypted
+with XChaCha20-Poly1305 under a domain-separated SHA-256 key derived from the
+high-entropy recovery factor. Anyone with the factor and settings can read
+the labels. They are authenticated against the registration. Use neutral
+names. Older registrations show numbered labels until renamed. No names go
+into the lock screen, ordinary status, logging or AI tools.
+
+A change stages the registration in `fido2_transition` and publishes it as
+`fido2_v1` after SQLCipher verification and sync. A rotation derives fresh
+key material with a new random salt. Until publication, the previous
+registration is also available under `previous_v1`. After interruption,
+keep both codes and the passphrase. When disabling protection, keep both
+passphrases and the original code. If the passphrase attempt fails, select a registration
+or use the corresponding recovery code. At the CLI prompt enter `key`
+for the new registration or recovery and `previous` for the older
+registration during rotation. During initial setup or disabling, Enter
+tries the passphrase alone. The verified session selects the matching
+registration when managing keys. With just the database file, use the
+combined password above. A missing or modified settings file cannot
+change what SQLCipher requires.
+
+Adding a backup leaves the original registration and database unchanged.
+Creation excludes every known registered ID, including any retiring key. A single assertion
+allows both IDs with the same set salt. With two IDs the device must identify
+the selected credential, and Kassiber verifies the signature with that
+credential's public key. Enrollment requires this check to select the new
+credential. There is no second PIN attempt to guess which key is present.
+The new credential's independent 32-byte `hmac-secret` output wraps the
+existing recovery code with XChaCha20-Poly1305. Associated data binds the
+format, salt and both credentials. The optional `fido2_v1.backup_v1` object
+holds the public backup credential, fresh 24-byte nonce and authenticated
+ciphertext. Publication checks that the original registration is unchanged
+under the settings lock. Keep these settings with the live database for
+hardware unlock. The recovery code works without them.
+
+Connect one USB key at a time. Use recovery on machines without compatible
+hardware support. No platform needs an online account for this feature.
+
+- **Linux** loads libfido2 ABI 1 on demand from a root-owned system location
+  protected from group and other writes. The user needs hidraw access.
+- **macOS** packages libfido2 inside the signed executable. No Homebrew
+  runtime or relaxation of library validation is required. A plain Cargo
+  development build needs a similarly protected system library or the
+  [static build](rust-packaging.md#macos-arm64-needs-a-native-run).
+- **Windows** requires Windows WebAuthn API 6 or later. Windows Security
+  handles key verification. Kassiber sends a random challenge, its local RP,
+  public credential information and a salt to the OS. The passphrase and
+  recovery code stay in Kassiber. Only verified USB results are accepted.
+  The assertion must match the RP, selected key, challenge and ES256 signature.
+  Windows Hello and synced passkeys cannot replace the physical key. Raw
+  CTAP salts preserve the same key derivation as libfido2. The system can
+  require another confirmation when testing a newly registered key.
+
+#### Native unlock credentials
+
 **OS keychain is not the perimeter.** The SQLCipher passphrase is the
 perimeter. Pick a long passphrase from a password manager and treat
 the loss of that passphrase as data loss — there is no recovery path.
-Desktop macOS builds can optionally remember the database passphrase in a
+For passphrase-only sets, desktop macOS builds can optionally remember the database passphrase in a
 desktop-only Keychain item for Touch ID unlock. Only the signed app offers it:
 the item lives in the data-protection Keychain with an item-level
 `biometryCurrentSet` policy, which invalidates access when enrolled fingerprints

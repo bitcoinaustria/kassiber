@@ -431,7 +431,7 @@ pub struct App {
     pub persist: crate::persist::Store,
     // ---- Request plumbing and the lock (this file) ----
     /// The lock screen's state (passphrase field, attempt, error, a project waiting to open).
-    pub lock: crate::shell::overlays::LockUi,
+    pub lock: Box<crate::shell::overlays::LockUi>,
     /// The open book is SQLCipher-encrypted (`status.database_encrypted`, or its challenge).
     pub encrypted: bool,
     /// The daemon asked for the passphrase again (`daemonAuthRequired`).
@@ -672,7 +672,73 @@ fn graph_followup_event(env: &Value) -> bool {
 
 /// Only show local messages before unlock. Daemon hints can include private paths.
 pub fn unlock_failure(r: &Reply) -> String {
+    credential_failure(r, false)
+}
+
+/// The alternate sign-in action and the mode it selects. During an interrupted
+/// rekey both the new and the former protection may still be needed.
+pub(crate) fn next_factor(
+    key: bool,
+    recovery: bool,
+    interrupted: bool,
+) -> (&'static str, bool, bool) {
+    if recovery && (!key || interrupted) {
+        ("chrome:lock.usePassphrase", false, false)
+    } else if recovery || (interrupted && !key) {
+        ("settings:fido.useKey", true, false)
+    } else {
+        ("settings:fido.useRecovery", key, true)
+    }
+}
+
+/// Only an explicit submit requests Windows Security. Recovery never
+/// triggers hardware access and Windows never receives an in-app PIN.
+pub(crate) fn add_key_factor(auth: &mut Value, recovery: bool, input: &str) {
+    write_key_factor(auth, recovery, input, cfg!(windows));
+}
+
+fn write_key_factor(auth: &mut Value, recovery: bool, input: &str, windows: bool) {
+    if recovery {
+        auth["recovery_secret"] = json!(input);
+    } else if windows {
+        auth["windows_security"] = json!(true);
+    } else {
+        auth["pin_secret"] = json!(input);
+    }
+}
+
+#[test]
+fn windows_requests_the_system_prompt_only_for_the_hardware_method() {
+    for (windows, recovery, expected) in [
+        (true, false, json!({"windows_security":true})),
+        (true, true, json!({"recovery_secret":"test"})),
+        (false, true, json!({"recovery_secret":"test"})),
+        (false, false, json!({"pin_secret":"test"})),
+    ] {
+        let mut auth = json!({});
+        write_key_factor(&mut auth, recovery, "test", windows);
+        assert_eq!(auth, expected);
+    }
+}
+
+pub(crate) fn key_unavailable() -> &'static str {
+    if cfg!(windows) {
+        "settings:fido.windowsUnavailable"
+    } else if cfg!(target_os = "macos") {
+        "settings:fido.macUnavailable"
+    } else {
+        "settings:fido.unavailable"
+    }
+}
+
+pub fn credential_failure(r: &Reply, with_factor: bool) -> String {
     t(match r.error_detail["code"].as_str() {
+        Some("security_key_invalid" | "validation") if with_factor => "settings:fido.failed",
+        Some("interaction_required") if with_factor => "settings:fido.connect",
+        Some("unlock_failed") if with_factor && cfg!(windows) => "settings:fido.windowsFailed",
+        Some("unlock_failed") if with_factor => "settings:fido.pinFailed",
+        Some("secret_store_unavailable") if with_factor => key_unavailable(),
+        Some("local_auth_denied") if with_factor => "settings:fido.denied",
         Some("local_auth_denied") => "chrome:lock.passphraseFailed",
         Some("auth_required" | "passphrase_required") => "chrome:lock.passphraseRequiredError",
         Some("local_auth_rate_limited") => "chrome:lock.retryLater",
@@ -1249,6 +1315,12 @@ impl App {
         match m {
             Incoming::Ready(env) => {
                 self.daemon_ready = Some(env["data"].clone());
+                if self.onboarding.import_selection.is_some() && !self.onboarding.importing {
+                    self.onboarding.import_key = env["data"]["security_key"] == true;
+                }
+                if self.locked && self.lock.pending_project.is_none() {
+                    self.lock.set_protection(&env["data"]);
+                }
                 self.daemon_error = None;
                 // A respawn after a crash: what failed with the old process reads again (the
                 // web's queries retry a retryable daemon error).
@@ -1411,6 +1483,17 @@ impl App {
                         .as_str()
                         .filter(|r| !r.trim().is_empty())
                 {
+                    // A queued lock can retire the unlock after the daemon has
+                    // already selected a different set. Retain its factor hint.
+                    if kind == "ui.projects.select"
+                        && tag == "app.unlock"
+                        && meta.session != self.session
+                        && self.locked
+                        && self.lock.pending_project.is_none()
+                        && envelope["error"].is_null()
+                    {
+                        self.lock.set_protection(&envelope["data"]["status"]);
+                    }
                     self.daemon.note_project_root(PathBuf::from(root));
                     self.launch = self.daemon.launch.clone();
                     // The daemon can commit a switch before a queued lock. Keep its
@@ -1432,6 +1515,18 @@ impl App {
                 }
                 // Asked in this session (a challenge's lock below starts the next one).
                 let current = meta.session == self.session;
+                if current
+                    && tag == "app.lock"
+                    && rec_kind == "daemon.lock"
+                    && self.locked
+                    && self.lock.pending_project.is_none()
+                    && envelope["data"]["security_key"].is_boolean()
+                {
+                    self.lock.set_protection(&envelope["data"]);
+                    if !self.lock.key_interrupted && !self.lock.rotating {
+                        self.lock.error = None;
+                    }
+                }
                 // A sleep/lock while a factor was being checked retires the unlock.
                 if !current && tag == "app.unlock" {
                     self.tickets.remove(&request_id);
@@ -1614,6 +1709,7 @@ impl App {
             && kind != "wallets.reveal_descriptor"
             && kind != "ui.wallets.addresses"
             && kind != "ui.wallets.live_updates"
+            && kind != "ui.secrets.security_key"
             && kind != "ui.wallets.verify_message"
             && kind != "ui.source_funds.signers"
             && kind != "ui.wallets.labels"
@@ -1680,6 +1776,7 @@ impl App {
             self.daemon_auth_required = true;
             self.encrypted = true;
             self.lock_session(false);
+            self.lock.set_protection(&env["data"]);
             self.lock.pending_project = Some(env["data"]["project"].clone());
             // This challenge follows an explicit request to open a set.
             self.secrets.auto_prompt_pending = true;
@@ -1692,6 +1789,9 @@ impl App {
                 // At launch this is the encrypted book's first lock; later, a session that ended.
                 self.daemon_auth_required = self.ever_unlocked;
                 self.lock_session(false);
+            }
+            if self.lock.pending_project.is_none() && env["data"]["security_key"] == true {
+                self.lock.security_key = true;
             }
             return true;
         }
@@ -1717,7 +1817,14 @@ impl App {
         }
         self.session += 1;
         self.locked = true;
-        self.lock = Default::default();
+        *self.lock = Default::default();
+        if let Some(status) = self.reads.get("status") {
+            self.lock.set_protection(&status.data);
+        }
+        let committing = crate::settings::committing_change(self);
+        if let Some(change) = committing {
+            self.lock.interrupted_change(change);
+        }
         self.lock.sets = crate::shell::overlays::sets::catalog(self);
         if let Some(id) = self.onboarding.identity.as_mut() {
             let alias = id.project_alias.take();
@@ -1731,7 +1838,12 @@ impl App {
         // A pending "Donate sats" confirmation must not survive the lock and act after it.
         self.shell.donate_confirm = false;
         if send_lock {
-            self.send("daemon.lock", Value::Null, "app.lock");
+            let args = if committing.is_some() {
+                json!({"protection":true})
+            } else {
+                Value::Null
+            };
+            self.send("daemon.lock", args, "app.lock");
         }
         self.worker.stop();
     }
@@ -1742,18 +1854,48 @@ impl App {
         if self.lock.submitting || self.lock.retry_seconds > 0 {
             return;
         }
-        let passphrase = self.lock.passphrase.text.clone();
-        if self.passphrase_required() && passphrase.is_empty() {
-            // An empty field cannot open the books; asking the daemon would read as a refusal.
-            self.lock.error = Some(t("chrome:lock.passphraseEmpty"));
-            self.lock.passphrase.focused = true;
+        if self.lock.factor_options {
+            return;
+        }
+        if self.lock.factor_pass.is_none() {
+            if self.passphrase_required() && self.lock.passphrase.text.is_empty() {
+                self.lock.error = Some(t("chrome:lock.passphraseEmpty"));
+                self.lock.passphrase.focused = true;
+                return;
+            }
+            if self.lock.security_key || self.lock.recovery {
+                self.lock.begin_factor();
+                return;
+            }
+        }
+        if (self.lock.recovery || (self.lock.security_key && !cfg!(windows)))
+            && self.lock.factor.text.is_empty()
+        {
+            self.lock.factor.focused = true;
+            self.lock.error = Some(t(if self.lock.recovery {
+                "settings:fido.recovery"
+            } else {
+                "settings:fido.pin"
+            }));
             return;
         }
         self.lock.error = None;
         self.lock.submitting = true;
         self.lock.attempt += 1;
         self.session += 1;
-        let auth = json!({"passphrase_secret": passphrase});
+        let passphrase = self
+            .lock
+            .factor_pass
+            .as_deref()
+            .unwrap_or(&self.lock.passphrase.text);
+        let mut auth = json!({"passphrase_secret": passphrase});
+        if self.lock.security_key || self.lock.recovery {
+            add_key_factor(&mut auth, self.lock.recovery, &self.lock.factor.text);
+            if self.lock.rotating && self.lock.previous && !self.lock.recovery {
+                auth["previous_registration"] = json!(true);
+            }
+            self.lock.clear_factor();
+        }
         if let Some(project) = self.lock.pending_project.clone() {
             let args = json!({"project_id": project["id"], "require_existing_project": true, "auth_response": auth});
             self.send("ui.projects.select", args, "app.unlock");
@@ -1770,6 +1912,23 @@ impl App {
     fn on_unlock_reply(&mut self, r: &Reply) {
         self.lock.submitting = false;
         if r.error.is_some() {
+            if matches!(
+                r.error_detail["code"].as_str(),
+                Some("security_key_required" | "security_key_pending" | "security_key_rotating")
+            ) {
+                self.lock.security_key = true;
+                self.lock.rotating = r.error_detail["code"] == "security_key_rotating";
+                self.lock.previous = false;
+                self.lock.key_interrupted = r.error_detail["code"] == "security_key_pending";
+                self.lock.recovery = false;
+                if !self.lock.passphrase.text.is_empty() {
+                    self.lock.begin_factor();
+                } else {
+                    self.lock.reset_credentials();
+                    self.lock.error = None;
+                }
+                return;
+            }
             if r.error_detail["code"] == "auth_required" {
                 self.daemon_auth_required = true;
             }
@@ -1780,10 +1939,12 @@ impl App {
             {
                 self.lock.wait_before_retry(self.clock, seconds);
             } else {
-                self.lock.error = Some(unlock_failure(r));
+                self.lock.error = Some(credential_failure(
+                    r,
+                    self.lock.security_key || self.lock.recovery,
+                ));
             }
-            self.lock.passphrase = rune::TextEdit::new("");
-            self.lock.passphrase.focused = true;
+            self.lock.reset_credentials();
             return;
         }
         let project = self.lock.pending_project.take();
@@ -1794,7 +1955,7 @@ impl App {
         self.ever_unlocked = true;
         self.daemon_auth_required = false;
         self.locked = false;
-        self.lock = Default::default();
+        *self.lock = Default::default();
         // The sun breaks over the lock's limb, then the page fades in.
         crate::art::begin_sunrise(self);
         // Whatever screens did behind the lock starts over now.
@@ -2523,7 +2684,7 @@ pub fn switch_root(
             app.daemon_auth_required = false;
             app.ever_unlocked = false;
             app.locked = false;
-            app.lock = Default::default();
+            *app.lock = Default::default();
             app.reset_book_state();
             app.daemon_error = None;
             app.root_switch = Some(RootSwitch {
@@ -2556,6 +2717,9 @@ impl App {
         let sw = self.root_switch.take().expect("switch");
         match outcome {
             Ok(old) => {
+                // The new Ready is queued for the next pump. Never let a
+                // folder-switch continuation reuse the previous key hint.
+                self.daemon_ready = None;
                 self.launch = self.daemon.launch.clone();
                 if let Some(old) = old {
                     self.fail_gen(
@@ -3261,6 +3425,45 @@ pub(crate) mod tests {
         app.prefs.privacy = Privacy::HideAmounts;
         let withheld = crate::i18n::t("chrome:notifications.withheld");
         assert_eq!(shown(&app), [Some(withheld), Some("Fixed".into())]);
+    }
+
+    #[test]
+    fn re_lock_preserves_rotation_for_this_book_only() {
+        let mut app = quiet_app();
+        app.locked = true;
+        app.onboarding.identity = Some(Default::default());
+        let mut id = inject(&mut app, "daemon.unlock", "app.unlock");
+        for rotating in [true, false] {
+            answer(
+                &mut app,
+                &id,
+                "daemon.unlock",
+                json!({"status":{
+                    "database_encrypted": true, "security_key": true, "security_key_rotating": rotating
+                }}),
+            );
+            app.pump();
+            assert!(!app.locked);
+            app.lock_session(false);
+            assert!(app.lock.security_key);
+            assert_eq!(app.lock.rotating, rotating);
+            assert!(!app.lock.previous);
+            app.lock.previous = true;
+            app.lock.passphrase = rune::TextEdit::new("synthetic passphrase");
+            app.submit_unlock();
+            app.lock.factor = rune::TextEdit::new("1234");
+            app.submit_unlock();
+            let auth = &app.sent.last().unwrap().1["auth_response"];
+            assert_eq!(auth.get("previous_registration").is_some(), rotating);
+            drop_answers(&mut app);
+            id = app
+                .pending
+                .iter()
+                .find(|(_, (tag, _, _))| *tag == "app.unlock")
+                .unwrap()
+                .0
+                .clone();
+        }
     }
 
     #[test]

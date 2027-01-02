@@ -93,6 +93,7 @@ pub(crate) fn dispatch<H: Host>(
                     .map_err(app_error);
             }
             let authentication = password_secret(
+                &data_root,
                 fd_value(args.get("passphrase_fd")),
                 interaction,
                 "Fresh database passphrase: ",
@@ -143,6 +144,7 @@ pub(crate) fn dispatch<H: Host>(
                     .map_err(app_error);
             }
             let passphrase = password_secret(
+                &data_root,
                 fd_value(args.get("passphrase_fd")),
                 interaction,
                 "Database passphrase: ",
@@ -164,6 +166,7 @@ pub(crate) fn dispatch<H: Host>(
         }
         "mode" => {
             let authentication = password_secret(
+                &data_root,
                 fd_value(args.get("passphrase_fd")),
                 interaction,
                 "Fresh database passphrase: ",
@@ -210,6 +213,7 @@ fn fd_value(value: Option<&Value>) -> Option<kassiber_pyjson::BigInt> {
 
 /// `_password_secret(fd, non_interactive=..., label=..., fd_flag=...)`.
 fn password_secret(
+    root: &str,
     fd: Option<kassiber_pyjson::BigInt>,
     interaction: Interaction,
     label: &str,
@@ -228,7 +232,10 @@ fn password_secret(
         }
         None => {
             require_interactive_auth(interaction, Some(fd_flag))?;
-            kassiber_secrets::service::prompt_passphrase(label)?
+            kassiber_secrets::security_key::prompt(
+                root.as_ref(),
+                kassiber_secrets::service::prompt_passphrase(label)?,
+            )?
         }
     };
     Ok(Zeroizing::new(passphrase.expose().as_bytes().to_vec()))
@@ -373,6 +380,7 @@ pub(crate) fn route_brokered<H: Host>(
         kassiber_operator::runner::strip_database_passphrase_arguments(&pinned);
     let admin_authentication = if capability == Capability::Admin {
         Some(password_secret(
+            &data_root,
             fd_value(routed.args.get("operator_auth_fd")),
             routed.interaction,
             "Fresh database passphrase for admin operation: ",

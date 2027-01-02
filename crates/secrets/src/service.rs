@@ -93,6 +93,15 @@ fn passphrase(
     Ok(first)
 }
 
+fn current_secret(args: &Value, root: &Path, label: &str) -> Result<Passphrase, AppError> {
+    let secret = passphrase(args, "db_passphrase_fd", label, false)?;
+    if matches!(get(args, "db_passphrase_fd"), Some(Value::Int(_))) {
+        Ok(secret)
+    } else {
+        crate::security_key::prompt(root, secret)
+    }
+}
+
 fn resumable(database: &Path) -> Value {
     let state = encryption::find_resumable_state(database);
     dict([
@@ -232,14 +241,21 @@ pub fn execute_with_store(
                         ("rewritten", Value::Bool(false)),
                     ]));
                 }
-                let secret = passphrase(args, "db_passphrase_fd", "Database passphrase: ", false)?;
+                let secret = current_secret(args, &paths.data_root, "Database passphrase: ")?;
                 let conn = encryption::open_container(database, Some(secret.expose()))
                     .map_err(storage_error)?;
                 return credentials::migrate(&conn, &paths.env_file);
             }
             if rotation {
-                let current = passphrase(args, "db_passphrase_fd", "Current passphrase: ", false)?;
+                let current = current_secret(args, &paths.data_root, "Current passphrase: ")?;
                 let new = passphrase(args, "new_passphrase_fd", "New passphrase: ", true)?;
+                let new = if crate::security_key::protected(current.expose())
+                    && !crate::security_key::protected(new.expose())
+                {
+                    crate::security_key::session_key(current.expose(), new.expose())?
+                } else {
+                    new
+                };
                 rotate(
                     namespace,
                     paths,
@@ -254,12 +270,7 @@ pub fn execute_with_store(
             }
         }
         "secrets.forget-unlock" => {
-            let secret = passphrase(
-                args,
-                "db_passphrase_fd",
-                "Fresh database passphrase: ",
-                false,
-            )?;
+            let secret = current_secret(args, &paths.data_root, "Fresh database passphrase: ")?;
             let book = kassiber_store::Book::open_migrating(
                 &paths.data_root,
                 kassiber_store::OpenOptions {
@@ -332,7 +343,7 @@ pub fn execute_with_store(
                     "database is plaintext; nothing to verify",
                 ));
             }
-            let secret = passphrase(args, "db_passphrase_fd", "Database passphrase: ", false)?;
+            let secret = current_secret(args, &paths.data_root, "Database passphrase: ")?;
             let result =
                 encryption::verify_encrypted(database, secret.expose()).map_err(storage_error)?;
             Ok(dict([
@@ -388,6 +399,26 @@ pub fn rotate_observed(
     observer: &mut impl FnMut(&str) -> kassiber_paths::Result<()>,
 ) -> Result<Value, AppError> {
     enforce_new_passphrase(new)?;
+    let protected = crate::security_key::protected(current.expose());
+    if protected || crate::security_key::protected(new.expose()) {
+        if !protected
+            || !crate::security_key::protected(new.expose())
+            || current.expose().split_once(':').map(|v| v.0)
+                != new.expose().split_once(':').map(|v| v.0)
+        {
+            return Err(AppError::new(
+                "security_key_required",
+                "Manage the security key in Security settings.",
+            ));
+        }
+        let pass = new.expose().split_once(':').expect("checked format").1;
+        if pass.chars().count() < 12 {
+            return Err(AppError::new(
+                "invalid_passphrase",
+                "database passphrase must be at least 12 characters long",
+            ));
+        }
+    }
     let mut guards = None;
     let observer = std::cell::RefCell::new(observer);
     encryption::rekey_with_observer(
@@ -426,10 +457,13 @@ pub fn rotate_observed(
             s(operator_generation),
         ),
     ]);
-    let warning =
+    let warning = if protected {
+        None
+    } else {
         policy::refresh_observed(namespace, &paths.data_root, new, store, &mut |label| {
             (*observer.borrow_mut())(label).map_err(storage_error)
-        })?;
+        })?
+    };
     if active_owner != Some(OwnerKind::Desktop) {
         kassiber_envelope::set(
             &mut result,

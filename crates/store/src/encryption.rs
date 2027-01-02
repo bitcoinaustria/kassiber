@@ -734,6 +734,22 @@ pub fn change_passphrase(
         &mut |_| Ok(()),
     )
 }
+/// Stage public unlock metadata after authentication and publish it only
+/// after verifying and syncing the new key, all under the same lease.
+pub fn rekey_with_metadata(
+    namespace: &OwnerNamespace,
+    root: &Path,
+    current: &str,
+    new: &str,
+    active_owner: Option<OwnerKind>,
+    stage: impl FnOnce() -> Result<()>,
+    publish_metadata: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let _leases = maintenance(namespace, root, active_owner)?;
+    rekey_under_lease(root, current, new, stage, &mut |_| Ok(()))?;
+    publish_metadata()
+}
+
 /// Explicit observation seam for maintenance lifecycle crash tests. Observers
 /// are supplied by the caller, never selected through product environment.
 pub fn rekey_with_observer(
@@ -745,6 +761,17 @@ pub fn rekey_with_observer(
     before_rekey: impl FnOnce() -> Result<()>,
     observer: &mut impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
+    let _leases = maintenance(namespace, root, active_owner)?;
+    rekey_under_lease(root, current, new, before_rekey, observer)
+}
+
+fn rekey_under_lease(
+    root: &Path,
+    current: &str,
+    new: &str,
+    before_rekey: impl FnOnce() -> Result<()>,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
     if new.is_empty() || new.contains('\0') {
         return Err(Error::new(
             ErrorKind::InvalidPassphrase,
@@ -752,7 +779,6 @@ pub fn rekey_with_observer(
         ));
     }
     let path = kassiber_paths::resolve_database_path(root);
-    let _leases = maintenance(namespace, root, active_owner)?;
     if kassiber_paths::looks_like_plaintext(&path)? {
         return Err(Error::new(
             ErrorKind::PlaintextDatabase,

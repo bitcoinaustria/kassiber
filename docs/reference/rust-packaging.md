@@ -331,7 +331,16 @@ minimal toolchain cannot load `libLLVM.dylib` and only warns. The build
 therefore links unstripped and runs Xcode's `strip -x`, then re-signs. (Adding
 the `llvm-tools` rustup component would also fix `rust-objcopy`.)
 
-Native run, on an Apple Silicon Mac with Xcode command line tools and rustup:
+The release and local app scripts call `scripts/build-macos-fido.sh`. Install
+CMake and pkg-config alongside Xcode command line tools and rustup. At build
+time the helper downloads SHA-256-pinned libfido2, libcbor and the same
+openssl-src archive locked in Cargo. It builds static archives for USB
+support, with PC/SC, NFC and OpenSSL socket and dynamic module support
+disabled. The daemon links them with `kassiber-store/macos-static-fido`.
+SQLCipher continues to use CommonCrypto. The app needs no separate runtime
+installation and keeps hardened library validation.
+
+On an Apple Silicon Mac, build and check the app with
 
 ```bash
 ./scripts/build-macos-arm64-app.sh --no-backup          # local "Kassiber Dev" app

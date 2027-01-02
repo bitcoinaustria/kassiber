@@ -371,3 +371,37 @@ fn operator_touch_id_account_follows_the_binding_and_the_generation() {
         assert_ne!(after, before);
     }
 }
+
+#[test]
+fn security_key_cannot_be_remembered_or_dropped_during_password_rotation() {
+    let (_tmp, ns, paths) = fixture();
+    let store = MemoryStore::default();
+    let code = format!("KSK1-{}", "a".repeat(64));
+    let old = crate::security_key::recovery(KEY, &code).unwrap();
+    let next = crate::security_key::recovery(NEW, &code).unwrap();
+    kassiber_store::encryption::change_passphrase(
+        &ns,
+        &paths.data_root,
+        KEY,
+        old.expose(),
+        None,
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(
+        policy::enroll(&ns, &paths.data_root, &old, &store)
+            .unwrap_err()
+            .code,
+        "security_key_required"
+    );
+    assert_eq!(
+        service::rotate(&ns, &paths, &old, &secret(NEW), &store, None)
+            .unwrap_err()
+            .code,
+        "security_key_required"
+    );
+    service::rotate(&ns, &paths, &old, &next, &store, None).unwrap();
+    assert_eq!(store.writes.get(), 0);
+    assert!(!kassiber_store::verify_passphrase(&paths.data_root, NEW).unwrap());
+    assert!(kassiber_store::verify_passphrase(&paths.data_root, next.expose()).unwrap());
+}

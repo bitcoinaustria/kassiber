@@ -9,6 +9,8 @@ publish.workspace = true
 description = "Kassiber SQLite/SQLCipher storage and durable book creation"
 
 [features]
+# Signed Apple builds link the pinned USB-only archives built by build-rust-cli.sh.
+macos-static-fido = []
 # Explicitly enabled only for the development probe and parity tests.
 test-hooks = ["rusqlite/hooks"]
 # Test builds only: KASSIBER_RUST_TEST_VERSION sets the version the product
@@ -28,14 +30,31 @@ sha2 = "0.11"
 zeroize = "1"
 tempfile = "3"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WindowsWebServices", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader"] }
+getrandom = "=0.4.3"
+
+# Decode the security key's COSE public key and verify Windows WebAuthn responses.
+p256 = { version = "=0.13.2", default-features = false, features = ["ecdsa"] }
+minicbor = { version = "2", features = ["alloc"] }
+base64 = "0.22"
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+getrandom = "=0.4.3"
+libc = "0.2"
+
 # SQLCipher's amalgamation selects CommonCrypto on Apple; Linux and Windows
 # compile OpenSSL from source rather than requiring a system crypto library.
 [target.'cfg(target_os = "macos")'.dependencies]
+hidapi = { version = "=2.6.7", default-features = false }
 rusqlite = { version = "=0.44.0", features = ["bundled-sqlcipher", "backup", "functions"] }
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 rusqlite = { version = "=0.44.0", features = ["bundled-sqlcipher-vendored-openssl", "backup", "functions"] }
 
 [dev-dependencies]
+p256 = { version = "=0.13.2", default-features = false, features = ["ecdsa"] }
+minicbor = { version = "2", features = ["alloc"] }
+base64 = "0.22"
 kassiber-secrets = { path = "../secrets" }
 kassiber-ipc = { path = "../ipc" }
 

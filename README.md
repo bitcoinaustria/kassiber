@@ -91,7 +91,11 @@ not sign or broadcast payments. To use a book on another device, move an
 encrypted backup archive; a file-sync tool can carry the archive, but never
 file-sync a live project directory while it is open.
 
-Optional SQLCipher encryption protects the project database. Attachments,
+Optional SQLCipher encryption protects the project database. On Linux, macOS
+and supported Windows installations, an encrypted set can require a
+[FIDO2 USB security key](docs/reference/privacy-and-security.md#fido2-security-keys)
+alongside the passphrase. You can register a spare and replace a lost key
+while keeping protection enabled. Attachments,
 exports, and some configuration remain outside that boundary. Read the
 [privacy and security reference](docs/reference/privacy-and-security.md) before
 using real wallet data, and [SECURITY.md](SECURITY.md) to report a vulnerability.

@@ -100,6 +100,14 @@ done
 if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
   SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$commit" 2>/dev/null || git show -s --format=%ct HEAD)"
 fi
+extra_features=()
+if [ "$platform" = macos ]; then
+  fido="$(mktemp -d "${TMPDIR:-/tmp}/kassiber-usb.XXXXXX")"
+  trap 'rm -rf "$fido"' EXIT
+  SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" bash "$ROOT/scripts/build-macos-fido.sh" "$fido"
+  rustflags="${rustflags}${sep}-Lnative=$fido/lib"
+  extra_features+=(--features kassiber-store/macos-static-fido)
+fi
 build_env=(
   SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH"
   KASSIBER_BUILD_CHANNEL="$channel"
@@ -137,7 +145,8 @@ echo "Building kassiber $version ($channel, commit $short_commit) for $target"
 # probe mode or egress observer. Symbols are stripped; panic messages keep
 # their file and line.
 env ${unset_env[@]+"${unset_env[@]}"} "${build_env[@]}" \
-  cargo build --release --locked -p kassiber --bin kassiber --target "$target"
+  cargo build --release --locked -p kassiber --bin kassiber --target "$target" \
+    ${extra_features[@]+"${extra_features[@]}"}
 
 target_dir="${CARGO_TARGET_DIR:-$ROOT/target}"
 if command -v cygpath >/dev/null 2>&1; then

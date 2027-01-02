@@ -322,6 +322,7 @@ fn tables_match_python() {
         // Project-wide recovery requires the same authority as backup preview and apply.
         ("ui.backup.checkpoints", "ui.backup.preview"),
         ("ui.backup.checkpoint_remove", "ui.backup.apply"),
+        ("ui.secrets.security_key", "ui.secrets.change_passphrase"),
         ("ui.wallets.groups.activity", "ui.wallets.list"),
         ("ui.wallets.groups.list", "ui.wallets.list"),
         ("ui.wallets.groups.options", "ui.wallets.list"),

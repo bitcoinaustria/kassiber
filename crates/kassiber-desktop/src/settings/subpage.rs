@@ -22,6 +22,7 @@ pub enum Kind {
     ResetBook,
     DeleteBooks,
     ChangePassphrase,
+    SecurityKey,
     TouchId,
 }
 
@@ -33,6 +34,7 @@ impl Kind {
             Kind::ResetBook => "reset-book",
             Kind::DeleteBooks => "delete-books",
             Kind::ChangePassphrase => "change-passphrase",
+            Kind::SecurityKey => "security-key",
             Kind::TouchId => "touch-id",
         }
     }
@@ -101,6 +103,8 @@ pub fn active(app: &App) -> Option<Kind> {
         Some(Kind::ResetBook)
     } else if s.dialog.delete_open {
         Some(Kind::DeleteBooks)
+    } else if s.dialog.fido.open {
+        Some(Kind::SecurityKey)
     } else if s.dialog.pass_open {
         Some(Kind::ChangePassphrase)
     } else if s.dialog.touch_open {
@@ -193,6 +197,16 @@ fn fingerprint(app: &App, kind: Kind) -> Vec<u64> {
                 h(&d.pass_confirm.text),
             ]
         }
+        Kind::SecurityKey => {
+            let f = &s.dialog.fido;
+            vec![
+                h(&f.pass.text),
+                h(&f.name.text),
+                h(&f.factor.text),
+                h(&f.confirm.text),
+                h(&f.new.text),
+            ]
+        }
         Kind::TouchId => vec![h(&s.dialog.touch_pass.text)],
     }
 }
@@ -266,6 +280,7 @@ pub fn adopt(app: &mut App, before: Option<Vec<u64>>) {
 
 /// Shuts the open page (its form state is dropped with the flag; nothing is sent).
 pub fn close_page(app: &mut App) {
+    super::fido::cancel(app);
     if app.settings.backend.open && app.settings.backend.save_after_test && super::showing(app) {
         app.toast(
             crate::app::ToastTone::Info,
@@ -286,6 +301,7 @@ pub fn close_page(app: &mut App) {
     s.aiform.open = false;
     s.dialog.reset_open = false;
     s.dialog.delete_open = false;
+    s.dialog.fido = Default::default();
     s.dialog.pass_open = false;
     s.dialog.touch_open = false;
     s.sub = None;
@@ -333,7 +349,10 @@ fn defer(app: &mut App, after: After) {
 
 /// Leaves the open page: at once when nothing changed, else after the discard prompt.
 pub fn leave(app: &mut App, after: After) {
-    if app.settings.discard.is_some() || !after.allowed(app) {
+    if app.settings.dialog.fido.ticket.is_some()
+        || app.settings.discard.is_some()
+        || !after.allowed(app)
+    {
         return;
     }
     app.settings.pending_navigation = None;
@@ -513,6 +532,7 @@ fn first_focus(app: &App, kind: Kind) -> String {
             "set-delete-ack"
         }
         .into(),
+        Kind::SecurityKey => app.settings.dialog.fido.focus().into(),
         Kind::ChangePassphrase => "set-pass-current".into(),
         Kind::TouchId => "set-touch-pass".into(),
         _ => "set-page-back".into(),
@@ -591,6 +611,7 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
         Kind::AiProvider => super::aiform::page(app, tk, layer),
         Kind::ResetBook => super::dialogs::reset_page(app, tk),
         Kind::DeleteBooks => super::dialogs::delete_page(app, tk),
+        Kind::SecurityKey => super::fido::page(app, tk, layer),
         Kind::ChangePassphrase => super::dialogs::pass_page(app, tk),
         Kind::TouchId => super::dialogs::touch_page(app, tk),
     };
@@ -721,6 +742,9 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
         );
     if let Some(tr) = app.settings.sub.as_ref().and_then(|s| s.trigger.clone()) {
         page = page.focus_return(tr);
+    }
+    if kind == Kind::SecurityKey {
+        page = page.transition(rune::Transition::none()).mount_whole();
     }
     page
 }

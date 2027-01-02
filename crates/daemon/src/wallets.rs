@@ -225,7 +225,7 @@ fn auth(
             daemon.store.verify_passphrase(
                 &daemon.data_root,
                 scope,
-                &kassiber_runtime::store::Secret::new(value.into()),
+                &super::secrets::reauth(daemon, value)?,
             )?
         } else {
             false

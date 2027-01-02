@@ -586,6 +586,15 @@ pub static SCENES: &[crate::app::Scene] = &[
         import(a);
     }),
     ("onboarding-import-encrypted", import_encrypted),
+    ("onboarding-folder-key", |a| {
+        setup_at(a, super::SECURITY_STEP);
+        a.onboarding.form.folder = super::Folder::Locked;
+        a.onboarding.import_key = true;
+    }),
+    ("onboarding-import-key", |a| {
+        import_encrypted(a);
+        a.onboarding.import_key = true;
+    }),
     ("onboarding-import-error", |a| {
         welcome(a);
         a.onboarding.import_error = Some("Choose a Kassiber project folder containing data/kassiber.sqlite3, or choose the data folder itself.".into());
@@ -705,6 +714,36 @@ fn managed_node_tor_checkbox_is_independent_of_pruning() {
     click(&mut rt, "onb-back");
     assert!(!rt.state.onboarding.node.setup);
     assert_eq!(rt.state.onboarding.step, 1);
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn interrupted_folder_unlock_can_try_key_recovery_and_password_without_reusing_a_factor() {
+    let mut rt = setup_runtime((1280., 900.));
+    rt.state.onboarding.step = super::SECURITY_STEP;
+    rt.state.onboarding.form.folder = super::Folder::Locked;
+    rt.state.onboarding.import_key = true;
+    rt.state.onboarding.key_interrupted = true;
+    for (key, recovery) in [(true, true), (false, false), (true, false)] {
+        let ui = &mut rt.state.onboarding;
+        if ui.import_key {
+            ui.import_factor = TextEdit::new("synthetic factor");
+            ui.reveal.insert("folder-factor");
+        }
+        click(&mut rt, "onb-folder-method");
+        let ui = &rt.state.onboarding;
+        assert_eq!((ui.import_key, ui.import_recovery), (key, recovery));
+        assert!(ui.import_factor.text.is_empty() && !ui.reveal.contains("folder-factor"));
+        // Windows collects the PIN in its native prompt. Recovery always uses our field.
+        let expects_field = recovery || (key && !cfg!(windows));
+        assert_eq!(rt.find("folder-factor").is_some(), expects_field);
+        assert!(
+            rt.state
+                .sent
+                .iter()
+                .all(|(kind, _)| kind != "daemon.unlock")
+        );
+    }
 }
 
 #[cfg(all(test, feature = "tooling"))]

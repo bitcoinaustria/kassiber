@@ -242,6 +242,12 @@ pub fn enroll_observed(
     store: &dyn CredentialStore,
     observer: &mut impl FnMut(&str) -> Result<()>,
 ) -> Result<Value> {
+    if crate::security_key::protected(secret.expose()) {
+        return Err(AppError::new(
+            "security_key_required",
+            "Security key databases cannot use remembered unlock.",
+        ));
+    }
     let admitted = namespace.canonical_project(root).map_err(storage_error)?;
     let book = kassiber_store::Book::open_migrating(
         root,
