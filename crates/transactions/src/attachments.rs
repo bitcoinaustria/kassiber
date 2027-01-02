@@ -507,23 +507,28 @@ pub fn execute(
             let mut destination = None;
             let (kind, label, name, relative, source_url, media, size, digest) =
                 if let Some(file) = file {
-                    let source = kassiber_paths::Context::from_env()
-                        .map_err(|e| AppError::new(e.code, e.message))?
-                        .expand_user(Path::new(file))
-                        .map_err(|e| AppError::new(e.code, e.message))?;
-                    let uploaded = kassiber_paths::upload::bytes(&source).is_some();
-                    if !uploaded && !source.exists() {
-                        return Err(AppError::new(
-                            "not_found",
-                            format!("Attachment file '{file}' not found"),
-                        ));
-                    }
-                    if !uploaded && !source.is_file() {
-                        return Err(AppError::new(
-                            "validation",
-                            format!("Attachment path '{file}' is not a file"),
-                        ));
-                    }
+                    // Upload keys must survive Windows path expansion byte for byte.
+                    let source = if kassiber_paths::upload::bytes(file).is_some() {
+                        PathBuf::from(file)
+                    } else {
+                        let source = kassiber_paths::Context::from_env()
+                            .map_err(|e| AppError::new(e.code, e.message))?
+                            .expand_user(Path::new(file))
+                            .map_err(|e| AppError::new(e.code, e.message))?;
+                        if !source.exists() {
+                            return Err(AppError::new(
+                                "not_found",
+                                format!("Attachment file '{file}' not found"),
+                            ));
+                        }
+                        if !source.is_file() {
+                            return Err(AppError::new(
+                                "validation",
+                                format!("Attachment path '{file}' is not a file"),
+                            ));
+                        }
+                        source
+                    };
                     let name = source
                         .file_name()
                         .and_then(|v| v.to_str())

@@ -148,6 +148,33 @@ fn import(
     )
 }
 #[test]
+fn document_import_preserves_upload_key_through_evidence_attachment() {
+    let (root, source) = source();
+    // Exercise separator normalization on all platforms with a dot component.
+    let upload = kassiber_paths::upload::Upload::new(
+        "ocr-evidence/.",
+        "receipt.png",
+        std::fs::read(&source).unwrap(),
+    );
+    std::fs::remove_file(source).unwrap();
+    let conn = fixture(false);
+    let outcome = import(
+        &conn,
+        root.path(),
+        std::path::Path::new(upload.key()),
+        &ready(),
+        true,
+    )
+    .unwrap();
+    drop(upload);
+    assert_eq!(field(&outcome, "imported"), &Py::from(1));
+    assert_eq!(
+        scalar(&conn, "SELECT count(*) FROM attachments WHERE original_filename='receipt.png' AND sha256='f85736148c94b4c6ae60695c6614f5c33945b8a80d1b50d255243b21ab57b7f5'"),
+        1
+    );
+}
+
+#[test]
 fn document_coordinator_dedupes_attaches_only_changes_and_preserves_authority() {
     let (root, source) = source();
     for encrypted in [false, true] {
