@@ -51,6 +51,7 @@ pub const CARD_OUT: f64 = 0.18;
 /// A consent the user answered here: what it asked, the answer and when.
 #[derive(Clone, Debug)]
 pub struct Decided {
+    pub decision: String,
     pub consent: Consent,
     pub allowed: bool,
     pub at: f64,
@@ -519,6 +520,9 @@ pub(crate) fn call_label(c: &ToolCall, live: bool) -> String {
             "assistant:work.drew"
         });
     }
+    if c.name == "execute_javascript" {
+        return status_label(c);
+    }
     if c.name == "load_tools" {
         return t(if live {
             "assistant:work.loadingTools"
@@ -560,6 +564,7 @@ fn outcome_label(c: &ToolCall, outcome: &str, consent: Option<&Consent>) -> Stri
         (_, Some(request)) => request.display_summary(),
         ("ui.reports.export" | "ui.source_funds.export", _) => t("assistant:work.export"),
         ("ai.save_analysis", _) => t("assistant:work.save"),
+        ("execute_javascript", _) => t("assistant:work.calculation"),
         ("ai.share_result", _) => t("assistant:work.share"),
         _ => match crate::assistant::model::tool_area(&c.name) {
             Some(area) => cap_first(area),
@@ -1119,6 +1124,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn local_calculation_follows_the_read_even_on_failure() {
+        let mut m = Msg::new("calc", Role::Assistant, "");
+        m.status = MsgStatus::Error;
+        m.tool_calls = vec![
+            call("read", "ui.transactions.list", ToolStatus::Done),
+            call("run", "execute_javascript", ToolStatus::Error),
+        ];
+        let w = work(&m);
+        assert!(w.cards.is_empty());
+        assert!(
+            matches!(w.steps.as_slice(), [Step::Call(read), Step::Call(run)] if read.call_id == "read" && run.call_id == "run")
+        );
+        let label = call_label(&m.tool_calls[1], false);
+        assert!(label.contains(&t("assistant:work.calculation")));
+        assert!(label.contains(&t("assistant:work.failed")));
+    }
+
     fn reply() -> Msg {
         let mut m = Msg::new("a", Role::Assistant, "");
         m.status = MsgStatus::Streaming;
@@ -1272,7 +1295,9 @@ mod tests {
             let done = &mut m.tool_calls[0];
             done.status = ToolStatus::Done;
             done.reason = None;
-            done.result = Some(json!({"value":"local-result"}));
+            done.name = "execute_javascript".into();
+            done.arguments = json!({"body":"return 6 * 7"});
+            done.result = Some(json!("local-result"));
             let mut failed = call("failed", "ui.backends.list", ToolStatus::Error);
             failed.reason = Some("local-error".into());
             m.tool_calls.push(failed);
@@ -1287,6 +1312,7 @@ mod tests {
         press(&mut rt, "asst-step-call-a-refresh-trigger");
         assert!(rt.find("asst-tool-a-refresh-header").is_none());
         assert!(labels(&rt).contains("local-result"));
+        assert!(labels(&rt).contains("return 6 * 7"));
         press(&mut rt, "asst-tool-a-failed-header");
         let shown = labels(&rt);
         assert!(
@@ -1298,7 +1324,9 @@ mod tests {
         let shown = labels(&rt);
         assert!(shown.contains(&t("assistant:work.failed")));
         assert!(
-            !shown.contains("local-") && !shown.contains("Summit"),
+            !shown.contains("local-")
+                && !shown.contains("return 6 * 7")
+                && !shown.contains("Summit"),
             "{shown}"
         );
     }

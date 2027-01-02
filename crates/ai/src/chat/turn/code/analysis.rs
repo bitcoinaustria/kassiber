@@ -1,4 +1,4 @@
-//! Optional detached inputs and outputs for the terminal JavaScript call.
+//! Optional detached inputs and outputs for sandboxed JavaScript.
 //! The model declares the price pair and document type before either sandbox
 //! starts. No guest can request tools, a save, or a destination.
 use super::*;
@@ -81,6 +81,10 @@ pub(super) struct Options {
 }
 
 impl Options {
+    pub(super) fn is_artifact(&self) -> bool {
+        self.chart.is_some() || self.document.is_some()
+    }
+
     pub(super) fn needs_syntax_check(&self) -> bool {
         self.prices.is_some() || self.document.is_some()
     }
@@ -241,7 +245,7 @@ impl Options {
                 self.record_prices(worker);
                 return Ok(Some(result));
             };
-            let rows = table(&result, format)?;
+            let rows = table(&result, format).map_err(|_| output_error())?;
             let mut budget = Budget::new(format == "pdf");
             if !rows.iter().all(|row| budget.accept(row)) {
                 return Err(too_large().into());
@@ -364,21 +368,24 @@ impl Options {
             if encoded_size(&job)? >= 256 * 1024 {
                 return Ok(None);
             }
+            let time_error = || {
+                AppError::new("ai_calculation_dates", "The price request could not produce valid timestamps. Check dates and UTC offsets.")
+            };
             let result = Pipe::new(true)?
                 .exchange(job.clone(), &chat)
-                .map_err(|_| error())?;
+                .map_err(|_| time_error())?;
             let flat = text(&result)
                 .filter(|v| v.len() <= 256 * 1024)
-                .ok_or_else(error)?;
+                .ok_or_else(time_error)?;
             let times: Vec<_> = flat.split('\n').map(str::to_owned).collect();
             if times
                 .iter()
                 .any(|v| v.is_empty() || v.len() > 64 || v.chars().any(unsafe_character))
             {
-                return Err(error().into());
+                return Err(time_error().into());
             }
             if batch_size.is_some_and(|count| times.len() != count) {
-                return Err(error().into());
+                return Err(time_error().into());
             }
             // Yield the daemon loop between lookups. A change to this book
             // or its rate cache invalidates the entire analysis.
@@ -440,12 +447,15 @@ impl Options {
         if encoded_size(&job)? >= 256 * 1024 {
             return Ok(None);
         }
-        let result = Pipe::new(true)?.exchange(job, &chat).map_err(|_| error())?;
-        if self.document.is_some() && result == dict([("output_too_large", Value::Bool(true))]) {
+        let result = Pipe::new(true)?.exchange(job, &chat).map_err(|_| AppError::new("ai_calculation_stopped", "The local calculation stopped before returning a result. Try fewer rows or columns."))?;
+        if result == dict([("output_too_large", Value::Bool(true))]) {
             return Ok(None);
         }
+        if result == dict([("script_failed", Value::Bool(true))]) {
+            return Err(AppError::new("ai_calculation_script", "The assistant's JavaScript failed while processing the inputs. Ask it to check the fields, units and missing values.").into());
+        }
         if !matches!(result, Value::Str(_)) {
-            return Err(error().into());
+            return Err(output_error().into());
         }
         Ok(Some(result))
     }
@@ -530,8 +540,12 @@ impl Worker {
         self.check_version(host, Some(version))?;
         let name = "ai.save_analysis";
         let id = self.local_id("save-analysis".into());
-        let approved = chat.consent.preapproval(name, false, false) == Some("mode_full_access");
-        if !approved {
+        let auto_book = self
+            .turn
+            .validated
+            .auto_book(self.turn.provider.full_access);
+        let mode = chat.consent.permission_mode();
+        if mode != "full_access" && !(mode == "auto" && auto_book) {
             chat.consent.expect(&id);
             let count = rows.len() - 1;
             let summary = format!(
@@ -578,7 +592,7 @@ impl Worker {
                 ("name", s(name)),
                 ("kind_class", s("mutating")),
                 ("needs_consent", Value::Bool(false)),
-                ("approval", s("full_access")),
+                ("approval", s(&mode)),
             ]),
         )) {
             return Err(Stop::Closed);

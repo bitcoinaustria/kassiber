@@ -17,9 +17,13 @@ confirmed transactions, native observer evidence, or tax evidence.
 
 ## Review and bind
 
-In the desktop, an undecided book shows one selector under Settings → Bitcoin,
-with the assumed network marked as not set. Picking a network runs the local
-preview and asks for a confirmation before the permanent binding. Recorded
+Bitcoin wallet imports and new Bitcoin connections default to mainnet.
+Settings → Bitcoin shows **Mainnet (default)** until a network is chosen.
+A single other network in the book's inventory appears as detected. Mixed
+or conflicting histories require review. The default does not bind the book
+or override an explicit network on a backend or a CLI command.
+Picking a network runs the local preview and asks for confirmation before
+the permanent binding. Recorded
 connection networks and the history split are under **Advanced**.
 
 `networks inventory` reads wallet metadata, transactions, scoped acquired

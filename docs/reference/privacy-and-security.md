@@ -156,6 +156,15 @@ Live Excel and CSV previews in Reports use the same book and disclosure
 choices as the export form. The desktop decodes the service's in-memory
 tables locally. Switching formats discards any permission specific to a
 single PDF. Previewing a table neither saves it nor attaches it to chat.
+The same applies to a file opened for inspection from Imports. **Ask about
+selection** stages the displayed workbook or individual CSV in the draft.
+The range points to the cells of interest and does not limit the file
+to those cells. Sending uses the normal attachment permissions.
+
+The optional JSONL chat export writes the current conversation and its
+available tool details to the file you choose. This can include financial
+data, code, calculation results, decisions and review previews. Inspect
+it before sharing. There is no automatic export.
 
 For a transaction receipt the service also returns the PDF it just generated
 in memory. **Save PDF…** writes it only to a new file chosen by the user.
@@ -257,8 +266,8 @@ Mitigations, in order of effect:
 reads hash-checked bytes only on demand. The local MIME parser does not run
 HTML or load remote resources. Poppler and Tesseract receive bytes on stdin
 with fixed arguments. No provider or mailbox is contacted. Inspection results
-are candidates. Approval and Auto ask once per document inspection. Full access
-authorizes the inspection directly. A grant covers only that call. Automatic context reads skip
+are candidates. Auto with unrestricted book sharing and Full access authorize
+the inspection directly. Approval asks once per inspection. Automatic context reads skip
 this tool. The reviewed assignments, file digests and holder statements
 are stored in the local case. An explicitly released original includes its
 entire contents. Sharing a file with chat follows separate provider settings.
@@ -509,8 +518,15 @@ or LAN provider can receive selected current-book financial data without
 another prompt. This includes wallet and account names, wallet and
 transaction IDs, dates, amounts, fees, balances, cached prices and report
 figures. Ordinary results omit notes, counterparties and attachment contents.
-The model may get the count of matches for a private-text search. On
-these routes sharing matching rows or totals requires a separate review.
+For a question with a staged spreadsheet, Auto with book sharing can also
+send filtered column headings and rows to the selected unrestricted model
+without a separate prompt. This includes text and formulas in those rows.
+Auto can also send detailed review cases, financial search matches and
+totals, transfers, journal entries, reports, redacted evidence, document
+records and source-of-funds details to that provider. A match can link a
+search term to a person or transaction. Auto can change prices and tax
+classifications, match exact transfers, apply validated additive imports and
+save local analysis files. Choose Approval to review disclosures and writes.
 An ordinary Auto transaction question skips evidence checks. Adding a file
 to a transaction does not give the model access to the original folder.
 Choose Approval to review financial details first. Auto permits detailed
@@ -531,8 +547,10 @@ the proposed column names. The check rejects apparent preambles and
 data-shaped headers. Ordinary text in a header can still identify people
 or accounts. Read the actual list before sharing. Declining also blocks
 further detailed table reads from reaching the provider in this answer.
-Sharing a detailed result once lets the model quote it in subsequent chat history. Review
-the recipient before carrying history or attachments to another model.
+Sharing a detailed result once lets the model quote it in subsequent chat history.
+Send and Enter submit directly to the selected model. Check the destination
+and mode before sending history or attachments, including in restored chats.
+Switching models alone sends nothing and holds previously queued questions.
 A local AI endpoint can itself forward data off the device.
 
 Private summaries can include counts for a selected subset, quarantine
@@ -613,14 +631,22 @@ read results from HTTP replay. It cannot supply replacement text, drop
 receipts or alter provider IDs. The selected model can still see the results
 permitted by the sharing settings. Launch or sandbox failure stops the turn.
 
-For [local calculations](ai.md#local-calculations) the normal chat
-disclosure rules still apply. The model can choose other tools first.
-Before any local read, the host may return fixed guidance for a malformed
-request, a syntax error in the model's own code, a mixed batch or a
-failed calculation with no inputs. The syntax check parses source in
-a separate sandbox without evaluating it or loading local data. It never
-returns interpreter messages. The host ends inference before reading
-local inputs. No success or failure signal from those inputs goes back.
+[Local calculations](ai.md#local-calculations) use the ordinary tool loop
+for arithmetic on model-supplied values and previously shared results.
+With an unrestricted provider, Auto and Full access also allow results
+from permitted book, worksheet and cached price inputs. When Auto limits
+a read, the host applies the same field selection, disclosure preview and
+refusal rules as a direct read before the program sees any values.
+Any permitted value could appear in the result. The host redacts the
+result before returning it to the provider. Correctable errors return
+fixed guidance without interpreter messages or cell contents.
+
+For new inputs under Approval, explicit private sharing or a restricted
+provider, and for signing rules, charts and documents in every mode,
+the host ends inference before collecting the inputs. No result or
+failure signal from that step goes back. Syntax checks run separately
+without loading those inputs.
+
 A fresh, pipe-only Boa process sees the generated program. It can receive
 the last read already sent to the model, up to four redacted local book
 projections, or aliases, counts and key slots for local signing-rule
@@ -635,9 +661,8 @@ access and a scoped or full tool profile. The host rejects wallet material
 and never runs workbook formulas. The same access allows a separate sandbox
 to return timestamps for a single declared price pair. The host supplies
 local cache observations to the final program. No read can write, refresh,
-access the network, cross books or require separate consent. The program has no
-live access to the book. Its inputs, return value and errors never go back
-to the provider through the calculation.
+access the network or cross books. The program has no live access to
+the book. It cannot grant permissions or invoke tools.
 
 On macOS, Linux and Windows, the interpreter exposes no file, socket or
 process API. The host gives each invocation five seconds and accepts up to
@@ -688,6 +713,15 @@ Sending a question can disclose extracted text or page images according
 to [chat permissions](ai.md#sharing-in-desktop-chat). Locking, masking
 or changing books or conversations discards the tabs. Closing a tab
 does not remove an attachment.
+
+For an XLSX attached to chat, the desktop keeps the uploaded bytes in
+memory for local preview while the attachment is active. The viewer uses
+the bounded table reader below. It has no path to reveal or open externally.
+A restored filename alone grants no preview access. Selecting cells and
+adding a range to the draft send nothing. At send time the app resolves
+the same attachment to its current file alias and includes the sheet
+number and coordinates. The reference itself contains no cell contents.
+The whole attachment remains subject to the chat's sharing permissions.
 
 Saved CSV and XLSX reports use the same managed-file checks and tab
 lifetime. The desktop reads tables locally, with limits on file size,

@@ -374,7 +374,7 @@ fn has_socket_endpoint(raw: &str) -> bool {
     parse_url(&candidate).is_some_and(|u| {
         matches!(u.scheme.as_str(), "ssl" | "tcp")
             && !u.credentials
-            && valid_socket(&u.host, &u.port)
+            && valid_socket(&u.host, &u.port, true)
             && !candidate
                 .split_once("://")
                 .unwrap()
@@ -383,32 +383,51 @@ fn has_socket_endpoint(raw: &str) -> bool {
     })
 }
 
-fn valid_host(host: &str) -> bool {
+fn valid_host(host: &str, allow_underscore: bool) -> bool {
     let ipv6 = host.strip_prefix('[').and_then(|h| h.strip_suffix(']'));
     match ipv6 {
         Some(ip) => ip.parse::<std::net::Ipv6Addr>().is_ok(),
         None => host.trim_end_matches('.').split('.').all(|label| {
             !label.is_empty()
-                && label
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                && label.bytes().all(|c| {
+                    c.is_ascii_alphanumeric() || c == b'-' || (allow_underscore && c == b'_')
+                })
         }),
     }
 }
 
-fn valid_socket(host: &str, port: &str) -> bool {
-    valid_host(host)
+fn valid_socket(host: &str, port: &str, allow_underscore: bool) -> bool {
+    valid_host(host, allow_underscore)
         && port.bytes().all(|b| b.is_ascii_digit())
         && port.parse::<u16>().is_ok_and(|p| p > 0)
 }
 
-/// `electrumEndpointUrl`.
+/// Apply Tor's plain TCP default only to a bare hostname. A pasted
+/// transport or port is an explicit choice.
+pub fn default_onion_tcp(host: &str, port: &str, ssl: bool) -> bool {
+    ssl && !host.contains(':')
+        && (port.trim() == DEFAULT_ELECTRUM_SSL_PORT || port.trim().is_empty())
+}
+
+/// Accept a pasted endpoint in Host when it agrees with the visible controls.
+/// Never switch transports, drop credentials or redirect to a different port.
 pub fn electrum_url(host: &str, port: &str, ssl: bool) -> String {
     let (host, port) = (host.trim(), port.trim());
-    if host.is_empty() || port.is_empty() {
+    let scheme = if ssl { "ssl" } else { "tcp" };
+    let (transport, authority) = host.split_once("://").unwrap_or((scheme, host));
+    if !(transport.eq_ignore_ascii_case(scheme) || ssl && transport.eq_ignore_ascii_case("tls"))
+        || authority.contains(['/', '?', '#', '@'])
+        || authority.ends_with(':')
+    {
         return String::new();
     }
-    format!("{}://{host}:{port}", if ssl { "ssl" } else { "tcp" })
+    let Some(url) = parse_url(&format!("{scheme}://{authority}")) else {
+        return String::new();
+    };
+    if !valid_socket(&url.host, port, true) || (!url.port.is_empty() && url.port != port) {
+        return String::new();
+    }
+    format!("{scheme}://{}:{port}", url.host)
 }
 
 pub fn endpoint_hint(kind: BackendKind, raw: &str) -> Option<&'static str> {
@@ -426,7 +445,9 @@ pub fn endpoint_hint(kind: BackendKind, raw: &str) -> Option<&'static str> {
         .split_once("://")
         .is_some_and(|(_, rest)| !rest.starts_with(['/', '\\']))
         && parse_url(trimmed).is_some_and(|u| {
-            matches!(u.scheme.as_str(), "http" | "https") && u.port != "0" && valid_host(&u.host)
+            matches!(u.scheme.as_str(), "http" | "https")
+                && u.port != "0"
+                && valid_host(&u.host, false)
         });
     (!valid).then_some("onboarding:connections.httpHint")
 }
@@ -829,8 +850,10 @@ impl Form {
     /// The proxy `host:port` a custom backend routes through, when both are set.
     pub fn backend_proxy(&self) -> Option<String> {
         let (h, p) = (self.proxy_host.text.trim(), self.proxy_port.text.trim());
-        (self.backend_mode == Some(BackendMode::Custom) && self.use_proxy && valid_socket(h, p))
-            .then(|| format!("{h}:{p}"))
+        (self.backend_mode == Some(BackendMode::Custom)
+            && self.use_proxy
+            && valid_socket(h, p, false))
+        .then(|| format!("{h}:{p}"))
     }
 
     fn public_server_selected(&self) -> bool {
@@ -1147,7 +1170,22 @@ mod tests {
             Some("onboarding:connections.httpHint")
         );
         assert_eq!(electrum_url(" h ", "1", false), "tcp://h:1");
+        assert_eq!(
+            electrum_url("my_node", "50001", false),
+            "tcp://my_node:50001"
+        );
+        assert!(has_socket_endpoint("tcp://my_node:50001"));
         assert_eq!(electrum_url("", "1", true), "");
+        assert_eq!(
+            electrum_url("ssl://[::1]:50002", "50002", true),
+            "ssl://[::1]:50002"
+        );
+        assert_eq!(
+            electrum_url("tcp://host:50001", "50001", false),
+            "tcp://host:50001"
+        );
+        assert_eq!(electrum_url("ssl://host", "50001", false), "");
+        assert_eq!(electrum_url("host:", "50002", true), "");
     }
 
     #[test]

@@ -2113,11 +2113,7 @@ fn onion_effect(app: &mut App) -> bool {
         model::set_text(&mut f.proxy_port, model::DEFAULT_TOR_PROXY_PORT);
         changed = true;
     }
-    if electrum
-        && f.use_ssl
-        && (f.backend_port.text == model::DEFAULT_ELECTRUM_SSL_PORT
-            || f.backend_port.text.trim().is_empty())
-    {
+    if electrum && model::default_onion_tcp(&f.backend_host.text, &f.backend_port.text, f.use_ssl) {
         f.use_ssl = false;
         f.custom_ca = false;
         model::set_text(&mut f.backend_port, model::DEFAULT_ELECTRUM_TCP_PORT);
@@ -2263,6 +2259,21 @@ mod navigation_tests {
         jump(&mut a, 1);
         go_back(&mut a);
         assert_eq!(a.onboarding.step, REVIEW_STEP);
+    }
+
+    #[test]
+    fn explicit_onion_endpoint_keeps_tls_and_routes_through_tor() {
+        let mut a = quiet_app();
+        choose_existing(&mut a);
+        let f = &mut a.onboarding.form;
+        f.backend_kind = BackendKind::Electrum;
+        f.use_ssl = true;
+        model::set_text(&mut f.backend_host, "ssl://example.onion:50002");
+        model::set_text(&mut f.backend_port, "50002");
+        onion_effect(&mut a);
+        let f = &a.onboarding.form;
+        assert!(f.use_proxy);
+        assert_eq!(f.custom_endpoint(), "ssl://example.onion:50002");
     }
 
     #[test]

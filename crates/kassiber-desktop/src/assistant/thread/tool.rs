@@ -297,6 +297,27 @@ fn details(app: &App, tk: &Tk, call: &ToolCall) -> El {
         }
         return c;
     }
+    if call.name == "execute_javascript"
+        && let Some(body) = call.arguments["body"].as_str()
+    {
+        c = c.child(section(
+            tk,
+            &t("assistant:message.code"),
+            body,
+            false,
+            false,
+        ));
+        if let Some(output) = result.and_then(Value::as_str) {
+            c = c.child(section(
+                tk,
+                &t("assistant:facts.calculationOutput"),
+                output,
+                false,
+                false,
+            ));
+        }
+        return c;
+    }
     if args {
         c = c.child(section(
             tk,

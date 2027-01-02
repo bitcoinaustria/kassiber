@@ -18,6 +18,7 @@
     "messageCount_other": "{{count}} messages",
     "incognito": "Incognito",
     "incognitoTitle": "Incognito: do not store this conversation.",
+    "exportTrace": "Export trace (JSONL)",
     "exportChat": "Export",
     "clearChat": "Clear chat",
     "moreActions": "More actions",
@@ -33,6 +34,13 @@
     "recentChats": "Recent chats"
   },
   "pdf": {
+    "openSheet": "Open {{name}} beside chat",
+    "askRange": "Ask about selection",
+    "range": "Sheet {{sheet}} · {{range}}",
+    "expiredRange": "This selection’s workbook is no longer attached. Select the cells again.",
+    "zoomPercent": "{{percent}}%",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
     "add": "Add to chat",
     "addCsv": "Add {{name}} to chat",
     "addWorkbook": "Add workbook to chat",
@@ -45,7 +53,7 @@
     "restore": "Show chat alongside document",
     "show": "Show document",
     "external": "Open externally",
-    "tabs": "Saved documents",
+    "tabs": "Documents",
     "close": "Close {{name}}",
     "resize": "Resize chat and document",
     "failed": "Preview unavailable",
@@ -85,7 +93,8 @@
     }
   },
   "composer": {
-    "autoBookHint": "Auto can share wallet names, transaction IDs, dates, amounts and balances from this book with your model.",
+    "reviewHistory": "Confirm where to send this conversation history.",
+    "autoBookHint": "Auto shares book and evidence details with your model and can update transactions without asking.",
     "privateHint": "Your model gets the chat and summaries. Kassiber asks before sharing book or file details.",
     "fullHint": "Your model can read book and file details, make changes and use the network without asking.",
     "restrictedFullHint": "This provider has limited access. Full access runs available tools without sharing withheld details.",
@@ -192,7 +201,7 @@
       },
       "auto": {
         "label": "Auto",
-        "description": "Your model can read this book’s financial data. Local and confidential models can also receive attachments. Provider restrictions still apply."
+        "description": "Auto can read this book and supporting documents, classify and price transactions, match exact transfers and import validated rows. Provider restrictions apply."
       },
       "full_access": {
         "label": "Full access",
@@ -232,8 +241,8 @@
       "remove": "Remove",
       "removeNamed": "Remove {{filename}} from this chat"
     },
-    "autoTrusted": "Auto lets this local or confidential model read book details and receive attachments. Tax changes and new connections need approval.",
-    "autoRemote": "Your model can read wallet names, IDs, dates, amounts and prices in this book. Sharing files, tax changes and new connections need approval.",
+    "autoTrusted": "This model can read book details and attachments, update prices and classifications, match exact transfers and import validated rows.",
+    "autoRemote": "Auto can send financial records, documents and source-of-funds details to this model. It can update prices and classifications, match exact transfers and import validated rows.",
     "modeStops": "Changing mode stops this answer and pauses queued messages."
   },
   "prompts": {
@@ -280,7 +289,16 @@
     "modelUnavailable": "The model or endpoint wasn’t found. Check the provider or switch models.",
     "contextLimit": "This request is too long. Shorten it or start a new chat.",
     "chartFailed": "Couldn’t draw this chart. Try fewer groups and check that the values are numeric.",
-    "calculationFailed": "The local calculation failed. Try asking for one calculation at a time.",
+    "calculationFailed": "The local calculation couldn’t finish. Check the requested inputs and output format.",
+    "calculationRead": "A book read failed before the calculation ran. Check the failed step under Work steps.",
+    "calculationSheet": "Kassiber couldn’t use the selected cells. Check the sheet and ranges. Skip formulas without saved values.",
+    "calculationDates": "The calculation couldn’t prepare the dates for price lookup. Check the timestamps and time zones.",
+    "calculationPrices": "Price lookup failed. Check the currency pair and UTC offsets.",
+    "calculationScript": "The calculation failed on the input data. Ask the assistant to check the columns, units and missing values.",
+    "calculationOutput": "The result couldn’t be displayed. Ask for a short answer with labelled decimal values.",
+    "calculationStopped": "The calculator stopped before returning a result. Try fewer rows or columns.",
+    "calculationLimit": "The calculation exceeded its size limit. Try fewer rows or columns.",
+    "calculationPrivacy": "Calculations run locally and can’t edit the book. The model can receive results allowed by your sharing settings.",
     "workerUnavailable": "The isolated assistant process stopped or could not start. Restart Kassiber and try again.",
     "unavailable": "Claude is temporarily unavailable. Try again later or switch models.",
     "noAnswer": "No reply received. Check the selected model and try again.",
@@ -319,6 +337,7 @@
     "read": "Read {{area}}",
     "updating": "Updating {{area}}",
     "updated": "Updated {{area}}",
+    "calculation": "Local calculation",
     "drawing": "Drawing a figure",
     "drew": "Drew a figure",
     "loadingTools": "Loading tools",
@@ -377,6 +396,8 @@
     "note": "Progress note"
   },
   "facts": {
+    "calculationOutput": "Calculation output",
+    "localCalculation": "Local result · No book changes",
     "localSimulation": "Calculated on this device",
     "walletRules": "Wallet signing rules",
     "simulationCaution": "Check the assumptions before relying on this result.",

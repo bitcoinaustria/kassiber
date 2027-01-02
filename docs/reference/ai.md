@@ -43,12 +43,17 @@ tool loop never sees which format a provider speaks.
 
 ### Choosing the format
 
+For an OpenAI-compatible provider, paste the API root ending in `/v1`
+or the full URL ending in `/v1/responses` or `/v1/chat/completions`.
+With a full URL, Auto uses the specified route directly and lists models
+at the corresponding `/v1/models`. An explicit format still takes priority.
+
 Each HTTP provider has an `api_format` setting, `auto` by default, and a
 separately stored `detected_api_format`:
 
 - `responses` or `chat_completions` pins the format, and Kassiber never
   switches away from it.
-- `auto` speaks the detected format, else the Responses API (Ollama, oMLX and
+- With an API root, `auto` speaks the detected format, else the Responses API (Ollama, oMLX and
   OpenAI serve it). When an `auto` provider with nothing detected gets HTTP
   404, 405 or 501 (Not Implemented) from `/responses`, or a 400 whose body says
   the endpoint itself is unknown (such as LM Studio's "Unexpected endpoint or
@@ -350,28 +355,23 @@ Choose **Approval** for more review or **Full access** to trust the
 selected agent with sensitive data and all available actions. Saved Private
 settings migrate to Approval.
 
-**Auto** shares selected fields for routine wallet, transaction, rate and
-report lookups without a prompt. Other results, including detailed transfers,
-loans, individual coins and journal entries, can still require separate
-previews even when requested together. These rules apply to remote models,
-LAN servers and CLI agents with unrestricted provider access. The model can receive wallet
-and account names, wallet and transaction IDs, dates, amounts, fees,
-balances, wallet groups, cached rates and financial report figures. A
-follow-up about a transaction’s value in euros can use its recorded EUR
-valuation without a prompt. Scoped CLI agents keep these basic wallet,
-transaction and rate tools available even for a short follow-up.
-Choose **Approval** to review those details first.
+**Auto** allows the selected unrestricted model to use financial information
+from the current book without another prompt. This includes remote models,
+LAN servers and CLI agents. They can receive wallet and transaction IDs,
+dates, amounts, fees, balances, rates, reports, transfers and journal entries.
+Review starts with counts and a book revision. A detailed request can return
+individual cases, worklist items, reason codes and supported operations.
+Page counts cover that page only.
 
-On these routes, Auto sends selected financial fields. It omits free-text
-notes, counterparties and attachments from ordinary results. A search
-can reveal which entries match private text even when the text is omitted.
-Counts remain automatic. Sharing the matches or their totals requires a
-preview for that search. Ordinary Auto transaction reviews leave evidence,
-graph and privacy lookups off unless the model requests them. Sharing
-evidence, address ranges or signer details still needs a separate decision.
-An address or signer request names the provider and covers only that call.
-Provider restrictions, file-only checks and explicit private requests do
-not gain automatic access to book figures.
+A text search can reveal which transactions match a note, description or
+counterparty and their totals. Ordinary financial rows omit the underlying
+free text. The model can also request evidence summaries, document records,
+commercial links and source-of-funds details. These can identify people and
+payments even after redaction. Select **Approval** to review disclosures.
+Transaction reviews skip evidence, graph and privacy lookups by default.
+Address ranges, signer details and graph or privacy drill-downs still require
+a decision on minimized routes. Provider restrictions, file-only checks and
+explicit private requests retain their limits.
 
 **Private** below describes minimized results. It applies in Approval,
 with restricted providers, and in Auto for remote endpoints, LAN servers
@@ -405,14 +405,12 @@ shows its privacy receipt.
 Every mode normally sends your messages and conversation text to the
 chosen provider. Pasted text and details repeated in an answer can travel
 again. A provider can retain them. Start a new chat to leave them behind.
-After reopening history or changing the recipient, pressing Send offers
-the destination in a small menu. Choose it to send or cancel to keep your
-draft. Use **… → Clear chat** to leave the previous conversation behind.
-Changing permissions in a text chat with the same model needs no confirmation.
-Reopening a saved chat keeps its mode. The Send menu names the destination
-and explains the mode's sharing rules before the first follow-up.
-If the next message could send previously withheld attachments, the Send
-menu shows the destination and says the chat includes attachments.
+**Send** and Enter submit the draft directly to the selected model, including
+after reopening a chat or switching models. Check the model and sharing mode
+before sending. Saved chats keep their mode. A follow-up can include earlier
+messages and previously withheld attachments under the current permissions.
+Use **… → Clear chat** to leave the previous conversation behind.
+Previously queued questions stay on hold when the recipient changes.
 When page sharing is available, **More actions → Include [page name]**
 controls it for the next question. Changing mode alone sends nothing and
 holds queued work.
@@ -568,8 +566,18 @@ the recipient and the book before releasing data or applying a change.
   exports need a separate decision for each call. Success or failure of a
   previous export gives no authority for another. A general refresh can also
   use the book's existing report refresh permission as described below.
-  Accounting classifications, rollbacks, review batches, configuration,
-  and other network actions still need review.
+  With book sharing and an unrestricted provider, Auto can also save
+  local analysis files, update classifications and tax fields, and apply
+  exact bulk matches. Assistant bulk matching skips conflicts and transfers
+  the owner previously unpaired. Individual pairing, strong matches,
+  exclusions, rollbacks, custody decisions and settings still need review.
+  Auto omits attachment filenames and both attachment labels from evidence
+  reads because either label can repeat the filename.
+  Auto can read filtered cells from a spreadsheet attached to a question
+  and apply up to 50 price or transaction kind overrides together, including
+  replacing existing prices. The book checks the input version and records the changes in
+  transaction history. Choose Approval to review a batch before it runs. The verified reply shares the operation
+  count and status. Check report readiness separately.
 - `full_access` authorizes every available tool without approval prompts.
   Choose it only for an agent you trust with sensitive data, changes and
   network calls. It can read address ranges, signers and summaries of
@@ -598,17 +606,16 @@ tag edit using a single-use reference to a unique local ranking. Other
 ranked edits still require review. For a follow-up such as “tag the third
 one”, check the selected wallet, date and amount. A previous answer's
 ordering cannot establish a current edit target. Kassiber checks the exact
-ID and book revision again before writing. Both modes ask before an import that
-interprets columns, fees, sheets, row ranges or non-entry rows, assumes
-transfers only or reprices existing records. In Full access these tools
+ID and book revision again before writing. Auto with unrestricted book sharing can use custom column, fee and sheet
+choices for a ready, warning-free additive attachment import. Changes to
+existing records and custom mappings with warnings still require review. In Full access these tools
 still validate their selections and plans. Missing facts and ties can
 require clarification. A stale plan cannot run in any mode.
 
 The [provider access limit](#agent-access) applies in every mode. A
 restricted provider or the daemon option `sharing=private` gets summaries in
 Full access. Withheld details stay local without an offer to widen access.
-The review before carrying a conversation to a different recipient or
-sharing previously withheld files is separate from tool approvals.
+Submitting a draft does not approve any tool calls that require review.
 
 The CLI option `--permission-mode approval|auto|full_access` and daemon
 `permission_mode` argument on a new chat default to `approval`.
@@ -1779,29 +1786,55 @@ still stream directly.
 
 ### Local calculations
 
-Ask a question in the Assistant or `kassiber chat`, for example “How many
-keys can each wallet lose before it loses quorum?” On macOS, Linux and
-Windows the assistant can choose a local calculation as the last step of
-an ordinary answer.
-There is no command or switch. The built-in prompt offers this tool during
-tool-enabled chat, except during an attachment-only check. A calculation
-must be the only call in its batch. A mixed batch runs nothing. The
-model gets up to two chances to correct an invalid request or an error
-in arithmetic using only values it supplied. Kassiber checks the syntax
-of both the calculation and any price timestamp code before reading the
-book or worksheet, so the model can correct either. Once a calculation uses
-local inputs, any error ends the turn. All calculations run locally.
+On macOS, Linux and Windows, Assistant and `kassiber chat` can run
+`execute_javascript` in a local sandbox during tool-enabled chat with
+the built-in prompt. In the live desktop conversation, expand **Work steps**
+and select **Local calculation** to inspect the redacted code and result of
+a calculation returned to the model. Privacy mode hides these details.
+Kassiber omits the underlying read payloads and keeps local-only programs
+out of the work log.
 
-The provider receives the normal conversation and any other context and
-tool results permitted by the sharing settings. **A local calculation does
-not make the conversation private.** The model chooses which tools to use.
-It can also ask for a direct read. In Full access that can send book data
-to the provider. Even Private sharing can send counts. Asking the model
-to keep data local does not enforce a disclosure limit. Use an on-device
-provider if counts must stay on the device. Kassiber closes the provider connection before reading any local inputs. Its result and the local wallet
-legend appear separately in chat
-and follow the normal history setting. Use Incognito to avoid saving them.
-Neither is automatically included in the next provider request.
+In the desktop Assistant, **More actions → Export trace (JSONL)** writes
+one record per message. Export before closing the conversation for the most
+detail. Restored chats can lack live tool events and approval choices.
+The export includes the available tool arguments and results without the
+Markdown export's 4,000-character limit. It preserves the limits and
+redactions applied before the desktop received them. A user choice records
+the button pressed. Check the call status and result to see what ran.
+Timeline text offsets count UTF-8 bytes within the message. No reasoning
+segments or attachment files are included. Treat the file as sensitive
+and review the examples before using them for training.
+
+**Who receives the result depends on the chat's permissions.**
+
+- Arithmetic on values the model supplied or the previous read it already
+  received returns a normal tool result. The model can correct a mistake,
+  explain the result or continue to a book tool in the same turn.
+- **Auto** uses the same financial fields and disclosure previews as direct
+  reads. For example, an unrestricted remote provider can calculate with
+  wallet names, balances and filtered worksheet cells when sharing this book. In **Full access**, an unrestricted provider can use redacted
+  book and worksheet data directly. Both modes can use cached rates.
+  **The result can include any of the permitted input values.**
+- With Approval, a restricted provider or explicit private sharing, new
+  book, worksheet and price inputs produce a local answer that ends the turn.
+  Signing-rule analysis, custom charts and document output always finish
+  locally. Kassiber closes the connection before collecting these inputs.
+  Neither results nor failures from this step return to the provider.
+  A local answer and any wallet legend follow the chat history setting.
+  Incognito avoids saving them.
+
+The calculation must be the only call in its batch. A mixed batch runs
+nothing. Invalid calls and correctable errors use the usual tool round
+limit. The model receives fixed guidance without interpreter messages.
+A local-only failure after reading inputs ends the turn. Attachment-only
+checks do not offer the calculator. Calculations cannot edit the book.
+Any follow-up action uses the ordinary book tools and their permissions.
+
+**Local execution does not make chat private.** The provider receives
+the conversation and other context allowed by your settings. Even private
+sharing can send counts through direct reads. Choose an on-device provider
+if counts must stay on the device. Check calculated labels and results
+against the source before relying on them.
 
 The model declares its inputs before the program runs. The JavaScript
 function receives `reads`, `quotes` and `decimal`. The `reads` array is empty for arithmetic
@@ -1878,8 +1911,13 @@ With full provider agent access and the scoped or full tool profile,
 - A `book_reads` entry for `ui_chat_files_inspect` takes the attachment
   reference and sheet, for example `{"file":"file-1","sheet":1}`.
   `reads[0].rows` for the first input holds nonempty rows including headings,
-  with cells as strings. Dates can use ISO text. Formulas must have cached
-  values and never run. Tables can have up to 64 columns.
+  with cells as strings. The read can specify `ranges` alongside `arguments`,
+  for example `["B4:D80","F4:F80"]`. Ranges must cover the same rows.
+  The program receives only the selected columns in the requested order.
+  This lets it work with a table below a summary or omit an unrelated
+  formula column without a saved value. Dates can use ISO text. Selected
+  formulas must have cached values and never run. Tables can have up to
+  64 columns.
   Kassiber rejects unreadable sheets, wallet material, protected links
   and cells that would be clipped or changed by privacy filters. It imports
   no transactions.
@@ -1915,9 +1953,9 @@ stops starting new work after two minutes. These limits depend on the
 contents and format of the table.
 
 Kassiber instructs the model to request a document only when you ask for
-one. The host cannot verify that you asked. Approval and Auto ask once
-to save the resulting table. Full access saves
-it directly. Separate provider reads still follow the usual sharing rules.
+one. The host cannot verify that you asked. Full access and Auto with
+unrestricted book sharing save the resulting table directly. Approval
+asks before saving. Separate provider reads still follow the usual sharing rules.
 The file stays in the active book's reports folder as a plaintext export,
 even in Incognito. Click its filename in chat to open the preview.
 An assistant analysis never completes a tax report or changes readiness.
@@ -1946,7 +1984,9 @@ The desktop assistant and `kassiber chat` opt into a bounded tool loop with
 
 The default is 24 model rounds, or 48 when the chat has attachments or the
 question selects review or source-of-funds tools. An explicit limit overrides
-this default (1–100). When a turn runs out of rounds, **Keep going** sends a
+this default (1–100). A calculation on the final round displays its result
+locally when no model round remains to explain it.
+When a turn runs out of rounds, **Keep going** sends a
 follow-up in the interface language using only files already sent to the
 chat. The draft keeps its text, files and page selection. Reopening a saved
 chat restores the action even if the last answer was empty. The daemon
@@ -2760,16 +2800,21 @@ sharing its detailed result. Full access can send the extracted rows
 and summary directly to an unrestricted model. The original stays local.
 Editing a queued check or retrying a failed send restores the files
 with an empty message. Sending again without typing keeps the check read-only.
-A later turn that widens sharing requires recipient review before the
-original can travel with the conversation.
+A later explicit Send can include the original when the selected sharing
+mode allows it.
+
+Click a live XLSX attachment to [preview it beside chat](desktop.md).
+**Ask about selection** adds a reference to the current file, sheet number
+and cell range. It leaves the draft unsent. The range does not restrict
+which cells the attachment tools can read. The usual file permissions apply.
 
 With only CSV, TSV, XLSX or XLSM files attached,
 pressing Send without a message checks the newly attached tables locally
 and asks the model to explain the result. All modes withhold filenames and
 sample cell values for this check. If a mapping is unclear, the model can
 request filtered column names. Approval and Auto ask before sharing them.
-Full access can share them directly. If a typed follow-up would share more
-file details, the desktop asks you to confirm the recipient first. The only
+Full access can share them directly. Check the selected model and mode before sending a typed follow-up that
+could share more file details. The only
 tool available during the initial check is the table analyzer. It can test a proposed column mapping on the
 file. No rows are imported. Follow up to resolve ambiguous fees or request
 a reviewed import. The generic ledger
@@ -2898,7 +2943,8 @@ that call. A new answer needs a fresh plan. The importer repeats the plan
 and commits only when all three checks still match.
 Approval mode shows the recomputed plan, row count and target
 for one decision. Auto and Full access can approve ordinary additive imports
-immediately. Full access also permits custom mappings and repricing without a prompt
+immediately. Auto with book sharing and an unrestricted provider can apply
+warning-free additive custom mappings. Full access also permits repricing without a prompt
 as described in [permission modes](#permission-modes). The file import card
 shows the fee convention, mapped columns and positions omitted by an explicit
 map when present. Approval and Auto ask separately before recording

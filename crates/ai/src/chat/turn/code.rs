@@ -1,5 +1,5 @@
-//! Terminal local calculation selected by the model during an ordinary turn.
-//! End inference before reading the calculation's inputs, even with Full access.
+//! OI Kit receives ordinary results within the turn's sharing scope.
+//! Close the provider before computing a private answer or local artifact.
 use super::*;
 mod analysis;
 use crate::chat::agent::Pipe;
@@ -11,8 +11,8 @@ const LIST: &str = "ui.wallets.list";
 pub(super) const EXECUTE: &str = "execute_javascript";
 const MAX_READS: usize = 4;
 
-enum ReadScope {
-    Book,
+enum ReadScope<'a> {
+    Book(Option<&'a mut ToolSession>),
     Inventory,
     SigningRule,
 }
@@ -59,7 +59,7 @@ pub(super) fn mark_read(tool: &mut Value) {
         let description = text(field(tool, "description")).unwrap_or_default();
         let fields = match entry.name.as_str() {
             "ui.transactions.list" | "ui.transactions.search" => " For view=count use total. For view=summary use total and groups[{asset,direction,count,excluded,principal,fee,walletDelta}]. count and excluded are row counts. Totals include excluded rows. Amounts are decimal text in asset units. Inside book_reads use principalMsat, feeMsat and walletDeltaMsat for arithmetic.",
-            "ui.chat_files.inspect" => " In book_reads use only file and sheet, returning rows (arrays of cell strings, including headers).",
+            "ui.chat_files.inspect" => " In book_reads use file and sheet in arguments. Optionally add ranges beside arguments to select just the table columns needed. Returns rows (arrays of cell strings, including headers).",
             "ui.loans.list" => " Use summary.{marks,open_locks,truncated}, marks and open_locks.",
             "ui.wallets.utxos" => " Use utxos.",
             "ui.reports.capital_gains" => " Use rows, rows_shown and rows_truncated.",
@@ -97,7 +97,8 @@ fn plan(
                 .and_then(local_entry)
                 .ok_or_else(error)?;
             let mut args = field(item, "arguments").clone();
-            if !matches!(item, Value::Dict(pairs) if pairs.len()==2)
+            let ranges = get(item, "ranges");
+            if !matches!(item, Value::Dict(pairs) if pairs.len()==2 + usize::from(ranges.is_some()))
                 || !matches!(args, Value::Dict(_))
                 || !is_advertised(entry, state)
                 || refused.contains(&entry.name)
@@ -115,6 +116,17 @@ fn plan(
                 || crate::validate::validate_arguments(entry, &args).is_err()
             {
                 return Err(error());
+            }
+            // Range selection belongs to the calculation input. Ordinary
+            // provider-facing inspect calls retain their own schema.
+            if let Some(ranges) = ranges {
+                if entry.name != "ui.chat_files.inspect"
+                    || !matches!(ranges, Value::List(items) if (1..=64).contains(&items.len())
+                        && items.iter().all(|v| text(v).is_some_and(|s| s.len() <= 32)))
+                {
+                    return Err(error());
+                }
+                set(&mut args, "ranges", ranges.clone());
             }
             Ok(ParsedCall::new(
                 format!("local-read-{index}"),
@@ -204,8 +216,12 @@ fn unsafe_character(c: char) -> bool {
 pub(super) fn error() -> AppError {
     AppError::new(
         "ai_calculation",
-        "The assistant could not complete the local calculation. Try a simpler question.",
+        "Kassiber could not complete the local calculation. Check the requested inputs and output format.",
     )
+}
+
+fn output_error() -> AppError {
+    AppError::new("ai_calculation_output", "The local result could not be displayed. Request a shorter, labelled answer with plain decimal values.")
 }
 
 pub(super) fn definition(extended: bool, tools: &[Value]) -> Value {
@@ -222,12 +238,12 @@ pub(super) fn definition(extended: bool, tools: &[Value]) -> Value {
     }
     let prices = extended && names.contains(&s("ui_rates_summary"));
     let mut description = String::from(concat!(
-        "Run one synchronous JavaScript function body locally. Call alone as the final step. ",
+        "Run one synchronous JavaScript function body locally. Call alone. It cannot change the book. For edits use the corresponding book tools instead. ",
         "Return a short plain-language string for the user or a small JSON value. For a comparison you can return a string with one label | value pair per line. ",
         "Kassiber collects the declared inputs before execution. Parameters are reads, quotes and decimal. decimal.add/sub/mul(x,y) and decimal.div(x,y,places) take plain signed decimal strings and return strings. Division rounds half-even. ",
-        "There is no tool API inside JavaScript. You cannot see the result. ",
+        "There is no tool API inside JavaScript. Use none or last_read for ordinary tool results. The turn's sharing rules determine whether book_reads and cached prices return results. Charts and documents finish locally. ",
         "Use input=none only for known values. It provides an empty array. ",
-        "With input=last_read, reads[0] is the exact shared text of the immediately preceding successful read (up to 24 KB). ",
+        "Prefer book_reads for transactions: use reads[0].txs directly. Only input=last_read gives text (up to 24 KB): parse with JSON.parse(reads[0]) and inspect its keys. ",
         "For input=book_reads only, include reads=[{name,arguments}, ...] for 1-4 reads. Names in the enum are ready now. ",
         "Use their exact function names and arguments, no cursor or display_locally. No refresh. ",
         "In the body reads[0], reads[1], ... are the returned data objects in order, not envelopes. ",
@@ -273,11 +289,12 @@ pub(super) fn definition(extended: bool, tools: &[Value]) -> Value {
         ("maxLength", Value::from(12000_i64)),
         (
             "description",
-            s("Body of function(reads, quotes, decimal). Return the final answer, chart rows or document rows."),
+            s("Body of function(reads, quotes, decimal). Return a value, chart rows or document rows."),
         ),
     ]);
     let input = dict([("type", s("string")), ("enum", Value::List(scopes))]);
-    let read = dict([
+    let can_select_ranges = names.contains(&s("ui_chat_files_inspect"));
+    let mut read = dict([
         ("type", s("object")),
         ("additionalProperties", Value::Bool(false)),
         ("required", Value::List(vec![s("name"), s("arguments")])),
@@ -292,6 +309,15 @@ pub(super) fn definition(extended: bool, tools: &[Value]) -> Value {
             ]),
         ),
     ]);
+    if can_select_ranges {
+        let mut fields = crate::pyval::pop(&mut read, "properties");
+        set(&mut fields, "ranges", dict([
+            ("type", s("array")), ("minItems", Value::from(1)), ("maxItems", Value::from(64)),
+            ("items",dict([("type", s("string")), ("maxLength", Value::from(32))])),
+            ("description", s("Only for ui_chat_files_inspect. Inspect the sheet first. Select A1 ranges with identical row bounds, e.g. [\"B4:D80\",\"F4:F80\"]. Include headers. Nonempty rows contain just those columns in listed order. Skip unrelated summaries and formulas without cached values. Omit for the entire sheet.")),
+        ]));
+        set(&mut read, "properties", fields);
+    }
     let reads = dict([
         ("type", s("array")),
         ("items", read),
@@ -316,41 +342,32 @@ pub(super) fn definition(extended: bool, tools: &[Value]) -> Value {
 }
 
 impl ToolSession {
-    // Drain every rejected call through the agent, preserving the original
-    // IDs and response items. One mixed batch consumes one correction.
-    pub(super) fn reject_calculation(
+    // The usual OI Kit round limit governs errors and successful results alike.
+    pub(super) fn calculation_reply(
         &mut self,
         chat: &ActiveChat,
         dispatch: Dispatch,
-        hint: &'static str,
+        result: Result<String, &'static str>,
     ) -> Result<(), Stop> {
         if chat.is_cancelled() {
             return Err(Stop::Cancelled);
         }
-        if self.calculation_retries >= 2 || !self.agent.has_recipient() {
-            return Err(error().into());
-        }
         self.last_read = None;
-        self.agent
-            .context
-            .input_items
-            .append(&mut self.batch.calculation_output);
+        let ok = result.is_ok();
+        let reply = match result {
+            Ok(value) => dict([("ok", Value::Bool(true)), ("result", s(value))]),
+            Err(hint) => dict([
+                ("ok", Value::Bool(false)),
+                ("reason", s("invalid_calculation")),
+                ("next_step", s(hint)),
+            ]),
+        };
         self.agent.context.input_items.push(dict([
             ("type", s("function_call_output")),
             ("call_id", Value::Str(dispatch.call.call_id)),
-            (
-                "output",
-                s(model_copy(&dict([
-                    ("ok", Value::Bool(false)),
-                    ("reason", s("invalid_calculation")),
-                    ("next_step", s(hint)),
-                ]))),
-            ),
+            ("output", s(model_copy(&reply))),
         ]));
-        if dispatch.last {
-            self.calculation_retries += 1;
-        }
-        self.agent.resolve(chat, false, false, &[])?;
+        self.agent.resolve(chat, ok, false, &[])?;
         Ok(())
     }
 }
@@ -362,11 +379,52 @@ pub(super) struct Calculation {
 }
 
 enum Input {
-    Ready(String),
     None,
     Previous(String, String),
     Book(Vec<ParsedCall>),
     Signing,
+}
+
+pub(super) fn share_book_results(args: &Validated, state: &Value) -> bool {
+    let full = crate::executor::full_access(state);
+    args.auto_book(full) || (full && args.permission_mode == "full_access" && !args.private)
+}
+
+impl Calculation {
+    pub(super) fn returns_to_model(&self, turn: &Turn) -> bool {
+        if self.options.is_artifact() || matches!(self.input, Input::Signing) {
+            return false;
+        }
+        let shared = matches!(self.input, Input::None | Input::Previous(..))
+            && self.options.timestamp_body().is_none();
+        shared || share_book_results(&turn.validated, &turn.state)
+    }
+}
+
+// Never copy detached inputs into Work steps. Only an ordinary calculation
+// can show its model-supplied program in the live desktop disclosure.
+fn local_step(
+    host: &mut dyn TurnHost,
+    id: &str,
+    name: &str,
+    program: Option<&str>,
+) -> Result<(), Stop> {
+    let arguments = program.map_or_else(
+        || Value::Dict(vec![]),
+        |body| redact_ai_tool_result(&dict([("body", s(body))])),
+    );
+    let record = dict([
+        ("call_id", s(id)),
+        ("name", s(name)),
+        ("arguments", arguments),
+        ("kind_class", s("read_only")),
+        ("needs_consent", Value::Bool(false)),
+        ("approval", s("not_needed")),
+    ]);
+    if !host.emit(success("ai.chat.tool_call", record)) {
+        return Err(Stop::Closed);
+    }
+    Ok(())
 }
 
 fn render(result: &Value) -> Result<String, AppError> {
@@ -396,7 +454,6 @@ impl Worker {
         previous: Option<(String, String)>,
     ) -> Result<Calculation, &'static str> {
         const ARGS: &str = "Check input and body. Only book_reads takes reads (1-4 advertised local reads, with valid arguments).";
-        const PROGRAM: &str = "Check synchronous JavaScript and return a short, safe value (100 lines and 8192 bytes maximum).";
         let input = text(field(&call.arguments, "input"));
         let book_reads = input.as_deref() == Some("book_reads");
         if !book_reads
@@ -423,13 +480,6 @@ impl Worker {
             .filter(|v| !v.trim().is_empty() && v.len() <= 12000)
             .ok_or(ARGS)?;
         let input = match input.as_deref() {
-            Some("none") if options.count() == 0 => {
-                let job = dict([("body", s(&body)), ("reads", Value::List(vec![]))]);
-                let result = Pipe::new(true)
-                    .and_then(|pipe| pipe.exchange(job, &self.turn.chat))
-                    .map_err(|_| PROGRAM)?;
-                Input::Ready(render(&result).map_err(|_| PROGRAM)?)
-            }
             Some("none") => {
                 options.prepare_chart(&body, &self.turn.chat)?;
                 Input::None
@@ -458,7 +508,10 @@ impl Worker {
         };
         // Check the provider's source while a correction is still possible.
         // Never send this worker any local input, even for the timestamp pass.
-        if !matches!(input, Input::Ready(_) | Input::None) || options.needs_syntax_check() {
+        if matches!(input, Input::Book(_) | Input::Signing)
+            || (matches!(input, Input::Previous(..)) && options.count() != 0)
+            || options.needs_syntax_check()
+        {
             let check = |source: &str| {
                 let job = dict([("mode", s("syntax")), ("body", s(source))]);
                 Pipe::new(true)
@@ -482,6 +535,41 @@ impl Worker {
         })
     }
 
+    pub(super) fn calculate_for_model(
+        &mut self,
+        host: &mut dyn TurnHost,
+        session: &mut ToolSession,
+        dispatch: Dispatch,
+        job: Calculation,
+    ) -> Result<(), Stop> {
+        let reply = match self.run_calculation(host, job, Some(session)) {
+            Ok((Some(rendered), _)) => Ok(rendered),
+            Ok((None, _)) => return Err(error().into()),
+            // Never forward guest exceptions, book errors or data-dependent details.
+            Err(Stop::Error(err)) => match err.code.as_str() {
+                "ai_calculation_script" | "ai_calculation_stopped" => {
+                    Err("Check the JavaScript, input fields, units and missing values.")
+                }
+                "ai_calculation_limit" | "ai_calculation_output" => {
+                    Err("Use fewer rows and return at most 100 lines and 8192 bytes.")
+                }
+                "ai_calculation_dates" | "ai_prices" => {
+                    Err("Check the price pair and timestamps with explicit UTC offsets.")
+                }
+                "sharing_declined" => Err("The requested data was withheld. Respect the decision and continue without it."),
+                "ai_calculation_sheet" | "ai_calculation_read" => {
+                    Err("Check the requested fields, sheet and ranges or try a narrower read.")
+                }
+                _ => return Err(Stop::Error(err)),
+            },
+            Err(stop) => return Err(stop),
+        };
+        session
+            .calls
+            .observe(EXECUTE, &dict([("ok", Value::Bool(reply.is_ok()))]));
+        session.calculation_reply(&self.turn.chat, dispatch, reply)
+    }
+
     pub(super) fn calculate(
         &mut self,
         host: &mut dyn TurnHost,
@@ -498,6 +586,21 @@ impl Worker {
         }
         drop(self.client.take());
 
+        let (rendered, labels) = self.run_calculation(host, job, None)?;
+        if let Some(rendered) = rendered {
+            self.display.computation(rendered, labels);
+        }
+        self.terminal(host, Some("stop".into()), content, None);
+        Ok(())
+    }
+
+    fn run_calculation(
+        &mut self,
+        host: &mut dyn TurnHost,
+        job: Calculation,
+        mut session: Option<&mut ToolSession>,
+    ) -> Result<(Option<String>, Vec<Value>), Stop> {
+        let chat = Arc::clone(&self.turn.chat);
         let mut reads = Vec::new();
         let version;
         let mut labels = Vec::new();
@@ -507,10 +610,8 @@ impl Worker {
             options,
         } = job;
         match input {
+            Input::None if options.count() == 0 => version = None,
             Input::None => version = Some(self.book_revision(host)?),
-            Input::Ready(rendered) => {
-                return self.show_calculation(host, content, rendered, labels)
-            }
             Input::Previous(shared, revision) => {
                 reads.push(s(shared));
                 version = Some(revision);
@@ -521,7 +622,8 @@ impl Worker {
                     let summary = (call.name.is("ui.transactions.list")
                         || call.name.is("ui.transactions.search"))
                         && get(&call.arguments, "view") == Some(&s("summary"));
-                    let mut data = self.code_read(host, call, ReadScope::Book)?;
+                    let mut data =
+                        self.code_read(host, call, ReadScope::Book(session.as_deref_mut()))?;
                     if summary {
                         summary_units(&mut data)?;
                     }
@@ -543,41 +645,42 @@ impl Worker {
         if !host.emit(status("preparing", "Calculating locally")) {
             return Err(Stop::Closed);
         }
-        let Some(result) = options.run(self, host, body, reads, version.as_deref())? else {
-            record_tool_usage(
-                &mut self.turn.state,
-                &PyStr::from(EXECUTE),
-                &dict([("ok", Value::Bool(true))]),
-            );
-            self.terminal(host, Some("stop".into()), content, None);
-            return Ok(());
+        let id = self.local_id("code-run".into());
+        let details = session.is_some() && self.turn.validated.desktop_guidance;
+        local_step(host, &id, EXECUTE, details.then_some(body.as_str()))?;
+        let result = options
+            .run(self, host, body, reads, version.as_deref())
+            .and_then(|value| {
+                if value.is_some() {
+                    self.check_version(host, version.as_deref())?;
+                }
+                if chat.is_cancelled() {
+                    return Err(Stop::Cancelled);
+                }
+                value
+                    .as_ref()
+                    .map(render)
+                    .transpose()
+                    .map_err(|_| Stop::from(output_error()))
+            });
+        let outcome = match &result {
+            Err(Stop::Closed) => return Err(Stop::Closed),
+            Err(Stop::Cancelled) => dict([("ok", Value::Bool(false)), ("reason", s("cancelled"))]),
+            _ => dict([("ok", Value::Bool(result.is_ok()))]),
         };
-        let rendered = render(&result)?;
-        self.check_version(host, version.as_deref())?;
+        let mut event = outcome.clone();
+        if let (true, Ok(Some(value))) = (details, &result) {
+            set(&mut event, "message", s(value));
+        }
+        if !host.emit(tool_result_record(&PyStr::from(id.as_str()), &event)) {
+            return Err(Stop::Closed);
+        }
+        let rendered = result?;
         if chat.is_cancelled() {
             return Err(Stop::Cancelled);
         }
-        self.show_calculation(host, content, rendered, labels)
-    }
-
-    fn show_calculation(
-        &mut self,
-        host: &mut dyn TurnHost,
-        content: &str,
-        rendered: String,
-        labels: Vec<Value>,
-    ) -> Result<(), Stop> {
-        if self.turn.chat.is_cancelled() {
-            return Err(Stop::Cancelled);
-        }
-        record_tool_usage(
-            &mut self.turn.state,
-            &PyStr::from(EXECUTE),
-            &dict([("ok", Value::Bool(true))]),
-        );
-        self.display.computation(rendered, labels);
-        self.terminal(host, Some("stop".into()), content, None);
-        Ok(())
+        record_tool_usage(&mut self.turn.state, &PyStr::from(EXECUTE), &outcome);
+        Ok((rendered, labels))
     }
 
     pub(super) fn book_revision(&self, host: &mut dyn TurnHost) -> Result<String, AppError> {
@@ -675,7 +778,7 @@ impl Worker {
         &mut self,
         host: &mut dyn TurnHost,
         mut call: ParsedCall,
-        scope: ReadScope,
+        scope: ReadScope<'_>,
     ) -> Result<Value, Stop> {
         let chat = Arc::clone(&self.turn.chat);
         if chat.is_cancelled() {
@@ -689,7 +792,7 @@ impl Worker {
         if entry.kind_class != KindClass::ReadOnly
             || entry.may_egress()
             || match &scope {
-                ReadScope::Book => local_entry(entry.provider_name()).is_none(),
+                ReadScope::Book(_) => local_entry(entry.provider_name()).is_none(),
                 ReadScope::Inventory => name != LIST || entry.requires_consent(),
                 ReadScope::SigningRule => {
                     name != SIGNERS
@@ -701,17 +804,7 @@ impl Worker {
         {
             return Err(error().into());
         }
-        let record = dict([
-            ("call_id", s(id)),
-            ("name", s(name)),
-            ("arguments", Value::Dict(vec![])),
-            ("kind_class", s("read_only")),
-            ("needs_consent", Value::Bool(false)),
-            ("approval", s("not_needed")),
-        ]);
-        if !host.emit(success("ai.chat.tool_call", record)) {
-            return Err(Stop::Closed);
-        }
+        local_step(host, id, name, None)?;
         if chat.is_cancelled() {
             return Err(Stop::Cancelled);
         }
@@ -790,7 +883,39 @@ impl Worker {
             return Err(Stop::Closed);
         }
         if !ok {
-            return Err(error().into());
+            let failure = if name == "ui.chat_files.inspect" {
+                AppError::new("ai_calculation_sheet", "The worksheet could not supply the selected cells. Check the sheet and ranges, and exclude formulas without saved values.")
+            } else {
+                AppError::new("ai_calculation_read", "A required book read failed. Check the failed step and try a narrower selection.")
+            };
+            return Err(failure.into());
+        }
+        if let ReadScope::Book(Some(session)) = scope {
+            if session.validated.private {
+                // Use exactly the values a direct read could share. Filter before
+                // JavaScript runs, since the program can transform every field.
+                let mut safe = result;
+                session.disclosures.hide_cursor(name, &mut safe);
+                let output = session.disclosures.output(
+                    name,
+                    &call.arguments,
+                    &safe,
+                    None,
+                    |output, searches| {
+                        if !session.agent.has_recipient() {
+                            return Ok(false);
+                        }
+                        self.share(host, name, id, output, searches)
+                    },
+                )?;
+                let allowed = kassiber_pytext::loads(&output).map_err(|_| error())?;
+                // Direct reads can return an envelope, a count summary or totals.
+                return get(field(&allowed, "envelope"), "data")
+                    .or_else(|| get(&allowed, "summary"))
+                    .or_else(|| get(&allowed, "groups").map(|_| &allowed))
+                    .cloned()
+                    .ok_or_else(|| AppError::new("sharing_declined", "Details withheld.").into());
+            }
         }
         Ok(field(field(&result, "envelope"), "data").clone())
     }

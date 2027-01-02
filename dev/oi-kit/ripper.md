@@ -49,8 +49,10 @@ original provider items for both, including opaque reasoning.
 
 There is one chat interface. The model can answer directly, use the existing
 book tools, or write a short calculation. Kassiber runs the program locally
-with Boa. The terminal calculation has no provider callback. Its program,
-selected inputs and result limits are described in the
+with Boa. OI Kit continues with the permitted result and handles corrections
+within the normal round budget. The host applies the chat's sharing rules
+before running the program. Private answers, signing analysis, charts and
+documents finish locally. See the input and result limits in the
 [assistant reference](../../docs/reference/ai.md#local-calculations).
 
 ## What worked and what failed

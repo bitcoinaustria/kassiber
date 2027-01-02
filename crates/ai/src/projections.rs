@@ -32,7 +32,7 @@ const ARGUMENTLESS: [&str; 10] = [
 ];
 
 /// `_SOURCE_FUNDS_READ_AI_DAEMON_KINDS`.
-const SOURCE_FUNDS_READS: [&str; 11] = [
+pub(crate) const SOURCE_FUNDS_READS: [&str; 11] = [
     "ui.source_funds.preview",
     "ui.source_funds.review_context",
     "ui.source_funds.request_input",
@@ -47,7 +47,7 @@ const SOURCE_FUNDS_READS: [&str; 11] = [
 ];
 
 /// The commercial reads whose payloads pass the evidence filter.
-const COMMERCIAL_READS: [&str; 5] = [
+pub(crate) const COMMERCIAL_READS: [&str; 5] = [
     "ui.transactions.commercial_context",
     "ui.btcpay.provenance.list",
     "ui.btcpay.provenance.suggest",
@@ -183,6 +183,17 @@ pub fn redact_evidence_for_ai(value: &Value) -> Value {
     filter_keys(value, &evidence_key_is_sensitive)
 }
 
+/// Auto keeps the evidence and its accounting facts without duplicating
+/// transaction notes or local attachment names in nested records.
+pub(crate) fn auto_evidence(value: &Value) -> Value {
+    let mut result = filter_keys(value, &|key| {
+        evidence_key_is_sensitive(key)
+            || matches!(key, Key::Str(k) if matches!(k.as_str(),Some("note" | "notes" | "description" | "counterparty" | "filename" | "original_filename" | "raw_json" | "wallet_config_json")))
+    });
+    redact_attachment_labels(&mut result);
+    result
+}
+
 /// `_redact_source_funds_payload_for_ai(value)`.
 pub fn redact_source_funds_for_ai(value: &Value) -> Value {
     let mut result = filter_keys(value, &|key| {
@@ -201,7 +212,8 @@ fn redact_attachment_labels(row: &mut Value) {
                 .iter()
                 .any(|(key, _)| key == &Key::from("attachment_type"))
             {
-                fields.retain(|(key, _)| key != &Key::from("label"));
+                // Both fields can repeat the original filename, including OCR labels.
+                fields.retain(|(key, _)| !matches!(key, Key::Str(k) if k.is("label") || k.is("display_label")));
             }
             for (_, v) in fields {
                 redact_attachment_labels(v);
@@ -2417,6 +2429,24 @@ mod journal_verify_bound_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_keeps_accounting_labels_but_drops_nested_attachment_names() {
+        let row = dict([
+            ("attachment_type", s("file")),
+            ("original_filename", s("personal.pdf")),
+            ("label", s("personal.pdf")),
+            ("display_label", s("OCR source: personal.pdf")),
+            ("media_type", s("application/pdf")),
+        ]);
+        let data = dict([
+            ("label", s("Income")),
+            ("attachments", Value::List(vec![row])),
+        ]);
+        let result = dumped(&auto_evidence(&data));
+        assert!(result.contains("Income") && result.contains("application/pdf"));
+        assert!(!result.contains("personal.pdf"));
+    }
 
     fn dumped(value: &Value) -> String {
         dumps(value, &Options::new()).unwrap()

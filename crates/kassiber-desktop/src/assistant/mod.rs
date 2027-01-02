@@ -28,6 +28,41 @@ pub mod motion;
 pub mod page;
 pub mod panel;
 mod pdf;
+pub(crate) use pdf::previewable;
+pub(crate) fn draft_document(
+    app: &mut App,
+    tx: &mut rune::Tx,
+    name: String,
+    bytes: std::sync::Arc<Vec<u8>>,
+    range: Option<String>,
+) {
+    if !app.prefs.ai_features
+        || app.prefs.hide_sensitive()
+        || app.locked
+        || app.switching()
+        || !hosts_panel(app)
+    {
+        return;
+    }
+    let snapshot = std::sync::Arc::downgrade(&bytes);
+    if pdf::attached(app, &snapshot).is_none()
+        && !app
+            .assistant
+            .uploads
+            .iter()
+            .any(|u| std::sync::Arc::ptr_eq(&u.bytes, &bytes))
+        && composer::attach_document(app, name, bytes).is_none()
+    {
+        return;
+    }
+    open_panel(app);
+    app.detail.maximized = false;
+    if let Some(text) = range {
+        quote::mark_range(app, snapshot, text);
+    }
+    app.assistant.draft.focused = true;
+    tx.focus("asst-input-panel", true);
+}
 pub mod picker;
 mod quote;
 pub mod screen;
@@ -1709,6 +1744,11 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         synthetic::load(a);
     }),
+    ("assistant-calculation", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_calculation(a);
+    }),
     ("assistant-code", |a| {
         scene_model(a);
         scene_page(a);
@@ -1947,7 +1987,7 @@ pub const SCENES: &[crate::app::Scene] = &[
         chat::accept_recipient(a);
         chat::set_permission_mode(a, PermissionMode::FullAccess);
     }),
-    // SYNTHETIC: review the destination of a restored Auto conversation.
+    // SYNTHETIC: a restored Auto conversation ready for a single Send.
     ("assistant-reopened-auto", |a| {
         choose_here(a, "claude", "opus");
         scene_page(a);
@@ -1962,7 +2002,6 @@ pub const SCENES: &[crate::app::Scene] = &[
         ];
         a.assistant.permission = PermissionMode::Auto;
         chat::replace_draft(a, "What were the five largest movements?", false);
-        chat::review_draft(a);
     }),
     // A short question typed with a model chosen: the send button is live.
     ("assistant-typed-send", |a| {
@@ -2126,10 +2165,32 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         a.assistant.synthetic = true;
         for (code, prompt) in [
-            ("ai_calculation", "Compare monthly totals."),
+            ("ai_calculation_script", "Compare monthly totals."),
+            ("ai_calculation_sheet", "Check my spreadsheet."),
             ("ai_worker", "Check my wallets."),
         ] {
             let mut answer = model::Msg::new(code, model::Role::Assistant, "");
+            if code == "ai_calculation_script" {
+                for (id, name, ok) in [
+                    ("read", "ui.transactions.list", true),
+                    ("calc", "execute_javascript", false),
+                ] {
+                    stream::apply_record(
+                        &mut answer,
+                        &json!({"kind":"ai.chat.tool_call", "data":{"call_id":id, "name":name, "kind_class":"read_only"}}),
+                        false,
+                    );
+                    stream::apply_record(
+                        &mut answer,
+                        &json!({"kind":"ai.chat.tool_result", "data":{"call_id":id, "ok":ok}}),
+                        false,
+                    );
+                }
+                a.assistant
+                    .thread
+                    .toggles
+                    .insert(format!("asst-work-{code}"), true);
+            }
             answer.status = model::MsgStatus::Error;
             answer.error_code = Some(code.into());
             answer.error_message = Some(code.into());
@@ -2310,18 +2371,6 @@ pub const SCENES: &[crate::app::Scene] = &[
         let call = &mut a.assistant.messages[1].tool_calls[1];
         call.name = card.name.clone();
         call.arguments = card.arguments_preview.clone();
-    }),
-    ("assistant-send-review", |a| {
-        scene_model(a);
-        scene_page(a);
-        // Bind the chosen model to its loaded provider row before the
-        // simulated click, just as the first interactive frame would.
-        picker::poll(a, &mut Tx::default());
-        synthetic::load_worked(a);
-        a.assistant.book = chat::book_now(a);
-        a.assistant.draft = TextEdit::new("Continue");
-        // Exercise the same pre-send check as the composer without ever sending.
-        chat::review_draft(a);
     }),
     ("assistant-panel-recipient", |a| {
         scene_model(a);

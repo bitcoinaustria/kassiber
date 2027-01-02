@@ -284,12 +284,20 @@ pub fn open_managed(app: &mut App, path: &str) {
 }
 
 pub(crate) fn open_managed_path(app: &mut App, path: PathBuf) {
-    managed_action(app, path, Act::Open);
+    run(
+        app,
+        &Saved {
+            dir: path.is_dir(),
+            path,
+            managed: true,
+        },
+        Act::Open,
+    );
 }
 
 pub(crate) fn managed_action(app: &mut App, path: PathBuf, act: Act) {
     let dir = path.is_dir();
-    run(
+    dispatch(
         app,
         &Saved {
             path,
@@ -297,6 +305,7 @@ pub(crate) fn managed_action(app: &mut App, path: PathBuf, act: Act) {
             managed: true,
         },
         act,
+        false,
     );
 }
 
@@ -404,7 +413,13 @@ thread_local! {
     static RUNNING: Cell<usize> = const { Cell::new(0) };
 }
 
+pub(crate) fn external(app: &mut App, saved: &Saved) {
+    dispatch(app, saved, Act::Open, false)
+}
 fn run(app: &mut App, saved: &Saved, act: Act) {
+    dispatch(app, saved, act, true)
+}
+fn dispatch(app: &mut App, saved: &Saved, act: Act, preview: bool) {
     let failed_title = match act {
         Act::Open if saved.managed => t("chrome:notifications.feedback.reportOpenFailed"),
         Act::Open => t("chrome:notifications.feedback.fileOpenFailed"),
@@ -423,6 +438,29 @@ fn run(app: &mut App, saved: &Saved, act: Act) {
         Ok(p) => p,
         Err(e) => return app.toast(ToastTone::Error, &failed_title, Some(e), Some("file-open")),
     };
+    if preview
+        && act == Act::Open
+        && app.shell.settings_open
+        && path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(crate::assistant::previewable)
+    {
+        app.toast(
+            ToastTone::Error,
+            &failed_title,
+            Some(t("chrome:notifications.action.closeSettingsToPreview")),
+            Some("file-open"),
+        );
+        return;
+    }
+    if preview
+        && act == Act::Open
+        && (saved.managed || !saved.dir)
+        && crate::reports::viewer::document::open(app, path.clone(), Some(saved.clone()))
+    {
+        return;
+    }
     let cmds = commands(Os::current(), act, &path, saved.dir);
     if crate::persist::file::tooling_run() {
         let argv = cmds[0].argv();
@@ -882,6 +920,20 @@ mod tests {
             !Saved::new(&script.to_string_lossy(), false)
                 .unwrap()
                 .openable()
+        );
+    }
+
+    #[test]
+    fn opening_a_saved_document_in_settings_explains_how_to_preview_it() {
+        let pdf = temp("blocked-preview.pdf", b"x");
+        let mut app = App::new();
+        app.shell.settings_open = true;
+        let acts = for_path(&pdf.to_string_lossy(), false);
+        (acts[0].run)(&mut app);
+        assert!(app.reports.document.is_none());
+        assert_eq!(
+            app.toasts.last().unwrap().body,
+            Some(t("chrome:notifications.action.closeSettingsToPreview"))
         );
     }
 

@@ -100,6 +100,8 @@ pub struct Msg {
     /// `AiAnswerProvenance`, kept as the daemon sends it.
     pub provenance: Option<Value>,
     pub attachments: Vec<AttachmentView>,
+    /// Parallel to the displayed cards. A saved transcript has no live grants.
+    pub previews: Vec<std::sync::Weak<Vec<u8>>>,
     /// The reasoning rounds, text runs, and tool calls in the order they arrived,
     /// as the stream recorded them (`stream.rs`). Empty for a saved chat or a hand-built
     /// message: the work log then falls back to rounds-then-answer
@@ -125,6 +127,7 @@ impl Msg {
             model: None,
             provenance: None,
             attachments: vec![],
+            previews: vec![],
             flow: vec![],
         }
     }
@@ -412,9 +415,20 @@ impl Consent {
     }
 }
 
+/// Keep the same bounded allocation as the upload. Never format its contents.
+#[derive(Clone)]
+pub struct Workbook(pub std::sync::Arc<Vec<u8>>);
+
+impl std::fmt::Debug for Workbook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Workbook")
+    }
+}
+
 /// A file of this chat as the composer shows it.
 #[derive(Clone, Debug)]
 pub struct ChatFile {
+    pub workbook: Option<Workbook>,
     pub key: String,
     pub view: AttachmentView,
     /// `uploading` | `ready` | `sent`.

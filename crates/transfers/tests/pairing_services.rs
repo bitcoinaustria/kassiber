@@ -267,6 +267,42 @@ fn assert_services(commands: bool) {
 }
 
 #[test]
+fn assistant_exact_matching_preserves_manual_unpairs() {
+    let scenario = list(field(pairing_fixture(), "scenarios"))
+        .iter()
+        .find(|row| py_str(field(row, "name")) == "1-multi-wallet")
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let book = Book::create(dir.path(), None).unwrap();
+    let c = book.connection();
+    restore(c, scenario);
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    let source = Fixed { next: Cell::new(1) };
+    let run = |kind, args| {
+        kassiber_transfers::execute_with_sources(c, &scope, kind, &args, &source).unwrap()
+    };
+    let auto = || {
+        run(
+            "transfers.bulk-pair",
+            dict([("authored_source", s("ai_tool"))]),
+        )
+    };
+    let paired = auto();
+    let applied = list(field(&paired, "applied"));
+    assert_eq!(applied.len(), 2);
+    run(
+        "transfers.unpair",
+        dict([("pair_id", field(&applied[0], "id").clone())]),
+    );
+    assert_eq!(field(field(&auto(), "summary"), "count"), &0.into());
+    let manual = run("transfers.bulk-pair", dict([("authored_source", s("gui"))]));
+    assert_eq!(field(field(&manual, "summary"), "count"), &1.into());
+}
+
+#[test]
 fn pairing_commands_preserve_dry_runs_caller_transactions_and_late_failure_rollback() {
     let fixture = pairing_fixture();
     let scenario = list(field(fixture, "scenarios"))

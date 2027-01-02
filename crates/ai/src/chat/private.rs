@@ -416,6 +416,7 @@ pub(crate) fn add_reasons(snapshot: &mut Value, book: &mut dyn crate::executor::
 /// The underlying read and its local record retain their ordinary schema.
 pub(super) enum ReadView {
     LatestImport,
+    ReviewCounts,
     Summary,
     Prices,
 }
@@ -439,13 +440,15 @@ pub(super) fn read_view(
         }
         return Ok(None);
     }
-    if !matches!(name, "ui.report.blockers" | "ui.journals.quarantine.groups") {
+    let review = matches!(name, "ui.review.cases" | "ui.review.worklist");
+    if !review && !matches!(name, "ui.report.blockers" | "ui.journals.quarantine.groups") {
         return Ok(None);
     }
     let Some(view) = get(args, "view") else {
-        return Ok(Some(ReadView::Summary));
+        return Ok((!review).then_some(ReadView::Summary));
     };
     let projection = match view {
+        Value::Str(v) if v.is("summary") && review => Some(ReadView::ReviewCounts),
         Value::Str(v) if v.is("summary") => Some(ReadView::Summary),
         Value::Str(v) if v.is("price_count") && name == "ui.report.blockers" => {
             Some(ReadView::Prices)
@@ -460,6 +463,52 @@ pub(super) fn read_view(
     };
     crate::pyval::pop(args, "view");
     Ok(projection)
+}
+
+pub(super) fn review_counts(name: &str, data: &Value) -> Value {
+    if name == "ui.review.worklist" {
+        return counts(
+            field(data, "badges"),
+            &[
+                "journals_needs_processing",
+                "quarantine",
+                "quarantine_attention",
+                "review",
+                "swaps",
+            ],
+        );
+    }
+    // A cursor encodes a transaction ID. Report partial coverage without
+    // sending the cursor or the underlying rows.
+    let mut summary = counts(data, &["input_version", "waiting_count"]);
+    let freshness = counts(
+        field(data, "freshness"),
+        &["is_current", "needs_processing"],
+    );
+    if get(&freshness, "is_current") == Some(&Value::Bool(true)) {
+        if let Some(Value::List(rows)) = get(data, "cases") {
+            let items = Value::List(
+                rows.iter()
+                    .map(|row| {
+                        dict([
+                            ("reason", field(row, "reason").clone()),
+                            ("count", Value::from(1)),
+                        ])
+                    })
+                    .collect(),
+            );
+            if let Some(grouped) = reasons(&items) {
+                set(&mut summary, "page_by_reason", grouped);
+            }
+            set(
+                &mut summary,
+                "has_more",
+                Value::Bool(kassiber_envelope::truthy(field(data, "next_cursor"))),
+            );
+        }
+    }
+    set(&mut summary, "freshness", freshness);
+    summary
 }
 
 impl ReadView {
@@ -734,6 +783,21 @@ pub(crate) fn automatic(name: &str, result: &Value) -> Option<Value> {
         {
             counts(data, &["total", "journalsCurrent"])
         }
+        // The assistant already supplied the operations. The receipt also
+        // includes unrelated holdings, journal rows and tax figures.
+        "ui.review.apply" if get(data, "status") == Some(&s("verified")) => {
+            let Value::List(operations) = get(data, "operations")? else {
+                return None;
+            };
+            dict([
+                ("status", s("verified")),
+                ("operation_count", Value::from(operations.len())),
+            ])
+        }
+        "ui.transfers.bulk_pair" => counts(
+            field(data, "summary"),
+            &["count", "skipped_conflicts", "total_swap_fee_msat"],
+        ),
         "ui.saved_views.create" => counts(data, &["updated"]),
         "ui.transactions.history.revert" | super::rank::UPDATE => {
             let mut receipt = counts(data, &["updated"]);
@@ -1048,6 +1112,23 @@ mod tests {
     }
 
     #[test]
+    fn review_counts_omit_rows_cursors_and_stale_reasons() {
+        let data = kassiber_pytext::loads(r#"{"input_version":7,"next_cursor":"private-cursor","freshness":{"is_current":true},"cases":[{"transaction_id":"private-id","reason":"missing_spot_price"},{"reason":"private-reason"}]}"#).unwrap();
+        let summary = review_counts("ui.review.cases", &data);
+        assert_eq!(get(&summary, "has_more"), Some(&Value::Bool(true)));
+        let copy = model_copy(&summary);
+        assert!(!copy.contains("private"));
+        assert!(copy.contains("missing_spot_price") && copy.contains("other"));
+        let mut stale = data;
+        set(
+            &mut stale,
+            "freshness",
+            dict([("is_current", Value::Bool(false))]),
+        );
+        assert!(get(&review_counts("ui.review.cases", &stale), "page_by_reason").is_none());
+    }
+
+    #[test]
     fn auto_book_selects_financial_fields_even_inside_nested_results() {
         let data = result(
             r#"{
@@ -1066,7 +1147,14 @@ mod tests {
         }
         assert!(!sent.contains("canary"));
         assert!(book::project("ui.wallets.signers", &Value::Null, &data).is_none());
-        for flag in ["include_graph", "include_privacy", "include_evidence"] {
+        let evidence = book::project(
+            "ui.transactions.review_context",
+            &dict([("include_evidence", Value::Bool(true))]),
+            &data,
+        )
+        .unwrap();
+        assert!(!model_copy(&evidence).contains("canary"));
+        for flag in ["include_graph", "include_privacy"] {
             let args = dict([(flag, Value::Bool(true))]);
             assert!(book::project("ui.transactions.review_context", &args, &data).is_none());
         }

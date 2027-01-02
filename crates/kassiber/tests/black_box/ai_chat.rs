@@ -365,6 +365,44 @@ fn frozen_chat_catalog(body: &[u8], minimized: Option<&[Value]>) -> String {
     let Py::List(tools) = field(&mut request, "tools") else {
         panic!("tools")
     };
+    // Review plans replaced direct quarantine resolution in chat.
+    let resolve = kassiber_ai::get_tool("ui.journals.quarantine.resolve").unwrap();
+    assert_eq!(tools.len(), 206);
+    assert!(!tools
+        .iter()
+        .any(|t| get(t, "name") == Some(&s(resolve.provider_name()))));
+    let index = tools
+        .iter()
+        .position(|t| get(t, "name") == Some(&s("ui_journals_quarantine_groups")))
+        .unwrap();
+    tools.insert(index + 1, resolve.to_responses_tool());
+    let bulk = kassiber_ai::get_tool("ui.transfers.bulk_pair").unwrap();
+    let tool = tools
+        .iter_mut()
+        .find(|t| get(t, "name") == Some(&s(bulk.provider_name())))
+        .unwrap();
+    assert!(
+        matches!(get(tool,"description"),Some(Py::Str(d)) if d.as_str().unwrap().contains("previously unpaired edges"))
+    );
+    set(tool, "description", s(bulk.description.as_str()));
+    assert_eq!(tool, &bulk.to_responses_tool());
+    let metadata = kassiber_ai::get_tool("ui.transactions.metadata.update").unwrap();
+    let tool = tools
+        .iter_mut()
+        .find(|t| get(t, "name") == Some(&s(metadata.provider_name())))
+        .unwrap();
+    assert_eq!(tool, &metadata.to_responses_tool());
+    let suffix = metadata
+        .description
+        .strip_prefix("Update transaction metadata under the active permission mode.")
+        .unwrap();
+    set(
+        tool,
+        "description",
+        s(format!(
+            "Update reviewed transaction metadata after explicit consent.{suffix}"
+        )),
+    );
     let rollback = kassiber_ai::get_tool("ui.imports.rollback.plan").unwrap();
     let tool = tools
         .iter_mut()
@@ -379,6 +417,16 @@ fn frozen_chat_catalog(body: &[u8], minimized: Option<&[Value]>) -> String {
     // Chat offers a smaller view by default. Validate the additional
     // selector and restore the old shape for the historical transcript.
     for (name, projection, views) in [
+        (
+            "ui.review.cases",
+            "page counts by reason",
+            vec![s("summary"), s("details")],
+        ),
+        (
+            "ui.review.worklist",
+            "review counts",
+            vec![s("summary"), s("details")],
+        ),
         (
             "ui.report.blockers",
             "Only readiness flags, counts",
@@ -675,6 +723,19 @@ fn test_writes_ask_apply_and_undo_through_the_executor() {
         }
         text
     });
+    // Each live and stored receipt must count the catalog verified above.
+    t.mask(|text| {
+        let mut text = text.to_owned();
+        for prefix in [
+            r#""advertised_tool_count":"#,
+            r#"\"advertised_tool_count\": "#,
+        ] {
+            let key = format!("{prefix}206,");
+            assert_eq!(text.matches(&key).count(), 3);
+            text = text.replace(&key, &format!("{prefix}207,"));
+        }
+        text
+    });
     // Session grants no longer cover metadata edits. Resolving a local
     // undo handle also preserves the original hint's field order.
     let text = t.text_mut();
@@ -712,6 +773,7 @@ fn test_writes_ask_apply_and_undo_through_the_executor() {
         }
         // Both the live and persisted receipts count the actual wire bytes.
         let receipt = &records[rid].last().unwrap()["data"]["provenance"]["privacy_receipt"];
+        assert_eq!(receipt["advertised_tool_count"], 206);
         assert_eq!(receipt["egress_records"], count);
         assert_eq!(receipt["egress_bytes_out"], actual);
         t.mask(move |text| {

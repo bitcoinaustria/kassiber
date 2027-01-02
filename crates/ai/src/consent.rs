@@ -104,6 +104,24 @@ pub(crate) fn automatic(tool: &str, args: &kassiber_pyjson::Value) -> bool {
     }
 }
 
+/// Additional operations for an unrestricted, active-book Auto turn.
+/// The caller checks the live mode, recipient and network policy first.
+pub(crate) fn routine_book_action(tool: &str, args: &kassiber_pyjson::Value) -> bool {
+    use kassiber_envelope::get;
+    use kassiber_pyjson::{Key, Value};
+    match tool {
+        "ui.transactions.metadata.update" => matches!(args, Value::Dict(fields)
+            if fields.iter().all(|(key, _)| matches!(key,Key::Str(k) if matches!(k.as_str(),
+                Some("transaction"|"note"|"tags"|"reason"|"kind"|"review_status"|"taxable"|"at_category"|"at_regime"))))),
+        "ui.source_funds.evidence.inspect" => true,
+        "ui.transfers.bulk_pair" => {
+            get(args, "confidence").is_none()
+                || get(args, "confidence") == Some(&kassiber_envelope::s("exact"))
+        }
+        _ => false,
+    }
+}
+
 /// An explicit maintenance tool call may rebuild stale journals. In
 /// if_enabled mode the book rechecks its existing report refresh permission
 /// and source classes at execution. Never give the model a forced sync here.
@@ -462,6 +480,42 @@ fn sensitive_tools_only_inherit_full_access() {
 mod policy_tests {
     use super::*;
     use kassiber_envelope::{dict, s};
+    #[test]
+    fn auto_book_limits_classification_and_matching() {
+        let metadata = "ui.transactions.metadata.update";
+        let bulk = "ui.transfers.bulk_pair";
+        assert!(routine_book_action(
+            metadata,
+            &dict([("transaction", s("id")), ("kind", s("income"))])
+        ));
+        for key in ["excluded", "unknown", "fiat_rate"] {
+            assert!(!routine_book_action(
+                metadata,
+                &dict([("transaction", s("id")), (key, s("x"))])
+            ));
+        }
+        assert!(routine_book_action(bulk, &dict::<&str>([])));
+        assert!(routine_book_action(
+            bulk,
+            &dict([("confidence", s("exact"))])
+        ));
+        assert!(!routine_book_action(
+            bulk,
+            &dict([("confidence", s("strong"))])
+        ));
+        for name in [
+            "ui.transfers.pair",
+            "ui.transfers.unpair",
+            "ui.imports.rollback",
+            "ui.maintenance.configure",
+            "ui.wallets.sync",
+            "ui.wallets.signers",
+            "ui.profiles.snapshot",
+        ] {
+            assert!(!routine_book_action(name, &dict::<&str>([])));
+        }
+    }
+
     #[test]
     fn auto_checks_all_fields_and_fails_closed_for_new_effects() {
         let tool = "ui.transactions.metadata.update";

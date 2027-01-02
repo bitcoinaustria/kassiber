@@ -280,6 +280,13 @@ fn bdk_identities(wallet_id: &str, config: &Value) -> Vec<BdkIdentity> {
     vec![]
 }
 
+/// Address pages need a single, wallet-local observer for both keychains.
+pub(crate) fn single_bdk_source_key(wallet_id: &str, config: &Value) -> Option<String> {
+    let [identity]: [BdkIdentity; 1] = bdk_identities(wallet_id, config).try_into().ok()?;
+    (identity.logical_wallet_id == wallet_id && identity.branch_keys.is_none())
+        .then_some(identity.source_key)
+}
+
 impl Fetch {
     /// Capture local preflight, observer epochs, reuse evidence and freshness
     /// together, before the caller can create a network grant. The backend is

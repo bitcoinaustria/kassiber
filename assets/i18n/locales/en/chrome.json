@@ -660,6 +660,7 @@
       "showInExplorerLabel": "Show {{name}} in Explorer",
       "showInFolderLabel": "Show {{name}} in its folder",
       "savedFileNotFound": "The saved file could not be found:",
+      "closeSettingsToPreview": "Close Settings, then open the file again.",
       "savedFileChanged": "The saved file changed since it was exported.",
       "fileTypeNotOpened": "This file type is not opened from Kassiber.",
       "noCommandOpened": "No command could open it.",

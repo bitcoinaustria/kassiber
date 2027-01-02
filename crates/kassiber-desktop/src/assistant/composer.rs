@@ -159,7 +159,15 @@ fn recipient_menu(app: &App, tk: &Tk, pending: &chat::PendingSend, layer: &mut V
     .list_key("asst-send-review");
     // Reopened chats retain their mode. Explain its current scope in the
     // existing recipient menu before sending any history or book data.
-    let disclosure = chat::disclosure_hint(app);
+    let disclosure = if app.assistant.recipient.is_none() {
+        format!(
+            "{} {}",
+            t("assistant:composer.reviewHistory"),
+            chat::disclosure_hint(app)
+        )
+    } else {
+        chat::disclosure_hint(app)
+    };
     popup.add(
         col().w_full().px(tk.r(0.625)).py(tk.r(0.375)).child(
             text(disclosure.clone())
@@ -261,7 +269,10 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) 
         for f in &a.files {
             let uploading = f.state == FileState::Uploading;
             let remove = (!uploading).then(|| f.key.clone());
-            files = files.child(attachment_card(tk, &f.view, uploading, remove));
+            let preview = f.workbook.as_ref().map(|w| Arc::downgrade(&w.0));
+            files = files.child(attachment_card(
+                app, tk, &f.view, uploading, remove, preview,
+            ));
         }
         surface = surface.child(files);
     }
@@ -852,6 +863,11 @@ fn send_button(app: &App, tk: &Tk, host: &str) -> El {
             t("assistant:composer.newLine")
         )
     });
+    let tip = if can && chat::review_recipient(app) {
+        format!("{tip}\n{}", chat::disclosure_hint(app))
+    } else {
+        tip
+    };
     let (glyph, size): (&'static Icon, f32) = if queue {
         (&I::LIST_PLUS, tk.r(1.0))
     } else {
@@ -1017,7 +1033,14 @@ fn remove_badge(tk: &Tk, key: String, label: String, help: String) -> El {
 
 /// `ChatAttachmentCard`: a type tile, the name, the type and size, and a remove button on hover
 /// when `remove` names the file.
-pub fn attachment_card(tk: &Tk, f: &AttachmentView, uploading: bool, remove: Option<String>) -> El {
+pub fn attachment_card(
+    app: &App,
+    tk: &Tk,
+    f: &AttachmentView,
+    uploading: bool,
+    remove: Option<String>,
+    preview: Option<std::sync::Weak<Vec<u8>>>,
+) -> El {
     let glyph: &'static Icon = match kind_of(&f.filename, f.kind.as_deref()) {
         Some("spreadsheet" | "delimited") => &I::FILE_SPREADSHEET,
         Some("pdf") => &I::FILE_TEXT,
@@ -1071,6 +1094,16 @@ pub fn attachment_card(tk: &Tk, f: &AttachmentView, uploading: bool, remove: Opt
                 )
                 .child(card_caption(tk, details)),
         );
+    if let Some(snapshot) = preview.filter(|p| super::pdf::attached(app, p).is_some()) {
+        let label = tr("assistant:pdf.openSheet", &[("name", &f.filename)]);
+        card = card
+            .role("button")
+            .focusable(true)
+            .label(label.clone())
+            .help(label)
+            .hover(tk.accent)
+            .on_press(move |a: &mut App| super::pdf::open_workbook(a, &snapshot));
+    }
     if let Some(k) = remove {
         let named = tr(
             "assistant:composer.removeAttachmentNamed",
@@ -1243,6 +1276,7 @@ fn enqueue(app: &mut App, book: chat::Book, name: String, bytes: Arc<Vec<u8>>) -
         filename: name,
     };
     app.assistant.files.push(ChatFile {
+        workbook: None,
         key: key.clone(),
         view,
         state: FileState::Uploading,
@@ -1352,6 +1386,10 @@ pub fn on_upload_reply(app: &mut App, r: &crate::app::Reply) {
         }
         if let Some(f) = app.assistant.files.iter_mut().find(|f| f.key == u.key) {
             f.state = FileState::Ready;
+            if !token.is_empty() && matches!(ext(&f.view.filename).as_str(), "xlsx" | "csv" | "pdf")
+            {
+                f.workbook = Some(super::model::Workbook(u.bytes));
+            }
             if !token.is_empty() {
                 f.key = token;
             }
@@ -1417,6 +1455,7 @@ mod tests {
     fn queue(app: &mut App, key: &str, name: &str) {
         let book: chat::Book = ("w".into(), "p".into());
         app.assistant.files.push(ChatFile {
+            workbook: None,
             key: key.into(),
             view: AttachmentView {
                 filename: name.into(),
@@ -1503,6 +1542,7 @@ mod tests {
     fn the_file_limit_counts_sent_and_queued_files() {
         let book: chat::Book = ("w".into(), "p".into());
         let held = |key: &str| ChatFile {
+            workbook: None,
             key: key.into(),
             view: AttachmentView::default(),
             state: FileState::Ready,
@@ -1567,7 +1607,7 @@ mod tests {
     }
 
     #[test]
-    fn reopened_auto_explains_the_cached_destination_before_releasing_history() {
+    fn reopened_auto_sends_once_to_the_current_destination_on_click() {
         use crate::assistant::{
             PermissionMode,
             model::Msg,
@@ -1595,8 +1635,6 @@ mod tests {
         );
         assert_eq!(app.assistant.permission, PermissionMode::Auto);
         chat::replace_draft(app, "Continue", false);
-        chat::submit(app);
-        let old = app.assistant.pending_send.clone().unwrap();
         let mut model = ModelRow::bare("stub-model");
         model.privacy_posture = Some("remote".into());
         app.assistant.picker.listings.insert(
@@ -1607,45 +1645,11 @@ mod tests {
                 ..Default::default()
             },
         );
-        old.confirm(app);
         assert!(!app.sent.iter().any(|(kind, _)| kind == "ai.chat"));
         rt.frame(0.);
-        let press = |rt: &mut rune::Runtime<App>, key: &str| {
-            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
-            rt.pointer_move(x, y);
-            rt.pointer_down(x, y);
-            rt.pointer_up(x, y);
-            rt.frame(1. / 60.);
-            rt.frame(0.3);
-            rt.frame(0.);
-        };
-        for choice in ["asst-cancel-send", "asst-send-reviewed"] {
-            press(&mut rt, "asst-send-panel");
-            assert!(
-                rt.state
-                    .assistant
-                    .pending_send
-                    .as_ref()
-                    .is_some_and(|p| p.current(&rt.state))
-            );
-            let hint = t("assistant:composer.autoBookHint");
-            assert_eq!(chat::disclosure_hint(&rt.state), hint);
-            assert!(
-                rt.find("asst-send-scope").is_some(),
-                "missing notice before {choice}: {}",
-                rt.accessibility_json()
-            );
-            assert!(
-                rt.accessibility_json().to_string().contains(&hint),
-                "{}",
-                rt.accessibility_json()
-            );
-            press(&mut rt, choice);
-            assert!(rt.state.assistant.pending_send.is_none());
-            if choice == "asst-cancel-send" {
-                assert_eq!(rt.state.assistant.draft.text, "Continue");
-            }
-        }
+        rt.try_click("asst-send-panel").unwrap();
+        assert!(rt.state.assistant.pending_send.is_none());
+        assert!(rt.find("asst-send-review").is_none());
         let sent: Vec<_> = rt
             .state
             .sent

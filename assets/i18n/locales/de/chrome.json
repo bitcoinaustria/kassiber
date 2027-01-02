@@ -660,6 +660,7 @@
       "showInExplorerLabel": "{{name}} im Explorer zeigen",
       "showInFolderLabel": "{{name}} im Ordner zeigen",
       "savedFileNotFound": "Die gespeicherte Datei wurde nicht gefunden:",
+      "closeSettingsToPreview": "Schließe die Einstellungen und öffne die Datei erneut.",
       "savedFileChanged": "Die gespeicherte Datei hat sich seit dem Export geändert.",
       "fileTypeNotOpened": "Dieser Dateityp wird nicht aus Kassiber geöffnet.",
       "noCommandOpened": "Kein Befehl konnte sie öffnen.",

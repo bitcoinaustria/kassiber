@@ -9268,7 +9268,7 @@
   },
   {
     "id": "W-r58a-bare-cr",
-    "file": "crates/wallets/src/file_import/platform_csv.rs",
+    "file": "crates/wallets/src/file_import/platform_csv/shared.rs",
     "find": "                    if ch == '\\r' && !bare_cr {",
     "replace": "                    if ch == '\\r' {",
     "expect_failing": [

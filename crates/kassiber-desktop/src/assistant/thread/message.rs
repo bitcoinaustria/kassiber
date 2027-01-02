@@ -138,9 +138,14 @@ pub fn user(app: &App, tk: &Tk, m: &Msg) -> El {
             .flex_wrap()
             .justify_end()
             .gap(tk.r(0.375));
-        for f in &m.attachments {
+        for (i, f) in m.attachments.iter().enumerate() {
             files = files.child(crate::assistant::composer::attachment_card(
-                tk, f, false, None,
+                app,
+                tk,
+                f,
+                false,
+                None,
+                m.previews.get(i).cloned(),
             ));
         }
         c = c.child(files);
@@ -242,6 +247,10 @@ pub(super) struct Log<'a> {
 /// Live decisions, policy blocks, errors, applied changes and input requests need cards.
 /// Finished requests belong in the work history, even after a late approval acknowledgement.
 pub(super) fn needs_attention(c: &ToolCall) -> bool {
+    // The terminal error describes this step. Avoid a second generic error card.
+    if c.name == "execute_javascript" && c.status == ToolStatus::Error {
+        return false;
+    }
     if crate::assistant::stream::book_set_read(&c.name) && c.status == ToolStatus::Pending {
         return false;
     }
@@ -631,20 +640,139 @@ fn comparison_rows<'a>(output: &'a str, wallets: &'a [Value]) -> Option<Vec<(&'a
     .then_some(rows)
 }
 
-fn calculation_result(tk: &Tk, output: &str, wallets: &[Value]) -> El {
+// A bounded text layout for a flat list of named numbers and flags. No
+// recursive JSON decoding, escapes, markup or wallet lookup. Keep the
+// original decimal digits, even for amounts beyond machine precision.
+fn numeric_rows(output: &str) -> Option<Vec<(String, String)>> {
+    if output.len() > 8192 {
+        return None;
+    }
+    let body = output.trim().strip_prefix('{')?.strip_suffix('}')?;
+    let mut rows = Vec::new();
+    for field in body.split(',') {
+        let (key, value) = field.split_once(':')?;
+        let key = key.trim().strip_prefix('"')?.strip_suffix('"')?;
+        if key.is_empty()
+            || key.len() > 80
+            || rows.len() >= 64
+            || !key
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b' ')
+        {
+            return None;
+        }
+        let mut label = String::new();
+        let mut lower = false;
+        for ch in key.chars() {
+            if ch == '_' || ch == ' ' || (lower && ch.is_ascii_uppercase()) {
+                label.push(' ');
+            }
+            if ch != '_' && ch != ' ' {
+                label.push(if label.is_empty() {
+                    ch.to_ascii_uppercase()
+                } else if lower {
+                    ch.to_ascii_lowercase()
+                } else {
+                    ch
+                });
+            }
+            lower = ch.is_ascii_lowercase();
+        }
+        let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+        if label.is_empty() || rows.iter().any(|(l, _)| l == &label) {
+            return None;
+        }
+        let value = match value.trim() {
+            "true" => t("assistant:action.yes"),
+            "false" => t("assistant:action.no"),
+            v => {
+                let v = if let Some(s) = v.strip_prefix('"') {
+                    s.strip_suffix('"')?
+                } else {
+                    v
+                };
+                let unsigned = v.strip_prefix('-').unwrap_or(v);
+                let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+                let (whole, fraction) = unsigned
+                    .split_once('.')
+                    .map_or((unsigned, None), |(a, b)| (a, Some(b)));
+                if !digits(whole) || fraction.is_some_and(|s| !digits(s)) {
+                    return None;
+                }
+                crate::format::decimal_input(v)
+            }
+        };
+        let value = if (label.ends_with(" sat") || label.ends_with(" sats"))
+            && let Some(n) = value
+                .strip_prefix('-')
+                .unwrap_or(&value)
+                .parse::<usize>()
+                .ok()
+            && n.to_string() == value.strip_prefix('-').unwrap_or(&value)
+        {
+            let sign = if value.starts_with('-') { "-" } else { "" };
+            format!("{sign}{}", crate::format::count(n))
+        } else {
+            value
+        };
+        rows.push((label, value));
+    }
+    Some(rows)
+}
+
+#[test]
+fn local_numeric_layout_preserves_tokens_and_refuses_ambiguous_results() {
+    let rows = numeric_rows(r#"{"item_count":3,"changeSat":"-90071992547409930000","rate":0.00000000001,"matches":true}"#).unwrap();
+    assert_eq!(rows[0].0, "Item count");
+    assert_eq!(
+        rows[1],
+        ("Change sat".into(), "-90071992547409930000".into())
+    );
+    assert_eq!(rows[2].1, crate::format::decimal_input("0.00000000001"));
+    let lang = crate::i18n::lang();
+    crate::i18n::set_lang(crate::i18n::Lang::De);
+    let decimal = numeric_rows(r#"{"amount_btc":"0.50000000"}"#);
+    crate::i18n::set_lang(lang);
+    assert_eq!(decimal.unwrap()[0].1, "0,50000000");
+    assert_eq!(rows[3].1, t("assistant:action.yes"));
+    for s in [
+        r#"{"a":1,"a":2}"#,
+        r#"{"a_b":1,"aB":2}"#,
+        r#"{"fee_sat":1,"fee_sat_":2}"#,
+        r#"{"fee_sat":1,"fee__sat":2}"#,
+        r#"{"a":{}}"#,
+        r#"{"a":[1,2]}"#,
+        r#"{"x":"\u202e"}"#,
+        r#"{"x":"[label](url)"}"#,
+        r#"{"x":"1."}"#,
+    ] {
+        assert!(numeric_rows(s).is_none());
+    }
+}
+
+fn calculation_result(app: &App, tk: &Tk, key: String, output: &str, wallets: &[Value]) -> El {
     let local = row()
         .gap(tk.r(0.375))
         .center_y()
         .child(ic(&I::MONITOR, tk.r(0.875), tk.muted_fg).a11y_hidden())
         .child(
-            text(t("assistant:facts.localSimulation"))
+            text(t("assistant:facts.localCalculation"))
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
                 .wrap()
                 .shrink(),
         );
     let mut body = col().w_full().min_w(0.0).mt(tk.r(0.75)).gap(tk.r(0.75));
-    if let Some(rows) = comparison_rows(output, wallets) {
+    let numeric = if wallets.is_empty() {
+        numeric_rows(output)
+    } else {
+        None
+    };
+    let rows = numeric
+        .as_ref()
+        .map(|rows| rows.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect())
+        .or_else(|| comparison_rows(output, wallets));
+    if let Some(rows) = rows {
         let mut table = col()
             .w_full()
             .min_w(0.0)
@@ -666,7 +794,7 @@ fn calculation_result(tk: &Tk, output: &str, wallets: &[Value]) -> El {
                 .center_y()
                 .gap(tk.r(0.75))
                 .px(tk.card_pad())
-                .py(tk.r(0.75));
+                .py(tk.r(if numeric.is_some() { 0.375 } else { 0.75 }));
             if i > 0 {
                 line = line.border_sides([1.0, 0.0, 0.0, 0.0], tk.border);
             }
@@ -696,6 +824,30 @@ fn calculation_result(tk: &Tk, output: &str, wallets: &[Value]) -> El {
             );
         }
         body = body.child(table);
+    } else if wallets.is_empty()
+        && matches!(
+            output.trim().as_bytes(),
+            [b'[', .., b']'] | [b'{', .., b'}']
+        )
+    {
+        let open = super::is_open(app, &key, false);
+        body = body.child(
+            approval::disclosure(
+                tk,
+                key.clone(),
+                &t("assistant:facts.calculationOutput"),
+                open,
+            )
+            .on_press(move |a: &mut App| super::toggle(a, &key, false)),
+        );
+        if open {
+            body = body.child(
+                text(output.to_owned())
+                    .font(tk.txs(400.).mono())
+                    .color(tk.fg)
+                    .wrap_anywhere(),
+            );
+        }
     } else {
         body = body.child(
             text(output.to_owned())
@@ -775,13 +927,6 @@ fn local_card_filters_distinguish_searches_and_preserve_utc() {
 
 /// Local cards are never interpolated into Markdown or conversation content.
 fn local_result(tk: &Tk, result: &Value) -> El {
-    if let Some(output) = result["calculation"].as_str() {
-        return calculation_result(
-            tk,
-            output,
-            result["wallets"].as_array().map_or(&[], Vec::as_slice),
-        );
-    }
     let mut card = crate::ui::surface(tk)
         .w_full()
         .mt(tk.r(0.75))
@@ -1093,6 +1238,14 @@ fn failure(app: &App, tk: &Tk, m: &Msg, key: &str) -> El {
         "ai_model_unavailable" => t("assistant:message.modelUnavailable"),
         "ai_context_limit" => t("assistant:message.contextLimit"),
         "ai_calculation" => t("assistant:message.calculationFailed"),
+        "ai_calculation_read" => t("assistant:message.calculationRead"),
+        "ai_calculation_sheet" => t("assistant:message.calculationSheet"),
+        "ai_calculation_dates" => t("assistant:message.calculationDates"),
+        "ai_prices" => t("assistant:message.calculationPrices"),
+        "ai_calculation_script" => t("assistant:message.calculationScript"),
+        "ai_calculation_output" => t("assistant:message.calculationOutput"),
+        "ai_calculation_stopped" => t("assistant:message.calculationStopped"),
+        "ai_calculation_limit" => t("assistant:message.calculationLimit"),
         "ai_chart" => t("assistant:message.chartFailed"),
         "ai_worker" => t("assistant:message.workerUnavailable"),
         "ai_unavailable" if claude => t("assistant:message.unavailable"),
@@ -1144,11 +1297,14 @@ fn failure(app: &App, tk: &Tk, m: &Msg, key: &str) -> El {
             .on_press(move |a: &mut App| chat::retry(a, &id)),
         );
     }
-    if app
-        .assistant
-        .messages
-        .last()
-        .is_some_and(|last| last.id == m.id)
+    let calculation =
+        code.starts_with("ai_calculation") || matches!(code, "ai_chart" | "ai_prices");
+    if !calculation
+        && app
+            .assistant
+            .messages
+            .last()
+            .is_some_and(|last| last.id == m.id)
         && !app.assistant.streaming
     {
         actions = actions.child(
@@ -1182,6 +1338,14 @@ fn failure(app: &App, tk: &Tk, m: &Msg, key: &str) -> El {
             .on_press(move |a: &mut App| super::toggle(a, &details, false)),
         );
         if expanded {
+            if calculation {
+                card = card.child(
+                    text(t("assistant:message.calculationPrivacy"))
+                        .font(tk.txs(400.))
+                        .color(tk.muted_fg)
+                        .wrap_anywhere(),
+                );
+            }
             if code == "ai_auth_failed" && claude {
                 card = card.child(
                     text(t("assistant:message.claudeLogin"))
@@ -1314,11 +1478,12 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>, reports: &[&s
                 ),
         );
     }
-    if let Some(results) = m
+    let results = m
         .provenance
         .as_ref()
-        .and_then(|p| p["local_results"].as_array())
-    {
+        .and_then(|p| p["local_results"].as_array());
+    let calculation = results.is_some_and(|rows| rows.iter().any(|r| r["calculation"].is_string()));
+    if let Some(results) = results {
         if app.prefs.hide_sensitive() {
             c = c.child(
                 text(t("assistant:facts.hidden"))
@@ -1343,7 +1508,7 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>, reports: &[&s
                                 .wrap(),
                         );
                     }
-                } else {
+                } else if !result["calculation"].is_string() {
                     c = c.child(local_result(tk, result));
                 }
             }
@@ -1391,6 +1556,24 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>, reports: &[&s
             answer = answer.child(d);
         }
         c = c.child(answer);
+    }
+    // A calculation ends the turn. Show it after the model's introduction,
+    // without unrelated summary cards from earlier reads.
+    if calculation {
+        if !app.prefs.hide_sensitive() {
+            for (index, result) in results.into_iter().flatten().enumerate() {
+                if let Some(output) = result["calculation"].as_str() {
+                    c = c.child(calculation_result(
+                        app,
+                        tk,
+                        format!("{key}-calculation-{index}"),
+                        output,
+                        result["wallets"].as_array().map_or(&[], Vec::as_slice),
+                    ));
+                }
+            }
+        }
+    } else if answer.is_some() {
         let f = facts(m);
         if !f.is_empty() {
             let cards: Vec<El> = f

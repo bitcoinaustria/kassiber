@@ -20,6 +20,8 @@ pub(crate) struct Sheet {
     pub frozen_header: bool,
     pub rows: Vec<Vec<String>>,
     pub widths: Vec<usize>,
+    pub(super) appearance: Vec<Vec<Appearance>>,
+    pub formulas: std::collections::HashMap<(usize, usize), String>,
 }
 pub(crate) struct Table {
     pub sheets: Vec<Arc<Sheet>>,
@@ -27,6 +29,9 @@ pub(crate) struct Table {
     pub csv: bool,
     pub id: u64,
     pub scroll: Vec<[f32; 2]>,
+
+    pub selection: Option<super::grid::Selection>,
+    pub zoom: i32,
 }
 
 struct Budget {
@@ -42,18 +47,69 @@ impl Sheet {
         }
         budget.cells = budget.cells.checked_sub(row.len().max(1))?;
         self.widths.resize(self.widths.len().max(row.len()), 0);
-        for (width, cell) in self.widths.iter_mut().zip(&row) {
+        for (column, (width, cell)) in self.widths.iter_mut().zip(&row).enumerate() {
             if cell.len() > MAX_FIELD || cell.contains('\0') {
                 return None;
             }
             budget.text = budget.text.checked_sub(cell.len())?;
-            *width = (*width).max(cell.chars().take(40).count());
+            let length = if self.formulas.get(&(self.rows.len(), column)) == Some(cell) {
+                2 // The interactive grid shows ƒx and puts the expression in the formula bar.
+            } else {
+                cell.chars().take(40).count()
+            };
+            *width = (*width).max(length);
         }
         self.rows.push(row);
         Some(())
     }
 }
 
+// Use the same dialect, record boundaries and legacy encodings as the
+// workbook reader. The original bytes accompany ranges sent to chat.
+#[path = "../../../../wallets/src/file_import/platform_csv/shared.rs"]
+mod delimited;
+
+fn word(c: char) -> bool {
+    c == '_' || c.is_alphanumeric()
+}
+
+fn imported_sheet(bytes: &[u8], budget: &mut Budget) -> Option<Sheet> {
+    let owned;
+    let text = if let Some(rest) = bytes.strip_prefix(b"\xef\xbb\xbf") {
+        std::str::from_utf8(rest).ok()?
+    } else if bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff") {
+        owned = delimited::utf16(&bytes[2..], bytes[0] == 0xff)?;
+        &owned
+    } else if let Ok(utf8) = std::str::from_utf8(bytes) {
+        utf8
+    } else {
+        owned = delimited::windows_1252(bytes);
+        &owned
+    };
+    if text.starts_with('\u{feff}') || text.contains('\0') {
+        return None;
+    }
+    let mut sheet = Sheet::default();
+    let (dialect, _) = delimited::sniff_decided(text);
+    delimited::visit(
+        text,
+        dialect,
+        true,
+        MAX_COLUMNS,
+        false,
+        |row| {
+            if !row.is_empty() && !sheet.widths.is_empty() && row.len() != sheet.widths.len() {
+                return Err(());
+            }
+            sheet.push(row, budget).ok_or(())
+        },
+        |_| (),
+    )
+    .ok()?;
+    (!sheet.widths.is_empty()).then_some(sheet)
+}
+
+// Generated report bundles have a fixed comma-delimited UTF-8 contract.
 fn csv_sheet(mut bytes: &[u8], budget: &mut Budget) -> Option<Sheet> {
     use csv_core::ReadFieldResult;
     let mut sheet = Sheet::default();
@@ -134,6 +190,7 @@ enum Format {
     Plain,
     Date(fn(i32, u32, u32) -> String),
     Percent,
+    Euro,
     Fixed(usize),
 }
 
@@ -168,11 +225,39 @@ fn fixed(value: &str, digits: usize) -> Option<String> {
     ))
 }
 
-fn styles(source: &str) -> Option<Vec<Format>> {
+#[derive(Clone, Copy, Default)]
+pub(super) struct Appearance {
+    pub bold: bool,
+    pub fill: Option<u32>,
+    pub ink: Option<u32>,
+}
+
+struct Style {
+    format: Format,
+    appearance: Appearance,
+}
+
+fn rgb(n: Node<'_, '_>) -> Option<u32> {
+    let v = n.attribute("rgb")?;
+    matches!(v.len(), 6 | 8).then(|| u32::from_str_radix(v, 16).ok().map(|n| n & 0xFFFFFF))?
+}
+
+fn styles(source: &str) -> Option<Vec<Style>> {
     let doc = xml(source)?;
     let mut formats = std::collections::HashMap::new();
     for node in doc.descendants().filter(|n| n.has_tag_name("numFmt")) {
         let kind = match node.attribute("formatCode")? {
+            "dd mmm yyyy" => Format::Date(|y, m, d| {
+                format!(
+                    "{d:02} {} {y:04}",
+                    [
+                        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
+                        "Nov", "Dec"
+                    ][m as usize - 1]
+                )
+            }),
+            "\"€\"#,##0.00" | "€#,##0.00" => Format::Euro,
+            "0.00000000;[Red]-0.00000000" => Format::Fixed(8),
             "yyyy-mm-dd" => Format::Date(|y, m, d| format!("{y:04}-{m:02}-{d:02}")),
             "yyyy-mm" => Format::Date(|y, m, _| format!("{y:04}-{m:02}")),
             "dd.mm.yyyy" => Format::Date(|y, m, d| format!("{d:02}.{m:02}.{y:04}")),
@@ -188,6 +273,36 @@ fn styles(source: &str) -> Option<Vec<Format>> {
         };
         formats.insert(node.attribute("numFmtId")?, kind);
     }
+    // Keep only inert solid colours and emphasis. Ignore external themes,
+    // conditional expressions and workbook-provided font names.
+    let mut fonts = Vec::new();
+    let mut fills = Vec::new();
+    for group in doc.root_element().children() {
+        if group.has_tag_name("fonts") {
+            for font in group.children().filter(|n| n.has_tag_name("font")) {
+                let bold = font.children().any(|n| {
+                    n.has_tag_name("b") && !matches!(n.attribute("val"), Some("0" | "false"))
+                });
+                let ink = font
+                    .children()
+                    .find(|n| n.has_tag_name("color"))
+                    .and_then(rgb);
+                fonts.push((bold, ink));
+            }
+        } else if group.has_tag_name("fills") {
+            for fill in group.children().filter(|n| n.has_tag_name("fill")) {
+                fills.push(
+                    fill.children()
+                        .find(|n| {
+                            n.has_tag_name("patternFill")
+                                && n.attribute("patternType") == Some("solid")
+                        })
+                        .and_then(|n| n.children().find(|c| c.has_tag_name("fgColor")))
+                        .and_then(rgb),
+                );
+            }
+        }
+    }
     let xfs = doc
         .root_element()
         .children()
@@ -196,16 +311,29 @@ fn styles(source: &str) -> Option<Vec<Format>> {
         xfs.children()
             .filter(|n| n.has_tag_name("xf"))
             .map(|xf| {
-                xf.attribute("numFmtId")
-                    .and_then(|id| formats.get(id))
+                let index = |name| xf.attribute(name).and_then(|s| s.parse::<usize>().ok());
+                let (bold, ink) = index("fontId")
+                    .and_then(|i| fonts.get(i))
                     .copied()
-                    .unwrap_or(Format::Plain)
+                    .unwrap_or_default();
+                let fill = index("fillId")
+                    .and_then(|i| fills.get(i))
+                    .copied()
+                    .flatten();
+                Style {
+                    format: xf
+                        .attribute("numFmtId")
+                        .and_then(|id| formats.get(id))
+                        .copied()
+                        .unwrap_or(Format::Plain),
+                    appearance: Appearance { bold, fill, ink },
+                }
             })
             .collect(),
     )
 }
 
-fn cell_value(cell: Node<'_, '_>, strings: &[String], formats: &[Format]) -> Option<String> {
+fn cell_value(cell: Node<'_, '_>, strings: &[String], formats: &[Style]) -> Option<String> {
     let value = cell
         .children()
         .find(|c| c.has_tag_name("v"))
@@ -229,13 +357,32 @@ fn cell_value(cell: Node<'_, '_>, strings: &[String], formats: &[Format]) -> Opt
         ),
         "n" if !v.is_empty() => {
             let style = cell.attribute("s").unwrap_or("0").parse::<usize>().ok()?;
-            match formats.get(style).copied().unwrap_or(Format::Plain) {
+            match formats
+                .get(style)
+                .map(|s| s.format)
+                .unwrap_or(Format::Plain)
+            {
                 Format::Plain => Some(v.into()),
+                Format::Euro => Some(
+                    fixed(v, 2)
+                        .map(|amount| format!("€{amount}"))
+                        .unwrap_or_else(|| v.into()),
+                ),
                 Format::Fixed(digits) => Some(fixed(v, digits).unwrap_or_else(|| v.into())),
                 Format::Percent => Some(format!("{}%", fixed(v, 1).unwrap_or_else(|| v.into()))),
                 Format::Date(render) => {
                     // Excel's 1900 calendar includes a fictitious leap day at 60.
-                    let serial = v.parse::<i64>().ok()?;
+                    // These formats display only the day. A decimal fraction
+                    // represents the time of day and must never round up.
+                    let day = match v.split_once('.') {
+                        Some((day, time))
+                            if !time.is_empty() && time.bytes().all(|b| b.is_ascii_digit()) =>
+                        {
+                            day
+                        }
+                        _ => v,
+                    };
+                    let serial = day.parse::<i64>().ok()?;
                     if !(1..=2_958_465).contains(&serial) || serial == 60 {
                         return None;
                     }
@@ -254,7 +401,7 @@ fn worksheet(
     name: &str,
     source: &str,
     strings: &[String],
-    formats: &[Format],
+    formats: &[Style],
     budget: &mut Budget,
 ) -> Option<Sheet> {
     let mut sheet = Sheet {
@@ -280,6 +427,7 @@ fn worksheet(
             sheet.push(vec![], budget)?;
         }
         let mut cells = vec![];
+        let mut appearance = vec![];
         for cell in row.children().filter(|n| n.has_tag_name("c")) {
             let at = cell.attribute("r")?;
             let (letters, number) = at.split_at(at.find(|c: char| c.is_ascii_digit())?);
@@ -300,9 +448,32 @@ fn worksheet(
                 return None;
             }
             cells.resize(column - 1, String::new());
+            if let Some(style) = cell
+                .attribute("s")
+                .and_then(|s| s.parse::<usize>().ok())
+                .and_then(|i| formats.get(i))
+            {
+                appearance.resize(column - 1, Appearance::default());
+                appearance.push(style.appearance);
+            }
+            if let Some(source) = cell
+                .children()
+                .find(|c| c.has_tag_name("f"))
+                .and_then(|n| n.text())
+            {
+                if source.len() > MAX_FIELD {
+                    return None;
+                }
+                budget.text = budget.text.checked_sub(source.len())?;
+                sheet
+                    .formulas
+                    .insert((index - 1, cells.len()), format!("={source}"));
+            }
             cells.push(cell_value(cell, strings, formats)?);
         }
         sheet.push(cells, budget)?;
+        sheet.appearance.resize_with(index - 1, Vec::new);
+        sheet.appearance.push(appearance);
     }
     Some(sheet)
 }
@@ -390,6 +561,9 @@ fn collection(sheets: Vec<Arc<Sheet>>, csv: bool) -> Option<Table> {
     Some(Table {
         id: super::next_jump(),
         scroll: vec![[0.; 2]; sheets.len()],
+
+        selection: None,
+        zoom: 100,
         sheets,
         selected: 0,
         csv,
@@ -472,7 +646,7 @@ pub(crate) fn read(bytes: &[u8], csv: bool) -> Option<Table> {
         text: MAX_TEXT,
     };
     let sheets = if csv {
-        vec![Arc::new(csv_sheet(bytes, &mut budget)?)]
+        vec![Arc::new(imported_sheet(bytes, &mut budget)?)]
     } else {
         workbook(bytes, &mut budget)?
     };
@@ -497,6 +671,43 @@ mod tests {
         let t = read(b"\xef\xbb\xbfamount,note\n1,", true).unwrap();
         assert_eq!(t.sheets[0].rows[0], ["amount", "note"]);
         assert_eq!(t.sheets[0].rows[1], ["1", ""]);
+    }
+
+    #[test]
+    fn imported_csv_matches_workbook_coordinates_and_encoding() {
+        let t = read(b"date;amount\r\n\r\n2026-04-04;1250\r\n", true).unwrap();
+        assert!(t.sheets[0].rows[1].is_empty());
+        assert_eq!(t.sheets[0].rows[2], ["2026-04-04", "1250"]);
+        let t = read(b"Name;Betrag\n\"M\xfcller; A\";\x80 1,50", true).unwrap();
+        assert_eq!(t.sheets[0].rows[1], ["Müller; A", "€ 1,50"]);
+        let bytes: Vec<u8> = "\u{feff}date\tamount\n2026-04-04\t1250"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let t = read(&bytes, true).unwrap();
+        assert_eq!(t.sheets[0].rows[1], ["2026-04-04", "1250"]);
+        assert!(read(b"\xff\xfeA", true).is_none());
+        assert!(read(b"\xef\xbb\xbf\xff", true).is_none());
+    }
+
+    #[test]
+    fn fractional_serials_keep_the_displayed_day() {
+        let formats = styles(
+            r#"<styleSheet><numFmts><numFmt numFmtId="164" formatCode="dd mmm yyyy"/></numFmts>
+                <cellXfs><xf numFmtId="164"/></cellXfs></styleSheet>"#,
+        )
+        .unwrap();
+        let source = r#"<worksheet><sheetData><row r="1">
+            <c r="A1"><v>45664.0</v></c><c r="B1"><v>45664.5</v></c>
+            <c r="C1"><v>45664.999999999999999999</v></c>
+        </row></sheetData></worksheet>"#;
+        let mut budget = Budget {
+            xml: 0,
+            cells: 3,
+            text: 100,
+        };
+        let sheet = worksheet("dates", source, &[], &formats, &mut budget).unwrap();
+        assert_eq!(sheet.rows[0], ["07 Jan 2025"; 3]);
     }
 
     #[test]
@@ -601,6 +812,21 @@ mod tests {
         assert_eq!(t.sheets[1].rows[5], ["Zwischensumme", "", "0.03"]);
         assert!(read(b"bad zip", false).is_none());
     }
+    #[test]
+    fn uncached_formula_has_a_compact_marker_and_retains_the_original_expression() {
+        let mut b = Budget {
+            xml: 0,
+            cells: 4,
+            text: 200,
+        };
+        let source = r#"<worksheet><sheetData><row r="1"><c r="A1"><f>SUM(B1:C1)</f><v/></c><c r="B1"><f>1+2</f><v>3</v></c></row></sheetData></worksheet>"#;
+        let s = worksheet("Sheet", source, &[], &[], &mut b).unwrap();
+        assert_eq!(s.formulas[&(0, 0)], "=SUM(B1:C1)");
+        assert_eq!(s.formulas[&(0, 1)], "=1+2");
+        assert_eq!(s.rows[0], ["=SUM(B1:C1)", "3"]);
+        assert_eq!(s.widths, [2, 1]);
+    }
+
     #[test]
     fn only_cached_formula_values_and_bounded_coordinates() {
         let mut b = Budget {

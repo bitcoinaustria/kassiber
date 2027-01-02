@@ -310,6 +310,50 @@ mod tests {
     }
 
     #[test]
+    fn nunchuk_bsms_verifies_the_external_address_before_adding_change() {
+        use crate::{descriptors as d, material};
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/vectors/python_descriptors.json")).unwrap();
+        let key = vectors["materials"][0]["material"].as_str().unwrap();
+        let body = format!("wpkh([00000000/84'/0'/0']{key}/*)");
+        let first = |desc: &str| {
+            let plan = d::load(&json!({"descriptor":desc})).ok().unwrap().unwrap();
+            plan.derive(Some(0), 0, 1).ok().unwrap()[0]["address"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let record = |desc: &str, address: &str| {
+            let checksum = miniscript::descriptor::checksum::desc_checksum(desc).unwrap();
+            format!("BSMS 1.0\n{desc}#{checksum}\nNo path restrictions\n{address}")
+        };
+        let external = first(&body.replace("/*", "/0/*"));
+        let input = record(&body, &external);
+        assert!(
+            d::load(&json!({"descriptor":input})).is_err(),
+            "never reinterpret stored raw records"
+        );
+        let unchecked = format!("BSMS 1.0\n{body}\nNo path restrictions\n{external}");
+        assert!(policies(&unchecked, "main").is_none());
+        let canonical = policies(&input, "main").expect("Nunchuk account");
+        assert_eq!(policies(&canonical[0], "main").unwrap(), canonical);
+        let expected = body.replace("/*", "/<0;1>/*");
+        assert_eq!(
+            canonical,
+            policies(&record(&expected, &external), "main").unwrap()
+        );
+        assert!(crate::review_public(canonical, "main", None).is_ok());
+        let literal = record(&body, &first(&body));
+        let cfg = material::normalize(&literal, &json!({})).ok().unwrap();
+        assert_eq!(d::load(&cfg).ok().unwrap().unwrap().branches.len(), 1);
+        assert!(policies(&input.replace('#', "#x"), "main").is_none());
+        assert!(policies(&input, "test").is_none());
+        assert!(policies(&record(&body, &first(&body.replace("/*", "/1/*"))), "main").is_none());
+        assert!(policies(&record(&body.replace("/*", "/1/*"), &external), "main").is_none());
+        assert!(material::normalize(&input, &json!({"change_descriptor":body})).is_err());
+    }
+
+    #[test]
     fn bsms_receive_only_survives_review_and_cannot_take_a_change_override() {
         use crate::{descriptors as d, material};
         let vectors: serde_json::Value =

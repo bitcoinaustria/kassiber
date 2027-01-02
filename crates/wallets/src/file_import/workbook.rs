@@ -497,20 +497,7 @@ pub(super) fn table_text(bytes: &[u8]) -> Result<(String, &'static str), AppErro
                 AppError::new("validation", "Invalid UTF-16 table")
                     .with_hint("Save the table as UTF-8 or UTF-16 with a byte order mark.")
             };
-            let (pairs, tail) = rest.as_chunks::<2>();
-            if !tail.is_empty() {
-                return Err(invalid());
-            }
-            let units = pairs.iter().map(|pair| {
-                if little {
-                    u16::from_le_bytes(*pair)
-                } else {
-                    u16::from_be_bytes(*pair)
-                }
-            });
-            let text = char::decode_utf16(units)
-                .collect::<Result<String, _>>()
-                .map_err(|_| invalid())?;
+            let text = super::platform_csv::shared::utf16(rest, little).ok_or_else(invalid)?;
             csv::check_text(&text)?;
             return Ok((text, "utf-16"));
         }
@@ -528,20 +515,7 @@ fn decoded(bytes: &[u8]) -> Result<(String, &'static str), AppError> {
     {
         return table_text(bytes);
     }
-    const HIGH: [char; 32] = [
-        '\u{20ac}', '\u{81}', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}',
-        '\u{2021}', '\u{2c6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{8d}', '\u{17d}',
-        '\u{8f}', '\u{90}', '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}', '\u{2022}', '\u{2013}',
-        '\u{2014}', '\u{2dc}', '\u{2122}', '\u{161}', '\u{203a}', '\u{153}', '\u{9d}', '\u{17e}',
-        '\u{178}',
-    ];
-    let text: String = bytes
-        .iter()
-        .map(|b| match b {
-            0x80..=0x9f => HIGH[(b - 0x80) as usize],
-            _ => char::from(*b),
-        })
-        .collect();
+    let text = super::platform_csv::shared::windows_1252(bytes);
     csv::check_text(&text)?;
     Ok((text, "windows-1252 (assumed)"))
 }

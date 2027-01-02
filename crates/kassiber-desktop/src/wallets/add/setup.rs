@@ -538,6 +538,29 @@ fn source_file_setup(app: &App, tk: &Tk, sync_label: Option<String>) -> Vec<El> 
             file_filters(src.id),
             pick,
         ));
+    let mut control = control;
+    let path = st(app).form.source_file.text.trim();
+    if !app.prefs.hide_sensitive()
+        && std::path::Path::new(path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "pdf" | "xlsx" | "csv"))
+    {
+        control = control.child(
+            crate::assistant::panel::icon_xs(
+                tk,
+                "connection-source-open",
+                &crate::icons::FILE_TEXT,
+                t("common:actions.open"),
+            )
+            .on_press(|a: &mut App| {
+                if a.ov.add_open && !super::submitting(a) {
+                    let path = std::path::PathBuf::from(st(a).form.source_file.text.trim());
+                    crate::reports::viewer::document::open(a, path, None);
+                }
+            }),
+        );
+    }
     let mut out = vec![setup_field(
         tk,
         &label,

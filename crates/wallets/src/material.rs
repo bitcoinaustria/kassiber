@@ -57,6 +57,15 @@ pub fn bsms(text: &str) -> Result<Option<Value>> {
 /// Bind the coordinator record to the selected chain, network and change
 /// branch before normalization discards the coordinator's address.
 pub fn bsms_for(text: &str, options: &Value) -> Result<Option<Value>> {
+    checked_bsms(text, options, true)
+}
+
+/// Loading a saved raw record must never reinterpret its historical branches.
+pub(crate) fn stored_bsms(text: &str, options: &Value) -> Result<Option<Value>> {
+    checked_bsms(text, options, false)
+}
+
+fn checked_bsms(text: &str, options: &Value, importing: bool) -> Result<Option<Value>> {
     let lines = lines(text);
     if !lines
         .first()
@@ -98,16 +107,50 @@ pub fn bsms_for(text: &str, options: &Value) -> Result<Option<Value>> {
         // An address or tpub cannot distinguish the test-family environments.
         config["network"] = json!("main");
     }
-    let plan = d::load(&config)?.ok_or_else(|| validation("Invalid BSMS descriptor"))?;
-    let rows = plan.derive(Some(0), 0, 1)?;
-    if plan.chain != "bitcoin"
-        || rows.first().and_then(|row| row["address"].as_str()) != Some(expected)
-    {
-        return Err(validation(
-            "BSMS first address does not match the descriptor",
-        ));
+    if matches_first(&config, expected)? {
+        return Ok(Some(record));
     }
-    Ok(Some(record))
+
+    // Nunchuk writes account/* but derives the coordinator address at account/0/0.
+    // Only try that convention for a checksummed, unrestricted account export.
+    // Explicit paths, overrides and literal matches always keep their meaning.
+    if importing
+        && lines[1].contains('#')
+        && lines[2].eq_ignore_ascii_case("no path restrictions")
+        && account_wildcards(descriptor)
+    {
+        let expanded = descriptor.replace("/*", "/<0;1>/*");
+        config["descriptor"] = json!(expanded);
+        if matches_first(&config, expected)? {
+            let mut record = record;
+            record["descriptor"] = config["descriptor"].take();
+            return Ok(Some(record));
+        }
+    }
+    Err(validation(
+        "BSMS first address does not match the descriptor",
+    ))
+}
+
+fn matches_first(config: &Value, expected: &str) -> Result<bool> {
+    let plan = d::load(config)?.ok_or_else(|| validation("Invalid BSMS descriptor"))?;
+    let rows = plan.derive(Some(0), 0, 1)?;
+    Ok(plan.chain == "bitcoin"
+        && rows.first().and_then(|row| row["address"].as_str()) == Some(expected))
+}
+
+fn account_wildcards(descriptor: &str) -> bool {
+    use miniscript::{descriptor::Wildcard, Descriptor, DescriptorPublicKey, ForEachKey};
+    descriptor
+        .parse::<Descriptor<DescriptorPublicKey>>()
+        .is_ok_and(|policy| {
+            policy.has_wildcard()
+                && policy.for_each_key(|key| {
+                    matches!(key, DescriptorPublicKey::XPub(x)
+                if x.origin.is_some() && x.derivation_path.is_empty()
+                && x.wildcard == Wildcard::Unhardened)
+                })
+        })
 }
 
 #[derive(PartialEq)]
@@ -185,7 +228,7 @@ pub(crate) fn rejected_bsms_fingerprint(stored: &Value) -> Result<Option<String>
     let Some(raw) = stored["descriptor"].as_str() else {
         return Ok(None);
     };
-    if bsms_for(raw, stored).is_ok() {
+    if stored_bsms(raw, stored).is_ok() {
         return Ok(None);
     }
     let record = lines(raw);

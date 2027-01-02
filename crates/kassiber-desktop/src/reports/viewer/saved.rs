@@ -205,7 +205,7 @@ impl Saved {
     }
 
     // Live report forms only receive an in-memory workbook or CSV bundle.
-    // They never grant file access or supply an attachment.
+    // Ask may stage only this snapshot, never a path.
     pub(crate) fn preview(hex: String, csv: bool) -> Self {
         use bitcoin::hex::FromHex;
         let mut doc = Self::default();
@@ -219,6 +219,23 @@ impl Saved {
             } else {
                 table::read(&bytes, false)?
             };
+            Some(Loaded::Grid((!csv).then(|| Arc::new(bytes)), grid))
+        });
+        doc
+    }
+
+    pub(crate) fn attached(bytes: Bytes, name: &str) -> Self {
+        let pdf = name.to_ascii_lowercase().ends_with(".pdf");
+        let csv = name.to_ascii_lowercase().ends_with(".csv");
+        let mut doc = Self::default();
+        doc.load(1, move |deadline, cancelled| {
+            if pdf {
+                return Some(Loaded::Pdf(render(bytes, 1, deadline, cancelled)?));
+            }
+            if cancelled() {
+                return None;
+            }
+            let grid = table::read(&bytes, csv)?;
             Some(Loaded::Grid(None, grid))
         });
         doc

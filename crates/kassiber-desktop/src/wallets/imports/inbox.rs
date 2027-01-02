@@ -29,6 +29,9 @@ pub(super) struct State {
     picker: Option<Arc<()>>,
     ticket: Option<Ticket>,
     paths: Vec<String>,
+    // Direct picker selections only. A scan index may instead name a nested
+    // file in a directory, so never use it to index the picker paths.
+    documents: Arc<Vec<PathBuf>>,
     preview: Option<Preview>,
     page: usize,
     show_alternatives: bool,
@@ -130,6 +133,17 @@ fn inspect(app: &mut App, paths: &[PathBuf]) {
     app.wallets.imports.inbox = State::default();
     if let Some(paths) = paths {
         let ticket = app.send_ticket(KIND, json!({"paths": paths}), TAG);
+        app.wallets.imports.inbox.documents = Arc::new(
+            paths
+                .iter()
+                .map(PathBuf::from)
+                .filter(|p| {
+                    p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                        matches!(e.to_ascii_lowercase().as_str(), "pdf" | "xlsx" | "csv")
+                    })
+                })
+                .collect(),
+        );
         app.wallets.imports.inbox.paths = paths;
         app.wallets.imports.inbox.ticket = Some(ticket);
     } else {
@@ -1011,6 +1025,41 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
         );
     }
     if let Some(preview) = &st.preview {
+        if !app.prefs.hide_sensitive() && !st.busy() && !st.documents.is_empty() {
+            let mut docs = row().w_full().flex_wrap().gap(tk.r(0.5));
+            for (i, path) in st.documents.iter().enumerate() {
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                let token = Arc::downgrade(&st.documents);
+                docs = docs.child(
+                    button(
+                        tk,
+                        format!("inbox-document-{i}"),
+                        Variant::Outline,
+                        Size::Sm,
+                        Some(&I::FILE_TEXT),
+                        name,
+                        true,
+                    )
+                    .on_press(move |a: &mut App| {
+                        let state = &a.wallets.imports.inbox;
+                        if active(a)
+                            && !state.busy()
+                            && state.preview.is_some()
+                            && token.ptr_eq(&Arc::downgrade(&state.documents))
+                        {
+                            crate::reports::viewer::document::open(
+                                a,
+                                state.documents[i].clone(),
+                                None,
+                            );
+                        }
+                    }),
+                );
+            }
+            body = body.child(docs);
+        }
         body = body.child(results(app, cx, tk, preview));
     }
     body
@@ -1161,6 +1210,79 @@ mod tests {
             {"index":4,"format":"blockpit_csv","status":"blocked","reason":"withheld"}
         ],"truncated":false}),
         );
+    }
+
+    #[test]
+    fn opening_an_import_and_asking_stages_the_viewed_file_without_sending() {
+        use crate::reports::viewer::document;
+        use std::{
+            fs,
+            time::{Duration, Instant},
+        };
+        let size = (960., 600.);
+        let spec = rune::AppSpec::new("Imports", size, start, |a, cx| {
+            let tk = a.tk();
+            if document::active(a) {
+                document::view(a, cx, &tk)
+            } else {
+                view(a, cx, &tk)
+            }
+        });
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        let a = &mut rt.state;
+        a.prefs.ai_features = true;
+        a.reads.insert(
+            "ui.profiles.snapshot".into(),
+            Reply {
+                kind: "ui.profiles.snapshot".into(),
+                data: json!({"activeWorkspaceId":"w","activeProfileId":"p"}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            },
+        );
+        let path = std::env::temp_dir().join(format!("chat-import-{}.csv", std::process::id()));
+        let data = b"date,amount\n2026-04-04,1250\n2026-04-05,1350\n";
+        fs::write(&path, data).unwrap();
+        inspect(a, std::slice::from_ref(&path));
+        deliver(
+            a,
+            KIND,
+            json!({"files":[{"index":1,"format":"bank_csv","status":"needs_input","reason":"review_evidence","rows":2,"digest":"test"}],"truncated":false}),
+        );
+        a.sent.clear();
+        rt.try_click("inbox-document-0").unwrap();
+        assert!(document::active(&rt.state));
+        let start = Instant::now();
+        while rt.find("document-ask").is_none() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            rt.update(|a, tx| {
+                document::poll(a, tx);
+            });
+            rt.frame(0.1);
+        }
+        fs::remove_file(path).unwrap();
+        assert!(rt.state.sent.is_empty());
+        let tk = rt.state.tk();
+        let x = tk.r(4.);
+        let y = tk.r(2.5 + 2.25 + 1.55 * 2.5);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x, y + tk.r(1.55));
+        rt.pointer_up(x, y + tk.r(1.55));
+        rt.frame(0.1);
+        rt.try_click("asst-ask-range").unwrap();
+        assert!(rt.state.assistant.draft.text.contains("A2:A3"));
+        assert_eq!(rt.state.assistant.uploads[0].bytes.as_slice(), data);
+        assert!(
+            rt.state
+                .sent
+                .iter()
+                .all(|(k, _)| k == "ui.chat.attachments.upload")
+        );
+        rt.try_click("document-close").unwrap();
+        assert!(rt.state.wallets.imports.inbox.previewing());
+        assert!(!document::active(&rt.state));
     }
 
     fn reviews() -> App {

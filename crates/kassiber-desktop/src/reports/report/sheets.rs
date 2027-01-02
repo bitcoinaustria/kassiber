@@ -2,7 +2,7 @@
 //! background decode cannot restore an earlier book, format or privacy choice.
 use super::{App, El, Fmt, Reply, Tk, Tx, json, print, t};
 use crate::app::Ticket;
-use crate::reports::viewer::{grid, saved::Saved};
+use crate::reports::viewer::{document, saved::Saved, workbook::SheetControls};
 use rune::{col, text};
 
 pub(super) struct Preview {
@@ -87,17 +87,40 @@ pub(super) fn draft(app: &App) -> bool {
     active(app).is_some_and(|p| p.draft)
 }
 
+fn controls(a: &App) -> SheetControls {
+    let mut c = SheetControls {
+        current: |a| {
+            active(a)?;
+            a.reports.report.tables.as_mut()?.doc.grid.as_mut()
+        },
+        ask: None,
+    };
+    if crate::assistant::hosts_panel(a) && !a.prefs.hide_sensitive() {
+        c.ask = Some(|a, tx, id, index, s| {
+            let Some(p) = active(a) else { return };
+            let title = if p.draft {
+                "draft-report.xlsx"
+            } else {
+                "report.xlsx"
+            };
+            if let Some((name, bytes, reference)) = document::range(&p.doc, id, index, s, title) {
+                a.reports.report.split.maximized = false;
+                crate::assistant::draft_document(a, tx, name, bytes, Some(reference));
+            }
+        });
+    }
+    c
+}
+pub(crate) fn key(a: &mut App, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    !a.prefs.hide_sensitive()
+        && a.reports.report.popup.is_none()
+        && !(crate::assistant::assistant_in_view(a) && a.assistant.draft.focused)
+        && controls(a).key(a, ev, tx)
+}
 pub(super) fn view(app: &App, tk: &Tk, title: &str, width: f32, height: f32) -> El {
     let p = active(app);
     if let Some(table) = p.and_then(|p| p.doc.grid.as_ref()) {
-        return grid::view(
-            |a| a.reports.report.tables.as_mut()?.doc.grid.as_mut(),
-            tk,
-            table,
-            title,
-            width,
-            height,
-        );
+        return controls(app).view(tk, table, title, width, height);
     }
     let loading = p.is_none_or(|p| p.ticket.is_some() || p.doc.loading());
     let invalid = app

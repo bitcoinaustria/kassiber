@@ -2137,6 +2137,52 @@ fn calculation_distinguishes_empty_and_unread_grids() {
 }
 
 #[test]
+fn calculation_selects_aligned_ranges_without_evaluating_other_cells() {
+    let xml = sheet(
+        &[
+            (1, vec![text("A1", "Summary")]),
+            (
+                4,
+                vec![
+                    text("B4", "Units"),
+                    text("C4", "Notes"),
+                    text("D4", "Price"),
+                ],
+            ),
+            (
+                5,
+                vec![
+                    number("B5", "3", 0),
+                    formula("C5", "IF(B5>0,\"\",1)", ""),
+                    number("D5", "0.125", 0),
+                ],
+            ),
+            (6, vec![number("B6", "2", 0)]),
+        ],
+        "",
+    );
+    let (_temp, path) = written("mixed.xlsx", &xlsx(&[("Sheet", "", xml)], &[]));
+    let read =
+        |ranges: Json| view::calculation(&path, &json!({"sheet":1,"ranges":ranges}), Access::Full);
+    assert!(view::calculation(&path, &json!({"sheet":1}), Access::Full).is_err());
+    assert_eq!(
+        read(json!(["B4:B6", "D4:D6"])).unwrap()["rows"],
+        json!([["Units", "Price"], ["3", "0.125"], ["2", ""]])
+    );
+    for bad in [
+        json!(["B4:D6"]),
+        json!(["B4:B5", "D4:D6"]),
+        json!(["B4:B6", "B4:B6"]),
+        json!(["A1:ZZ1"]),
+        json!([]),
+        json!(["bad"]),
+        json!(null),
+    ] {
+        assert!(read(bad).is_err());
+    }
+}
+
+#[test]
 fn calculation_uses_complete_plain_tables_only() {
     let args = json!({"sheet":1});
     let (_temp, path) = written(

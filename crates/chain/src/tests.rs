@@ -197,6 +197,7 @@ fn electrum_policy_change_stops_existing_session_and_write() {
 #[test]
 fn electrum_protocol_and_rpc_errors_are_typed_and_redacted() {
     for (reply, code) in [
+        ("HTTP/1.1 400 private\r\n", "electrum_http_response"),
         ("not json\n", "app_error"),
         ("[]\n", "app_error"),
         (

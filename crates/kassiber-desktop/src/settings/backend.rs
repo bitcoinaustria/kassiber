@@ -9,6 +9,7 @@
 mod rpc;
 
 use crate::core_rpc;
+use crate::onboarding::model::electrum_url;
 use rune::{Color, El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 
@@ -744,15 +745,6 @@ fn parse_electrum(raw: &str) -> (String, String, bool) {
     }
 }
 
-fn electrum_url(host: &str, port: &str, ssl: bool) -> String {
-    let (h, p) = (host.trim(), port.trim());
-    if h.is_empty() || p.is_empty() {
-        String::new()
-    } else {
-        format!("{}://{h}:{p}", if ssl { "ssl" } else { "tcp" })
-    }
-}
-
 fn reset_test(f: &mut BackendForm) {
     if f.test_run.take().is_some() && f.save_after_test {
         f.save_after_test = false;
@@ -1238,7 +1230,9 @@ pub fn fixup(app: &mut App) -> bool {
         f.proxy_port = te("9050");
         changed = true;
     }
-    if d.is_electrum && f.e_ssl && (f.e_port.text == "50002" || f.e_port.text.trim().is_empty()) {
+    if d.is_electrum
+        && crate::onboarding::model::default_onion_tcp(&f.e_host.text, &f.e_port.text, f.e_ssl)
+    {
         f.e_ssl = false;
         f.e_port = te("50001");
         changed = true;
@@ -3666,6 +3660,59 @@ mod tests {
             setup_server("esplora-blockstream").map(|p| p.protocol),
             Some("esplora")
         );
+    }
+
+    #[test]
+    fn pasted_electrum_endpoint_is_tested_once_with_the_selected_transport() {
+        let mut app = crate::app::tests::quiet_app();
+        open_add(&mut app, Some("bitcoin"));
+        bind(&mut app, "main");
+        app.settings.backend.source = "custom";
+        apply_preset(&mut app);
+        for host in [
+            "node.example",
+            "ssl://node.example",
+            "node.example:50002",
+            "ssl://node.example:50002",
+        ] {
+            app.settings.backend.e_host = te(host);
+            let d = derive(&app);
+            assert_eq!(d.effective_url, "ssl://node.example:50002");
+            assert_eq!(test_request(&app, &d).1["url"], d.effective_url);
+        }
+        for host in [
+            "tcp://node.example",
+            "node.example:50001",
+            "ssl://a@b",
+            "ssl://ssl://node.example",
+            "https://node.example",
+            "node.example/path",
+        ] {
+            app.settings.backend.e_host = te(host);
+            assert!(derive(&app).effective_url.is_empty());
+        }
+    }
+
+    #[test]
+    fn explicit_onion_transport_and_port_survive_settings_defaults() {
+        let mut app = crate::app::tests::quiet_app();
+        open_add(&mut app, Some("bitcoin"));
+        bind(&mut app, "main");
+        app.settings.backend.source = "custom";
+        apply_preset(&mut app);
+        for host in [
+            "ssl://example.onion:50002",
+            "example.onion:50002",
+            "ssl://example.onion",
+        ] {
+            app.settings.backend.e_host = te(host);
+            fixup(&mut app);
+            assert!(app.settings.backend.use_proxy);
+            assert_eq!(derive(&app).effective_url, "ssl://example.onion:50002");
+        }
+        app.settings.backend.e_host = te("example.onion");
+        fixup(&mut app);
+        assert_eq!(derive(&app).effective_url, "tcp://example.onion:50001");
     }
 
     /// A new backend on a testnet book moves to a testnet server once the binding arrives and

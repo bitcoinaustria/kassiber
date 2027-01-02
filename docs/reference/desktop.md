@@ -1575,9 +1575,10 @@ Where a list is missing for another reason, the tab names it and offers the
 step that changes it: refresh, replace the BTCPay key, choose a server, or
 edit the wallet, for example to add a Liquid blinding key.
 
-On an active Bitcoin descriptor wallet, open **Addresses** to browse the
-receive and change branches independently. This requires a bound book, matching
-account branches and a fresh local BDK observation from an Electrum sync.
+On an active Bitcoin descriptor wallet or an account key with a single
+script type, open **Addresses** to browse receive and change independently.
+This requires a bound book, matching account branches and a fresh local BDK
+observation from an Electrum sync.
 The tab is hidden while sensitive details are hidden. Enter an index such as
 `42` or `#42` to jump both lists to that row. Clear the field to start at zero.
 Scrolling loads 50 more entries on that branch. Bitcoin addresses are shown in
@@ -2173,11 +2174,34 @@ Hover over a tab for the full filename. Click its close icon, middle-click
 the tab or press Escape to close the selected document. Right-click for
 file and tab actions. Closing the last document restores the previous panel.
 
-CSV and Excel previews are read-only. Scroll in either direction and select
-text to copy it. Use the tabs below the grid to switch worksheets or CSV
+In Reports, **Open** on a saved document opens a local snapshot. Use
+**Open externally** to launch the system viewer. In Imports, click a
+directly selected CSV, Excel (.xlsx) or PDF file to inspect it. In the
+connection form, use the open button beside the source file. Close the
+document to return to the review. Folder scans keep their numbered
+summaries. Select a file directly to open it.
+
+CSV and Excel previews are read-only. Scroll in either direction and drag
+across cells to copy a range. Use the tabs below the grid to switch worksheets or CSV
 tables. Each keeps its scroll position. The full report and wealth statement
 store their CSV tables in a ZIP. Austrian E 1kv uses a folder. Both open
 directly without unpacking anything.
+
+For a PDF, CSV or XLSX pasted or attached to chat, click its card in the draft or
+sent message while the file is still attached. This opens a local snapshot
+beside chat. In a spreadsheet, zoom with minus and plus or click the percentage to reset.
+In dark mode the grid adapts workbook fills and text for contrast. Select
+a cell to see its value or formula above the grid. A **ƒx** marker means
+the file supplied a formula without a cached value. Kassiber does not
+calculate it.
+
+Drag across cells to select a range. Copy the selection with Cmd+C
+(Ctrl+C on other platforms), or choose **Ask about selection** to add
+the sheet number and range to the draft. From Reports or Imports this also
+attaches the displayed workbook or the selected CSV table. You can add a question before
+sending. The range identifies the cells of interest. The whole workbook
+remains attached under the usual sharing settings. Removing it closes
+its preview. Reattach the file to preview it again in a restored chat.
 
 Use **Add to chat** in the document bar or a tab's context menu to attach
 the saved copy to your draft. For a CSV bundle this adds only the selected
@@ -2192,8 +2216,10 @@ Up to four documents stay open per conversation. Opening a fifth closes the olde
 Each tab holds a snapshot of up to 32 MiB. Close and reopen the tab to read
 a changed file. Viewing a saved PDF requires
 the [local document reader](privacy-and-security.md#isolated-document-readers).
-If a preview is unavailable, use **Open externally**. Live report previews
-and saved tables work without the PDF reader.
+If a saved report preview is unavailable, use **Open externally**. In Imports
+or the connection form, open the original file from its folder in your
+usual PDF reader or spreadsheet app. Live report previews and saved tables
+work without the PDF reader.
 
 **Names and IDs** defaults to **Hidden**. Choose **This PDF only** for a
 single version or **Until I leave Reports** for subsequent exports. Choose

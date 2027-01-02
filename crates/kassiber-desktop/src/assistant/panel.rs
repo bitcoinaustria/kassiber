@@ -238,7 +238,7 @@ fn resize_handle(tk: &Tk) -> El {
 }
 
 /// The tab bar's ghost icon button (1.75 rem, the size of icon buttons in rows and bars).
-pub(super) fn icon_xs(tk: &Tk, key: &str, glyph: &'static rune::Icon, label: String) -> El {
+pub(crate) fn icon_xs(tk: &Tk, key: &str, glyph: &'static rune::Icon, label: String) -> El {
     crate::ui::button::icon_button(
         tk,
         key,
@@ -1190,16 +1190,7 @@ fn the_sidebar_expands_and_restores_one_conversation() {
     assert!(rt.find("asst-recipient-panel").is_none());
     rt.click("asst-send-panel");
     settle(&mut rt);
-    assert!(rt.find("asst-send-reviewed").is_some());
-    rt.click("asst-cancel-send");
-    settle(&mut rt);
     assert!(rt.find("asst-send-review").is_none());
-    assert_eq!(rt.state.assistant.draft.text, "unfinished");
-    assert!(rt.state.sent.iter().all(|(k, _)| k != "ai.chat"));
-    rt.click("asst-send-panel");
-    settle(&mut rt);
-    rt.click("asst-send-reviewed");
-    settle(&mut rt);
     assert_eq!(
         rt.state.sent.iter().filter(|(k, _)| k == "ai.chat").count(),
         1
