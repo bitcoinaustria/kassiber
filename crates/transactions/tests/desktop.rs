@@ -1988,6 +1988,25 @@ fn a_core_lightning_row_is_titled_by_its_invoice_and_never_by_a_key() {
     assert_eq!(titles, expected.map(|title| Some(s(title))));
 }
 
+fn largest_outbound(conn: &kassiber_store::rusqlite::Connection, scope: &Scope<'_>) -> Value {
+    let criteria = dict([
+        ("direction", s("outbound")),
+        ("asset", s("BTC")),
+        ("limit", Value::from(1)),
+    ]);
+    let rank = execute(conn, scope, "ui.transactions.extremes", Some(&criteria)).unwrap();
+    let mut selection = records(&rank, "largest")[0].clone();
+    let mut query = criteria.clone();
+    set(&mut query, "order", s("desc"));
+    set(&mut selection, "query", query);
+    set(
+        &mut selection,
+        "inputVersion",
+        get(&rank, "inputVersion").unwrap().clone(),
+    );
+    selection
+}
+
 #[test]
 fn ranked_edit_rechecks_ties_revision_and_target_inside_the_write_lock() {
     use kassiber_transactions::metadata::{self, Command, GroupedUpdate};
@@ -2000,24 +2019,7 @@ fn ranked_edit_rechecks_ties_revision_and_target_inside_the_write_lock() {
         workspace_id: "w",
         profile_id: "p",
     };
-    let criteria = dict([
-        ("direction", s("outbound")),
-        ("asset", s("BTC")),
-        ("limit", Value::from(1)),
-    ]);
-    let pick = || {
-        let rank = execute(conn, &scope, "ui.transactions.extremes", Some(&criteria)).unwrap();
-        let mut selection = records(&rank, "largest")[0].clone();
-        let mut query = criteria.clone();
-        set(&mut query, "order", s("desc"));
-        set(&mut selection, "query", query);
-        set(
-            &mut selection,
-            "inputVersion",
-            get(&rank, "inputVersion").unwrap().clone(),
-        );
-        selection
-    };
+    let pick = || largest_outbound(conn, &scope);
     let save = |selection: Value, id: &str| {
         metadata::execute(
             conn,
@@ -2060,5 +2062,62 @@ fn ranked_edit_rechecks_ties_revision_and_target_inside_the_write_lock() {
     assert_eq!(get(&result, "transaction_id"), Some(&s("c")));
     assert_eq!(get(&result, "note"), Some(&s("Equipment 42")));
     assert_eq!(edits(), 1);
+    assert!(conn.is_autocommit());
+}
+
+#[test]
+fn ranked_exclusion_swaps_held_and_original_rows_atomically() {
+    use kassiber_transactions::metadata::{self, Command, GroupedUpdate};
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    conn.execute_batch(
+        r#"UPDATE transactions SET amount=2117324000, excluded=1, review_status='review'
+           WHERE id='c';
+           INSERT INTO settings(key,value) VALUES('import.holds.profile.p','{"c":["g"]}');"#,
+    )
+    .unwrap();
+    let save = |selection, excluded, keep_other| {
+        metadata::execute(
+            conn,
+            &scope,
+            &Command::RankedUpdate {
+                update: Box::new(GroupedUpdate {
+                    source: "ai_tool".into(),
+                    transaction: "c".into(),
+                    excluded: Some(Value::Bool(excluded)),
+                    keep_other,
+                    ..Default::default()
+                }),
+                selection,
+            },
+        )
+    };
+    let flags = || {
+        conn.query_row(
+            "SELECT c.excluded, g.excluded FROM transactions c, transactions g
+             WHERE c.id='c' AND g.id='g'",
+            [],
+            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
+        )
+        .unwrap()
+    };
+    let pick = || largest_outbound(conn, &scope);
+    let selected = pick();
+    let included = save(selected.clone(), false, false).unwrap();
+    assert_eq!(get(&included, "set_aside"), Some(&s("g")));
+    assert_eq!(flags(), (false, true));
+    assert_eq!(save(selected, true, false).unwrap_err().code, "stale_plan");
+    assert_eq!(save(pick(), true, true).unwrap_err().code, "validation");
+    assert_eq!(flags(), (false, true));
+    let excluded = save(pick(), true, false).unwrap();
+    assert_eq!(get(&excluded, "counts_again"), Some(&s("g")));
+    assert_eq!(flags(), (true, false));
     assert!(conn.is_autocommit());
 }

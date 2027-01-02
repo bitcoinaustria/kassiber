@@ -455,18 +455,7 @@ fn record(conn: &Connection, tx: &Value) -> Result<Value> {
 
 pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value> {
     // The edits that can change whether a row counts.
-    let mut both = false;
     let (transaction, source) = match command {
-        Command::Update(update) if update.keep_other || update.excluded.is_some() => {
-            both = update.keep_other;
-            if both && !matches!(update.excluded, Some(Value::Bool(false))) {
-                return Err(AppError::new(
-                    "validation",
-                    "keep_other counts a held row, so it needs excluded=false",
-                ));
-            }
-            (&update.transaction, update.source.as_str())
-        }
         Command::Excluded { transaction, .. } => (transaction, "cli"),
         Command::UndoExclusion {
             transaction,
@@ -485,18 +474,38 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
         } => (transaction, source.as_str()),
         _ => return run(conn, scope, command),
     };
-    holds::paired(conn, scope, transaction, source, both, |conn| {
+    holds::paired(conn, scope, transaction, source, false, |conn| {
         run(conn, scope, command)
     })
 }
 
+fn apply_update(conn: &Connection, scope: &Scope<'_>, update: &GroupedUpdate) -> Result<Value> {
+    if update.keep_other && !matches!(update.excluded, Some(Value::Bool(false))) {
+        return Err(AppError::new(
+            "validation",
+            "keep_other counts a held row, so it needs excluded=false",
+        ));
+    }
+    if update.excluded.is_none() {
+        return grouped::update(conn, scope, update);
+    }
+    holds::paired(
+        conn,
+        scope,
+        &update.transaction,
+        &update.source,
+        update.keep_other,
+        |conn| grouped::update(conn, scope, update),
+    )
+}
+
 fn run(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value> {
     match command {
-        Command::Update(update) => grouped::update(conn, scope, update),
+        Command::Update(update) => apply_update(conn, scope, update),
         Command::RankedUpdate { update, selection } => {
             let lock = kassiber_store::WriteLock::begin(conn, "ranked_update").map_err(error)?;
             crate::desktop::check_rank(&lock, scope, selection, &update.transaction)?;
-            let result = grouped::update(&lock, scope, update)?;
+            let result = apply_update(&lock, scope, update)?;
             lock.commit().map_err(error)?;
             Ok(result)
         }
