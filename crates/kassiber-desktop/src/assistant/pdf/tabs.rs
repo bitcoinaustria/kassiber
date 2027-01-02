@@ -187,27 +187,29 @@ pub(super) fn bar(app: &App, tk: &Tk, width: f32, compact: bool) -> El {
         }
     }
     if tabs.items[current].upload.is_none() {
-        let name = tabs.items[current].name.clone();
-        let reveal = name.clone();
-        bar = bar
-            .child(
-                icon_xs(
-                    tk,
-                    "asst-pdf-reveal",
-                    &I::FOLDER_OPEN,
-                    crate::toastopen::reveal_label(crate::persist::file::Os::current()),
+        if tabs.items[current].stored.is_none() {
+            let name = tabs.items[current].name.clone();
+            let reveal = name.clone();
+            bar = bar
+                .child(
+                    icon_xs(
+                        tk,
+                        "asst-pdf-reveal",
+                        &I::FOLDER_OPEN,
+                        crate::toastopen::reveal_label(crate::persist::file::Os::current()),
+                    )
+                    .on_press(move |a: &mut App| report::action(a, &reveal, Act::Reveal)),
                 )
-                .on_press(move |a: &mut App| report::action(a, &reveal, Act::Reveal)),
-            )
-            .child(
-                icon_xs(
-                    tk,
-                    "asst-pdf-external",
-                    &I::EXTERNAL_LINK,
-                    t("assistant:pdf.external"),
-                )
-                .on_press(move |a: &mut App| report::action(a, &name, Act::Open)),
-            );
+                .child(
+                    icon_xs(
+                        tk,
+                        "asst-pdf-external",
+                        &I::EXTERNAL_LINK,
+                        t("assistant:pdf.external"),
+                    )
+                    .on_press(move |a: &mut App| report::action(a, &name, Act::Open)),
+                );
+        }
         let ask = Ask::new(tabs, current);
         let action = icon_xs(
             tk,
@@ -263,7 +265,7 @@ pub(in crate::assistant) fn menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             false,
         );
     }
-    if tab.upload.is_none() {
+    if tab.upload.is_none() && tab.stored.is_none() {
         for (key, icon, label, act) in [
             (
                 "open",

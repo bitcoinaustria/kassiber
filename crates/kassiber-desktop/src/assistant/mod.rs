@@ -28,6 +28,7 @@ pub mod motion;
 pub mod page;
 pub mod panel;
 mod pdf;
+mod workspace;
 pub(crate) use pdf::previewable;
 pub(crate) fn draft_document(
     app: &mut App,
@@ -148,6 +149,7 @@ impl Surface {
 /// details `txdetail` keeps (its own tabs live in `app.detail.tabs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Front {
+    Files,
     Assistant,
     Surface(Surface),
     Detail,
@@ -206,6 +208,7 @@ impl Focus {
 /// This area's UI state (`app.assistant`): the web's `AssistantSessionProvider` state plus the
 /// UI store's assistant fields.
 pub struct Ui {
+    workspace: workspace::State,
     /// A compact chat should not narrow a transaction or report opened beside it.
     panel_width: f32,
     // ---- The conversation (AssistantSessionContextValue) ----
@@ -370,6 +373,7 @@ impl Default for Ui {
             recipient: None,
             pending_send: None,
             retry: None,
+            workspace: Default::default(),
             files: vec![],
             chat_files: vec![],
             queue_menu: None,
@@ -502,6 +506,9 @@ pub fn tabs(app: &App) -> Vec<Front> {
     let claimed = column_claimed(app);
     if app.assistant.tab_open && !claimed {
         v.push(Front::Assistant);
+        if app.prefs.ai_features {
+            v.push(Front::Files);
+        }
     }
     if app.prefs.developer_tools && !claimed {
         v.extend(app.assistant.surfaces.iter().map(|s| Front::Surface(*s)));
@@ -549,6 +556,9 @@ pub fn set_front(app: &mut App, f: Front) {
         app.assistant.opened_for = false;
     }
     app.assistant.front = f;
+    if f == Front::Files {
+        workspace::refresh(app);
+    }
 }
 
 /// `openSurface`: adds the surface (once) and brings it to the front of a shown panel.
@@ -638,6 +648,14 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     // the session that is preparing a demo. Mount only once the chosen book is ready.
     if crate::onboarding::shows(app) || app.switching() {
         return false;
+    }
+    workspace::guard(app);
+    if app.assistant.workspace.book.is_none()
+        && app.daemon_ready.is_some()
+        && panel_shown(app)
+        && front(app) == Some(Front::Files)
+    {
+        workspace::refresh(app);
     }
     let mut changed = pdf::poll(app, tx);
     changed |= context::poll(app, tx);
@@ -972,6 +990,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 r.data["id"].as_str().map(str::to_owned),
             ),
         },
+        "assistant.workspace" => workspace::reply(app, r),
         "assistant.upload" => composer::on_upload_reply(app, r),
         "assistant.session_delete" => {
             // The list refetches, as the mutation invalidates the query.
@@ -2811,6 +2830,11 @@ pub const SCENES: &[crate::app::Scene] = &[
         hide_panel(a);
     }),
     // SYNTHETIC: the quick-resume list under the empty page.
+    ("assistant-files", |a| {
+        scene_page(a);
+        synthetic::load_report(a);
+        workspace::scene(a);
+    }),
     ("assistant-recent", |a| {
         scene_model(a);
         scene_page(a);

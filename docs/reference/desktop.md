@@ -2693,6 +2693,16 @@ kassiber status
 
 Use `--cli ...` for any other symlink or executable name.
 
+## Assistant files
+
+Open **Files** beside Assistant to search the current conversation and
+working copies saved in this book. Drop a file to add it to the draft.
+Use the save icon to keep an upload across chats in an encrypted book.
+Open a saved PDF, CSV or XLSX alongside chat, or use the paperclip to
+attach it to the draft. You can rename a copy without changing its
+extension, export to a new plaintext file, or delete it from the book.
+Hiding sensitive data hides the browser. See [working copy storage](database-compatibility.md#assistant-working-copies).
+
 ## Bitcoin account groups
 
 In **Wallets → Bitcoin account groups → Group accounts**, name a wallet and

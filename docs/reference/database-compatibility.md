@@ -1069,6 +1069,21 @@ null; this adds no database or product format. See the
 
 ## Opt-in schema groups
 
+### Assistant working copies
+
+The first successful **Keep in this book** or custom analysis save in
+an encrypted book creates the optional `assistant_files` table. Older
+Rust builds without that group can refuse the entire project even after
+the last copy is deleted. Listing files does not create the table.
+
+Each profile owns up to 256 copies totaling 256 MiB, at most 25 MiB each.
+Identical bytes reuse the same id and filename within that profile.
+The database must stay within 3,840 MiB to leave backup headroom.
+Profile deletion cascades to its copies. Copies have no accounting or
+import provenance role.
+
+### Bitcoin account memberships
+
 The first successful [Bitcoin account group](desktop.md#bitcoin-account-groups)
 save creates `bitcoin_account_memberships` and `idx_bitcoin_accounts_group`
 atomically. The schema and network-bound account identity hashes match the

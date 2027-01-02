@@ -12,6 +12,10 @@ use crate::redact::redact_ai_tool_result;
 
 /// One operation on the open book.
 pub enum Op<'a> {
+    Workspace {
+        args: &'a Value,
+        upload: Option<(&'a str, &'a [u8])>,
+    },
     /// `list_sessions(conn, profile_id, limit)`.
     ListSessions {
         profile_id: &'a str,
@@ -175,6 +179,7 @@ pub fn run(
     binding: &ScreenBinding<'_>,
 ) -> Result<Value, AppError> {
     match op {
+        Op::Workspace { args, upload } => super::workspace::run(conn, args, upload, resolve_scope),
         Op::ListSessions { profile_id, limit } => Ok(Value::List(history::list_sessions(
             conn, profile_id, limit,
         )?)),

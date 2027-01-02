@@ -1,5 +1,13 @@
 {
   "format_version": 1,
+  "assistant_files": [
+    [
+      "table",
+      "assistant_files",
+      "assistant_files",
+      "CREATE TABLE assistant_files (profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, id TEXT NOT NULL, sha256 TEXT NOT NULL, filename TEXT NOT NULL, content BLOB NOT NULL CHECK(typeof(content)='blob' AND length(content) BETWEEN 1 AND 26214400), created_at TEXT NOT NULL, PRIMARY KEY(profile_id,id), UNIQUE(profile_id,sha256))"
+    ]
+  ],
   "loan_repayments": [
     [
       "table",

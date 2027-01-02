@@ -679,9 +679,20 @@ transformations can run in batches with a fresh sandbox for each invocation.
 Input and output each have a 24 MiB budget accounting for text, rows, cells
 and PDF layout. The host checks scope and revision between batches and
 renders one CSV, XLSX or PDF only after the whole result passes validation.
-Only the host chooses the name and destination. Approval and Auto require
-a one-time save decision. Full access saves directly. These plaintext files
-remain in the book's reports folder even when chat history is off. Signing
+Only the host chooses the name and destination. Full access and Auto with
+unrestricted book sharing save directly. Other modes ask before saving.
+Custom analyses persist even with chat history off. An encrypted book
+stores them in SQLCipher. A plain book writes them to the reports folder
+as plaintext. Official report exports still write ordinary files.
+
+Assistant Files previews an encrypted working copy in memory. Keeping a
+file leaves the original alone. Exporting writes an unencrypted copy at the
+chosen location. Uploads and reattachments use owner-only temporary plaintext
+files until the daemon releases the grant. A crash can interrupt cleanup.
+A PDF or image can contain sensitive material that text filters cannot detect.
+Deleting a saved copy does not revoke a live upload or remove backup copies.
+
+Signing
 rules cannot be combined with document output or price lookups.
 Each invocation has a 512 MiB cumulative Rust allocation
 budget, including a charge for alignment and small objects. Freeing memory

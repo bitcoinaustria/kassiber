@@ -3581,3 +3581,125 @@ fn auto_reconciles_attached_rows_and_checks_readiness_without_share_cards() {
     live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
     live.finish();
 }
+
+#[test]
+fn encrypted_workspace_keeps_only_selected_files_across_daemon_restarts() {
+    let pass = "disposable test project files";
+    let mut sandbox = Sandbox::encrypted_book(
+        pass,
+        &DESKTOP.replace("INSERT INTO settings", "INSERT OR REPLACE INTO settings"),
+    );
+    sandbox.set("KASSIBER_NO_EGRESS", "1");
+    let mut transcript = Transcript::new("unused");
+    let book = json!({"workspace_id":"w","profile_id":"p"});
+    let mut id = Value::Null;
+    for first in [true, false] {
+        let mut live = Live::start(&sandbox);
+        let mut send = |kind: &str, args: Value| {
+            live.send(&mut transcript, &sandbox, json!({"kind":kind,"args":args}))
+        };
+        let unlocked = send(
+            "daemon.unlock",
+            json!({"auth_response":{"passphrase_secret":pass}}),
+        );
+        assert_ne!(unlocked["kind"], "error", "{unlocked}");
+        let mut workspace = |mut args: Value| {
+            args["expected_scope"] = book.clone();
+            args["book"] = book.clone();
+            send("ui.chat.workspace", args)
+        };
+        let listed = workspace(json!({"action":"list"}));
+        assert_eq!(listed["data"]["encrypted"], true, "{listed}");
+        if first {
+            assert_eq!(listed["data"]["files"], json!([]));
+            for args in [
+                json!({"book":{"workspace_id":"w","profile_id":"other"},"action":"list"}),
+                json!({"book":book,"action":"keep","token":"/tmp/unknown.csv"}),
+                json!({"action":"list"}),
+            ] {
+                let denied = send("ui.chat.workspace", args);
+                assert_eq!(denied["kind"], "error", "{denied}");
+            }
+            let staged = send(
+                "ui.chat.attachments.upload",
+                json!({"expected_scope":book,"filename":"payments.csv","offset":0,"total_bytes":8,"chunk_base64":"YSxiCjEsMgo="}),
+            );
+            let token = &staged["data"]["document_token"];
+            assert!(token.is_string(), "{staged}");
+            let kept = send(
+                "ui.chat.workspace",
+                json!({"book":book,"expected_scope":book,"action":"keep","token":token}),
+            );
+            assert_eq!(kept["data"]["added"], true, "{kept}");
+            let list = send("ui.chat.workspace", json!({"book":book,"action":"list"}));
+            id = list["data"]["files"][0]["id"].clone();
+            assert!(id.is_string());
+            assert!(!list.to_string().contains("612C620A"));
+        } else {
+            assert_eq!(listed["data"]["files"][0]["id"], id);
+            let read = workspace(json!({"action":"read","id":id,"offset":0}));
+            assert_eq!(read["data"]["hex"], "612C620A312C320A", "{read}");
+            assert_eq!(
+                workspace(json!({"action":"delete","id":id,"previous":"payments.csv"}))["data"]
+                    ["changed"],
+                true
+            );
+            assert_eq!(
+                workspace(json!({"action":"list"}))["data"]["files"],
+                json!([])
+            );
+        }
+        live.finish();
+    }
+}
+
+#[test]
+fn encrypted_analysis_is_a_working_copy_not_a_plaintext_export() {
+    let pass = "disposable analysis project";
+    let mut sandbox = Sandbox::encrypted_book(
+        pass,
+        &DESKTOP.replace("INSERT INTO settings", "INSERT OR REPLACE INTO settings"),
+    );
+    sandbox.set("KASSIBER_NO_EGRESS", "1");
+    let provider = ScriptedProvider::new().unwrap();
+    let mut live = Live::start(&sandbox);
+    let mut t = Transcript::new("unused");
+    live.send(
+        &mut t,
+        &sandbox,
+        json!({"kind":"daemon.unlock","args":{"auth_response":{"passphrase_secret":pass}}}),
+    );
+    live.send(&mut t,&sandbox,json!({"kind":"ai.providers.create","args":{"name":"tool-local","kind":"local","base_url":provider.base_url(),"default_model":"test-model"}}));
+    let job = json!({"input":"none","document":"csv","body":"return [['Amount'],['100']];"});
+    provider.queue(
+        "POST",
+        "responses",
+        vec![call("save", "execute_javascript", &job.to_string())],
+    );
+    live.write(&json!({"request_id":"csv","kind":"ai.chat","args":auto_book("Save a CSV with the amount 100.")}));
+    let name = loop {
+        let reply: Value = serde_json::from_str(&live.read()).unwrap();
+        match reply["kind"].as_str().unwrap() {
+            "error" | "ai.chat.tool_consent_required" => panic!("{reply}"),
+            "ai.chat" => {
+                break reply["data"]["provenance"]["local_results"][0]["report_filename"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{reply}"))
+                    .to_owned()
+            }
+            _ => {}
+        }
+    };
+    let list=live.send(&mut t,&sandbox,json!({"kind":"ui.chat.workspace","args":{"action":"list","book":{"workspace_id":"w","profile_id":"p"}}}));
+    let row = &list["data"]["files"][0];
+    assert_eq!(
+        name,
+        format!("kassiber-workspace-{}.csv", row["id"].as_str().unwrap())
+    );
+    assert!(row["name"].as_str().unwrap().ends_with(".csv"));
+    assert!(!sandbox
+        .path("data/exports/reports")
+        .read_dir()
+        .is_ok_and(|mut items| items.next().is_some()));
+    live.finish();
+}

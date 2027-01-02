@@ -366,9 +366,9 @@ projection directly. A cross-book grant still expires with this answer
 and prevents reusing its native session.
 
 For a [local analysis document](ai.md#working-with-tables-and-cached-prices),
-Approval and Auto emit one `ai.chat.tool_consent_required` named
+Approval and restricted Auto emit one `ai.chat.tool_consent_required` named
 `ai.save_analysis`, with `format` and the data row count `rows` in
-`arguments_preview`. Only `allow_once` permits that save. Full access skips
+`arguments_preview`. Only `allow_once` permits that save. Full access and unrestricted Auto skip
 the prompt. A matching `ai.chat.tool_result` completes the save call on
 success, refusal, timeout, cancellation, outdated book data or publication
 failure. The managed filename appears in
@@ -1559,6 +1559,16 @@ filename/type metadata. `source.kind` is `spreadsheet`, `delimited`, `pdf` or
 PDFs; without it only images and PDFs are staged. The daemon keeps at most
 sixteen staging grants, enough for a chat's eight files and a document
 import.
+
+The admin-only `ui.chat.workspace` requires the active workspace and
+profile in `book`. The desktop also supplies `expected_scope`. `list` returns
+encryption status and metadata. In an encrypted book, `keep` takes a live
+daemon-owned chat upload token. `read` takes a stored id and byte offset
+and returns up to 256 KiB as hex with the whole-file SHA-256. The desktop
+checks the identity, length, offset and digest before use. `rename` and
+`delete` require the previous filename and id. No action accepts a local
+path. A saved analysis receipt uses `kassiber-workspace-<id>.<format>`
+to reopen the same copy across renames. No model tool exposes this API.
 
 `ui.chat.attachments.upload` stages a file without a path; the desktop sends
 every chat file the user picks or drops this way, so no path leaves the app.

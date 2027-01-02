@@ -315,6 +315,7 @@ pub(crate) const PYTHON: &[&str] = &[
     "ui.chat.sessions.delete",
     "ui.chat.sessions.clear",
     "ui.chat.history.configure",
+    "ui.chat.workspace",
     "wallets.reveal_descriptor",
     "backends.reveal_token",
     "daemon.shutdown",

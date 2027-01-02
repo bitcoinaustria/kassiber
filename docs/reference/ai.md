@@ -1954,8 +1954,17 @@ Kassiber instructs the model to request a document only when you ask for
 one. The host cannot verify that you asked. Full access and Auto with
 unrestricted book sharing save the resulting table directly. Approval
 asks before saving. Separate provider reads still follow the usual sharing rules.
-The file stays in the active book's reports folder as a plaintext export,
-even in Incognito. Click its filename in chat to open the preview.
+An encrypted book keeps the resulting CSV, XLSX or PDF in **Assistant → Files**.
+An unencrypted book writes a plaintext export to its reports folder. Both
+destinations persist even in Incognito. Click the analysis link to preview it.
+
+**Keep in this book** saves a copy of a selected live chat upload in the
+encrypted book. These copies survive clearing chat history. Delete them
+separately in Files. A later conversation can use a copy when you attach it
+to the draft. Browsing alone grants the model no access. Files has no
+general filesystem or shell access and does not change import evidence.
+See [working copy storage](database-compatibility.md#assistant-working-copies)
+before opening the same project in an older version.
 An assistant analysis never completes a tax report or changes readiness.
 
 ### Tool-enabled turns

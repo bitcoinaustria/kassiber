@@ -1297,3 +1297,51 @@ fn hyperlink_formula<'a>(
     }
     Ok(Some(((!out.is_empty()).then_some(out), display)))
 }
+
+/// Extra checks before explicitly retaining an uploaded working copy.
+/// Only inspect the exact bounded bytes the daemon intends to store.
+pub fn can_keep(path: &str, bytes: &[u8]) -> bool {
+    let clean = |text: &str| super::ecash::without_tokens(text).is_none();
+    let name = std::path::Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    if name.is_empty()
+        || !keys::scan(name).is_empty()
+        || !clean(name)
+        || !clean(&String::from_utf8_lossy(bytes))
+    {
+        return false;
+    }
+    match super::analysis::file_kind(path) {
+        "spreadsheet" => {
+            let Ok(entries) = xlsx::unpack(bytes.to_vec()) else {
+                return false;
+            };
+            if entries
+                .values()
+                .any(|b| !clean(&String::from_utf8_lossy(b)))
+            {
+                return false;
+            }
+            drop(entries);
+        }
+        "delimited" => {
+            if !decoded(bytes).is_ok_and(|(text, _)| clean(&text)) {
+                return false;
+            }
+        }
+        "pdf" | "image" => return true,
+        _ => return false,
+    }
+    Workbook::read(path).is_ok_and(|w| {
+        w.sha256 == digest(bytes)
+            && !Artifacts::extract(&w).contains_wallet_material(&w)
+            && w.sheets.iter().all(|s| {
+                s.rows
+                    .values()
+                    .flat_map(|r| r.values())
+                    .all(|c| clean(&c.text))
+            })
+    })
+}

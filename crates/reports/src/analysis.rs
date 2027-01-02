@@ -42,7 +42,7 @@ pub fn save(
         .to_owned())
 }
 
-fn render(format: &str, rows: &[Vec<String>], stamp: &str) -> Result<Vec<u8>> {
+pub fn render(format: &str, rows: &[Vec<String>], stamp: &str) -> Result<Vec<u8>> {
     let (header, data) = rows.split_first().ok_or_else(invalid)?;
     let mut budget = kassiber_envelope::analysis_table::Budget::new(format == "pdf");
     if data.is_empty()

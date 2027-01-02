@@ -391,6 +391,35 @@ impl Daemon {
         )
     }
 
+    /// Only a still-live, daemon-owned upload can become a working copy.
+    pub(crate) fn workspace_upload(&mut self, token: &str) -> Result<(String, Vec<u8>), AppError> {
+        use std::io::Read;
+        let source = self.document_source(token)?;
+        if !self.document_sessions.owned_files.contains(&source) {
+            return Err(unavailable());
+        }
+        let path = std::path::Path::new(&source);
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(unavailable)?;
+        let file = kassiber_paths::open_regular_nofollow(path).map_err(|_| unavailable())?;
+        let mut bytes = Vec::new();
+        file.take(25 * 1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| unavailable())?;
+        if bytes.is_empty()
+            || bytes.len() > 25 * 1024 * 1024
+            || !kassiber_wallets::file_import::workbook::can_keep(&source, &bytes)
+        {
+            return Err(AppError::new(
+                "workspace_file_rejected",
+                "Cannot safely keep this file.",
+            ));
+        }
+        Ok((name.to_owned(), bytes))
+    }
+
     /// `_document_import_stage_payload`.
     fn stage_document(&mut self, args: &Value) -> Result<Value, AppError> {
         let source = required(args, "source_file", "Selected document")?;

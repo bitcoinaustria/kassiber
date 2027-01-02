@@ -2214,6 +2214,21 @@ impl Book for RealBook {
         format: &str,
         rows: &[Vec<String>],
     ) -> Result<String, AppError> {
+        if self.book.as_ref().is_some_and(StoredBook::encrypted) {
+            let (_, profile) = self.resolve_scope(None, None)?;
+            let bytes =
+                kassiber_reports::analysis::render(format, rows, &kassiber_rates::time::iso_now())?;
+            return kassiber_ai::chat::workspace::save_generated(
+                self.conn()?,
+                &profile,
+                format,
+                &bytes,
+                || {
+                    Ok(self.resolve_scope(None, None)?.1 == profile
+                        && self.revision()?.as_deref() == Some(version))
+                },
+            );
+        }
         let paths = context()?
             .resolve(&ResolveOptions {
                 data_root: Some(PathBuf::from(&self.data_root)),

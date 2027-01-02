@@ -20,6 +20,7 @@ pub mod screen;
 pub mod store;
 mod think;
 pub mod turn;
+pub mod workspace;
 
 pub use args::{validate, Validated};
 pub use client::{ChatClient, ProviderSnapshot};
