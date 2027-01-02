@@ -290,7 +290,7 @@ pub(crate) fn spawn(command: &ChildCommand) -> io::Result<Child> {
         .sandboxed
         .then(crate::sandbox::windows::Container::new)
         .transpose()?;
-    let count = if container.is_some() { 2 } else { 1 };
+    let count = 1 + u32::from(container.is_some()) + u32::from(command.job.is_some());
     let mut size = 0usize;
     // SAFETY: the size query writes only `size`.
     unsafe {
@@ -310,6 +310,9 @@ pub(crate) fn spawn(command: &ChildCommand) -> io::Result<Child> {
         }
     }
     let _list = List(list);
+    if let Some(job) = &command.job {
+        job.attach(list)?;
+    }
     if let Some(sandbox) = &container {
         sandbox.attach(list)?;
     }
@@ -345,7 +348,7 @@ pub(crate) fn spawn(command: &ChildCommand) -> io::Result<Child> {
     let environment = environment_block(command);
     // The isolated worker reuses the running image without inheriting PATH.
     // Pass that absolute path directly instead of searching for argv[0].
-    let image = if command.sandboxed {
+    let image = if command.sandboxed || command.job.is_some() {
         if !std::path::Path::new(&command.program).is_absolute() {
             return Err(io::ErrorKind::InvalidInput.into());
         }

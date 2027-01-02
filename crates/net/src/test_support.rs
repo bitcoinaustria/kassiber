@@ -417,6 +417,8 @@ impl Reply {
 /// A request a [`ScriptedProvider`] received.
 #[derive(Clone, Debug)]
 pub struct Received {
+    /// Request line and all headers, including fields the fixture does not parse.
+    pub head: String,
     pub method: String,
     pub path: String,
     pub body: Vec<u8>,
@@ -547,6 +549,7 @@ fn serve(mut stream: std::net::TcpStream, script: &Mutex<Script>, stop: &AtomicB
     let reply = {
         let mut script = script.lock().unwrap();
         script.requests.push(Received {
+            head: text.clone(),
             method: method.clone(),
             path: path.clone(),
             body: body.clone(),

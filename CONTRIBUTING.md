@@ -165,6 +165,19 @@ app's build libraries, and reports whether
 `python3` 3.11 or newer is available for the regtest harness (standard library
 only). It sets up no Python environment.
 
+The AI crate builds `crates/oi-worker` offline with its own locked Cargo graph.
+Bootstrap fetches those dependencies. If you skip bootstrap or update the
+worker lockfile, run `cargo fetch --locked --target host-tuple --manifest-path crates/oi-worker/Cargo.toml`
+before building. For cross-compilation replace `host-tuple` with the target triple.
+The worker build always uses `--frozen` because Cargo does not pass its
+`--offline` flag to nested builds.
+Ordinary Cargo builds embed the worker. Packaged macOS builds keep the
+separately signed `kassiber-oi` beside the CLI. Tool-enabled chat requires
+executable memfd support, /proc and seccomp on Linux, Seatbelt on macOS and
+AppContainer and Job Objects on Windows. Windows and unbundled macOS builds
+launch the embedded worker from a temporary directory.
+See [local calculations](docs/reference/ai.md#local-calculations).
+
 Run the CLI from the checkout with `cargo run -p kassiber -- <command>`, or
 build it once and use `target/debug/kassiber`. The daemon-backed preview and
 disposable regtest setup are documented in

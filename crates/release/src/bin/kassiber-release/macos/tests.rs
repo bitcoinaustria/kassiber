@@ -202,6 +202,27 @@ fn write_app(dir: &Path, version: &str) -> PathBuf {
 }
 
 #[test]
+fn only_historical_sources_can_omit_the_worker() {
+    let dir = scratch();
+    let version = "1.0.0-alpha.8";
+    let app = write_app(dir.path(), version);
+    std::fs::write(app.join("Contents/main"), [0xcf, 0xfa, 0xed, 0xfe]).unwrap();
+    let historical = "4a15efe79e4d1269dc0e08a947caf6f6568953b2";
+    assert!(!predates_worker("1.0.0-alpha.9", historical));
+    for commit in [historical, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] {
+        std::fs::write(
+            app.join("Contents/BUILD_INFO.json"),
+            format!(r#"{{"commit":"{commit}","version":"{version}","channel":"prerelease"}}"#),
+        )
+        .unwrap();
+        assert_eq!(
+            validate_app(&app, commit, version).is_ok(),
+            commit == historical
+        );
+    }
+}
+
+#[test]
 fn embedded_build_identity() {
     let dir = scratch();
     let app = write_app(dir.path(), "1.2.3");
@@ -212,6 +233,12 @@ fn embedded_build_identity() {
         format!(r#"{{"commit": "{commit}", "version": "1.2.3", "channel": "release"}}"#),
     )
     .unwrap();
+    let worker = app.join(OI_WORKER);
+    std::fs::create_dir_all(worker.parent().unwrap()).unwrap();
+    assert!(validate_app(&app, &commit, "1.2.3").is_err());
+    std::fs::write(&worker, b"not a Mach-O").unwrap();
+    assert!(validate_app(&app, &commit, "1.2.3").is_err());
+    std::fs::write(&worker, [0xcf, 0xfa, 0xed, 0xfe]).unwrap();
     validate_app(&app, &commit, "1.2.3").unwrap();
     assert!(validate_app(&app, &"b".repeat(40), "1.2.3").is_err());
     assert!(validate_app(&app, &"a".repeat(12), "1.2.3").is_err());

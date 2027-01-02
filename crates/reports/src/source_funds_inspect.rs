@@ -6,9 +6,8 @@ use serde_json::{json, Value as J};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
-    io::{Read, Write},
+    io::Read,
     path::Path,
-    process::Stdio,
     time::{Duration, Instant},
 };
 
@@ -43,65 +42,7 @@ fn run(
     limit: usize,
     deadline: Instant,
 ) -> Option<Vec<u8>> {
-    if Instant::now() >= deadline {
-        return None;
-    }
-    let program =
-        kassiber_paths::document::search_dirs(&std::env::var_os("PATH").unwrap_or_default())
-            .into_iter()
-            .chain(kassiber_paths::tool_fallback_dirs())
-            .filter(|p| p.is_absolute())
-            .map(|p| p.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX)))
-            .find(|p| {
-                let Ok(meta) = p.metadata() else { return false };
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    if meta.permissions().mode() & 0o111 == 0 {
-                        return false;
-                    }
-                }
-                meta.is_file()
-            })?;
-    let mut child = kassiber_paths::document::reader(&program)
-        .ok()?
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut input = child.stdin.take()?;
-    let output = child.stdout.take()?;
-    std::thread::scope(|scope| {
-        scope.spawn(move || {
-            let _ = input.write_all(bytes);
-        });
-        let reader = scope.spawn(move || {
-            let mut buf = Vec::new();
-            output.take(limit as u64 + 1).read_to_end(&mut buf).ok()?;
-            (buf.len() <= limit).then_some(buf)
-        });
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    return if status.success() {
-                        reader.join().ok()?
-                    } else {
-                        None
-                    }
-                }
-                Ok(None) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(15))
-                }
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return None;
-                }
-            }
-        }
-    })
+    kassiber_paths::document::run_reader(tool, args, bytes, limit, deadline, &|| false)
 }
 fn image(bytes: &[u8]) -> bool {
     bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.starts_with(&[255, 216, 255])

@@ -43,6 +43,7 @@ pub use source_funds::{flow::Flow, journey::Sankey, line::Line};
 pub(crate) use summary::{pdf_document as summary_document, prepare as prepare_summary};
 pub use summary::{summary, summary_model};
 pub use wealth::wealth;
+pub(super) use year_handoff::annual_paper;
 pub use year_handoff::year_handoff;
 
 /// The CSV bundle's schema identifier, versioned with the layout.
@@ -379,6 +380,9 @@ impl Document {
         const STRIP_COLS: &[&str] = &[
             "reference",
             "references",
+            "attachments",
+            "tags",
+            "exclusion_reason",
             "transaction",
             "transaction_id",
             "transaction_ref",
@@ -2040,6 +2044,9 @@ pub fn csv(doc: &Document) -> Result<Vec<(String, Vec<u8>)>> {
     for section in &doc.sections {
         for block in &section.blocks {
             match block {
+                Block::Note { text, accent: true } if doc.kind == "year_handoff" => {
+                    facts.push((section.id, "notice", Cell::Text(text.clone())));
+                }
                 Block::Facts(rows) => {
                     facts.extend(rows.iter().map(|f| (section.id, f.key, f.value.clone())))
                 }

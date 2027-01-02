@@ -95,9 +95,14 @@ impl Log {
 /// A book answering every read with a small payload and recording writes.
 struct FakeBook<'a> {
     log: &'a Log,
+    versions: &'a mut std::collections::VecDeque<i64>,
+    maintenance: &'a mut usize,
 }
 
 impl Book for FakeBook<'_> {
+    fn revision(&mut self) -> Result<String, ToolError> {
+        Ok(self.versions.pop_front().unwrap_or(1).to_string())
+    }
     fn database_in_scope(&mut self, _data_root: &str) -> Result<bool, ToolError> {
         Ok(true)
     }
@@ -105,6 +110,7 @@ impl Book for FakeBook<'_> {
         Ok((s("w1"), s("p1")))
     }
     fn maintain_for_read(&mut self, _sync_attempted: bool) -> Result<Maintenance, ToolError> {
+        *self.maintenance += 1;
         Ok(Maintenance::default())
     }
     fn read(
@@ -113,6 +119,40 @@ impl Book for FakeBook<'_> {
         arguments: &Value,
         _source: &'static str,
     ) -> Result<Value, ToolError> {
+        if kind == "ui.transactions.list" && get(arguments, "limit") == Some(&Value::from(46)) {
+            self.log.push(format!("read:{kind}"), arguments.clone());
+            return Err(AppError::new("not_found", "missing")
+                .with_hint("local-only hint")
+                .into());
+        }
+        if kind == "ui.transactions.list" && get(arguments, "limit") == Some(&Value::from(47)) {
+            return Ok(dict([(
+                "notes",
+                s(&"synthetic transaction observation ".repeat(1200)),
+            )]));
+        }
+        if kind == "ui.reports.summary" {
+            self.log.push(format!("read:{kind}"), arguments.clone());
+            return Ok(load(
+                r#"{"principalMsat":9007199254740993,"__proto__":{"bad":true}}"#,
+            ));
+        }
+        if kind == "ui.loans.list" {
+            self.log.push(format!("read:{kind}"), arguments.clone());
+            return Ok(load(r#"{"marks":[],"open_locks":[]}"#));
+        }
+        if kind == "ui.wallets.list" {
+            self.log.push(format!("read:{kind}"), arguments.clone());
+            return Ok(load(
+                r#"{"wallets":[{"id":"local-id","label":"local-vault"}]}"#,
+            ));
+        }
+        if kind == "ui.wallets.signers" {
+            self.log.push(format!("read:{kind}"), arguments.clone());
+            return Ok(load(
+                r#"{"supported":true,"required":2,"total":3,"signers":[{"name":"secret-contact","number":1}]}"#,
+            ));
+        }
         if kind == "status" {
             return Ok(load(
                 r#"{"current_profile":"active-book-label","wallets":987654321,"profiles":234567891}"#,
@@ -159,6 +199,14 @@ impl Book for FakeBook<'_> {
     ) -> Result<Value, ToolError> {
         self.log
             .push(format!("mutate:{kind}:{source}"), arguments.clone());
+        if kind == kassiber_ai::mutate::ANNUAL_ALL {
+            return Ok(load(
+                r#"{"complete":true,"artifacts":[
+                {"format":"pdf","filename":"kassiber-private.pdf"},
+                {"format":"xlsx","filename":"kassiber-private.xlsx"},
+                {"format":"csv","filename":"kassiber-private-csv"}]}"#,
+            ));
+        }
         Ok(dict([("wrote", s(kind))]))
     }
     fn custody_assisted_write(
@@ -202,6 +250,8 @@ impl Book for FakeBook<'_> {
 #[derive(Default)]
 struct Reads {
     log: Log,
+    versions: std::collections::VecDeque<i64>,
+    maintenance: usize,
 }
 
 impl ReadHost for Reads {
@@ -209,7 +259,11 @@ impl ReadHost for Reads {
         &mut self,
         work: &mut dyn FnMut(&mut dyn Book) -> Result<Value, ToolError>,
     ) -> Result<Value, ToolError> {
-        work(&mut FakeBook { log: &self.log })
+        work(&mut FakeBook {
+            log: &self.log,
+            versions: &mut self.versions,
+            maintenance: &mut self.maintenance,
+        })
     }
 }
 
@@ -396,6 +450,93 @@ const CUSTODY_ARGS: &str =
     r#"{"action": "reopen", "gap_id": "gap-1", "expected_input_version": 0}"#;
 
 #[test]
+fn annual_report_rejects_bad_formats_before_one_local_save_decision() {
+    for mode in ["approval", "auto"] {
+        let provider = ScriptedProvider::new().unwrap();
+        let export = |id, args| function_call_with(id, "ui_reports_export", args);
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(
+                    &[
+                        export(
+                            "excel",
+                            r#"{"report":"capital_gains","format":"xlsx","year":2025}"#,
+                        ),
+                        export(
+                            "pdf",
+                            r#"{"report":"capital_gains","format":"pdf","year":2025}"#,
+                        ),
+                        export("wide", r#"{"report":"full","format":"pdf","year":2025}"#),
+                        export("missing", r#"{"report":"annual","format":"all"}"#),
+                    ],
+                    None,
+                ),
+                responses(
+                    &[function_call_with(
+                        "check",
+                        "ui_diagnostics_recent_failures",
+                        r#"{"tool":"ui_reports_export"}"#,
+                    )],
+                    None,
+                ),
+                responses(
+                    &[export(
+                        "annual",
+                        r#"{"report":"annual","format":"all","year":2025}"#,
+                    )],
+                    None,
+                ),
+                answer("Done"),
+            ],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        host.on_record = Some(answer_consent(&registry, "annual", "allow_once"));
+        let args = TOOLS.replacen(
+            '{',
+            &format!(r#"{{"sharing":"private","permission_mode":"{mode}","#),
+            1,
+        );
+        Worker::new(turn(&provider, &registry, &args)).run(&mut host);
+        for id in ["excel", "pdf", "wide", "missing"] {
+            assert_eq!(get(&host.result(id), "reason"), Some(&s("validation")));
+        }
+        assert_eq!(
+            host.reads.log.entries(),
+            [(
+                "mutate:ui.reports.export_annual_all:gui".into(),
+                load(r#"{"year":2025}"#)
+            )]
+        );
+        assert_eq!(
+            host.kinds()
+                .iter()
+                .filter(|k| *k == "ai.chat.tool_consent_required")
+                .count(),
+            1
+        );
+        let card = consent_card(&host, "annual");
+        assert_eq!(get(&card, "name"), Some(&s("ui.reports.export")));
+        let requests = provider.requests();
+        let output = |index: usize| {
+            let body = load(std::str::from_utf8(&requests[index].body).unwrap());
+            dumps(get(&body, "input").unwrap())
+        };
+        assert!(
+            output(1).contains("report=annual")
+                && !output(1).contains("austrian_e1kv")
+                && output(1).contains("next_step")
+        );
+        assert!(output(3).contains("saved_formats"));
+        assert!(!output(3).contains("kassiber-private"));
+        let local = dumps(get(host.terminal(), "provenance").unwrap());
+        assert_eq!(local.matches("report_filename").count(), 3);
+    }
+}
+
+#[test]
 fn an_allowed_write_runs_through_the_mutating_executor() {
     let provider = ScriptedProvider::new().unwrap();
     provider.queue(
@@ -537,9 +678,24 @@ fn denied_and_timed_out_custody_proposals_are_audited() {
 #[test]
 fn cancelled_custody_proposals_are_audited() {
     // Cancelled while the card waits, and cancelled before the card.
-    for (on_kind, code) in [
-        ("ai.chat.tool_consent_required", "cancelled"),
-        ("ai.chat.tool_call", "cancelled_before_consent"),
+    for (on_kind, choice, code) in [
+        ("ai.chat.tool_consent_required", None, "cancelled"),
+        ("ai.chat.tool_call", None, "cancelled_before_consent"),
+        (
+            "ai.chat.tool_consent_required",
+            Some("allow_once"),
+            "cancelled_after_consent",
+        ),
+        (
+            "ai.chat.tool_consent_required",
+            Some("deny"),
+            "cancelled_after_consent",
+        ),
+        (
+            "ai.chat.tool_call",
+            Some("allow_once"),
+            "cancelled_before_consent",
+        ),
     ] {
         let provider = ScriptedProvider::new().unwrap();
         provider.queue(
@@ -559,6 +715,9 @@ fn cancelled_custody_proposals_are_audited() {
         let cancelling = registry.clone();
         host.on_record = Some(Box::new(move |record| {
             if get(record, "kind") == Some(&s(on_kind)) {
+                if let Some(choice) = choice {
+                    assert!(cancelling.record_consent(KEY, "call_gap", choice));
+                }
                 cancelling.cancel(KEY);
             }
         }));
@@ -568,7 +727,10 @@ fn cancelled_custody_proposals_are_audited() {
         assert_eq!(entries.len(), 1, "{on_kind}");
         let (operation, audit) = &entries[0];
         assert_eq!(operation, "audit");
-        assert_eq!(get(audit, "consent_decision"), Some(&s("cancelled")));
+        assert_eq!(
+            get(audit, "consent_decision"),
+            Some(&s(choice.unwrap_or("cancelled")))
+        );
         assert_eq!(get(audit, "execution_status"), Some(&s("cancelled")));
         assert_eq!(get(audit, "execution_code"), Some(&s(code)));
     }
@@ -1033,6 +1195,267 @@ fn cancelling_while_asking_or_starting_a_book_read_stops_before_disclosure() {
 }
 
 #[test]
+fn cancellation_at_the_approved_record_stops_writes_and_network_tools() {
+    for call in [
+        function_call("grant", "ui_journals_process"),
+        function_call("grant", "ui_wallets_sync"),
+        function_call_with("grant", "ui_custody_review_apply", CUSTODY_ARGS),
+    ] {
+        let provider = ScriptedProvider::new().unwrap();
+        provider.queue(
+            "POST",
+            "responses",
+            vec![responses(std::slice::from_ref(&call), None)],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        let control = registry.clone();
+        host.on_record = Some(Box::new(move |record| {
+            if get(record, "kind") == Some(&s("ai.chat.tool_consent_required")) {
+                assert!(control.record_consent(KEY, "grant", "allow_once"));
+            } else if get(record, "kind") == Some(&s("ai.chat.tool_call"))
+                && get(get(record, "data").unwrap(), "needs_consent") == Some(&Value::Bool(false))
+            {
+                control.cancel(KEY);
+            }
+        }));
+        Worker::new(turn(&provider, &registry, TOOLS)).run(&mut host);
+        assert_eq!(get(host.terminal(), "finish_reason"), Some(&s("cancelled")));
+        assert!(!host.kinds().contains(&"ai.chat.tool_result".to_owned()));
+        if call.contains("custody") {
+            assert_eq!(host.reads.log.operations(), ["audit"]);
+            assert_eq!(
+                get(&host.reads.log.entries()[0].1, "consent_decision"),
+                Some(&s("allow_once"))
+            );
+            assert_eq!(
+                get(&host.reads.log.entries()[0].1, "execution_code"),
+                Some(&s("cancelled_after_consent"))
+            );
+        } else {
+            assert!(host.reads.log.operations().is_empty());
+        }
+        assert_eq!(provider.requests().len(), 1);
+    }
+}
+
+#[test]
+fn reused_provider_ids_get_independent_approvals_and_exact_wire_replies() {
+    let provider = ScriptedProvider::new().unwrap();
+    let write = || responses(&[function_call("same", "ui_journals_process")], None);
+    provider.queue("POST", "responses", vec![write(), write(), answer("done")]);
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    let answering = registry.clone();
+    let mut first = true;
+    host.on_record = Some(Box::new(move |record| {
+        if get(record, "kind") == Some(&s("ai.chat.tool_consent_required")) {
+            let id =
+                kassiber_envelope::py_str(get(get(record, "data").unwrap(), "call_id").unwrap());
+            if first {
+                assert_eq!(id, "same");
+                assert!(answering.record_consent(KEY, &id, "allow_once"));
+                first = false;
+            } else {
+                assert_ne!(id, "same");
+                assert!(!answering.record_consent(KEY, "same", "allow_once"));
+                assert!(answering.record_consent(KEY, &id, "deny"));
+            }
+        }
+    }));
+    Worker::new(turn(&provider, &registry, TOOLS)).run(&mut host);
+    assert_eq!(
+        host.reads.log.operations(),
+        ["mutate:ui.journals.process:ai_tool"]
+    );
+    let requests = provider.bodies("responses");
+    assert_eq!(requests.len(), 3);
+    let request = load(std::str::from_utf8(&requests[2]).unwrap());
+    let Some(Value::List(input)) = get(&request, "input") else {
+        panic!()
+    };
+    let outputs: Vec<_> = input
+        .iter()
+        .filter(|v| get(v, "type") == Some(&s("function_call_output")))
+        .collect();
+    assert_eq!(outputs.len(), 2);
+    assert!(outputs
+        .iter()
+        .all(|v| get(v, "call_id") == Some(&s("same"))));
+    assert!(dumps(outputs[1]).contains("user_denied"));
+}
+
+#[test]
+fn last_private_read_has_no_disclosure_recipient() {
+    let provider = ScriptedProvider::new().unwrap();
+    provider.queue(
+        "POST",
+        "responses",
+        vec![responses(&[function_call("read", "status")], None)],
+    );
+    let args = TOOLS.replacen(
+        '{',
+        r#"{"sharing":"private","tool_loop_max_iterations":1,"#,
+        1,
+    );
+    let mut host = Host::new();
+    Worker::new(turn(&provider, &ActiveChats::default(), &args)).run(&mut host);
+    assert_eq!(
+        get(host.terminal(), "finish_reason"),
+        Some(&s("tool_loop_max_iterations"))
+    );
+    assert!(dumps(&host.result("read")).contains("active-book-label"));
+    assert!(!host
+        .kinds()
+        .contains(&"ai.chat.tool_consent_required".to_owned()));
+    assert_eq!(provider.requests().len(), 1);
+}
+
+#[test]
+fn turn_budget_is_current_only_for_the_builtin_prompt() {
+    for builtin in [true, false] {
+        let provider = ScriptedProvider::new().unwrap();
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(&[function_call("a", "status")], None),
+                responses(&[function_call("b", "status")], None),
+                responses(&[function_call("c", "status")], None),
+                answer("finished"),
+            ],
+        );
+        let mut args = load(TOOLS);
+        kassiber_envelope::set(&mut args, "tool_loop_max_iterations", Value::from(4));
+        if builtin {
+            kassiber_envelope::set(&mut args, "system_prompt_kind", s("kassiber"));
+            kassiber_envelope::set(&mut args, "system_prompt", Value::Null);
+        }
+        let mut host = Host::new();
+        Worker::new(turn(&provider, &ActiveChats::default(), &dumps(&args))).run(&mut host);
+        let bodies = provider.bodies("responses");
+        assert_eq!(bodies.len(), 4);
+        for (used, body) in bodies.iter().enumerate() {
+            let body = std::str::from_utf8(body).unwrap();
+            let show = builtin && used >= 2;
+            assert_eq!(body.matches("<turn-budget>").count(), usize::from(show));
+            if show {
+                assert!(body.contains(&format!("<turn-budget>{used}/4 used</turn-budget>")));
+            }
+        }
+        assert!(!dumps(host.terminal()).contains("<turn-budget>"));
+    }
+}
+
+#[test]
+fn old_reads_expire_on_http_replay_without_losing_receipts_or_recent_evidence() {
+    let provider = ScriptedProvider::new().unwrap();
+    let read = |id| function_call_with(id, "ui_transactions_list", r#"{"limit":47}"#);
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(
+                &[read("first"), function_call("write", "ui_journals_process")],
+                None,
+            ),
+            responses(
+                &[read("second"), function_call("invalid", "unknown_tool")],
+                None,
+            ),
+            responses(&[read("third")], None),
+            responses(&[read("fourth")], None),
+            answer("finished"),
+        ],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    host.on_record = Some(answer_consent(&registry, "write", "allow_once"));
+    Worker::new(turn(&provider, &registry, TOOLS)).run(&mut host);
+    assert_eq!(get(&host.result("first"), "ok"), Some(&Value::Bool(true)));
+    assert_eq!(
+        get(&host.result("invalid"), "ok"),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(
+        host.reads.log.operations(),
+        ["mutate:ui.journals.process:ai_tool"]
+    );
+    let bodies = provider.bodies("responses");
+    assert_eq!(bodies.len(), 5);
+    for (round, body) in bodies.iter().enumerate().skip(1) {
+        let request = load(std::str::from_utf8(body).unwrap());
+        let Some(Value::List(input)) = get(&request, "input") else {
+            panic!()
+        };
+        let output = |id| {
+            let item = input
+                .iter()
+                .find(|item| {
+                    get(item, "type") == Some(&s("function_call_output"))
+                        && get(item, "call_id") == Some(&s(id))
+                })
+                .unwrap();
+            let Some(Value::Str(text)) = get(item, "output") else {
+                panic!()
+            };
+            text.as_str().unwrap()
+        };
+        assert!(output("write").contains("ui.journals.process"));
+        if round >= 2 {
+            assert!(output("invalid").contains("false"));
+        }
+        for (i, id) in ["first", "second", "third", "fourth"]
+            .iter()
+            .take(round)
+            .enumerate()
+        {
+            let text = output(id);
+            assert_eq!(text.contains("earlier_read_omitted"), i + 2 < round);
+            assert_eq!(text.contains("synthetic transaction"), i + 2 >= round);
+        }
+    }
+}
+
+#[test]
+fn unrepresentable_tool_arguments_still_receive_an_ordered_validation_reply() {
+    // The host can parse this integer. A serde_json round trip would fail
+    // before the host could reject the unexpected argument.
+    let invalid = format!(r#"{{"unexpected":{}}}"#, "9".repeat(400));
+    let provider = ScriptedProvider::new().unwrap();
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(
+                &[
+                    function_call_with("bad", "status", &invalid),
+                    function_call("good", "status"),
+                ],
+                None,
+            ),
+            answer("finished"),
+        ],
+    );
+    let mut host = Host::new();
+    Worker::new(turn(&provider, &ActiveChats::default(), TOOLS)).run(&mut host);
+    assert_eq!(get(&host.result("bad"), "ok"), Some(&Value::Bool(false)));
+    assert_eq!(get(&host.result("good"), "ok"), Some(&Value::Bool(true)));
+    let bodies = provider.bodies("responses");
+    assert_eq!(bodies.len(), 2);
+    let body = load(std::str::from_utf8(&bodies[1]).unwrap());
+    let Some(Value::List(input)) = get(&body, "input") else {
+        panic!("missing replay")
+    };
+    let ids: Vec<_> = input
+        .iter()
+        .filter(|item| get(item, "type") == Some(&s("function_call_output")))
+        .map(|item| get(item, "call_id").unwrap().clone())
+        .collect();
+    assert_eq!(ids, [s("bad"), s("good")]);
+}
+
+#[test]
 fn the_tool_loop_stops_at_its_budget() {
     let provider = ScriptedProvider::new().unwrap();
     provider.queue(
@@ -1181,6 +1604,45 @@ fn truncated(output: &[String]) -> Reply {
         output.join(", ")
     );
     Reply::sse(&[event.as_str()], true)
+}
+
+#[test]
+fn empty_provider_answers_end_without_another_inference() {
+    for after_tool in [false, true] {
+        for (last, reason) in [
+            (truncated(&[]), "length"),
+            (
+                Reply::sse(
+                    &[
+                        r#"{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[]}}"#,
+                    ],
+                    true,
+                ),
+                "content_filter",
+            ),
+            (responses(&[], None), "no_answer"),
+        ] {
+            let provider = ScriptedProvider::new().unwrap();
+            let mut replies = Vec::new();
+            if after_tool {
+                replies.push(responses(&[function_call("first", "status")], None));
+            }
+            replies.push(last);
+            provider.queue("POST", "responses", replies);
+            let mut host = Host::new();
+            Worker::new(turn(&provider, &ActiveChats::default(), TOOLS)).run(&mut host);
+            if reason == "no_answer" {
+                let error = get(host.records.last().unwrap(), "error").unwrap();
+                assert_eq!(
+                    get(get(error, "details").unwrap(), "reason"),
+                    Some(&s(reason))
+                );
+            } else {
+                assert_eq!(get(host.terminal(), "finish_reason"), Some(&s(reason)));
+            }
+            assert_eq!(provider.requests().len(), 1 + usize::from(after_tool));
+        }
+    }
 }
 
 #[test]
@@ -1591,6 +2053,47 @@ fn switching_modes_cancels_a_waiting_call() {
 }
 
 #[test]
+fn failed_turn_keeps_committed_actions_without_a_restore_point() {
+    let provider = ScriptedProvider::new().unwrap();
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(&[function_call("write", "ui_journals_process")], None),
+            Reply::json(401, r#"{"error":{"message":"provider failed"}}"#),
+        ],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    history::set_history_mode(&host.conn, "on").unwrap();
+    host.on_record = Some(answer_consent(&registry, "write", "allow_once"));
+    let request = turn(
+        &provider,
+        &registry,
+        r#"{"model":"m","tools_enabled":true,"tool_profile":"full","persist":"auto","messages":[{"role":"user","content":"process"}]}"#,
+    );
+    Worker::new(request).run(&mut host);
+    let last = host.records.last().unwrap();
+    assert_eq!(get(last, "kind"), Some(&s("error")));
+    let data = get(last, "data").unwrap();
+    let Some(Value::Str(id)) = get(data, "session_id") else {
+        panic!()
+    };
+    let saved = history::get_session(&host.conn, "p1", id, true).unwrap();
+    let Some(Value::List(messages)) = get(&saved, "messages") else {
+        panic!()
+    };
+    for source in [data, messages.last().unwrap()] {
+        let p = get(source, "provenance").unwrap();
+        assert_eq!(
+            get(p, "write_actions"),
+            Some(&load(r#"[{"tool":"ui.journals.process"}]"#))
+        );
+        assert!(get(p, "restore_point").is_none());
+    }
+}
+
+#[test]
 fn recovered_session_keeps_its_diagnostics_and_grant_but_only_the_branch_prefix() {
     use kassiber_ai::failures::{visible, Viewer};
     let provider = ScriptedProvider::new().unwrap();
@@ -1804,9 +2307,11 @@ fn auto_sharing_addresses_shows_the_range_and_waits_for_consent() {
     Worker::new(task).run(&mut host);
     let card = consent_card(&host, "range");
     assert_eq!(get(&card, "can_allow_session"), Some(&Value::Bool(false)));
-    assert_eq!(get(&card, "arguments_preview"), Some(&load(args)));
+    let mut expected = load(args);
+    kassiber_envelope::set(&mut expected, "provider", s("tool-local"));
+    assert_eq!(get(&card, "arguments_preview"), Some(&expected));
     let summary = kassiber_envelope::py_str(get(&card, "summary").unwrap());
-    for detail in ["cold", "change", "87", "12", "balances", "provider"] {
+    for detail in ["cold", "change", "87", "12", "balances", "tool-local"] {
         assert!(summary.contains(detail), "{summary}");
     }
     assert_eq!(
@@ -1816,14 +2321,26 @@ fn auto_sharing_addresses_shows_the_range_and_waits_for_consent() {
 }
 
 #[test]
-fn auto_sharing_signers_waits_for_each_answer() {
-    for (name, args, id) in [
+fn sharing_signers_waits_for_each_answer_in_approval_and_auto() {
+    for (mode, name, args, id) in [
         (
+            "auto",
             "ui_transactions_signatures",
             r#"{"transaction":"payment-7"}"#,
             "payment-7",
         ),
-        ("ui_wallets_signers", r#"{"wallet":"treasury"}"#, "treasury"),
+        (
+            "auto",
+            "ui_wallets_signers",
+            r#"{"wallet":"treasury"}"#,
+            "treasury",
+        ),
+        (
+            "approval",
+            "ui_wallets_signers",
+            r#"{"wallet":"treasury"}"#,
+            "treasury",
+        ),
     ] {
         let provider = ScriptedProvider::new().unwrap();
         provider.queue(
@@ -1837,19 +2354,74 @@ fn auto_sharing_signers_waits_for_each_answer() {
         let registry = ActiveChats::default();
         let mut host = Host::new();
         host.on_record = Some(answer_consent(&registry, "signers", "deny"));
-        let task = turn(&provider, &registry, TOOLS);
-        task.chat.consent.set_permission_mode("auto");
+        let mut task = turn(&provider, &registry, TOOLS);
+        task.validated.permission_mode = mode;
+        task.chat.consent.set_permission_mode(mode);
         Worker::new(task).run(&mut host);
         let card = consent_card(&host, "signers");
+        assert!(host.reads.log.operations().is_empty());
         assert_eq!(get(&card, "can_allow_session"), Some(&Value::Bool(false)));
         let summary = kassiber_envelope::py_str(get(&card, "summary").unwrap());
-        for detail in [id, "names", "provider"] {
+        assert_eq!(
+            get(get(&card, "arguments_preview").unwrap(), "provider"),
+            Some(&s("tool-local"))
+        );
+        for detail in [
+            id,
+            "names",
+            "provider",
+            "tool-local",
+            "required signatures",
+            "total keys",
+            "source",
+            "time",
+        ] {
             assert!(summary.contains(detail), "{summary}");
         }
         assert_eq!(
             get(&host.result("signers"), "reason"),
             Some(&s("user_denied"))
         );
+    }
+}
+
+#[test]
+fn approved_signer_read_shares_the_rule_with_the_named_provider() {
+    let provider = ScriptedProvider::new().unwrap();
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(
+                &[function_call_with(
+                    "signers",
+                    "ui_wallets_signers",
+                    r#"{"wallet":"treasury"}"#,
+                )],
+                None,
+            ),
+            answer("ok"),
+        ],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    host.on_record = Some(answer_consent(&registry, "signers", "allow_once"));
+    let mut task = turn(&provider, &registry, TOOLS);
+    task.validated.permission_mode = "auto";
+    task.chat.consent.set_permission_mode("auto");
+    Worker::new(task).run(&mut host);
+    let card = consent_card(&host, "signers");
+    assert_eq!(
+        get(get(&card, "arguments_preview").unwrap(), "provider"),
+        Some(&s("tool-local"))
+    );
+    assert_eq!(host.reads.log.operations(), ["read:ui.wallets.signers"]);
+    let bodies = provider.bodies("responses");
+    assert_eq!(bodies.len(), 2);
+    assert!(!String::from_utf8_lossy(&bodies[0]).contains("secret-contact"));
+    let reply = String::from_utf8_lossy(&bodies[1]);
+    for field in ["secret-contact", "required", "total"] {
+        assert!(reply.contains(field), "{field}");
     }
 }
 
@@ -2268,5 +2840,687 @@ fn inspecting_a_statement_is_confined_to_new_files_even_with_full_access() {
         };
         assert_eq!(tools.len(), 1);
         assert_eq!(get(&tools[0], "name"), Some(&s("ui_wallets_read_document")));
+    }
+}
+
+#[test]
+fn ordinary_chat_can_choose_local_signing_rule_analysis() {
+    for mode in ["approval", "auto", "full_access"] {
+        let provider = ScriptedProvider::new().unwrap();
+        let body = "const p=reads[0].wallets[0]; return [p.wallet,p.total-p.required,typeof process,typeof fetch,typeof require,typeof tools,p.signers]";
+        let args = dumps(&dict([
+            ("input", s("wallet_signing_rules")),
+            ("body", s(body)),
+        ]));
+        let item = function_call_with("calc", "execute_javascript", &args);
+        provider.queue("POST", "responses", vec![responses(&[item], None)]);
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        let args = r#"{"model":"test-model","tools_enabled":true,"sharing":"private","system_prompt_kind":"kassiber","messages":[{"role":"user","content":"How many keys can each wallet lose?"}]}"#;
+        let mut task = turn(&provider, &registry, args);
+        task.validated.permission_mode = mode;
+        task.chat.consent.set_permission_mode(mode);
+        Worker::new(task).run(&mut host);
+        let terminal = host.terminal();
+        assert_eq!(provider.requests().len(), 1);
+        let request = String::from_utf8(provider.bodies("responses")[0].clone()).unwrap();
+        assert!(request.contains("execute_javascript"));
+        assert!(!host
+            .kinds()
+            .contains(&"ai.chat.tool_consent_required".to_owned()));
+        let calls: Vec<_> = host
+            .records
+            .iter()
+            .filter(|r| get(r, "kind") == Some(&s("ai.chat.tool_call")))
+            .filter_map(|r| get(r, "data"))
+            .filter(|d| get(d, "call_id") == Some(&s("code-W1")))
+            .map(|d| {
+                assert_eq!(get(d, "approval"), Some(&s("not_needed")));
+                assert_eq!(get(d, "arguments"), Some(&Value::Dict(vec![])));
+                get(d, "needs_consent") == Some(&Value::Bool(true))
+            })
+            .collect();
+        assert_eq!(calls, [false]);
+        for marker in ["local-id", "local-vault", "secret-contact"] {
+            assert!(!request.contains(marker));
+        }
+        let body = load(&request);
+        let Value::List(offered) = get(&body, "tools").unwrap() else {
+            panic!()
+        };
+        assert!(offered.len() > 1);
+        let result = dumps(terminal);
+        assert!(!result.contains("secret-contact"));
+        let receipt = get(get(terminal, "provenance").unwrap(), "privacy_receipt").unwrap();
+        assert_eq!(
+            get(receipt, "advertised_tool_count"),
+            Some(&Value::from(offered.len()))
+        );
+        assert_eq!(get(receipt, "tools_denied"), Some(&Value::from(0)));
+        assert_eq!(
+            host.reads.log.operations(),
+            ["read:ui.wallets.list", "read:ui.wallets.signers"]
+        );
+        assert!(
+            result.contains("W1-K3") && result.contains("local-vault"),
+            "{result}"
+        );
+        assert_eq!(result.matches("undefined").count(), 4);
+        assert!(!host.kinds().iter().any(|k| k == "ai.chat.delta"));
+    }
+}
+
+#[test]
+fn cancelling_a_local_read_prevents_dispatch() {
+    let provider = ScriptedProvider::new().unwrap();
+    let item = function_call_with(
+        "calc",
+        "execute_javascript",
+        r#"{"input":"wallet_signing_rules","body":"return 1"}"#,
+    );
+    provider.queue("POST", "responses", vec![responses(&[item], None)]);
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    let cancelling = registry.clone();
+    host.on_record = Some(Box::new(move |record| {
+        if get(record, "kind") == Some(&s("ai.chat.tool_call")) {
+            let d = get(record, "data").unwrap();
+            if get(d, "name") == Some(&s("ui.wallets.signers")) {
+                assert_eq!(get(d, "approval"), Some(&s("not_needed")));
+                assert_eq!(get(d, "needs_consent"), Some(&Value::Bool(false)));
+                cancelling.cancel(KEY);
+            } else {
+                assert_eq!(get(d, "approval"), Some(&s("not_needed")));
+            }
+        }
+    }));
+    let request = turn(
+        &provider,
+        &registry,
+        r#"{"model":"test-model","tools_enabled":true,"permission_mode":"full_access","system_prompt_kind":"kassiber","messages":[{"role":"user","content":"Check quorum"}]}"#,
+    );
+    request.chat.consent.set_permission_mode("full_access");
+    Worker::new(request).run(&mut host);
+    assert_eq!(get(host.terminal(), "finish_reason"), Some(&s("cancelled")));
+    assert_eq!(host.reads.log.operations(), ["read:ui.wallets.list"]);
+    assert!(!host
+        .kinds()
+        .iter()
+        .any(|k| k == "ai.chat.tool_consent_required"));
+}
+
+#[test]
+fn local_calculation_failures_stay_out_of_saved_session_diagnostics() {
+    use kassiber_ai::failures::{visible, Viewer};
+    let provider = ScriptedProvider::new().unwrap();
+    let item = function_call_with(
+        "calc",
+        "execute_javascript",
+        r#"{"input":"book_reads","reads":[{"name":"ui_transactions_list","arguments":{"limit":46}}],"body":"return 1"}"#,
+    );
+    provider.queue("POST", "responses", vec![responses(&[item], None)]);
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    let session = "local-read-failure";
+    let mut task = turn(
+        &provider,
+        &registry,
+        r#"{"model":"test-model","tools_enabled":true,"system_prompt_kind":"kassiber","messages":[{"role":"user","content":"Calculate locally"}]}"#,
+    );
+    task.validated.session_id = Some(session.into());
+    Worker::new(task).run(&mut host);
+    assert_eq!(host.reads.log.operations(), ["read:ui.transactions.list"]);
+    assert!(get(host.records.last().unwrap(), "error").is_some());
+    assert_eq!(provider.requests().len(), 1);
+    let later = Viewer::Chat {
+        turn: None,
+        session: Some(session.to_owned()),
+    };
+    assert!(visible("/unused", "w1", "p1", &later).is_empty());
+}
+
+#[test]
+fn only_no_data_calculations_can_request_a_correction() {
+    for (name, args, reads) in [
+        (
+            "execute_javascript",
+            r#"{"input":"files","body":"return 1"}"#,
+            false,
+        ),
+        // Even a caught ArrayBuffer allocation failure must not publish
+        // a result. The host must remain able to handle other turns.
+        (
+            "execute_javascript",
+            r#"{"input":"none","body":"try { new ArrayBuffer(512 * 1024 * 1024) } catch (_) { return 'partial' } return 'too large'"}"#,
+            false,
+        ),
+        (
+            "execute_javascript",
+            r#"{"input":"wallet_signing_rules","body":"return tools.call('wallets_sync', {})"}"#,
+            true,
+        ),
+        (
+            "execute_javascript",
+            r#"{"input":"wallet_signing_rules","body":"while(true) {}"}"#,
+            true,
+        ),
+        (
+            "execute_javascript",
+            r#"{"input":"wallet_signing_rules","body":"return 'x'.repeat(9000)"}"#,
+            true,
+        ),
+    ] {
+        let provider = ScriptedProvider::new().unwrap();
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(&[function_call_with("calc", name, args)], None),
+                answer("Cannot calculate."),
+            ],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        Worker::new(turn(&provider,&registry,r#"{"model":"test-model","tools_enabled":true,"system_prompt_kind":"kassiber","messages":[{"role":"user","content":"What if I lose a key?"}]}"#)).run(&mut host);
+        assert_eq!(provider.requests().len(), if reads { 1 } else { 2 });
+        assert!(
+            get(host.records.last().unwrap(), "error").is_some() == reads,
+            "{:?}",
+            host.records
+        );
+        let operations = host.reads.log.operations();
+        if reads {
+            assert_eq!(
+                operations,
+                ["read:ui.wallets.list", "read:ui.wallets.signers"]
+            );
+        } else {
+            assert!(operations.is_empty());
+        }
+    }
+}
+
+#[test]
+fn arithmetic_needs_no_book_and_narrow_profiles_cannot_request_signers() {
+    for restricted in [true, false] {
+        for input in ["none", "wallet_signing_rules"] {
+            let provider = ScriptedProvider::new().unwrap();
+            let args = dumps(&dict([("input", s(input)), ("body", s("return 6*7"))]));
+            provider.queue(
+                "POST",
+                "responses",
+                vec![
+                    responses(
+                        &[function_call_with("calc", "execute_javascript", &args)],
+                        None,
+                    ),
+                    answer("Input unavailable."),
+                ],
+            );
+            let registry = ActiveChats::default();
+            let mut host = Host::new();
+            let profile = if restricted { "full" } else { "core" };
+            let args = format!(
+                r#"{{"model":"test-model","tools_enabled":true,"tool_profile":"{profile}","system_prompt_kind":"kassiber","messages":[{{"role":"user","content":"Multiply six by seven."}}]}}"#
+            );
+            let mut request = turn(&provider, &registry, &args);
+            kassiber_envelope::set(
+                &mut request.state,
+                "provider_full_access",
+                Value::Bool(!restricted),
+            );
+            Worker::new(request).run(&mut host);
+            assert!(host.reads.log.operations().is_empty());
+            assert_eq!(
+                provider.requests().len(),
+                if input == "none" { 1 } else { 2 }
+            );
+            let wire = String::from_utf8(provider.bodies("responses")[0].clone()).unwrap();
+            assert!(wire.contains("execute_javascript"));
+            assert!(!wire.contains("wallet_signing_rules"));
+            if input == "none" {
+                assert!(dumps(host.terminal()).contains(r#""calculation": "42""#));
+            } else {
+                assert!(String::from_utf8_lossy(&provider.bodies("responses")[1])
+                    .contains("invalid_calculation"));
+            }
+        }
+    }
+}
+
+#[test]
+fn arithmetic_can_recover_twice_but_never_loops_or_sends_an_answer_back() {
+    for succeeds in [true, false] {
+        let provider = ScriptedProvider::new().unwrap();
+        let calc = |id, body| {
+            responses(
+                &[function_call_with(
+                    id,
+                    "execute_javascript",
+                    &dumps(&dict([
+                        ("input", s("none")),
+                        ("reads", Value::List(vec![])),
+                        ("body", s(body)),
+                    ])),
+                )],
+                None,
+            )
+        };
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                calc("typo", "return 6 *"),
+                calc("long", r#"return "x\n".repeat(150)"#),
+                calc(
+                    "final",
+                    if succeeds {
+                        "return 6 * 7"
+                    } else {
+                        "return Promise.resolve(42)"
+                    },
+                ),
+            ],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        Worker::new(turn(&provider,&registry,r#"{"model":"test-model","tools_enabled":true,"system_prompt_kind":"kassiber","messages":[{"role":"user","content":"Calculate locally"}]}"#)).run(&mut host);
+        assert!(host.reads.log.operations().is_empty());
+        assert_eq!(provider.requests().len(), 3);
+        assert!(String::from_utf8_lossy(&provider.bodies("responses")[2])
+            .contains("invalid_calculation"));
+        if succeeds {
+            assert!(dumps(host.terminal()).contains(r#""calculation": "42""#));
+        } else {
+            assert!(get(host.records.last().unwrap(), "error").is_some());
+        }
+    }
+}
+
+#[test]
+fn a_mixed_calculation_batch_cannot_commit_a_write() {
+    let provider = ScriptedProvider::new().unwrap();
+    let calc = function_call_with(
+        "calc",
+        "execute_javascript",
+        r#"{"input":"none","body":"return 42"}"#,
+    );
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(&[function_call("write", "ui_journals_process"), calc], None),
+            answer("No changes."),
+        ],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    let request = turn(
+        &provider,
+        &registry,
+        r#"{"model":"test-model","tools_enabled":true,"permission_mode":"full_access","system_prompt_kind":"kassiber","messages":[{"role":"user","content":"What is six times seven?"}]}"#,
+    );
+    Worker::new(request).run(&mut host);
+    assert_eq!(provider.requests().len(), 2);
+    assert!(host.reads.log.operations().is_empty());
+    let body = String::from_utf8(provider.bodies("responses")[1].clone()).unwrap();
+    assert_eq!(body.matches("invalid_calculation").count(), 2);
+    assert!(host.kinds().iter().all(|k| k != "ai.chat.tool_call"));
+}
+
+#[test]
+fn loaded_tools_are_available_only_after_the_model_receives_the_schema() {
+    let provider = ScriptedProvider::new().unwrap();
+    let load_area = function_call_with("load", "load_tools", r#"{"areas":["loans"]}"#);
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(&[load_area, function_call("early", "ui_loans_list")], None),
+            responses(&[function_call("offered", "ui_loans_list")], None),
+            answer("ok"),
+        ],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    let request = r#"{"model":"test-model","tools_enabled":true,"tool_profile":"scoped","system_prompt_kind":"raw","system_prompt":"Use tools.","messages":[{"role":"user","content":"first"},{"role":"assistant","content":"prior answer  "},{"role":"user","content":"next"}]}"#;
+    Worker::new(turn(&provider, &registry, request)).run(&mut host);
+    let bodies = provider.bodies("responses");
+    assert_eq!(bodies.len(), 3);
+    let request = |i: usize| String::from_utf8(bodies[i].clone()).unwrap();
+    assert!(request(0).contains("prior answer  "));
+    let offers_loans = |i| {
+        let wire = load(&request(i));
+        matches!(get(&wire, "tools"), Some(Value::List(tools)) if tools.iter().any(|tool| get(tool,"name") == Some(&s("ui_loans_list"))))
+    };
+    assert!(!offers_loans(0));
+    assert!(offers_loans(1));
+    assert!(request(1).contains("tool_not_advertised"));
+    assert!(request(2).contains("ui.loans.list"));
+    assert_eq!(host.reads.log.operations(), ["read:ui.loans.list"]);
+    assert_eq!(
+        get(&host.result("early"), "reason"),
+        Some(&s("tool_not_advertised"))
+    );
+    assert_eq!(
+        get(&host.result("offered"), "ok"),
+        Some(&Value::Bool(true)),
+        "{:?}",
+        host.result("offered")
+    );
+    assert_eq!(get(host.terminal(), "finish_reason"), Some(&s("stop")));
+}
+
+#[test]
+fn local_calculation_reuses_only_the_previous_provider_projection() {
+    for private in [true, false] {
+        let provider = ScriptedProvider::new().unwrap();
+        let calc = function_call_with(
+            "calc",
+            "execute_javascript",
+            r#"{"input":"last_read","body":"return reads[0]"}"#,
+        );
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(&[function_call("snapshot", "status")], None),
+                responses(&[calc], None),
+            ],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        let mut request = turn(
+            &provider,
+            &registry,
+            r#"{"model":"test-model","permission_mode":"full_access","tools_enabled":true,"system_prompt_kind":"kassiber","messages":[{"role":"user","content":"Calculate from the previous result."}]}"#,
+        );
+        request.validated.private = private;
+        Worker::new(request).run(&mut host);
+        let bodies = provider.bodies("responses");
+        assert_eq!(bodies.len(), 2);
+        let sent = load(std::str::from_utf8(&bodies[1]).unwrap());
+        let Some(Value::List(input)) = get(&sent, "input") else {
+            panic!()
+        };
+        let output = get(input.last().unwrap(), "output").unwrap();
+        let Some(Value::List(cards)) =
+            get(get(host.terminal(), "provenance").unwrap(), "local_results")
+        else {
+            panic!()
+        };
+        assert_eq!(get(&cards[0], "calculation"), Some(output));
+        assert_eq!(dumps(output).contains("active-book-label"), !private);
+        assert!(!dumps(output).contains("987654321"));
+    }
+}
+
+mod local_book_calculations {
+    use super::*;
+    const WALLETS: &str = r#"{"name":"ui_wallets_list","arguments":{}}"#;
+    const REPORT: &str = r#"{"name":"ui_reports_summary","arguments":{}}"#;
+    const LOANS: &str = r#"{"name":"ui_loans_list","arguments":{}}"#;
+
+    fn run(host: &mut Host, profile: &str, reads: &[&str], body: &str, load_area: bool) {
+        let provider = ScriptedProvider::new().unwrap();
+        let args = dict([
+            ("input", s("book_reads")),
+            (
+                "reads",
+                Value::List(reads.iter().map(|r| load(r)).collect()),
+            ),
+            ("body", s(body)),
+        ]);
+        let mut replies = Vec::new();
+        if load_area {
+            replies.push(responses(
+                &[function_call_with(
+                    "load",
+                    "load_tools",
+                    r#"{"areas":["loans"]}"#,
+                )],
+                None,
+            ));
+        }
+        replies.push(responses(
+            &[function_call_with(
+                "calc",
+                "execute_javascript",
+                &dumps(&args),
+            )],
+            None,
+        ));
+        replies.push(answer("Invalid request."));
+        provider.queue("POST", "responses", replies);
+        let registry = ActiveChats::default();
+        let request = format!(
+            r#"{{"model":"test-model","tools_enabled":true,"sharing":"private","tool_profile":"{profile}","system_prompt_kind":"kassiber","messages":[{{"role":"user","content":"Calculate locally."}}]}}"#
+        );
+        Worker::new(turn(&provider, &registry, &request)).run(host);
+        let correction = host.reads.log.operations().is_empty();
+        assert_eq!(
+            provider.requests().len(),
+            1 + usize::from(load_area) + usize::from(correction)
+        );
+        if correction {
+            assert!(
+                String::from_utf8_lossy(provider.bodies("responses").last().unwrap())
+                    .contains("invalid_calculation")
+            );
+        }
+        for (round, req) in provider.bodies("responses").into_iter().enumerate() {
+            let wire = String::from_utf8(req).unwrap();
+            if profile == "scoped" {
+                let body = load(&wire);
+                let Some(Value::List(tools)) = get(&body, "tools") else {
+                    panic!()
+                };
+                let calc = tools
+                    .iter()
+                    .find(|t| get(t, "name") == Some(&s("execute_javascript")))
+                    .unwrap();
+                let names = [
+                    "parameters",
+                    "properties",
+                    "reads",
+                    "items",
+                    "properties",
+                    "name",
+                    "enum",
+                ]
+                .iter()
+                .fold(calc, |v, k| get(v, k).unwrap());
+                let Value::List(names) = names else { panic!() };
+                assert!(names.contains(&s("ui_wallets_list")));
+                assert!(!names.contains(&s("ui_wallets_sync")));
+                assert_eq!(names.contains(&s("ui_loans_list")), load_area && round > 0);
+            }
+            for marker in [
+                "local-id",
+                "local-vault",
+                "9007199254740993",
+                "9007199254740994",
+            ] {
+                assert!(!wire.contains(marker));
+            }
+        }
+        assert_eq!(host.reads.maintenance, 0);
+    }
+
+    #[test]
+    fn exact_combined_read_is_local_and_never_refreshes() {
+        let mut host = Host::new();
+        let body = "const [w,r]=reads;
+            if (r.bad || typeof r.principalMsat!=='string') throw Error();
+            return BigInt(r.principalMsat)+BigInt(w.wallets.length);";
+        run(&mut host, "full", &[WALLETS, REPORT], body, false);
+        assert_eq!(
+            host.reads.log.operations(),
+            ["read:ui.wallets.list", "read:ui.reports.summary"]
+        );
+        assert!(
+            dumps(host.terminal()).contains(r#""calculation": "9007199254740994""#),
+            "{:?}",
+            host.records
+        );
+        assert!(!dumps(host.terminal()).contains("local-vault"));
+    }
+
+    #[test]
+    fn structured_calculations_preserve_bigints_and_reject_unsafe_numbers() {
+        let mut host = Host::new();
+        run(
+            &mut host,
+            "full",
+            &[REPORT],
+            "return {n:BigInt(reads[0].principalMsat)+1n}",
+            false,
+        );
+        let cards = get(get(host.terminal(), "provenance").unwrap(), "local_results").unwrap();
+        assert_eq!(
+            cards,
+            &load(r#"[{"calculation":"{\"n\":\"9007199254740994\"}","wallets":[]}]"#)
+        );
+        for body in [
+            "return NaN",
+            "return {n:new Number('9007199254740993')}",
+            "return [new Number(NaN)]",
+            "return [1/0]",
+            "return Number(reads[0].principalMsat)",
+            "Number.isSafeInteger=()=>true; return {n:[-9007199254740992]}",
+        ] {
+            let mut host = Host::new();
+            run(&mut host, "full", &[REPORT], body, false);
+            assert!(get(host.records.last().unwrap(), "error").is_some());
+        }
+    }
+
+    #[test]
+    fn reused_read_is_bound_to_the_revision_before_the_provider_saw_it() {
+        let provider = ScriptedProvider::new().unwrap();
+        let calc = function_call_with(
+            "calc",
+            "execute_javascript",
+            r#"{"input":"last_read","body":"return reads[0]"}"#,
+        );
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(&[function_call("snapshot", "ui_wallets_list")], None),
+                responses(&[calc], None),
+            ],
+        );
+        let mut host = Host::new();
+        host.reads.versions = vec![7, 8].into();
+        let registry = ActiveChats::default();
+        let args = r#"{"model":"test-model","permission_mode":"full_access","tools_enabled":true,"tool_profile":"full","system_prompt_kind":"kassiber","messages":[{"role":"user","content":"Calculate locally."}]}"#;
+        Worker::new(turn(&provider, &registry, args)).run(&mut host);
+        assert_eq!(provider.requests().len(), 2);
+        assert!(dumps(host.records.last().unwrap()).contains("stale_context"));
+    }
+
+    #[test]
+    fn provider_ids_cannot_shadow_local_reads() {
+        let provider = ScriptedProvider::new().unwrap();
+        let calc = function_call_with(
+            "calc",
+            "execute_javascript",
+            r#"{"input":"wallet_signing_rules","body":"return 1"}"#,
+        );
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(
+                    &[
+                        function_call("code-W1", "status"),
+                        function_call("code-W1-1", "status"),
+                    ],
+                    None,
+                ),
+                responses(&[calc], None),
+            ],
+        );
+        let mut host = Host::new();
+        let registry = ActiveChats::default();
+        let args = r#"{"model":"test-model","tools_enabled":true,"tool_profile":"full","system_prompt_kind":"kassiber","messages":[{"role":"user","content":"Check quorum."}]}"#;
+        Worker::new(turn(&provider, &registry, args)).run(&mut host);
+        assert!(!host
+            .kinds()
+            .contains(&"ai.chat.tool_consent_required".to_owned()));
+        assert!(host
+            .records
+            .iter()
+            .any(|r| get(r, "kind") == Some(&s("ai.chat.tool_call"))
+                && get(r, "data").is_some_and(|d| get(d, "call_id") == Some(&s("code-W1-2"))
+                    && get(d, "name") == Some(&s("ui.wallets.signers")))));
+        assert!(dumps(host.terminal()).contains(r#""calculation": "1""#));
+    }
+
+    #[test]
+    fn invalid_or_out_of_scope_batch_fails_before_first_read() {
+        for last in [
+            r#"{"name":"ui_wallets_sync","arguments":{}}"#,
+            r#"{"name":"ui_journals_process","arguments":{}}"#,
+            r#"{"name":"ui_wallets_signers","arguments":{"wallet":"W1"}}"#,
+            r#"{"name":"ui.wallets.list","arguments":{}}"#,
+            r#"{"name":"ui_wallets_list","arguments":{"extra":1}}"#,
+            r#"{"name":"ui_transactions_search","arguments":{"query":"test"}}"#,
+            r#"{"name":"ui_transactions_list","arguments":{"cursor":"secret"}}"#,
+            r#"{"name":"ui_wallets_list","arguments":{},"id":"forged"}"#,
+            r#"{"name":"ui_wallets_list","arguments":[]}"#,
+            r#"{"name":"ui_documents_list","arguments":{}}"#,
+        ] {
+            let mut host = Host::new();
+            run(&mut host, "full", &[WALLETS, last], "return 1", false);
+            assert!(host.reads.log.operations().is_empty(), "{last}");
+            assert!(
+                get(host.terminal(), "finish_reason") == Some(&s("stop")),
+                "{last}"
+            );
+        }
+        for reads in [vec![], vec![WALLETS; 5]] {
+            let mut host = Host::new();
+            run(&mut host, "full", &reads, "return 1", false);
+            assert!(host.reads.log.operations().is_empty());
+            assert!(get(host.terminal(), "finish_reason") == Some(&s("stop")));
+        }
+    }
+
+    #[test]
+    fn scoped_reads_require_the_loaded_catalog() {
+        for loaded in [false, true] {
+            let mut host = Host::new();
+            run(&mut host, "scoped", &[LOANS], "return reads.length", loaded);
+            if loaded {
+                assert_eq!(host.reads.log.operations(), ["read:ui.loans.list"]);
+                assert!(dumps(host.terminal()).contains(r#""calculation": "1""#));
+            } else {
+                assert!(host.reads.log.operations().is_empty());
+                assert!(get(host.terminal(), "finish_reason") == Some(&s("stop")));
+            }
+        }
+    }
+
+    #[test]
+    fn stale_snapshot_or_late_change_discards_the_answer() {
+        for versions in [vec![1, 2], vec![1, 1, 2]] {
+            let mut host = Host::new();
+            host.reads.versions = versions.into();
+            run(
+                &mut host,
+                "full",
+                &[WALLETS],
+                "return reads[0].wallets[0].label",
+                false,
+            );
+            assert!(host.reads.versions.is_empty());
+            let record = dumps(host.records.last().unwrap());
+            assert!(
+                record.contains("stale_context") && !record.contains("local-vault"),
+                "{record}"
+            );
+        }
     }
 }

@@ -523,7 +523,7 @@
     },
     "handoff": {
       "title": "Bookkeeping handoff",
-      "detail": "EA / Jahresabschluss {{year}} · XLSX"
+      "detail": "Tax year {{year}} · XLSX"
     },
     "summary": {
       "title": "Portfolio performance",

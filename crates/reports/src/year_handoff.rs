@@ -228,6 +228,12 @@ impl Period {
             .ok_or_else(|| AppError::new("internal_error", "date value out of range"))?;
         Ok((date[..4].parse().unwrap(), date[..10].into()))
     }
+    fn day_before(&self, boundary: &str) -> Result<String> {
+        let last = kassiber_rates::time::parse(boundary)
+            .and_then(|at| kassiber_rates::time::format(at - 1_000_000))
+            .ok_or_else(|| AppError::new("internal_error", "date value out of range"))?;
+        Ok(self.date(&last)?.1)
+    }
     fn position(&self, raw: &str) -> Result<i64> {
         Ok((self.date(raw)?.0 - self.year).signum())
     }
@@ -273,7 +279,10 @@ fn apply_to(
     });
     apply(holding, row, amounts)
 }
-fn allocate(holdings: &Holdings) -> Result<(BTreeMap<Key, Decimal>, BTreeMap<String, Decimal>)> {
+fn allocate(
+    holdings: &Holdings,
+    wallet_basis: &wallet_basis::WalletBasis,
+) -> Result<(BTreeMap<Key, Decimal>, BTreeMap<String, Decimal>)> {
     let mut quantities: BTreeMap<String, BigInt> = BTreeMap::new();
     let mut bases: BTreeMap<String, Decimal> = BTreeMap::new();
     let mut ordered: Vec<_> = holdings.iter().collect();
@@ -285,7 +294,9 @@ fn allocate(holdings: &Holdings) -> Result<(BTreeMap<Key, Decimal>, BTreeMap<Str
     let mut allocated = BTreeMap::new();
     for (key, holding) in holdings {
         let asset = &key.1;
-        let basis = if holding.stored > 0.into() && quantities[asset] > 0.into() {
+        let basis = if let Some(exact) = wallet_basis.exact(&key.0, asset) {
+            exact
+        } else if holding.stored > 0.into() && quantities[asset] > 0.into() {
             bases[asset]
                 .mul(&decimal(&s(holding.stored.to_string()))?, &DECIMAL)
                 .map_err(arithmetic)?
@@ -423,7 +434,7 @@ pub(super) fn build(
     if matches!(value(args, "year"), Value::Null) {
         return Err(AppError::new(
             "validation",
-            "--year is required for Austrian E 1kv export",
+            "--year is required for the annual handoff",
         ));
     }
     let period = Period::of(
@@ -517,6 +528,24 @@ pub(super) fn build(
         );
     }
     let journal = rows(conn,"SELECT je.*,COALESCE(t.external_id,'') AS external_id,w.label AS wallet,CASE WHEN je.entry_type IN ('disposal','income') AND COALESCE(t.taxability_override,1)!=0 AND COALESCE(je.at_category,'')!='neu_swap' THEN 1 ELSE 0 END AS in_capital_gains_report FROM journal_entries je JOIN wallets w ON w.id=je.wallet_id LEFT JOIN transactions t ON t.id=je.transaction_id WHERE je.profile_id=? ORDER BY je.occurred_at,je.created_at,je.id",[&id])?;
+    let scope = kassiber_pytext::lower(kassiber_pytext::strip(&text(
+        &profile,
+        "cost_basis_pool_scope",
+    )));
+    let last_local_date = period.day_before(&period.end)?;
+    let mut start_basis =
+        wallet_basis::WalletBasis::new(&scope, &period.day_before(&period.start)?);
+    let mut end_basis = wallet_basis::WalletBasis::new(&scope, &last_local_date);
+    if start_basis.enabled || end_basis.enabled {
+        for row in rows(conn, "SELECT w.label AS wallet, h.asset, h.cost_basis FROM journal_wallet_holdings h JOIN wallets w ON w.id=h.wallet_id WHERE h.profile_id=?", [&id])? {
+            let wallet = text(&row, "wallet");
+            let asset = Asset::new(&text(&row, "asset")).id;
+            if let Some(cost) = optional(&row, "cost_basis")? {
+                start_basis.stored(&wallet, &asset, &cost)?;
+                end_basis.stored(&wallet, &asset, &cost)?;
+            }
+        }
+    }
     let mut opening = Holdings::new();
     let mut closing = Holdings::new();
     let mut roll: BTreeMap<String, Movement> = BTreeMap::new();
@@ -561,6 +590,11 @@ pub(super) fn build(
             fact.categories.insert(text(row, "at_category"));
         }
         if position > 0 {
+            if start_basis.enabled || end_basis.enabled {
+                let id = Asset::new(&text(row, "asset")).id;
+                start_basis.later(&id);
+                end_basis.later(&id);
+            }
             continue;
         }
         let mut amounts = ["fiat_value", "cost_basis", "proceeds", "gain_loss"]
@@ -572,6 +606,20 @@ pub(super) fn build(
         }
         let a = asset(&text(row, "asset"));
         let key = (text(row, "wallet"), a.id.clone());
+        if start_basis.enabled || end_basis.enabled {
+            let delta = wallet_basis::delta(
+                &kind,
+                number(row, "quantity") < 0.into(),
+                amounts["cost_basis"].clone(),
+                amounts["fiat_value"].clone(),
+            )?;
+            end_basis.record(&key.0, &key.1, &kind, &occurred, &delta)?;
+            if position < 0 {
+                start_basis.record(&key.0, &key.1, &kind, &occurred, &delta)?;
+            } else {
+                start_basis.later(&key.1);
+            }
+        }
         apply_to(&mut closing, key.clone(), row, &amounts)?;
         if position < 0 {
             apply_to(&mut opening, key, row, &amounts)?;
@@ -746,12 +794,6 @@ pub(super) fn build(
     let mut activity: BTreeMap<String, Activity> = BTreeMap::new();
     let mut transactions = Vec::new();
     for (source, row) in observed.iter().zip(exports) {
-        let act = activity.entry(text(source, "wallet")).or_default();
-        if act.first.is_empty() {
-            act.first = text(source, "occurred_at");
-        }
-        act.last = text(source, "occurred_at");
-        act.assets.insert(asset(&text(source, "asset")).code);
         let position = period.position(&text(source, "occurred_at"))?;
         if position > 0 {
             continue;
@@ -775,6 +817,12 @@ pub(super) fn build(
             *observed_open.entry(key).or_default() += delta;
             continue;
         }
+        let act = activity.entry(text(source, "wallet")).or_default();
+        if act.first.is_empty() {
+            act.first = text(source, "occurred_at");
+        }
+        act.last = text(source, "occurred_at");
+        act.assets.insert(a.code.clone());
         act.count += 1;
         let flow = flows.entry(key).or_default();
         if outbound {
@@ -876,8 +924,8 @@ pub(super) fn build(
         transactions.push(output);
     }
     let excluded = excluded(conn, &profile, &period)?;
-    let (opening_basis, opening_pool) = allocate(&opening)?;
-    let (closing_basis, closing_pool) = allocate(&closing)?;
+    let (opening_basis, opening_pool) = allocate(&opening, &start_basis)?;
+    let (closing_basis, closing_pool) = allocate(&closing, &end_basis)?;
     let asset_ids: BTreeSet<_> = opening
         .keys()
         .chain(closing.keys())
@@ -1173,6 +1221,7 @@ pub(super) fn build(
     if !fallback.is_empty() {
         warnings.push(s(format!("Year-end market value uses the last transaction price for {}, not a market rate at year end. Sync or set a rate before valuing holdings.",joined(&fallback))));
     }
+    let first_local_date = period.date(&period.start)?.1;
     let tax_year = period.book.map(|book| {
         dict([
             ("start", s(book.start_text())),
@@ -1184,6 +1233,8 @@ pub(super) fn build(
         ("profile", profile),
         ("year", Value::Int(period.year.into())),
         ("calendar", s(period.calendar())),
+        ("first_local_date", s(first_local_date)),
+        ("last_local_date", s(last_local_date)),
         ("period_start", s(period.start)),
         ("period_end", s(period.end)),
         ("generated_at", s(sources.now(conn)?)),

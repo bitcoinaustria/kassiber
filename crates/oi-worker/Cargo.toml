@@ -1,0 +1,26 @@
+[workspace]
+
+[package]
+name = "kassiber-oi"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+oi-kit-agent = { git = "https://github.com/aaif-goose/goose", rev = "1e8021b9d08d997240476e260dbf1ffa71e63626", default-features = false }
+oi-kit-provider-types = { git = "https://github.com/aaif-goose/goose", rev = "1e8021b9d08d997240476e260dbf1ffa71e63626", default-features = false }
+tokio = { version = "1", features = ["rt", "sync"] }
+tokio-util = "0.7"
+async-trait = "0.1"
+anyhow = "1"
+rmcp = { version = "3.9", default-features = false, features = ["server"] }
+serde_json = "1"
+futures = "0.3"
+boa_engine = { version = "=0.21.1", default-features = false }
+kassiber-ipc = { path = "../ipc" }
+
+[profile.dev]
+debug = 0
+
+[lints.rust]
+unsafe_code = "forbid"

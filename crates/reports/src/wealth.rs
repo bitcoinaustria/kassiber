@@ -434,8 +434,7 @@ pub fn report(
             raw
         }
     };
-    let per_wallet_basis = pool_scope == "wallet"
-        || (pool_scope == "global_then_wallet" && as_of_day.as_str() >= "2025-01-01");
+    let mut wallet_basis = wallet_basis::WalletBasis::new(&pool_scope, &as_of_day);
 
     // Inspect wallet catalog for metadata (label, kind, chain).
     let wallet_rows = rows(
@@ -604,15 +603,6 @@ pub fn report(
 
     // Per-(wallet_id, asset) exact quantities (msat) and optional wallet-level basis.
     let mut wallet_qty: BTreeMap<(String, String), i128> = BTreeMap::new();
-    let mut wallet_basis: BTreeMap<(String, String), Decimal> = BTreeMap::new();
-    // Engine-persisted per-wallet holdings basis (transition- and transfer-aware
-    // whenever no journal entries exist at or after `cutoff` for an asset).
-    let mut stored_wallet_basis: BTreeMap<(String, String), Decimal> = BTreeMap::new();
-    let mut stored_wallet_assets: BTreeSet<String> = BTreeSet::new();
-    // Assets with entries at/after cutoff, pre-2025 entries, or self-transfers.
-    let mut asset_has_post_cutoff: BTreeSet<String> = BTreeSet::new();
-    let mut asset_has_pre_2025: BTreeSet<String> = BTreeSet::new();
-    let mut asset_has_transfers: BTreeSet<String> = BTreeSet::new();
     // Global per-asset total quantity & basis across ALL wallets (needed for global pool avg cost).
     let mut global_asset_qty: BTreeMap<String, i128> = BTreeMap::new();
     let mut global_asset_basis: BTreeMap<String, Decimal> = BTreeMap::new();
@@ -621,7 +611,7 @@ pub fn report(
     let mut regime_resolved = false;
 
     let data_source = if journals_usable {
-        if per_wallet_basis {
+        if wallet_basis.enabled {
             let wh_rows = rows(
                 conn,
                 "SELECT wallet_id, asset, cost_basis FROM journal_wallet_holdings WHERE profile_id = ?",
@@ -634,11 +624,7 @@ pub fn report(
                     continue;
                 }
                 if let Some(cb) = exit_tax::exact(row, "cost_basis")? {
-                    stored_wallet_assets.insert(asset.clone());
-                    let entry = stored_wallet_basis
-                        .entry((wid, asset))
-                        .or_insert_with(Decimal::zero);
-                    *entry = entry.add(&cb, &DECIMAL).map_err(arithmetic)?;
+                    wallet_basis.stored(&wid, &asset, &cb)?;
                 }
             }
         }
@@ -660,42 +646,23 @@ pub fn report(
                 continue;
             }
             if instant >= cutoff {
-                asset_has_post_cutoff.insert(asset);
+                wallet_basis.later(&asset);
                 continue;
-            }
-            if at.as_str() < "2025-01-01T00:00:00Z" {
-                asset_has_pre_2025.insert(asset.clone());
             }
             let kind = text(row, "entry_type");
             let qty_msat = i128::from(int(row, "quantity"));
             let wallet_id = text(row, "wallet_id");
             let basis_opt = exit_tax::exact(row, "cost_basis")?;
             let fiat_opt = exit_tax::exact(row, "fiat_value")?;
-            let basis_delta = if kind == "income" {
-                Decimal::zero()
-            } else if qty_msat >= 0 {
-                basis_opt.or(fiat_opt).unwrap_or_else(Decimal::zero)
-            } else {
-                basis_opt
-                    .unwrap_or_else(Decimal::zero)
-                    .neg(&DECIMAL)
-                    .map_err(arithmetic)?
-            };
+            let basis_delta = wallet_basis::delta(&kind, qty_msat < 0, basis_opt, fiat_opt)?;
 
             if !wallet_id.is_empty() && !["income", "transfer_fee"].contains(&kind.as_str()) {
                 *wallet_qty
                     .entry((wallet_id.clone(), asset.clone()))
                     .or_insert(0) += qty_msat;
             }
-            if !wallet_id.is_empty() && kind != "income" {
-                let entry = wallet_basis
-                    .entry((wallet_id.clone(), asset.clone()))
-                    .or_insert_with(Decimal::zero);
-                *entry = entry.add(&basis_delta, &DECIMAL).map_err(arithmetic)?;
-            }
-
+            wallet_basis.record(&wallet_id, &asset, &kind, &at, &basis_delta)?;
             if ["transfer_in", "transfer_out"].contains(&kind.as_str()) {
-                asset_has_transfers.insert(asset);
                 continue;
             }
             if kind == "income" {
@@ -949,37 +916,6 @@ pub fn report(
             if bitcoin {
                 total_qty_msat += qty_msat;
             }
-            let exact_wallet_basis = |wid: &str, asset: &str| -> Option<Decimal> {
-                if !per_wallet_basis {
-                    return None;
-                }
-                if !asset_has_post_cutoff.contains(asset) && stored_wallet_assets.contains(asset) {
-                    return Some(
-                        stored_wallet_basis
-                            .get(&(wid.to_owned(), asset.to_owned()))
-                            .cloned()
-                            .unwrap_or_else(Decimal::zero)
-                            .max(Decimal::zero()),
-                    );
-                }
-                let entries_exact = (pool_scope == "wallet"
-                    && !asset_has_transfers.contains(asset))
-                    || (pool_scope == "global_then_wallet"
-                        && as_of_day.as_str() >= "2025-01-01"
-                        && !asset_has_pre_2025.contains(asset)
-                        && !asset_has_transfers.contains(asset));
-                if entries_exact {
-                    Some(
-                        wallet_basis
-                            .get(&(wid.to_owned(), asset.to_owned()))
-                            .cloned()
-                            .unwrap_or_else(Decimal::zero)
-                            .max(Decimal::zero()),
-                    )
-                } else {
-                    None
-                }
-            };
             let basis_opt = if !journals_usable {
                 None
             } else if wallet_filter.is_none() {
@@ -992,7 +928,7 @@ pub fn report(
             } else if let Some(exact_sum) = filtered_wallet_qty
                 .keys()
                 .filter(|(_, a)| a == asset)
-                .map(|(wid, a)| exact_wallet_basis(wid, a))
+                .map(|(wid, a)| wallet_basis.exact(wid, a))
                 .collect::<Option<Vec<Decimal>>>()
             {
                 let mut sum = Decimal::zero();
@@ -1033,36 +969,6 @@ pub fn report(
     }
 
     // Build per-wallet (or grouped custody-class in privacy mode) holdings rows.
-    let exact_wallet_basis = |wid: &str, asset: &str| -> Option<Decimal> {
-        if !per_wallet_basis {
-            return None;
-        }
-        if !asset_has_post_cutoff.contains(asset) && stored_wallet_assets.contains(asset) {
-            return Some(
-                stored_wallet_basis
-                    .get(&(wid.to_owned(), asset.to_owned()))
-                    .cloned()
-                    .unwrap_or_else(Decimal::zero)
-                    .max(Decimal::zero()),
-            );
-        }
-        let entries_exact = (pool_scope == "wallet" && !asset_has_transfers.contains(asset))
-            || (pool_scope == "global_then_wallet"
-                && as_of_day.as_str() >= "2025-01-01"
-                && !asset_has_pre_2025.contains(asset)
-                && !asset_has_transfers.contains(asset));
-        if entries_exact {
-            Some(
-                wallet_basis
-                    .get(&(wid.to_owned(), asset.to_owned()))
-                    .cloned()
-                    .unwrap_or_else(Decimal::zero)
-                    .max(Decimal::zero()),
-            )
-        } else {
-            None
-        }
-    };
     let mut any_wallet_basis_allocated = false;
     let mut wallet_holdings = Vec::new();
     if privacy {
@@ -1086,7 +992,7 @@ pub fn report(
             };
             let (basis_opt, allocated) = if !include_valuation || !journals_usable {
                 (None, false)
-            } else if let Some(b) = exact_wallet_basis(wid, asset) {
+            } else if let Some(b) = wallet_basis.exact(wid, asset) {
                 (Some(b), false)
             } else {
                 any_wallet_basis_allocated = true;
@@ -1177,7 +1083,7 @@ pub fn report(
             };
             let (basis_opt, allocated) = if !include_valuation || !journals_usable {
                 (None, false)
-            } else if let Some(b) = exact_wallet_basis(wid, asset) {
+            } else if let Some(b) = wallet_basis.exact(wid, asset) {
                 (Some(b), false)
             } else {
                 any_wallet_basis_allocated = true;
@@ -1284,7 +1190,7 @@ pub fn report(
         ("costBasisPoolScope", s(pool_scope)),
         (
             "perWalletBasis",
-            Value::Bool(per_wallet_basis && !any_wallet_basis_allocated),
+            Value::Bool(wallet_basis.enabled && !any_wallet_basis_allocated),
         ),
         ("includeRegime", Value::Bool(include_regime && is_at)),
         ("regimeResolved", Value::Bool(regime_resolved)),

@@ -34,6 +34,7 @@ fi
 ./scripts/fetch-test-data.sh --check
 
 run cargo fmt --all --check
+run bash scripts/check-oi-worker.sh
 run cargo clippy --workspace --all-targets --features kassiber-journals/test-harness --locked -- -D warnings
 run cargo test --workspace --features kassiber-journals/test-harness --locked
 run cargo run --locked -p kassiber-mutation-check -- check

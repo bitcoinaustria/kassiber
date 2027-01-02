@@ -32,6 +32,25 @@ pub(super) fn local_results(cards: &Value) -> String {
             .join(" · ")
     };
     for card in cards {
+        if let Some(Value::Str(filename)) = get(card, "report_filename") {
+            lines.push(format!(
+                "Saved · {}",
+                filename.as_str().unwrap_or_default().escape_default()
+            ));
+            continue;
+        }
+        if let Some(Value::Str(result)) = get(card, "calculation") {
+            lines.push("Local calculation · check the assumptions before relying on it".to_owned());
+            if let Some(Value::List(names)) = get(card, "wallets") {
+                lines.extend(
+                    names
+                        .iter()
+                        .map(|name| kassiber_envelope::py_str(name).escape_default().to_string()),
+                );
+            }
+            lines.push(result.as_str().unwrap_or_default().to_owned());
+            continue;
+        }
         let context = fields(
             card,
             &["wallet", "flow", "query_field", "query", "since", "until"],
@@ -756,6 +775,21 @@ mod tests {
         ] {
             assert!(text.contains(value), "{text}");
         }
+    }
+
+    #[test]
+    fn saved_report_cards_show_each_basename_without_transaction_headings() {
+        let cards = kassiber_pytext::loads(r#"[{"report_filename":"kassiber-tax-2025.pdf"},{"report_filename":"kassiber-tax-2025.xlsx"},{"report_filename":"kassiber-tax-2025.csv"}]"#).unwrap();
+        let text = local_results(&cards);
+        for ext in ["pdf", "xlsx", "csv"] {
+            assert_eq!(
+                text.matches(&format!("Saved · kassiber-tax-2025.{ext}"))
+                    .count(),
+                1,
+                "{text}"
+            );
+        }
+        assert!(!text.contains("principal"), "{text}");
     }
 
     #[test]

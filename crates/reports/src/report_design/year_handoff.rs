@@ -1,4 +1,4 @@
-//! The year handoff for EA / Jahresabschluss work in the shared design, from
+//! The year-end bookkeeping handoff in the shared design, from
 //! the year handoff report (`year_handoff::build`). The roll-forward and
 //! reconciliation checks stay live spreadsheet formulas.
 use super::*;
@@ -39,7 +39,10 @@ fn typed(v: &Value, kind: Kind) -> Cell {
             .map(Cell::Fiat)
             .unwrap_or_else(|| Cell::Text(py_str(v))),
         Kind::Btc => decimal()
-            .map(Cell::Btc)
+            .map(|amount| Cell::Fraction {
+                amount,
+                sats: false,
+            })
             .unwrap_or_else(|| Cell::Text(py_str(v))),
         Kind::Count => match v {
             Value::Int(n) => i64::try_from(n.clone())
@@ -74,6 +77,58 @@ fn kind_of(format: &str) -> Kind {
         "quantity" => Kind::Btc,
         "money" => Kind::Fiat,
         _ => Kind::Text,
+    }
+}
+
+/// The transaction ledger can have over forty columns. Split wide tables
+/// on paper and repeat the same row number on each part for reconciliation.
+pub(crate) fn annual_paper(doc: &mut Document) {
+    for section in &mut doc.sections {
+        if !section.landscape {
+            continue;
+        }
+        let mut blocks = Vec::new();
+        for block in std::mem::take(&mut section.blocks) {
+            let Block::Table(table) = block else {
+                blocks.push(block);
+                continue;
+            };
+            for (part, columns) in table.columns.chunks(5).enumerate() {
+                let start = part * 5;
+                let mut fields = vec![Column::new("row", "#", Kind::Count, 0.4)];
+                fields.extend(columns.iter().cloned().map(|mut col| {
+                    // References and unbroken user text must be able to wrap.
+                    if col.kind == Kind::Text {
+                        col.kind = Kind::Code;
+                    }
+                    col
+                }));
+                let rows = table
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, row)| {
+                        let mut cells = vec![Cell::Count((i + 1) as i64)];
+                        cells.extend_from_slice(&row[start..start + columns.len()]);
+                        cells
+                    })
+                    .collect();
+                blocks.push(Block::Table(Table {
+                    id: table.id,
+                    title: format!(
+                        "{} · {}/{}",
+                        section.title,
+                        part + 1,
+                        table.columns.len().div_ceil(5)
+                    ),
+                    columns: fields,
+                    rows,
+                    total: None,
+                    note: String::new(),
+                }));
+            }
+        }
+        section.blocks = blocks;
     }
 }
 
@@ -254,7 +309,7 @@ pub fn year_handoff(report: &Value) -> Document {
                 Kind::Text,
                 2.0,
             ),
-            Column::new("transactions", t("col.transactions"), Kind::Count, 1.0),
+            Column::new("transaction_count", t("col.transactions"), Kind::Count, 1.0),
         ],
         rows: classes
             .into_iter()
@@ -375,8 +430,8 @@ pub fn year_handoff(report: &Value) -> Document {
         period: lang.tf(
             "doc.period",
             &[
-                ("start", &lang.date(&text(report, "period_start"))),
-                ("end", &lang.date(&text(report, "period_end"))),
+                ("start", &lang.date(&text(report, "first_local_date"))),
+                ("end", &lang.date(&text(report, "last_local_date"))),
             ],
         ),
         period_start: text(report, "period_start"),

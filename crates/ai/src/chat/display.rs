@@ -88,6 +88,40 @@ pub(super) fn ranked_row(row: &Value) -> Value {
 }
 
 impl Display {
+    /// Keep a managed report's basename in local history, including when
+    /// the provider omits it from the answer. Never save a path or arguments.
+    pub(super) fn report(&mut self, result: &Value) {
+        let data = field(field(result, "envelope"), "data");
+        if get(result, "ok") != Some(&Value::Bool(true))
+            || get(data, "saved_locally") != Some(&Value::Bool(true))
+        {
+            return;
+        }
+        self.report_link(data);
+        if let Some(Value::List(artifacts)) = get(data, "artifacts") {
+            for artifact in artifacts {
+                self.report_link(artifact);
+            }
+        }
+    }
+
+    fn report_link(&mut self, data: &Value) {
+        if let Some(name) = text(field(data, "filename")).filter(|n| {
+            n.starts_with("kassiber-")
+                && n.len() <= 255
+                && n.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        }) {
+            self.results.push(dict([("report_filename", s(name))]));
+        }
+    }
+
+    pub(super) fn computation(&mut self, output: String, wallets: Vec<Value>) {
+        self.results.push(dict([
+            ("calculation", s(output)),
+            ("wallets", Value::List(wallets)),
+        ]));
+    }
     pub(super) fn attach(&self, provenance: &mut Value) {
         if !self.results.is_empty() {
             set(
@@ -236,6 +270,30 @@ impl Display {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_saved_report_basename_enters_local_history() {
+        let mut display = Display::default();
+        let name = "kassiber-wealth-2026-12-31-minimal-20270102-120000.pdf";
+        for (ok, saved, filename) in [
+            (false, true, name),
+            (true, false, name),
+            (true, true, "kassiber-../other.pdf"),
+            (true, true, r"kassiber-..\private.pdf"),
+            (true, true, name),
+        ] {
+            let data = dict([
+                ("filename", s(filename)),
+                ("file", s("/private/path")),
+                ("saved_locally", Value::Bool(saved)),
+            ]);
+            display.report(&dict([
+                ("ok", Value::Bool(ok)),
+                ("envelope", dict([("data", data)])),
+            ]));
+        }
+        assert_eq!(display.results, vec![dict([("report_filename", s(name))])]);
+    }
+
     #[test]
     fn exact_satoshis_and_unknown_time() {
         for (n, expected) in [

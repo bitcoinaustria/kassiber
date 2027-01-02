@@ -478,7 +478,7 @@ pub fn recovery(prov: &Value) -> Option<Value> {
 /// Only local UI metadata. The provider receives role and content.
 pub fn local_provenance(prov: &Value) -> Option<Value> {
     let mut local = recovery(prov);
-    for field in ["local_results", "privacy_receipt"] {
+    for field in ["write_actions", "local_results", "privacy_receipt"] {
         if let Some(value) = prov.get(field) {
             local.get_or_insert_with(|| serde_json::json!({}))[field] = value.clone();
         }
@@ -503,6 +503,7 @@ pub fn stored_messages(v: &Value) -> Vec<Msg> {
         let has_action = role == Role::Assistant
             && (finish == Some("tool_loop_max_iterations")
                 || prov["restore_point"].is_string()
+                || prov["write_actions"].is_array()
                 || prov["local_results"].is_array());
         if content.is_empty() && !has_action {
             continue;

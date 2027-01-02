@@ -117,6 +117,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check
 
+      - name: Check isolated assistant worker
+        run: bash scripts/check-oi-worker.sh
+
       - name: Lint
         run: cargo clippy --workspace --all-targets --features kassiber-journals/test-harness --locked -- -D warnings
 
@@ -250,6 +253,7 @@ jobs:
         if: steps.observer_paths.outputs.run == 'true'
         uses: ./.github/actions/setup-rust
         with:
+          assistant: "true"
           cache-key: rust-chain-observers
           save-cache: "true"
 

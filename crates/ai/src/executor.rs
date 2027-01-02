@@ -366,6 +366,11 @@ pub trait Book {
     fn database_in_scope(&mut self, data_root: &str) -> Result<bool, ToolError>;
     /// `current_context_snapshot(conn)`: the active workspace and profile ids.
     fn context(&mut self) -> Result<(Value, Value), ToolError>;
+    /// Opaque database revision for multi-read calculations. Includes writes
+    /// from other connections, derived data updates and database reopens.
+    fn revision(&mut self) -> Result<String, ToolError> {
+        Err(ToolError::Unexpected)
+    }
     /// `_auto_maintain_for_read` for an AI read: the automatic wallet refresh
     /// payload when the book's report-read policy ran one (never twice in a
     /// turn), and the journal-processing payload when stale journals were
@@ -564,6 +569,14 @@ pub trait ReadHost {
         &mut self,
         work: &mut dyn FnMut(&mut dyn Book) -> Result<Value, ToolError>,
     ) -> Result<Value, ToolError>;
+    /// Only for a non-execution audit or an already started job. Both
+    /// must still reach the book when the originating turn is cancelled.
+    fn on_cleanup(
+        &mut self,
+        work: &mut dyn FnMut(&mut dyn Book) -> Result<Value, ToolError>,
+    ) -> Result<Value, ToolError> {
+        self.on_request_loop(work)
+    }
     /// `core_document_import.read_document(provider, ...)` on the calling
     /// thread, never the request loop: the local model can take a minute,
     /// and other requests keep being served meanwhile. The draft, and the
@@ -629,6 +642,16 @@ pub fn execute_read_only(
     let result = execute_read_only_inner(call, runtime, host, planned_auto_read, &mut failed);
     observe(call, runtime, planned_auto_read, &result, failed.as_ref());
     result
+}
+
+/// Terminal calculation reads use the same authorization and projections,
+/// but their failures must never enter a later diagnostics tool response.
+pub(crate) fn execute_calculation_read(
+    call: &ParsedCall,
+    runtime: &mut Runtime<'_>,
+    host: &mut dyn ReadHost,
+) -> Value {
+    execute_read_only_inner(call, runtime, host, false, &mut None)
 }
 
 /// Records a failed call, or a plan preview that cannot be applied, in the

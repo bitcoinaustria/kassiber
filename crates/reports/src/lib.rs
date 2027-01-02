@@ -99,6 +99,7 @@ pub mod us_tax;
 mod verification;
 mod verification_xlsx;
 pub mod verify_qr;
+mod wallet_basis;
 pub mod wealth;
 mod year_handoff;
 mod year_handoff_xlsx;

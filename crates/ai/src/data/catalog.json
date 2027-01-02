@@ -771,7 +771,7 @@
   {
    "name": "ui.profiles.snapshot",
    "wire_name": "ui_profiles_snapshot",
-   "description": "Read the current workspace's profiles and active profile summary. Kassiber handles permission for other books according to the chat mode.",
+   "description": "List other books in this workspace only when the user asks about multiple books. Active-book reports do not need this call.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -5822,7 +5822,7 @@
   {
    "name": "ui.reports.export",
    "wire_name": "ui_reports_export",
-   "description": "Export a deterministic report or advisor handoff artifact after explicit consent. The AI receives only artifact metadata, never the managed local path.",
+   "description": "Save a report locally for the active book. For a year-end handoff in any country use annual with year. The book sets the tax calendar. Use a country form only when specifically requested. For all formats use ONE call with format=all. Kassiber checks the book and readiness. No profile list or diagnostics needed. capital_gains is a CSV of disposals only. Never substitute full (all years) for a year. No paths or file contents returned.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -5837,6 +5837,7 @@
        "full",
        "summary",
        "capital_gains",
+       "annual",
        "austrian_e1kv",
        "exit_tax",
        "wealth",
@@ -5845,15 +5846,18 @@
       ]
      },
      "format": {
+      "description": "annual, full, wealth and austrian_e1kv: pdf, xlsx, csv or all. exit_tax: pdf, xlsx or all. all saves every supported format together. capital_gains: csv only. summary and transaction_confirmation: pdf only. audit_package: package.",
       "type": "string",
       "enum": [
        "pdf",
        "xlsx",
        "csv",
+       "all",
        "package"
       ]
      },
      "year": {
+      "description": "Required for annual and austrian_e1kv. Optional for capital_gains and summary. No other report accepts year.",
       "type": "integer",
       "minimum": 2009,
       "maximum": 2100
@@ -5922,6 +5926,7 @@
       "type": "string"
      },
      "verify": {
+      "description": "Full XLSX (including all) only. Defaults to false. Only on explicit request, include verification sheets for ALL wallets, even when the value sheets select a single wallet.",
       "type": "boolean"
      },
      "proof": {

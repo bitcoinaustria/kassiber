@@ -523,7 +523,7 @@
     },
     "handoff": {
       "title": "Buchhaltungsübergabe",
-      "detail": "EA / Jahresabschluss {{year}} · XLSX"
+      "detail": "Steuerjahr {{year}} · XLSX"
     },
     "summary": {
       "title": "Portfolioentwicklung",

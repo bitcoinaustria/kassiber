@@ -1,4 +1,4 @@
-//! The year handoff workbook (EA / Jahresabschluss) in the shared report
+//! The year-end handoff workbook in the shared report
 //! design over the year handoff report; its checks stay live formulas.
 use super::*;
 use artifact_csv::{list, File, Prepared};
@@ -112,14 +112,13 @@ pub(super) fn overview(report: &Value) -> Vec<Value> {
     rows
 }
 
-pub(super) fn project(
+fn design(
     conn: &Connection,
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
-) -> Result<(Prepared, Document)> {
+) -> Result<(Value, report_design::Document)> {
     let draft = draft_mode(args);
     let report = year_handoff::build(conn, args, sources)?;
-    let year = int(&report, "year");
     let mut design = report_design::year_handoff(&report);
     if privacy_mode(args) {
         let profile_id = text(value(&report, "profile"), "id");
@@ -132,6 +131,17 @@ pub(super) fn project(
             .collect();
         design.apply_draft(&reasons);
     }
+    Ok((report, design))
+}
+
+pub(super) fn project(
+    conn: &Connection,
+    args: &Value,
+    sources: &dyn kassiber_setup::Sources,
+) -> Result<(Prepared, Document)> {
+    let (report, design) = design(conn, args, sources)?;
+    let year = int(&report, "year");
+    let draft = draft_mode(args);
     let document = report_design::xlsx_document(&design);
     let metadata = dict([
         ("year", Value::Int(year.into())),
@@ -178,6 +188,45 @@ pub(super) fn project(
         },
         document,
     ))
+}
+
+/// Use the same calendar, ledger, draft disclosures and privacy projection
+/// as the workbook. CSV destinations hold one ZIP of the report tables.
+pub(super) fn annual(
+    conn: &Connection,
+    args: &Value,
+    sources: &dyn kassiber_setup::Sources,
+    pdf: bool,
+) -> Result<Prepared> {
+    let (report, design) = design(conn, args, sources)?;
+    let mut metadata = dict(
+        ["year", "calendar", "period_start", "period_end", "warnings"]
+            .map(|key| (key, value(&report, key).clone())),
+    );
+    let (format, name, bytes) = if pdf {
+        let mut paper = design;
+        report_design::annual_paper(&mut paper);
+        let (bytes, pages) = report_design::export_pdf(&paper, args)?;
+        replace(&mut metadata, "pages", Value::from(pages));
+        ("pdf", "report.pdf", bytes)
+    } else {
+        ("csv", "report.zip", report_design::csv_zip(&design)?)
+    };
+    Ok(Prepared {
+        files: vec![File {
+            name: name.into(),
+            sheet: String::new(),
+            bytes,
+            rows: 0,
+        }],
+        metadata,
+        completion: (!draft_mode(args)).then(|| export_completion::Completion {
+            kind: format!("year-handoff.{format}"),
+            year: Some(value(&report, "year").clone()),
+            end_year: None,
+            scope: Value::Null,
+        }),
+    })
 }
 
 pub(super) fn prepare(
@@ -266,9 +315,144 @@ mod tests {
         }
     }
     #[test]
+    fn annual_captions_use_inclusive_book_dates() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        let args = dict([("year", Value::from(2024)), ("draft", Value::Bool(true))]);
+        for (country, expected) in [
+            ("generic", "2024-01-01 to 2024-12-31"),
+            ("at", "01.01.2024 bis 31.12.2024"),
+            ("gb", "2024-04-06 to 2025-04-05"),
+            ("au", "2024-07-01 to 2025-06-30"),
+        ] {
+            conn.execute("UPDATE profiles SET tax_country=? WHERE id='p'", [country])
+                .unwrap();
+            let (_, doc) = design(conn, &args, &Fixed).unwrap();
+            assert_eq!(doc.period, expected, "{country}");
+        }
+    }
+
+    #[test]
+    fn annual_basis_respects_the_book_pool_and_both_cutoffs() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch("DELETE FROM journal_entries;
+            INSERT INTO journal_entries(id, workspace_id, profile_id, transaction_id, wallet_id, occurred_at, entry_type, asset, quantity, fiat_value, cost_basis, created_at) VALUES
+            ('one','ws','p','in','cold','2023-02-01T00:00:00Z','acquisition','BTC',100000000000,10000,10000,'fixed'),
+            ('two','ws','p','earn','hot','2023-03-01T00:00:00Z','acquisition','BTC',100000000000,50000,50000,'fixed'),
+            ('later','ws','p','out','cold','2025-03-01T00:00:00Z','disposal','BTC',-1000,1,1,'fixed');").unwrap();
+        let args = dict([("year", Value::from(2024)), ("draft", Value::Bool(true))]);
+        for (scope, cold, hot) in [
+            ("global", 30000., 30000.),
+            ("wallet", 10000., 50000.),
+            ("global_then_wallet", 30000., 30000.),
+        ] {
+            conn.execute(
+                "UPDATE profiles SET cost_basis_pool_scope=? WHERE id='p'",
+                [scope],
+            )
+            .unwrap();
+            let report = year_handoff::build(conn, &args, &Fixed).unwrap();
+            let balances = list(value(&report, "balances"));
+            assert_eq!(balances.len(), 2);
+            for row in balances {
+                let expected = if text(row, "wallet") == "Cold" {
+                    cold
+                } else {
+                    hot
+                };
+                for field in ["opening_cost_basis", "closing_cost_basis"] {
+                    assert_eq!(
+                        value(row, field),
+                        &Value::Float(expected),
+                        "{scope} {field}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn annual_handoff_keeps_notices_on_paper_and_in_csv_but_redacts_private_evidence() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch("INSERT INTO attachments(id,workspace_id,profile_id,transaction_id,attachment_type,label,source_url,created_at) VALUES('link','ws','p','in','url','','https://example.invalid/secret','fixed');
+        INSERT INTO attachments(id,workspace_id,profile_id,transaction_id,attachment_type,original_filename,stored_relpath,sha256,created_at) VALUES('file','ws','p','in','file','Private.pdf','proof.pdf',hex(zeroblob(32)),'fixed');").unwrap();
+        for private in [false, true] {
+            let args = dict([
+                ("year", Value::from(2024)),
+                ("draft", Value::Bool(true)),
+                ("privacy_mode", Value::Bool(private)),
+            ]);
+            let (report, mut doc) = design(conn, &args, &Fixed).unwrap();
+            let csv = report_design::csv(&doc).unwrap();
+            let summary = String::from_utf8_lossy(&csv[0].1);
+            assert!(
+                summary.contains("draft,status,draft") && summary.contains("scope,notice"),
+                "{summary}"
+            );
+            for warning in list(value(&report, "warnings")) {
+                assert!(summary.contains(&py_str(warning)), "{summary}");
+            }
+            let tx =
+                String::from_utf8_lossy(&csv.iter().find(|f| f.0 == "transactions.csv").unwrap().1);
+            let classes = String::from_utf8_lossy(
+                &csv.iter().find(|f| f.0 == "classification.csv").unwrap().1,
+            );
+            assert!(
+                classes.starts_with("classification,transaction_count\n"),
+                "{classes}"
+            );
+            let roll = doc
+                .sections
+                .iter()
+                .flat_map(|s| &s.blocks)
+                .find_map(|block| match block {
+                    report_design::Block::Table(t) if t.id == "roll_forward" => Some(t),
+                    _ => None,
+                })
+                .unwrap();
+            let fee = roll
+                .columns
+                .iter()
+                .position(|c| c.key == "fee_quantity")
+                .unwrap();
+            assert_eq!(roll.rows[0][fee].display(doc.lang), "0.00000000456");
+            let workbook = format!("{:?}", report_design::xlsx_document(&doc));
+            report_design::annual_paper(&mut doc);
+            let paper = format!("{doc:?}");
+            for secret in ["Private.pdf", "https://example.invalid/secret"] {
+                for output in [tx.as_ref(), workbook.as_str(), paper.as_str()] {
+                    assert_eq!(output.contains(secret), !private, "{secret}");
+                }
+            }
+            let rendered = report_design::rendered_pdf(&doc).unwrap();
+            assert!(rendered.off_page.is_empty(), "{:?}", rendered.off_page);
+        }
+    }
+
+    #[test]
     fn year_handoff_report_metadata_and_checks_match_python() {
         let mut cases: serde_json::Value =
             serde_json::from_str(include_str!("../tests/data/year_handoff.json")).unwrap();
+        // The reference copied a country-specific error into the shared handoff.
+        for case in cases.as_array_mut().unwrap() {
+            if case["expected"]["error"]["message"]
+                == "--year is required for Austrian E 1kv export"
+            {
+                case["expected"]["error"]["message"] =
+                    "--year is required for the annual handoff".into();
+            }
+        }
         normalize_numbers(&mut cases);
         let root = tempfile::tempdir().unwrap();
         let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
@@ -332,6 +516,29 @@ mod tests {
                 )
                 .unwrap();
                 let mut expected = case["expected"]["report"].clone();
+                // The old wallet inventory described all-time activity. Derive
+                // the three scoped columns from the frozen in-period rows.
+                let transactions = expected["transactions"].as_array().unwrap().clone();
+                for wallet in expected["wallets"].as_array_mut().unwrap() {
+                    let rows: Vec<_> = transactions
+                        .iter()
+                        .filter(|r| r["wallet"] == wallet["wallet"])
+                        .collect();
+                    wallet["first_transaction_at"] = rows
+                        .first()
+                        .map_or_else(|| "".into(), |r| r["occurred_at"].clone());
+                    wallet["last_transaction_at"] = rows
+                        .last()
+                        .map_or_else(|| "".into(), |r| r["occurred_at"].clone());
+                    wallet["assets"] = rows
+                        .iter()
+                        .map(|r| r["asset"].as_str().unwrap())
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                        .into();
+                }
                 normalize_numbers(&mut expected);
                 if let Some(difference) = same(&rows, &expected, "report") {
                     panic!("{}: {difference}", case["name"]);

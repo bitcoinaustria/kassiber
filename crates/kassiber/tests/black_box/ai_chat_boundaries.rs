@@ -105,6 +105,277 @@ fn call(id: &str, name: &str, args: &str) -> Reply {
 }
 
 #[test]
+fn private_calculation_combines_book_reads_after_the_last_provider_request() {
+    let (sandbox, provider, big, small) = fixture();
+    let mut live = start(&sandbox, &provider);
+    let job = json!({
+        "input":"book_reads",
+        "reads":[
+            {"name":"ui_wallets_list","arguments":{}},
+            {"name":"ui_transactions_list","arguments":{"view":"count","direction":"outbound"}},
+            {"name":"ui_transactions_list","arguments":{"view":"summary","direction":"outbound","asset":"BTC"}}
+        ],
+        "body":"const g=reads[2].groups[0]; return [reads[0].wallets.length, reads[1].total, g.principal, BigInt(g.principalMsat)/1000n, g.walletDeltaMsat, g.feeMsat, g.excluded]"
+    });
+    provider.queue(
+        "POST",
+        "responses",
+        vec![call("calc", "execute_javascript", &job.to_string())],
+    );
+    let args = request(
+        "Calculate locally using wallet and transaction totals.",
+        "private",
+    );
+    live.write(&json!({"request_id":"compute","kind":"ai.chat","args":args}));
+    let mut receipts = 0;
+    loop {
+        let record: Value = serde_json::from_str(&live.read()).unwrap();
+        let data = &record["data"];
+        match record["kind"].as_str().unwrap() {
+            "error" | "ai.chat.tool_consent_required" => panic!("{record}"),
+            "ai.chat.tool_result" => {
+                assert_eq!(data["ok"], true);
+                assert!(data.get("envelope").is_none());
+                receipts += 1;
+            }
+            "ai.chat" => {
+                let result = &data["provenance"]["local_results"][0]["calculation"];
+                assert_eq!(
+                    result,
+                    r#"[1,"2","0.02327325","2327325","-2327325000","0","0"]"#
+                );
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(receipts, 3);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    let wire = String::from_utf8_lossy(&requests[0].body);
+    for marker in [
+        big.as_str(),
+        small.as_str(),
+        "canary-",
+        "0.02327325",
+        "2327325",
+    ] {
+        assert!(!wire.contains(marker));
+    }
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+}
+
+fn cancel_at_deposit_preview(live: &mut Live, args: Value) {
+    live.write(&json!({"request_id":"pending","kind":"ai.chat","args":args}));
+    let (mut preview, mut stopped, mut done) = (false, false, false);
+    while !stopped || !done {
+        let row: Value = serde_json::from_str(&live.read()).unwrap();
+        match row["kind"].as_str().unwrap() {
+            "ai.chat.tool_consent_required" => {
+                assert!(!preview);
+                assert_eq!(row["data"]["name"], "ai.share_result");
+                assert!(row["data"]["arguments_preview"]
+                    .to_string()
+                    .contains("0.12014783"));
+                preview = true;
+                live.write(&json!({"request_id":"stop","kind":"ai.chat.cancel","args":{"target_request_id":"pending"}}));
+            }
+            "ai.chat.cancel" => {
+                assert_eq!(row["data"]["cancelled"], true);
+                stopped = true;
+            }
+            "ai.chat" => {
+                assert_eq!(row["data"]["finish_reason"], "cancelled");
+                done = true;
+            }
+            "error" => panic!("{row}"),
+            _ => {}
+        }
+    }
+    assert!(preview);
+}
+
+/// A saved answer has two audiences. Reopen it through the real CLI so
+/// the test cannot accidentally filter the history on the caller's behalf.
+#[test]
+fn local_results_stay_out_of_reopened_chats_across_cancellation_retry_and_provider_switch() {
+    use crate::cli_proxy::{chat_stream, chunk, models};
+    let (sandbox, first, big, small) = fixture();
+    let second = ScriptedProvider::new().unwrap();
+    let mut live = Live::start(&sandbox);
+    let mut capture = Transcript::new("unused");
+    let mut setup = |kind: &str, args: Value| {
+        let reply = live.send(&mut capture, &sandbox, json!({"kind":kind,"args":args}));
+        assert_eq!(reply["kind"], kind, "{reply}");
+    };
+    setup("ui.chat.history.configure", json!({"history":"on"}));
+    setup(
+        "ai.providers.create",
+        json!({"name":"broker","kind":"remote","base_url":"claude-cli://default","acknowledged":true}),
+    );
+    for (name, proxy) in [("first", &first), ("second", &second)] {
+        proxy.queue("GET", "models", vec![models()]);
+        setup(
+            "ai.providers.create",
+            json!({"name":name,"kind":"cli_proxy",
+            "base_url":proxy.base_url(),"acknowledged":true}),
+        );
+        setup("ai.list_models", json!({"provider":name}));
+    }
+
+    let job = json!({"input":"book_reads","reads":[
+        {"name":"ui_wallets_list","arguments":{}},
+        {"name":"ui_transactions_list","arguments":{"view":"summary","asset":"BTC","direction":"outbound"}}
+    ],"body":"return reads[0].wallets[0].label + ' / ' + reads[1].groups[0].principalMsat"});
+    first.queue(
+        "POST",
+        "responses",
+        vec![
+            call("calc", "execute_javascript", &job.to_string()),
+            call(
+                "share",
+                "ui_transactions_list",
+                r#"{"display_locally":false,"view":"summary","asset":"BTC","direction":"inbound"}"#,
+            ),
+            answer("Ordinary text for the next turn."),
+        ],
+    );
+    let prompt = "Calculate withdrawals locally.";
+    let mut args = request(prompt, "private");
+    args["provider"] = json!("first");
+    args["model"] = json!("gpt-6.1-sol");
+    args["persist"] = json!(true);
+    live.write(&json!({"request_id":"calc","kind":"ai.chat","args":args}));
+    let saved = loop {
+        let row: Value = serde_json::from_str(&live.read()).unwrap();
+        match row["kind"].as_str().unwrap() {
+            "ai.chat" => break row["data"].clone(),
+            "error" | "ai.chat.tool_consent_required" => panic!("{row}"),
+            _ => {}
+        }
+    };
+    let id = saved["session_id"].as_str().unwrap();
+    let local = "canary-wallet / 2327325000";
+    assert_eq!(
+        saved["provenance"]["local_results"][0]["calculation"],
+        local
+    );
+    let history = live.send(
+        &mut capture,
+        &sandbox,
+        json!({"kind":"ui.chat.sessions.get","args":{"session_id":id}}),
+    );
+    assert_eq!(
+        history["data"]["messages"][1]["provenance"]["local_results"][0]["calculation"],
+        local
+    );
+
+    // Cancel with an actual disclosure preview pending. The next question
+    // must not flush that result to the old provider or the new one.
+    args["session_id"] = json!(id);
+    args["messages"] = json!([{"role":"user","content":prompt},{"role":"assistant","content":""},
+        {"role":"user","content":"Check deposits."}]);
+    cancel_at_deposit_preview(&mut live, args);
+    live.write(&json!({"request_id":"end","kind":"daemon.shutdown"}));
+    live.finish();
+
+    let resume = |provider, model, question| {
+        sandbox.machine(&[
+            "chat",
+            "--session",
+            id,
+            "--provider",
+            provider,
+            "--model",
+            model,
+            question,
+        ])
+    };
+    let follow = resume("first", "gpt-6.1-sol", "Continue without sharing.");
+    assert_eq!(follow.code, 0, "{}", follow.text());
+    second.queue(
+        "POST",
+        "chat/completions",
+        vec![
+            Reply::json(401, r#"{"error":{"message":"sign in"}}"#),
+            chat_stream(&[
+                chunk(json!({"role":"assistant","content":"Retried."}), None),
+                chunk(json!({}), Some("stop")),
+            ]),
+        ],
+    );
+    let retry = || resume("second", "claude-sonnet-5-5", "Recall the previous reply.");
+    let failed = retry();
+    assert_ne!(failed.code, 0);
+    assert_eq!(failed.json()["error"]["code"], "ai_auth_failed");
+    let retried = retry();
+    assert_eq!(retried.code, 0, "{}", retried.text());
+
+    // This fixture admits only the fake broker installed by book(). Inspect
+    // its input too, since a CLI handoff does not go through the HTTP client.
+    let broker = resume("broker", "opus", "Now use the CLI.");
+    assert_eq!(broker.code, 0, "{}", broker.text());
+    let bridge = std::fs::read_to_string(sandbox.path("broker/fake_broker.sh.log")).unwrap();
+    assert!(bridge.contains("Now use the CLI.") && bridge.contains("Retried."));
+    let markers = [
+        &big[..],
+        &small,
+        "canary-",
+        "2327325",
+        "0.02327325",
+        "0.12014783",
+        "12014783000",
+        "0.02117324",
+        "0.00210001",
+        "2117324000",
+        "210001000",
+    ];
+    for marker in markers {
+        assert!(
+            !bridge.contains(marker),
+            "unexpected book data at CLI broker"
+        );
+    }
+
+    for (provider, path, questions) in [
+        (
+            &first,
+            "/v1/responses",
+            &[prompt, "Check deposits.", "Continue without sharing."][..],
+        ),
+        (
+            &second,
+            "/v1/chat/completions",
+            &["Recall the previous reply."; 2][..],
+        ),
+    ] {
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 1 + questions.len());
+        for (i, req) in requests.iter().enumerate() {
+            let body = std::str::from_utf8(&req.body).unwrap();
+            if i == 0 {
+                assert_eq!(req.method, "GET");
+                assert_eq!(req.path, "/v1/models");
+            } else {
+                assert_eq!(req.method, "POST");
+                assert_eq!(req.path, path);
+                assert!(body.contains(questions[i - 1]) && body.contains(prompt));
+                if path == "/v1/chat/completions" {
+                    assert!(body.contains("Ordinary text for the next turn."));
+                }
+            }
+            for marker in markers {
+                assert!(
+                    !req.head.contains(marker) && !body.contains(marker),
+                    "unexpected book data at {path} request {i}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn private_unrecognized_table_only_shares_approved_column_names() {
     let sandbox = book();
     let provider = ScriptedProvider::new().unwrap();

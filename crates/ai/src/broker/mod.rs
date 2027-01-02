@@ -18,7 +18,6 @@
 //! ends the request as `ai_unavailable` (a reviewed difference: Python
 //! reads without a bound and lets the decode error escape).
 
-use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -219,6 +218,13 @@ fn event(line: &str) -> Result<Option<Value>, AppError> {
         Err(error) if error.is_decode_error() => Ok(None),
         Err(_) => Err(invalid_output()),
     }
+}
+
+fn lost_tool_session() -> AppError {
+    AppError::new(
+        "ai_unavailable",
+        "The CLI provider stopped during a tool call. Check completed actions before trying again.",
+    )
 }
 
 /// An unexpected pipe failure, as Python's daemon reports the escaped
@@ -552,9 +558,7 @@ impl BrokerCanceller {
         self.0.cancelled.store(true, Ordering::SeqCst);
         let signal = self.0.signal().clone();
         if let Some(signal) = signal {
-            if signal.running() {
-                signal.terminate();
-            }
+            signal.cancel();
         }
     }
 
@@ -574,7 +578,7 @@ pub struct BrokerClient {
     locate: Locate,
     shared: Arc<Shared>,
     process: Option<BrokerProcess>,
-    pending_call_ids: BTreeSet<PyStr>,
+    pending_call_id: Option<PyStr>,
     hook: Option<StageHook>,
 }
 
@@ -603,7 +607,7 @@ impl BrokerClient {
                 signal: Mutex::new(None),
             }),
             process: None,
-            pending_call_ids: BTreeSet::new(),
+            pending_call_id: None,
             hook: None,
         })
     }
@@ -620,7 +624,7 @@ impl BrokerClient {
 
     /// Whether a broker is alive and waiting for tool results.
     pub fn pending_call_ids(&self) -> Vec<PyStr> {
-        self.pending_call_ids.iter().cloned().collect()
+        self.pending_call_id.iter().cloned().collect()
     }
 
     /// Whether a broker process is registered.
@@ -661,9 +665,18 @@ impl BrokerClient {
         Ok(())
     }
 
+    #[cfg(windows)]
+    pub(crate) fn finish_verified(&mut self) -> bool {
+        self.pending_call_id = None;
+        *self.shared.signal() = None;
+        self.process
+            .take()
+            .is_some_and(BrokerProcess::finish_verified)
+    }
+
     /// `_finish_process(process)`.
     fn finish(&mut self) {
-        self.pending_call_ids.clear();
+        self.pending_call_id = None;
         *self.shared.signal() = None;
         if let Some(process) = self.process.take() {
             process.finish();
@@ -712,7 +725,7 @@ impl BrokerClient {
                 ));
             }
             self.last_provider_session_id = Value::Null;
-            if !self.pending_call_ids.is_empty() {
+            if self.pending_call_id.is_some() {
                 return Err(request_invalid(
                     "Sensitive context cannot continue an active tool session",
                 ));
@@ -726,12 +739,44 @@ impl BrokerClient {
         if !program.available() {
             return Err(broker_unavailable());
         }
-        let continuing = !self.pending_call_ids.is_empty()
-            && self
-                .process
-                .as_ref()
-                .is_some_and(|process| process.signal().running());
-        let outbound = if !continuing {
+        // A pending call may already have committed a write. Only the
+        // original broker can receive its receipt. Never replay the prompt.
+        let outbound = if let Some(expected) = &self.pending_call_id {
+            drop(route);
+            if !self.process.as_ref().is_some_and(|p| p.signal().running()) {
+                self.finish();
+                return Err(lost_tool_session());
+            }
+            // Only the trailing reply can answer this call. The provider
+            // may reuse an ID from any earlier leg.
+            let item = chat
+                .context
+                .and_then(|c| c.input_items.last())
+                .filter(|item| {
+                    field(item, "type").is("function_call_output")
+                        && matches!(field(item, "call_id"), Value::Str(id) if id == expected)
+                })
+                .ok_or_else(|| {
+                    request_invalid("Kassiber did not provide every pending CLI tool result")
+                })?;
+            let output = field(item, "output");
+            let result = dict([
+                ("call_id", Value::Str(expected.clone())),
+                (
+                    "output",
+                    if truthy(output) {
+                        py_str_value(output)
+                    } else {
+                        s("")
+                    },
+                ),
+            ]);
+            self.pending_call_id = None;
+            dict([
+                ("command", s("tool_results")),
+                ("results", Value::List(vec![result])),
+            ])
+        } else {
             self.finish();
             self.check_cancelled()?;
             let spawned = route.spawn_broker();
@@ -744,44 +789,6 @@ impl BrokerClient {
                 return Err(cancelled());
             }
             self.chat_request(chat, stateless, fast_mode)
-        } else {
-            drop(route);
-            let items: &[Value] = chat.context.map_or(&[], |c| &c.input_items);
-            let mut results = Vec::new();
-            let mut answered = BTreeSet::new();
-            for item in items {
-                let Value::Str(call_id) = field(item, "call_id") else {
-                    continue;
-                };
-                if !field(item, "type").is("function_call_output")
-                    || !self.pending_call_ids.contains(call_id)
-                {
-                    continue;
-                }
-                let output = field(item, "output");
-                results.push(dict([
-                    ("call_id", Value::Str(call_id.clone())),
-                    (
-                        "output",
-                        if truthy(output) {
-                            py_str_value(output)
-                        } else {
-                            s("")
-                        },
-                    ),
-                ]));
-                answered.insert(call_id.clone());
-            }
-            if answered != self.pending_call_ids {
-                return Err(request_invalid(
-                    "Kassiber did not provide every pending CLI tool result",
-                ));
-            }
-            self.pending_call_ids.clear();
-            dict([
-                ("command", s("tool_results")),
-                ("results", Value::List(results)),
-            ])
         };
         let mut keep_alive = false;
         let result = self.exchange(&outbound, sensitive, stateless, &mut keep_alive, emit);
@@ -889,6 +896,9 @@ impl BrokerClient {
             {
                 return Err(gate_error(kassiber_net::Error::from(error)));
             }
+            if field(outbound, "command").is("tool_results") {
+                return Err(lost_tool_session());
+            }
             return Err(os_error(&error));
         }
         self.check_cancelled()?;
@@ -978,7 +988,7 @@ impl BrokerClient {
                         "The CLI provider returned an invalid tool call",
                     ));
                 }
-                self.pending_call_ids.insert(call_id.clone());
+                self.pending_call_id = Some(call_id.clone());
                 let encoded_arguments = kassiber_pyjson::dumps(
                     arguments,
                     &kassiber_pyjson::Options::new().sort_keys(true).compact(),
@@ -1057,6 +1067,9 @@ impl BrokerClient {
         // EOF without a terminal event is a failure, whatever the exit status.
         self.check_cancelled()?;
         signal.wait_timeout(kassiber_net::BROKER_GRACE);
+        if field(outbound, "command").is("tool_results") {
+            return Err(lost_tool_session());
+        }
         if watchdog.fired() {
             return Err(
                 AppError::new("ai_unavailable", "The CLI provider stopped responding")

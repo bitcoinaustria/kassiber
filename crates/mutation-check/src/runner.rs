@@ -260,7 +260,9 @@ impl<'a> Runner<'a> {
                 "KASSIBER_OFFLINE_PREFERENCE_FILE",
                 self.scratch.join("tmp/offline-preference.json"),
             )
-            .envs(&self.suite.env);
+            .envs(&self.suite.env)
+            // Cargo's --offline flag does not reach nested workspace builds.
+            .env("CARGO_NET_OFFLINE", "true");
         command
     }
 

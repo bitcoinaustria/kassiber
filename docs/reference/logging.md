@@ -198,13 +198,17 @@ message.
 
 ## AI tool failures
 
-Every assistant or MCP tool call that fails becomes one structured record in
+An assistant or MCP tool call that fails becomes one structured record in
 a process-wide, bounded RAM store
 ([`crates/ai/src/failures.rs`](../../crates/ai/src/failures.rs), 256
 records). This includes MCP refusals that happen before the executor runs:
 an unknown tool, the grant, a missing pin, a stale analysis index. Calls the
 user denied, let time out or cancelled are decisions, not failures, and are
 not recorded.
+
+Reads made solely for a terminal local calculation stay out of this store.
+Their failure details must stay on the device even if a later request in
+the same chat asks for recent failures.
 
 A `ui.review.plan` preview that answers but would not resolve what it
 targets is recorded too. Its operations leave a transaction they name

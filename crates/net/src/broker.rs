@@ -15,16 +15,24 @@
 //! `KASSIBER_AI_BROKER_TMPDIR`, a private per-turn root this process owns,
 //! in RAM where [`broker_temp_parent`] finds a safe place for it. On Unix it
 //! leads a new process group, so a cancel or a timeout can reach the CLIs it
-//! started; Windows has no group kill and ends only the broker.
+//! started. Windows binds the process tree to a private job at creation.
 
 use crate::{remaining, Endpoint, Error, Gate, Observer, Operation, Request, Route, Subsystem};
 use crate::{TestEgressBlocked, TlsTrust};
+#[cfg(windows)]
+use kassiber_ipc::{
+    process::{Child, ChildCommand, Stdio},
+    windows::ProcessJob,
+};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
+#[cfg(windows)]
+use std::fs::{File as ChildStdin, File as ChildStdout};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -551,14 +559,27 @@ impl Route {
                 std::panic::panic_any(TestEgressBlocked);
             }
         }
+        #[cfg(windows)]
+        let job = Arc::new(ProcessJob::new().map_err(|_| BrokerError::Io)?);
+        #[cfg(windows)]
+        let executable = std::path::absolute(executable).map_err(|_| BrokerError::Io)?;
         let root = make_temp_root(broker_temp_parent().as_deref()).map_err(|_| BrokerError::Io)?;
-        let mut command = Command::new(executable);
+        #[cfg(windows)]
+        let mut command = ChildCommand::new(executable);
+        #[cfg(windows)]
         command
-            .args(&program.args)
+            .job(job.clone())
+            .stdin(Stdio::Pipe)
+            .stdout(Stdio::Pipe)
+            .stderr(Stdio::Null);
+        #[cfg(unix)]
+        let mut command = Command::new(executable);
+        #[cfg(unix)]
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .env(BROKER_TMPDIR_ENV, &root);
+            .stderr(Stdio::null());
+        command.args(&program.args).env(BROKER_TMPDIR_ENV, &root);
         // The broker leads its own group, so signals reach the CLIs it starts.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -576,6 +597,8 @@ impl Route {
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().map(BrokerOutput::new);
         let signal = BrokerSignal {
+            #[cfg(windows)]
+            job,
             #[cfg(unix)]
             pgid: i32::try_from(child.id()).unwrap_or(0),
             child: Arc::new(Mutex::new(child)),
@@ -593,6 +616,8 @@ impl Route {
 /// Signals the broker from any thread, without its pipes.
 #[derive(Clone)]
 pub struct BrokerSignal {
+    #[cfg(windows)]
+    job: Arc<ProcessJob>,
     child: Arc<Mutex<Child>>,
     /// Recorded at start: once the broker has exited, its group can only be
     /// found by this id, and CLIs that ignored SIGTERM may still be in it.
@@ -610,18 +635,29 @@ impl BrokerSignal {
         matches!(self.child().try_wait(), Ok(None))
     }
 
-    /// SIGTERM to the group (`process.terminate()` on Windows).
+    /// Cancel even after the broker exits on Windows. The job still owns
+    /// any provider holding the response pipe open. On Unix avoid signalling
+    /// a potentially reused process group after reaping the broker.
+    pub fn cancel(&self) {
+        if cfg!(windows) || self.running() {
+            self.terminate();
+        }
+    }
+
+    /// SIGTERM to the group, or terminate the Windows job.
     pub fn terminate(&self) {
         #[cfg(unix)]
         self.group(nix::sys::signal::Signal::SIGTERM);
-        #[cfg(not(unix))]
-        let _ = self.child().kill();
+        #[cfg(windows)]
+        self.kill();
     }
 
     /// SIGKILL to the group and the broker (`process.terminate()` on Windows).
     pub fn kill(&self) {
         #[cfg(unix)]
         self.group(nix::sys::signal::Signal::SIGKILL);
+        #[cfg(windows)]
+        let _ = self.job.terminate();
         // The broker itself as well: std refuses once it has been reaped, so
         // this never reaches a reused pid, and a wait after it always ends.
         let _ = self.child().kill();
@@ -745,6 +781,21 @@ impl BrokerProcess {
         self.signal.clone()
     }
 
+    /// A broker exit alone cannot establish that its descendants are gone.
+    #[cfg(windows)]
+    pub fn finish_verified(self) -> bool {
+        let job = self.signal.job.clone();
+        self.finish();
+        let deadline = Instant::now() + BROKER_GRACE;
+        loop {
+            match job.is_empty() {
+                Ok(true) => return true,
+                Ok(false) if Instant::now() < deadline => std::thread::sleep(POLL),
+                _ => return false,
+            }
+        }
+    }
+
     /// The route's gate, rechecked: offline mode or a revoked consent.
     pub fn check(&self) -> Result<(), Error> {
         self.route.check()
@@ -788,9 +839,7 @@ impl BrokerProcess {
         if self.root.is_none() && self.stdin.is_none() && self.stdout.is_none() {
             return;
         }
-        if self.signal.running() {
-            self.signal.terminate();
-        }
+        self.signal.cancel();
         if !self.signal.wait_timeout(BROKER_GRACE) {
             self.signal.kill();
             self.signal.wait();
@@ -857,7 +906,9 @@ mod tests {
                 .prefix("kassiber-broker-parent-")
                 .tempdir()
                 .unwrap();
-            let runtime = dir.path().join("run user");
+            // Mount tables use real paths. macOS TMPDIR often starts at
+            // /var, a symlink to /private/var.
+            let runtime = dir.path().canonicalize().unwrap().join("run user");
             fs::create_dir(&runtime).unwrap();
             fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
             let mounts = dir.path().join("mounts");
@@ -1087,5 +1138,76 @@ mod tests {
             BrokerProgram::locate_from(Some(dir.path().join("absent").into()), Some(current));
         assert_eq!(missing.program(), None);
         assert!(!missing.available());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use crate::{Consent, Ledger, Offline};
+
+    #[test]
+    fn broker_job_descendant() {
+        if std::env::var_os("KASSIBER_TEST_JOB_DESCENDANT").is_some() {
+            // Safety bound if the supervising test crashes or fails.
+            std::thread::park_timeout(Duration::from_secs(60));
+        }
+    }
+
+    #[test]
+    fn broker_job_parent() {
+        if std::env::var_os(BROKER_TMPDIR_ENV).is_some() {
+            // Leave a running provider behind when this fake broker exits.
+            let _child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "broker::windows_tests::broker_job_descendant"])
+                .env("KASSIBER_TEST_JOB_DESCENDANT", "1")
+                .spawn()
+                .unwrap();
+        }
+    }
+
+    fn exited_broker_with_descendant() -> BrokerProcess {
+        let program = BrokerProgram::new(
+            Some(std::env::current_exe().unwrap()),
+            vec![
+                "--exact".into(),
+                "broker::windows_tests::broker_job_parent".into(),
+            ],
+        );
+        let gate =
+            Gate::new(|| Offline::Online, Ledger::default()).with_broker_fixture(program.clone());
+        let request = Request::ai_broker(program);
+        let consent = Consent::explicit_trigger(&request);
+        let process = gate
+            .authorize(request, Some(consent))
+            .unwrap()
+            .spawn_broker()
+            .unwrap();
+        let signal = process.signal();
+        assert!(signal.wait_timeout(Duration::from_secs(15)));
+        assert!(signal.child().wait().unwrap().success());
+        assert!(!signal.job.is_empty().unwrap());
+        process
+    }
+
+    #[test]
+    fn broker_job_cancel_after_exit_does_not_wait_for_cleanup() {
+        let process = exited_broker_with_descendant();
+        let signal = process.signal();
+        signal.cancel();
+        let deadline = Instant::now() + BROKER_GRACE;
+        while !signal.job.is_empty().unwrap() {
+            assert!(Instant::now() < deadline, "provider survived cancellation");
+            std::thread::sleep(POLL);
+        }
+        drop(process);
+    }
+
+    #[test]
+    fn broker_job_reaps_the_provider_after_broker_exit() {
+        let process = exited_broker_with_descendant();
+        let signal = process.signal();
+        assert!(process.finish_verified());
+        assert!(signal.job.is_empty().unwrap());
     }
 }

@@ -45,6 +45,7 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/setup-rust
         with:
+          assistant: "true"
           cache-key: rust-workspace
 
       # The tape replays and the loopback exchange fixture need the test
@@ -73,6 +74,7 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/setup-rust
         with:
+          assistant: "true"
           cache-key: rust-workspace
 
       # The harness drives this binary; its own helpers are stdlib Python on
@@ -99,6 +101,7 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/setup-rust
         with:
+          assistant: "true"
           cache-key: rust-workspace
 
       # The harness drives this binary; its own helpers are stdlib Python on

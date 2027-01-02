@@ -1806,7 +1806,9 @@ fn kept(messages: &[Msg]) -> Vec<Msg> {
             // Match history::next_visible so a cancelled, receipt-only
             // reply cannot shift the remaining saved branch out of sync.
             let has_action = n.provenance.as_ref().is_some_and(|p| {
-                p.get("restore_point").is_some() || p.get("local_results").is_some()
+                p.get("restore_point").is_some()
+                    || p["write_actions"].is_array()
+                    || p.get("local_results").is_some()
             });
             (!n.content.is_empty() || has_action).then_some(n)
         })
@@ -2919,6 +2921,17 @@ pub(super) mod tests {
         for entry in entries {
             assert_eq!(entry.provenance.unwrap()["privacy_receipt"]["local"], true);
         }
+    }
+
+    #[test]
+    fn stored_change_without_a_snapshot_survives_a_branch() {
+        let entries = super::super::model::stored_messages(&json!({"messages":[
+            {"role":"assistant","content":"","finish_reason":"error","provenance":{"write_actions":[{"tool":"ui.journals.process"}]}}
+        ]}));
+        let copy = kept(&entries);
+        let receipt = copy[0].provenance.as_ref().unwrap();
+        assert_eq!(receipt["write_actions"][0]["tool"], "ui.journals.process");
+        assert!(receipt.get("restore_point").is_none());
     }
 
     #[test]

@@ -36,7 +36,7 @@ styling are new and shared; ReportLab's page layouts are not reproduced.
 | Capital gains CSV | `ui.reports.export_capital_gains_csv` | spreadsheet users | 13 columns incl. `at_category`, `at_kennzahl` | Austrian columns always present |
 | Austrian XLSX / CSV bundle | `export-austrian-e1kv-xlsx`, `export-austrian-e1kv-csv` | Steuerberater | Übersicht, 13 numbered section sheets/files, Erläuterungen; German headers | wholly Austrian |
 | Exit-tax XLSX | `export-exit-tax-xlsx` | Austrian taxpayer | overview and lots | Austrian |
-| Year handoff XLSX | `export-year-handoff` | EA / Jahresabschluss accountant | Overview, Wallets, Transactions, Journal, Balances, Roll-forward, Reconciliation, Excluded | none |
+| Year handoff PDF, XLSX and CSV ZIP | `export-year-handoff` (XLSX), assistant `report=annual` (all formats) | Year-end bookkeeping for every country | Overview, Wallets, Transactions, Journal, Balances, Roll-forward, Reconciliation, Excluded | none |
 | Cross-check XLSX | `reports cross-check --xlsx`, `ui.reports.export_cross_check` | users of CoinTracking/Blockpit | Summary plus difference sheets | none |
 | Transactions CSV/XLSX | `transactions export`, `ui.transactions.export_*` | owner | one ledger table | none |
 | Platform CSV | CoinTracking / Blockpit formats | another tool's importer | the other tool's format | — |
@@ -445,6 +445,13 @@ BTC, up to 11 decimals for other crypto assets, `0` msat), dates are dates
 with the language's date format, never text.
 Widths account for the column type, translated heading and text values.
 The summary spans titles and notes across both columns. Long labels wrap.
+
+Annual handoff captions show the first and last local dates. The scope also
+records the inclusive start and exclusive end as UTC instants. Opening and
+closing balances follow the wealth statement’s wallet pool rules at each
+cutoff. Where transfers or a pool transition prevent reconstruction and
+there is no applicable holdings snapshot, the remaining asset basis is
+allocated by quantity. Global pools always use this allocation.
 
 Checks a reviewer recomputes stay live formulas: the year handoff's
 roll-forward and reconciliation columns are formula cells over the row's own

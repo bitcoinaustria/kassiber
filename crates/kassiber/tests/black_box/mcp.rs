@@ -226,6 +226,49 @@ fn test_key_exposure_reads_counts_at_the_read_grant() {
 }
 
 #[test]
+fn annual_export_requires_operator_and_returns_only_confirmed_files() {
+    let cases: Vec<Value> = serde_json::from_str(include_str!("ai/mcp_every_grant.json")).unwrap();
+    let seed = "INSERT INTO workspaces(id,label,created_at) VALUES('w','Main','fixed');
+        INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,created_at)
+        VALUES('p','w','Book','EUR','de','fixed');
+        INSERT OR REPLACE INTO settings(key,value) VALUES('context_workspace','w'),('context_profile','p');";
+    for grant in ["read", "operator"] {
+        let mut case = cases.iter().find(|c| c["grant"] == grant).unwrap().clone();
+        let messages = case["messages"].as_array_mut().unwrap();
+        messages.retain(|m| {
+            matches!(
+                m["method"].as_str(),
+                Some("initialize" | "notifications/initialized")
+            )
+        });
+        if grant == "operator" {
+            messages.push(
+                serde_json::json!({"jsonrpc":"2.0","id":"process","method":"tools/call",
+                "params":{"name":"journals_process","arguments":{}}}),
+            );
+        }
+        messages.push(serde_json::json!({"jsonrpc":"2.0","id":"annual","method":"tools/call",
+            "params":{"name":"reports_export","arguments":{"report":"annual","year":2025,"format":"all"}}}));
+        let (sandbox, _, lines) = run_case_on(&case, seed);
+        let reply = lines
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .find(|reply| reply["id"] == "annual")
+            .unwrap();
+        let text = reply.to_string();
+        assert!(!text.contains(sandbox.root.to_string_lossy().as_ref()));
+        if grant == "read" {
+            assert!(text.contains("mcp_grant_insufficient"), "{text}");
+            continue;
+        }
+        assert!(reply["result"]["isError"] != true, "{text}");
+        let content = &reply["result"]["structuredContent"];
+        assert_eq!(content["data"]["complete"], true, "{text}");
+        assert_eq!(content["data"]["artifacts"].as_array().unwrap().len(), 3);
+    }
+}
+
+#[test]
 fn tax_settings_read_is_bound_and_excludes_local_history() {
     let cases: Vec<Value> = serde_json::from_str(include_str!("ai/mcp_every_grant.json")).unwrap();
     let mut case = cases

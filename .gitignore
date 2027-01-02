@@ -19,6 +19,7 @@ log/
 /temp
 # Cargo's build output for the root workspace (Cargo.toml).
 /target/
+/crates/oi-worker/target/
 /reports
 
 # >>> generated test data: tests/test-data.lock (scripts/fetch-test-data.sh --ignore)

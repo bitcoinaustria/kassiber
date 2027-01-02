@@ -362,6 +362,30 @@ fn document_display(document: &report_design::Document) -> String {
 }
 
 #[test]
+fn summary_pdf_renders_the_method_for_every_registered_country() {
+    use kassiber_envelope::{dict, s};
+    for country in kassiber_tax_countries::codes() {
+        let model = dict([
+            ("profile", dict([("tax_country", s(country))])),
+            (
+                "summary",
+                dict([
+                    ("fiat_currency", s("EUR")),
+                    ("generated_at", s("2025-02-01T00:00:00Z")),
+                    (
+                        "timeframe",
+                        dict([("start", s("2025-01-01")), ("end", s("2025-01-31"))]),
+                    ),
+                ]),
+            ),
+        ]);
+        let doc = report_design::summary(&model);
+        let (pdf, pages) = report_design::pdf(&doc).unwrap();
+        assert!(pages > 0 && pdf.starts_with(b"%PDF-"), "{country}");
+    }
+}
+
+#[test]
 fn one_month_keeps_the_balance_in_the_table_without_empty_charts() {
     use report_design::Block;
     let model = kassiber_pytext::loads(

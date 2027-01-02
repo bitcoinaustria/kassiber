@@ -202,7 +202,9 @@ fn catalog_validation_matches_python() {
                             allowed.retain(|v| {
                                 *v != s(added)
                                     && !(tool.name == "ui.reports.export"
-                                        && *v == s("transaction_confirmation"))
+                                        && (*v == s("transaction_confirmation")
+                                            || *v == s("annual")
+                                            || *v == s("all")))
                             });
                         }
                     }
@@ -365,10 +367,9 @@ fn ai_review_operation_rules_match_python() {
 #[test]
 fn summary_report_export_forwards_the_tax_year() {
     use kassiber_ai::mutate::report_export_target;
-    let arguments = kassiber_pytext::loads(
-        r#"{"report":"summary","format":"pdf","year":2024,"wallet":"w","verify":true}"#,
-    )
-    .unwrap();
+    let arguments =
+        kassiber_pytext::loads(r#"{"report":"summary","format":"pdf","year":2024,"wallet":"w"}"#)
+            .unwrap();
     let (kind, args) = report_export_target(&arguments).unwrap();
     assert_eq!(kind, "ui.reports.export_summary_pdf");
     assert_eq!(

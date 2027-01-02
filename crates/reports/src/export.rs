@@ -313,6 +313,11 @@ pub fn export_with(
     let prepare = || {
         if command == "reports.export-year-handoff" {
             year_handoff_xlsx::prepare(conn, args, sources)
+        } else if matches!(
+            command,
+            "reports.export-year-handoff-pdf" | "reports.export-year-handoff-csv"
+        ) {
+            year_handoff_xlsx::annual(conn, args, sources, command.ends_with("-pdf"))
         } else if command.ends_with("-xlsx") {
             artifact_xlsx::prepare(conn, command, args, sources)
         } else {

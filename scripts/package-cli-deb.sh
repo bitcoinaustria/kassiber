@@ -59,6 +59,8 @@ mkdir -p \
   "$(dirname "$output")"
 chmod 0755 "$package_root" "$package_root/DEBIAN"
 install -m 0755 "$binary" "$package_root/usr/bin/kassiber"
+install -Dm 0644 "$(dirname "$0")/../crates/kassiber-desktop/packaging/licenses/GOOSE-LICENSE" \
+  "$package_root/usr/share/doc/kassiber-cli/GOOSE-LICENSE"
 if [ -n "$proof" ]; then
   install -m 0755 "$proof" "$package_root/usr/bin/kassiber-proof"
 fi

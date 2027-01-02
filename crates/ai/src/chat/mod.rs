@@ -4,6 +4,7 @@
 //! §7 item 1): chat stays out of product builds until every tool it can
 //! call is native.
 
+mod agent;
 pub mod args;
 mod attachment;
 pub mod client;

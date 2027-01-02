@@ -24,7 +24,10 @@ executors, and result redaction, within the access the user grants.
     ask the user to run `kassiber journals process` or a sync. Reads served
     from the derived chain-analysis index (queries, entropy, Privacy Mirror)
     work while that index is current and otherwise return
-    `derived_state_stale`.
+    `derived_state_stale`. The balance, portfolio and history reports
+    identify the book's `fiat_currency`. On an Austrian EUR book,
+    `reports_tax_summary` includes the core's indicative estimate for the
+    requested or latest available tax year, subject to report blockers.
   - `operator`: also journal processing, maintenance settings, report and
     source-of-funds exports, source-of-funds sources, links and evidence,
     documents, attachment copies, saved views, local chain-analysis cases,
@@ -42,7 +45,17 @@ executors, and result redaction, within the access the user grants.
     Check the reports directory locally before requesting another copy.
     For a summary or wealth report, pass either `wallet` or a non-empty
     `wallets` list. Full reports support only `wallet`. Other report types
-    reject wallet filters, including Austrian tax exports.
+    reject wallet filters, including Austrian tax exports. Full XLSX
+    exports default to `verify=false`. Requesting `verify=true` adds
+    verification sheets with entries from **all wallets** in the pinned
+    book, including for a wallet-filtered report. The host controls
+    approval. The writer rejects verification with privacy mode and any
+    options unsupported by the requested report and format.
+    For the Austrian annual report, `reports_export` with
+    `report=austrian_e1kv`, `year` and `format=all` saves the PDF,
+    workbook and CSV folder under the existing operator grant. If
+    `complete` is false, only the listed artifacts were confirmed.
+    Check the folder before retrying. `capital_gains` supports only CSV.
     The read grant includes `wallets_groups_activity` for observed payments
     in the selected book. Supply the group and version from `wallets_groups_list`
     and a page number starting at zero. Repeated observations in one account
@@ -95,6 +108,10 @@ executors, and result redaction, within the access the user grants.
   pinned IDs. They share the names the user gave a Bitcoin wallet's keys and
   which keys signed the checked payments, never a key fingerprint. Checking a
   payment and naming keys stay in the desktop.
+  The Assistant's [local calculations](ai.md#local-calculations) end the
+  provider conversation before reading signing rules. External MCP clients
+  cannot invoke `execute_javascript` at any grant. A direct signer read over
+  MCP sends the result to the host, whose approval policy governs the call.
 - **Not chat-only tools.** Tools that need a chat attachment
   (workbook tools, `wallets_analyze_file`, attachment import, keeping a chat file as
   evidence), a desktop handoff card (the

@@ -348,6 +348,26 @@ fn signing_keys_for_ai(check: &Value) -> Result<Value, ToolError> {
     ))
 }
 
+fn wallet_signers(
+    book: &mut dyn Book,
+    state: &Value,
+    arguments: &Value,
+) -> Result<Value, ToolError> {
+    let mut args = arguments.clone();
+    set(&mut args, "expected_scope", expected_scope(state)?);
+    book.read("ui.wallets.signers", &args, "gui")
+}
+
+/// The isolated calculation needs no signer identity or transaction history.
+pub(crate) fn local_signing_counts(
+    book: &mut dyn Book,
+    state: &Value,
+    arguments: &Value,
+) -> Result<Value, ToolError> {
+    let policy = wallet_signers(book, state, arguments)?;
+    Ok(only(&policy, &["supported", "required", "total"]))
+}
+
 /// The desktop replies identify keys, the wallet policy and each signed
 /// version. Agents get the names, a key's number on the Signers card and
 /// which book rows the checks belong to.
@@ -1477,11 +1497,7 @@ pub fn read_for_ai(
             set(&mut args, "row", row.clone());
             signatures_for_ai(book.read(kind, &args, "gui")?)
         }
-        "ui.wallets.signers" => {
-            let mut args = arguments.clone();
-            set(&mut args, "expected_scope", expected_scope(state)?);
-            signatures_for_ai(book.read(kind, &args, "gui")?)
-        }
+        "ui.wallets.signers" => signatures_for_ai(wallet_signers(book, state, arguments)?),
         "ui.wallets.utxos" => {
             let payload = book.read(kind, arguments, "gui")?;
             if let Some(page) = get(arguments, "inventory_page") {

@@ -1,0 +1,8 @@
+Type,Date,Received Amount,Received Asset,Sent Amount,Sent Asset,Fee Amount,Fee Asset,Note
+Deposit,2026-01-03,0.00000001001,BTC,,,,,FixtureOnly_A
+Deposit,2026-01-05,0.00200001,BTC,,,,,FixtureOnly_B
+Deposit,2026-01-22,0.2,BTC,,,,,FixtureOnly_C
+Withdrawal,2026-01-23,,,0.00010001,BTC,0.00000123,BTC,FixtureOnly_D
+Deposit,2026-02-01,0.01,BTC,,,,,FixtureOnly_E
+Withdrawal,2026-02-09,,,0.01000001009,BTC,,,FixtureOnly_F
+Deposit,2026-02-22,1.8,LBTC,,,,,FixtureOnly_G

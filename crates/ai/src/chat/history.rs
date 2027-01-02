@@ -301,9 +301,9 @@ pub fn append_exchange(
 pub(super) fn copy_recovery(from: &Value, to: &mut Value) {
     if let Some(point @ Value::Str(_)) = get(from, "restore_point") {
         set(to, "restore_point", point.clone());
-        if let Some(actions @ Value::List(_)) = get(from, "write_actions") {
-            set(to, "write_actions", actions.clone());
-        }
+    }
+    if let Some(actions @ Value::List(_)) = get(from, "write_actions") {
+        set(to, "write_actions", actions.clone());
     }
 }
 
@@ -313,7 +313,11 @@ fn next_visible(rows: &mut kassiber_store::rusqlite::Rows<'_>) -> Result<Option<
         let m = message_dict(row)?;
         if get(&m, "content") != Some(&s(""))
             || get(&m, "provenance")
-                .and_then(|p| get(p, "restore_point").or_else(|| get(p, "local_results")))
+                .and_then(|p| {
+                    get(p, "restore_point")
+                        .or_else(|| get(p, "write_actions"))
+                        .or_else(|| get(p, "local_results"))
+                })
                 .is_some()
         {
             return Ok(Some(m));
@@ -378,6 +382,7 @@ pub fn append_messages(
             Some(Value::Str(content))
                 if content.code_points().next().is_some()
                     || get(&provenance, "restore_point").is_some()
+                    || get(&provenance, "write_actions").is_some()
                     || get(&provenance, "local_results").is_some() =>
             {
                 content

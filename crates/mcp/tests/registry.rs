@@ -403,6 +403,35 @@ fn frozen_residuals(definition: &mut Value) {
             .strip_suffix(" For purchases, sales and swaps compared with market prices and fees, set economics=true.")
             .expect("opt-in economics read").into();
     }
+    if name == "reports_export" {
+        // Check the newer annual bundle and the scope of workbook
+        // verification before comparing the rest of the frozen schema.
+        let description = at(definition, "description").unwrap();
+        assert!(matches!(description, Value::Str(v) if v.as_str().unwrap().contains("format=all")));
+        *description = s("Export a deterministic report or advisor handoff artifact after explicit consent. The AI receives only artifact metadata, never the managed local path.");
+        let props = at(definition, "inputSchema")
+            .and_then(|v| at(v, "properties"))
+            .unwrap();
+        for (key, guidance) in [
+            ("format", "annual"),
+            ("year", "Required for annual"),
+            ("verify", "ALL wallets"),
+        ] {
+            let prop = at(props, key).unwrap();
+            assert!(
+                matches!(get(prop, "description"), Some(Value::Str(v)) if v.as_str().unwrap().contains(guidance)),
+                "{key}"
+            );
+            if let Value::Dict(fields) = prop {
+                fields.retain(|(field, _)| *field != Key::from("description"));
+            }
+        }
+        let formats = at(props, "format").and_then(|v| at(v, "enum")).unwrap();
+        assert!(matches!(formats, Value::List(items) if items.contains(&s("all"))));
+        drop_choice(props, "format", "all");
+        assert!(list(field(field(props, "report"), "enum")).contains(&s("annual")));
+        drop_choice(props, "report", "annual");
+    }
     let Some(properties) = at(definition, "inputSchema").and_then(|v| at(v, "properties")) else {
         return;
     };

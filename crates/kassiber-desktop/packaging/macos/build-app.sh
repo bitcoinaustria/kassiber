@@ -10,6 +10,7 @@
 #     Resources/icon.icns             packaging/icons/icon.icns (built from icon.svg)
 #     Resources/bin/kassiber          terminal launcher (packaging/macos/kassiber-launcher)
 #     Resources/binaries/kassiber-cli/kassiber-cli-aarch64-apple-darwin   the `kassiber` daemon/CLI
+#     Resources/binaries/kassiber-cli/kassiber-oi                        isolated assistant worker
 #     Resources/binaries/kassiber-cli/BUILD_INFO.json                     build provenance
 #
 # Signing here is ad hoc only (`codesign -s -`, hardened runtime). The app gets the camera
@@ -21,7 +22,7 @@
 #
 # Usage: packaging/macos/build-app.sh --kassiber-bin PATH [options]
 #   --kassiber-bin PATH       the `kassiber` binary to bundle (default: $KASSIBER_BIN). Release
-#                             builds pass the one scripts/build-rust-cli.sh built and smoked.
+#                             builds use scripts/build-rust-cli.sh and its sibling kassiber-oi.
 #   --rune-bin PATH           a prebuilt Rune app binary (default: built by
 #                             scripts/build-desktop-release.sh)
 #   --identity release|dev    release: "Kassiber", at.bitcoinaustria.kassiber (default);
@@ -34,7 +35,7 @@
 #   --provisioning-profile P  place P at Contents/embedded.provisionprofile (the slot
 #                             `kassiber-release macos sign` fills; normally left to it)
 #   --unsigned                leave the bundle unsealed (input for `kassiber-release macos
-#                             sign`); its two Mach-Os still carry ad-hoc signatures
+#                             sign`); its Mach-Os still carry ad-hoc signatures
 #   --output DIR              default: <crate>/dist/macos-arm64
 #   --zip                     also write kassiber-macos-arm64.app.zip (ditto, --keepParent)
 set -euo pipefail
@@ -88,6 +89,8 @@ case "$identity" in
 esac
 case "$channel" in dev|prerelease|release) ;; *) die "--channel is dev, prerelease or release" ;; esac
 [ -n "$kassiber_bin" ] && [ -x "$kassiber_bin" ] || die "--kassiber-bin (or KASSIBER_BIN) must name the kassiber binary"
+oi_bin="$(dirname "$kassiber_bin")/kassiber-oi"
+[ -x "$oi_bin" ] && [ ! -L "$oi_bin" ] || die "missing kassiber-oi from scripts/build-rust-cli.sh"
 [ -z "$proof_bin" ] && [ "$channel" = dev ] || [ -x "$proof_bin" ] || die "--proof-bin must name the kassiber-proof binary"
 if [ -z "$version" ] && [ -f "$repo/crates/kassiber/Cargo.toml" ]; then
   version="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$repo/crates/kassiber/Cargo.toml" | head -n1)"
@@ -110,8 +113,8 @@ if probe="$(cd "${TMPDIR:-/tmp}" && "$rune_bin" --tree /dev/null 2>&1)"; then
 fi
 case "$probe" in *"no agent tooling"*) ;; *) die "unexpected answer to --tree: $probe" ;; esac
 
-# --- both binaries: arm64, system libraries only, deployment target -------------------------
-for bin in "$rune_bin" "$kassiber_bin"; do
+# --- arm64, system libraries only, deployment target ----------------------------------------
+for bin in "$rune_bin" "$kassiber_bin" "$oi_bin"; do
   case "$(file -b "$bin")" in *"Mach-O 64-bit executable arm64"*) ;; *) die "$bin is not an arm64 Mach-O executable" ;; esac
   if otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/)' | grep -q .; then
     die "$bin links a non-system library"
@@ -152,6 +155,9 @@ cp "$here/kassiber-launcher" "$contents/Resources/bin/kassiber"
 chmod 755 "$contents/Resources/bin/kassiber"
 
 sidecar="$contents/Resources/binaries/kassiber-cli/$sidecar_name"
+worker="$contents/Resources/binaries/kassiber-cli/kassiber-oi"
+cp "$oi_bin" "$worker"
+chmod 755 "$worker"
 cp "$kassiber_bin" "$sidecar"
 # Release CLI builds come out of scripts/build-rust-cli.sh already stripped; a local cargo
 # build doesn't. `strip -x` is idempotent.
@@ -188,6 +194,7 @@ if find "$app" -type l | grep -q .; then die "the bundle contains a symlink"; fi
 # The sidecar's identifier is its file name: the Touch ID helper's code requirement and the
 # Keychain items the earlier sidecar wrote are bound to it (rust-packaging.md, "macOS arm64").
 codesign --force --sign - --options runtime --identifier "$sidecar_name" "$sidecar"
+codesign --force --sign - --options runtime --identifier kassiber-oi "$worker"
 if [ -n "$proof_bin" ]; then
   codesign --force --sign - --options runtime --identifier kassiber-proof "$proof"
 fi
@@ -204,6 +211,8 @@ if [ "$sign" -eq 1 ]; then
 fi
 
 # --- smoke: terminal forwarding through both entry points ----------------------------------
+answer="$("$worker" compute < "$repo/crates/oi-worker/smoke.json")"
+[ "$answer" = '"42"' ] || die "sandboxed assistant calculation failed"
 "$contents/Resources/bin/kassiber" --version | grep -q "Kassiber" || die "the bin/kassiber launcher did not reach the sidecar"
 "$contents/MacOS/kassiber-ui" --cli --version | grep -q "Kassiber" || die "kassiber-ui --cli did not reach the sidecar"
 

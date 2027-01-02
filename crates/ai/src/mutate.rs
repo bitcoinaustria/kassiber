@@ -174,6 +174,18 @@ fn execute_mutating_inner(
     match mutate(entry, call, runtime, host, custody_audit) {
         Ok(result) => with_undo(entry, call, result),
         Err(ToolError::App(error)) => {
+            if error.code == "ai_cancelled" {
+                if let Some(audit) = custody_audit {
+                    let _ = record_nonexecuted_custody_call(
+                        call,
+                        runtime,
+                        host,
+                        audit,
+                        "cancelled",
+                        "cancelled_after_consent",
+                    );
+                }
+            }
             let denial = crate::executor::tool_result_from_app_error(&error, Some(&entry.name));
             *failed = Some(ToolError::App(error));
             denial
@@ -233,7 +245,7 @@ fn beside_the_loop(
     let mut step = JobStep::Start(arguments);
     loop {
         let mut running = None;
-        let reply = scoped(runtime, host, &mut |book, _| {
+        let mut poll = |book: &mut dyn Book| {
             Ok(match ask(book, step)? {
                 JobReply::Ready(payload) => answer(payload),
                 JobReply::Running(id) => {
@@ -241,7 +253,18 @@ fn beside_the_loop(
                     Value::Null
                 }
             })
-        })?;
+        };
+        let reply = match step {
+            JobStep::Start(_) => scoped(runtime, host, &mut |book, _| poll(book))?,
+            // A running job already has its checkpoint. Keep the scope
+            // check on every poll and allow Stop after cancellation.
+            JobStep::Ask(_) | JobStep::Stop(_) => {
+                redact_ai_tool_result(&host.on_cleanup(&mut |book| {
+                    assert_scope(book, runtime.data_root, runtime.state)?;
+                    poll(book)
+                })?)
+            }
+        };
         let Some(id) = running else {
             return Ok(reply);
         };
@@ -363,6 +386,14 @@ fn saved(kind: &str, mut payload: Value) -> Value {
 }
 
 const CONFIRMATION_PDF: &str = "ui.reports.export_transaction_confirmation_pdf";
+pub const ANNUAL_ALL: &str = "ui.reports.export_annual_all";
+pub const ANNUAL_PDF: &str = "ui.reports.export_year_handoff_pdf";
+pub const ANNUAL_CSV: &str = "ui.reports.export_year_handoff_csv";
+pub const FULL_ALL: &str = "ui.reports.export_full_all";
+pub const EXIT_ALL: &str = "ui.reports.export_exit_tax_all";
+pub const WEALTH_ALL: &str = "ui.reports.export_wealth_all";
+pub const E1KV_ALL: &str = "ui.reports.export_austrian_e1kv_all";
+pub(crate) const EXPORT_GUIDE: &str = "For a year-end handoff use report=annual with the requested year on the active book's tax calendar and format=all (PDF, XLSX and CSV together) or one of pdf, xlsx, csv. capital_gains is CSV only. Never drop the requested year, change an explicitly requested report, or retry an unsupported format. Check the tool schema, not diagnostics.";
 
 /// `_ai_report_export_target(arguments)`: the export kind and the arguments
 /// it may receive.
@@ -408,7 +439,15 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
             "Only transaction confirmations accept amounts and language.",
         ));
     }
-    let mapping: [(&str, &str, &'static str); 14] = [
+    let mapping = [
+        ("annual", "all", ANNUAL_ALL),
+        ("annual", "pdf", ANNUAL_PDF),
+        ("annual", "xlsx", "ui.reports.export_year_handoff"),
+        ("annual", "csv", ANNUAL_CSV),
+        ("full", "all", FULL_ALL),
+        ("wealth", "all", WEALTH_ALL),
+        ("exit_tax", "all", EXIT_ALL),
+        ("austrian_e1kv", "all", E1KV_ALL),
         ("full", "pdf", "ui.reports.export_pdf"),
         ("full", "xlsx", "ui.reports.export_xlsx"),
         ("full", "csv", "ui.reports.export_csv"),
@@ -457,6 +496,7 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
                 kassiber_envelope::py_str(&Value::Str(format.clone()))
             ),
         )
+        .with_hint(EXPORT_GUIDE)
         .with_details(dict([
             ("report", Value::Str(report.clone())),
             ("format", Value::Str(format.clone())),
@@ -468,18 +508,24 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
         }
         // The book's tax year, resolved by the core like the Reports page's.
         "ui.reports.export_summary_pdf" => &["wallet", "wallets", "year", "draft", "privacy_mode"],
+        FULL_ALL => &["wallet", "verify", "draft", "privacy_mode"],
         "ui.reports.export_xlsx" => &["wallet", "verify", "draft", "privacy_mode", "proof"],
         "ui.reports.export_capital_gains_csv" => &["year", "privacy_mode"],
         "ui.reports.export_austrian_e1kv_pdf" => &["year", "draft", "privacy_mode", "proof"],
-        "ui.reports.export_austrian_e1kv_xlsx" | "ui.reports.export_austrian_e1kv_csv" => {
-            &["year", "draft", "privacy_mode"]
-        }
-        "ui.reports.export_exit_tax_pdf" | "ui.reports.export_exit_tax_xlsx" => {
+        "ui.reports.export_austrian_e1kv_xlsx"
+        | "ui.reports.export_austrian_e1kv_csv"
+        | ANNUAL_PDF
+        | ANNUAL_CSV
+        | "ui.reports.export_year_handoff"
+        | ANNUAL_ALL
+        | E1KV_ALL => &["year", "draft", "privacy_mode"],
+        "ui.reports.export_exit_tax_pdf" | "ui.reports.export_exit_tax_xlsx" | EXIT_ALL => {
             &["departure_date", "destination", "draft", "privacy_mode"]
         }
         "ui.reports.export_wealth_pdf"
         | "ui.reports.export_wealth_xlsx"
-        | "ui.reports.export_wealth_csv" => &[
+        | "ui.reports.export_wealth_csv"
+        | WEALTH_ALL => &[
             "as_of",
             "wallet",
             "wallets",
@@ -491,10 +537,30 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
         ],
         _ => &["transaction", "transactions", "source_funds_case"],
     };
+    if (report.is("annual") || report.is("austrian_e1kv"))
+        && !matches!(get(arguments, "year"), Some(Value::Int(_)))
+    {
+        return Err(AppError::new(
+            "validation",
+            "This report requires a tax year.",
+        ));
+    }
+    if get(arguments, "year").is_some() && !allowed.contains(&"year") {
+        return Err(
+            AppError::new("validation", "This report does not accept a tax year.")
+                .with_hint(EXPORT_GUIDE),
+        );
+    }
     if get(arguments, "proof").is_some() && !allowed.contains(&"proof") {
         return Err(AppError::new(
             "validation",
             "Only the full report, the Austrian E 1kv PDF and source-of-funds PDFs can carry a Kassiber Proof.",
+        ));
+    }
+    if get(arguments, "draft") == Some(&Value::Bool(true)) && !allowed.contains(&"draft") {
+        return Err(AppError::new(
+            "validation",
+            "This export does not support drafts.",
         ));
     }
     // Filtering the generic tool arguments must never widen the selected scope.
@@ -521,13 +587,20 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
             "Select one wallet or a non-empty list of wallets.",
         ));
     }
-    let mut forwarded: Vec<(Key, Value)> = match arguments {
-        Value::Dict(pairs) => pairs
-            .iter()
-            .filter(|(key, _)| matches!(key, Key::Str(name) if allowed.iter().any(|a| name.is(a))))
-            .cloned()
-            .collect(),
-        _ => Vec::new(),
+    // The catalog is a union of several writers' options. A valid key for
+    // one writer can be a scope restriction that another cannot honour.
+    let mut accepted = vec!["report", "format"];
+    accepted.extend_from_slice(allowed);
+    let unknown = unknown_keys(arguments, &accepted);
+    if !unknown.is_empty() {
+        return Err(AppError::new(
+            "validation",
+            "This export does not support the requested options.",
+        )
+        .with_details(dict([("unsupported", Value::List(unknown))])));
+    }
+    let Value::Dict(mut forwarded) = crate::pyval::without(arguments, &["report", "format"]) else {
+        unreachable!("report and format were read from a dictionary")
     };
     if allowed.contains(&"wallets") {
         if let Some(index) = forwarded
@@ -538,7 +611,21 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
             forwarded.push((Key::from("wallets"), Value::List(vec![wallet])));
         }
     }
-    let forwarded = Value::Dict(forwarded);
+    let mut forwarded = Value::Dict(forwarded);
+    if matches!(kind, "ui.reports.export_xlsx" | FULL_ALL) {
+        // The native workbook defaults to a verification appendix covering
+        // every wallet. An agent must request that wider scope explicitly.
+        if get(&forwarded, "verify").is_none() {
+            set(&mut forwarded, "verify", Value::Bool(false));
+        } else if get(&forwarded, "verify") == Some(&Value::Bool(true))
+            && get(&forwarded, "privacy_mode") == Some(&Value::Bool(true))
+        {
+            return Err(AppError::new(
+                "validation",
+                "Verification sheets require wallet details.",
+            ));
+        }
+    }
     if report.is("exit_tax")
         && (!matches!(get(&forwarded, "departure_date"), Some(Value::Str(_)))
             || !matches!(get(&forwarded, "destination"), Some(Value::Str(d)) if d.is("eu_eea") || d.is("third_country")))
@@ -1042,5 +1129,5 @@ pub fn record_nonexecuted_custody_call(
         );
         book.append_custody_audit(&record)
     };
-    host.on_request_loop(&mut work).map(|_| ())
+    host.on_cleanup(&mut work).map(|_| ())
 }

@@ -59,6 +59,8 @@ pub struct ChildCommand {
     stdio_only: bool,
     #[cfg(windows)]
     pub(crate) sandboxed: bool,
+    #[cfg(windows)]
+    pub(crate) job: Option<std::sync::Arc<crate::windows::ProcessJob>>,
     pub(crate) detach: bool,
 }
 
@@ -78,6 +80,8 @@ impl ChildCommand {
             stdio_only: false,
             #[cfg(windows)]
             sandboxed: false,
+            #[cfg(windows)]
+            job: None,
             detach: false,
         }
     }
@@ -191,6 +195,13 @@ impl ChildCommand {
             }
         }
         self.stdio_only()
+    }
+
+    /// Assign the child and its descendants to the job before execution.
+    #[cfg(windows)]
+    pub fn job(&mut self, job: std::sync::Arc<crate::windows::ProcessJob>) -> &mut Self {
+        self.job = Some(job);
+        self
     }
 
     /// Start the child.

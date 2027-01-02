@@ -1,6 +1,8 @@
 # Reviewed child launches: file|enclosing function|exact call line. One occurrence each.
 # Includes consent-gated update/daemon sidecars, native pickers, explicit browser/file opens,
 # local codesign inspection, and disposable binary protocol tests. No arbitrary new process call.
+# Non-Linux Unix test fixture, only the status of the broker test and its child.
+crates/ai/tests/broker.rs|process_running|let output = std::process::Command::new("/bin/ps")
 crates/kassiber/tests/supervisor_protocol.rs|spawn|let mut child = Command::new(env!("CARGO_BIN_EXE_kassiber"))
 crates/kassiber/tests/routing_ports/replay.rs|run_process|let mut command = Command::new(env!("CARGO_BIN_EXE_kassiber"));
 crates/kassiber/tests/binary.rs|kassiber|let mut command = Command::new(env!("CARGO_BIN_EXE_kassiber"));
@@ -85,10 +87,12 @@ crates/wallets/tests/freshness/main.rs|run_taped|let mut command = Command::new(
 # syspolicy_check, xcrun notarytool/stapler) and `gh` for the release
 # handoff, through one launcher, as the Python release scripts did; `publish
 # sign` asks the agent-only `ssh-keygen -Y sign -U` over stdin and stdout.
-# Release operators run these explicitly; tests use the launcher's fake.
+# Release operators run these explicitly. After signature verification,
+# --smoke also pipes a fixed arithmetic problem to the bundled OI worker.
+# Tests use the launcher's fake.
 # Release-only Git plumbing for signed source verification, lazy fetching disabled.
 crates/release/src/bin/kassiber-release/source.rs|git|let output = Command::new("git")
-crates/release/src/bin/kassiber-release/macos.rs|capture|let output = Command::new(&args[0])
+crates/release/src/bin/kassiber-release/macos.rs|capture_with_input|let mut command = Command::new(&args[0]);
 crates/release/src/publish.rs|sign|let spawned = Command::new(&keygen)
 crates/release/tests/tool.rs|release_tool_matches_the_python_scripts|let mut command = Command::new(env!("CARGO_BIN_EXE_kassiber-release"));
 # Plan 23 provider broker: every provider CLI (status probes and agent turns)
@@ -169,3 +173,5 @@ crates/ipc/src/sandbox.rs|native_worker_cannot_open_files_or_query_parent|let mu
 crates/ipc/src/sandbox.rs|private_file_denied_and_worker_pipes_survive|let mut command = ChildCommand::new(std::env::current_exe().unwrap());
 # Kassiber Proof: the program beside this executable, over pipes, with an empty environment.
 crates/kassiber-verify/src/helper.rs|run|let mut command = Command::new(program);
+crates/ai/build.rs|main|let mut cargo = Command::new(env::var_os("CARGO").unwrap());
+crates/ai/src/chat/agent.rs|spawn|let mut command = ChildCommand::new(&program);

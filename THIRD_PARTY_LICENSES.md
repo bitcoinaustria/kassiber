@@ -4,6 +4,25 @@ This file is intentionally short. It records the core external projects Kassiber
 
 It is not meant to be a hand-maintained inventory of every transitive package in every environment.
 
+## Isolated assistant worker
+
+[Goose OI Kit](https://github.com/aaif-goose/goose) agent and provider types
+(alpha.17, Apache-2.0) provide the conversation state machine and dynamic
+tool dispatch. The worker uses rmcp, Tokio, tokio-util, futures, async-trait,
+anyhow and serde_json for its typed adapters and pipes. [Boa](https://github.com/boa-dev/boa)
+0.21.1 (MIT or Unlicense) interprets JavaScript in a separate invocation.
+The standard library and the existing Wasm interpreter cannot run JavaScript.
+On systems without Linux memfd, the host reuses tempfile for a fresh
+executable staging directory and cleanup. The worker dependency inventory is in `crates/oi-worker/Cargo.lock`.
+Desktop notices and standalone CLI packages include the [Goose license](crates/kassiber-desktop/packaging/licenses/GOOSE-LICENSE).
+
+| Package | Version | Role | License |
+| --- | --- | --- | --- |
+| `oi-kit-agent` / `oi-kit-provider-types` | alpha.17, pinned revision | Turn state machine and provider interface | Apache-2.0 |
+| `rmcp` | 3.9 compatible | OI Kit tool types | Apache-2.0 |
+| `tokio-util` | 0.7 | OI Kit cancellation tokens | MIT |
+| `boa_engine` | 0.21.1 | Local JavaScript interpreter | Unlicense OR MIT |
+
 ## Core dependency credit
 
 Kassiber is a Rust workspace (`crates/`, `tax-engine/core`), a native
@@ -191,7 +210,7 @@ third-party package or runtime requirement is added.
 | `ed25519-dalek` / `ed25519` / `ssh-encoding` / `ssh-cipher` / `pem-rfc7468` / `base64ct` | locked transitive (`2.2.0` / `2.2.3` / `0.2.0` / `0.2.0` / `0.7.0` / `1.8.3`) | ssh-key's Ed25519 verifier (canonical-scalar checking, as OpenSSH 10.6 verifies) and its wire, cipher-name and PEM support | BSD-3-Clause / Apache-2.0 OR MIT |
 | `zeroize` | `1` | Erases application-owned passphrase, fd input, Smart Import intake, key-literal and decoded exchange credential buffers on drop, including error paths | MIT OR Apache-2.0 |
 | `nix` / `libc` | `0.30` / `0.2` | OS-account-home/uid lookup, no-follow file flags, descriptor-relative Smart Import directory iteration unavailable in the standard library, exclusive atomic storage publication unavailable in the standard library, consuming raw passphrase fds without assuming a valid Rust descriptor, test-only journal-loader process CPU timing, and the provider broker's SIGTERM to a tracked agent, errno names and executable lookup | MIT / MIT OR Apache-2.0 |
-| `windows-sys` | `0.61` | Windows AppContainer launch, job limits, native ownership SID checks, stable AppData, Python-compatible file identity and the per-user Startup Apps entry. Kassiber paths reuses the locked `tempfile` crate and these bindings for write-through publication of extension histories and exports. Rust's standard library lacks write-through rename, AppContainer, SID and registry APIs. | MIT OR Apache-2.0 |
+| `windows-sys` | `0.61` | Windows AppContainer launch, job limits and broker process-tree cleanup via kassiber-ipc, native ownership SID checks, stable AppData, Python-compatible file identity and the per-user Startup Apps entry. Kassiber paths reuses the locked `tempfile` crate and these bindings for write-through publication of extension histories and exports. Rust's standard library lacks write-through rename, AppContainer, SID and registry APIs. | MIT OR Apache-2.0 |
 | `rpassword` | `7` | Restoring no-echo controlling-terminal passphrase prompt; the standard library has no portable terminal echo control | Apache-2.0 OR MIT |
 | `toml_edit` | `0.25`, parse only (dev only) | Parse Cargo dependency, feature, patch/replace and source policy in the network chokepoint regression scanner; the standard library has no TOML parser, and line matching missed valid Cargo syntax | MIT OR Apache-2.0 |
 | `tempfile` | `3` | Private partition staging and atomic publication of exports and machine preferences; disposable Rust unit-test books, metadata and ownership namespaces | MIT OR Apache-2.0 |

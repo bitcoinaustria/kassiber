@@ -79,28 +79,6 @@ fn outcome(result: &Value) -> String {
 }
 
 impl CallLog {
-    /// Bound how much old read output is replayed. Keep tool call/response
-    /// pairs intact, never summarize a write, and retain two recent rounds.
-    pub(super) fn compact(
-        items: &mut [Value],
-        reads: &mut std::collections::VecDeque<(i64, usize, usize)>,
-        round: i64,
-    ) {
-        const BUDGET: usize = 96 * 1024;
-        let mut bytes = reads.iter().map(|(_, _, size)| size).sum::<usize>();
-        while bytes > BUDGET && reads.front().is_some_and(|(r, _, _)| *r + 2 < round) {
-            let (_, slot, size) = reads.pop_front().unwrap();
-            bytes -= size;
-            kassiber_envelope::set(
-                &mut items[slot],
-                "output",
-                s(
-                    r#"{"earlier_read_omitted":true,"next_step":"Read again with narrower filters if still needed. Do not infer values."}"#,
-                ),
-            );
-        }
-    }
-
     /// Notes one call's result.
     pub fn observe(&mut self, name: &str, result: &Value) {
         if self.calls.len() >= MAX_NOTED_CALLS {
@@ -136,36 +114,6 @@ impl CallLog {
 mod tests {
     use super::*;
     use kassiber_envelope::dict;
-
-    #[test]
-    fn large_reads_expire_without_losing_receipts_or_recent_evidence() {
-        let mut items = vec![
-            dict([("output", s("old")), ("call_id", s("old-id"))]),
-            dict([("output", s("write"))]),
-            dict([("output", s("fresh"))]),
-        ];
-        let mut reads = std::collections::VecDeque::from([(0, 0, 120000), (1, 2, 130000)]);
-        CallLog::compact(&mut items, &mut reads, 3);
-        assert!(
-            super::lossy(match kassiber_envelope::get(&items[0], "output").unwrap() {
-                Value::Str(v) => v,
-                _ => panic!(),
-            })
-            .contains("earlier_read_omitted")
-        );
-        assert_eq!(
-            kassiber_envelope::get(&items[0], "call_id"),
-            Some(&s("old-id"))
-        );
-        assert_eq!(
-            kassiber_envelope::get(&items[1], "output"),
-            Some(&s("write"))
-        );
-        assert_eq!(
-            kassiber_envelope::get(&items[2], "output"),
-            Some(&s("fresh"))
-        );
-    }
 
     #[test]
     fn the_note_lists_each_call_and_its_outcome() {
