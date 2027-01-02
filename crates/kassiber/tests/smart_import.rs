@@ -5825,6 +5825,16 @@ fn journal_wallet_join_restores_an_existing_destination_after_reopen() {
 
 #[test]
 fn journal_copy_exclusion_of_an_imported_row_does_not_block_undo() {
+    check_copy_undo(false, false);
+}
+
+#[test]
+fn journal_copy_restored_by_the_journal_can_be_undone_but_a_manual_edit_is_protected() {
+    check_copy_undo(true, false);
+    check_copy_undo(true, true);
+}
+
+fn check_copy_undo(restored: bool, manual: bool) {
     let desk = fresh_book();
     add_wallet(&desk, "older", "Older", "custom");
     received(&desk, "original", "older", "2020-02-01T10:00:00Z", 500);
@@ -5837,6 +5847,36 @@ fn journal_copy_exclusion_of_an_imported_row_does_not_block_undo() {
         INSERT INTO transaction_edit_fields(id,event_id,field,before_value,after_value,diff_json)
         VALUES('copy','repair','excluded','false','true','{{"copy_of":["original"]}}');
         UPDATE transactions SET excluded=1 WHERE id!='original';"#,kassiber_wallets::COPY_REASON));
+    if restored {
+        // With no matching wallet left, the journal reinstates this copy.
+        let run = session.ask("ui.journals.process", &json!({}));
+        assert_eq!(run["kind"], "ui.journals.process", "{run}");
+        assert_eq!(counted(&desk).0, 2, "{run}");
+        if manual {
+            let tx: String = desk
+                .connection()
+                .query_row(
+                    "SELECT id FROM transactions WHERE id!='original'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let edit = session.ask(
+                "ui.transactions.metadata.update",
+                &json!({"transaction":tx,"excluded":true}),
+            );
+            assert_eq!(edit["kind"], "ui.transactions.metadata.update", "{edit}");
+            let before = desk.tables();
+            let refused = session.undo(&receipt["undo"]);
+            assert_eq!(
+                refused["error"]["details"]["cause"], "changed_since",
+                "{refused}"
+            );
+            assert_eq!(desk.tables(), before);
+            session.daemon.exit_cleanly();
+            return;
+        }
+    }
     let done = session.undo(&receipt["undo"]);
     assert_eq!(done["data"]["removed"], 1, "{done}");
     assert_eq!(counted(&desk), (1, 500));

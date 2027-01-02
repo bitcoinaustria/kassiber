@@ -156,8 +156,13 @@ pub fn withdraw_answers(
         conn,
         "SELECT t.rowid AS at,t.id,t.workspace_id,e.rowid AS edit,e.reason,f.field,f.before_value,
                 CASE WHEN e.reason=?3 AND e.source='cli' AND f.field='excluded'
-                       AND f.before_value='false' AND f.after_value='true' AND json_valid(f.diff_json)
-                     THEN coalesce(json_array_length(f.diff_json,'$.copy_of'),0)>0 ELSE 0 END AS journal_copy,
+                       AND json_valid(f.diff_json) THEN
+                     CASE WHEN f.before_value='false' AND f.after_value='true'
+                               AND json_array_length(f.diff_json,'$.copy_of')>0 THEN 1
+                          WHEN f.before_value='true' AND f.after_value='false'
+                               AND f.diff_json='{}' THEN -1
+                          ELSE 0 END
+                     ELSE 0 END AS journal_copy,
                 EXISTS (SELECT 1 FROM transaction_tags tt JOIN tags g ON g.id=tt.tag_id
                         WHERE tt.transaction_id=t.id AND g.code=?2) AS held
          FROM transaction_edit_events e JOIN transactions t ON t.id=e.transaction_id
@@ -179,10 +184,14 @@ pub fn withdraw_answers(
                 reason.starts_with(ASIDE) || reason.starts_with(AGAIN)
             }
         };
-        // The post-import journal can exclude a duplicate after the receipt
-        // has settled. Only discard its audited copy marker on a row being
-        // removed. An independent edit still blocks the entire reversal.
-        if edits.iter().all(|edit| int(edit, "journal_copy") != 0) {
+        // The journal can exclude a copy and restore it when the longer
+        // import is undone. Accept a restoration only directly after an
+        // audited exclusion. Independent edits still block the reversal.
+        if edits
+            .iter()
+            .enumerate()
+            .all(|(index, edit)| int(edit, "journal_copy") == if index % 2 == 0 { 1 } else { -1 })
+        {
             reset_removed_row(conn, id, edits)?;
             continue;
         }
